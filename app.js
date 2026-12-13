@@ -486,27 +486,69 @@ const SYNC_WARN="Cloud juda hai — Settings mein Cloud login karne ke baad sync
  "Sync chale toh bhi ek hi copy badalti hai: dono device par alag badlaav ho toh ek taraf ka data ud sakta hai, isliye pehle backup export karo. "+
  "Queue, AI queue aur feature flags sync mein jate hi nahi — woh is device par hi rahenge.";
 const authCfg=()=>{ try{return JSON.parse(localStorage.getItem("mgmtAuth"))||null}catch{return null} };
-function saveAuth(d,email){ try{ localStorage.setItem("mgmtAuth",JSON.stringify({
- access_token:d.access_token, refresh_token:d.refresh_token||"",
- expiresAt:Date.now()+((Number(d.expires_in)||3600)*1000),
- email:email||(d.user&&d.user.email)||"" })); }catch{} }
+/* Login-expire jad (14 Dec): Supabase refresh_token EK hi baar chalta hai (rotation).
+   Ek saath kai sync/refresh (login-sync + online event + manual) wahi purana
+   refresh_token dobara bhej dein toh server use chori samajh kar poora session
+   band kar deta hai — isiliye login baar-baar expire lagta tha. Ilaaj:
+   refresh single-flight (ek samay ek hi), sync bhi single-flight, dusri tab ne
+   renew kar diya ho toh wahi taaza token uthao, 401 par ek baar force-refresh
+   karke retry, aur logout sirf is device ka (scope=local, warna sab device band). */
+let refreshPromise=null, syncPromise=null, refreshTimer=null, lastAuthError="";
+function saveAuth(d,email){ const old=authCfg()||{};
+ const expAt=Number(d.expires_at)?Number(d.expires_at)*1000
+  :Date.now()+((Number(d.expires_in)||3600)*1000);
+ try{ localStorage.setItem("mgmtAuth",JSON.stringify({
+  access_token:d.access_token,
+  refresh_token:d.refresh_token||old.refresh_token||"",
+  expiresAt:expAt,
+  email:email||(d.user&&d.user.email)||old.email||"" })); }catch{}
+ lastAuthError=""; scheduleRefresh(); }
+function scheduleRefresh(){ try{ clearTimeout(refreshTimer); }catch{}
+ const a=authCfg(); if(!a||!a.refresh_token||!a.expiresAt) return;
+ const wait=Math.max(5000,Math.min(a.expiresAt-Date.now()-5*60000,2147483647));
+ refreshTimer=setTimeout(()=>{ refreshAuth(); },wait); }
 async function authPost(path,body){ const c=cloudCfg();
  return fetch(c.url.replace(/\/$/,"")+"/auth/v1/"+path,{method:"POST",
   headers:{apikey:c.anon,"Content-Type":"application/json"},body:JSON.stringify(body)}); }
-async function refreshAuth(){ const a=authCfg(); if(!a||!a.refresh_token) return null;
- try{ const r=await authPost("token?grant_type=refresh_token",{refresh_token:a.refresh_token});
-  if(!r.ok) return null; const d=await r.json();
-  if(!d.access_token) return null; saveAuth(d,a.email); return d.access_token; }catch{ return null; } }
-/* Sync ke liye taaza token: expire hone wala ho toh refresh_token se renew */
-async function ensureToken(){ const a=authCfg(); if(!a||!a.access_token) return null;
- if(a.expiresAt&&a.expiresAt>Date.now()+60000) return a.access_token;
+function refreshAuth(){ if(refreshPromise) return refreshPromise;
+ refreshPromise=(async()=>{ const a=authCfg(); if(!a||!a.refresh_token) return null;
+  /* Dusri tab/window ne renew kar diya ho toh purana refresh_token mat bhejo */
+  if(a.expiresAt&&a.expiresAt>Date.now()+60000) return a.access_token;
+  try{ const r=await authPost("token?grant_type=refresh_token",{refresh_token:a.refresh_token});
+   if(!r.ok){ if(r.status===400||r.status===401){
+     /* Refresh token asal mein mar gaya — purana login saaf karo, saaf bolo */
+     try{ localStorage.removeItem("mgmtAuth"); }catch{}
+     lastAuthError="expired"; renderCloud();
+    } else lastAuthError="server";
+    return null; }
+   const d=await r.json().catch(()=>({}));
+   if(!d.access_token){ lastAuthError="server"; return null; }
+   saveAuth(d,a.email); renderCloud(); return d.access_token;
+  }catch{ lastAuthError="net"; return null; }
+ })().finally(()=>{ refreshPromise=null; });
+ return refreshPromise; }
+/* Sync ke liye taaza token: expire hone wala ho toh refresh_token se renew.
+   force=true matlab server ne 401 diya, expiry jo bhi likhi ho renew karo. */
+async function ensureToken(force){ const a=authCfg(); if(!a||!a.access_token) return null;
+ if(!force&&a.expiresAt&&a.expiresAt>Date.now()+60000) return a.access_token;
+ if(force){ const b=authCfg();
+  /* Force ke beech dusri tab ne naya token de diya ho toh wahi chalao */
+  if(b&&b.access_token!==a.access_token&&b.expiresAt>Date.now()+60000) return b.access_token;
+  try{ const cur=authCfg(); if(cur) localStorage.setItem("mgmtAuth",
+   JSON.stringify({...cur,expiresAt:0})); }catch{} }
  return (await refreshAuth())||null; }
+scheduleRefresh();
+try{ addEventListener("storage",e=>{ if(e.key==="mgmtAuth"){ scheduleRefresh(); renderCloud(); } });
+ document.addEventListener("visibilitychange",()=>{ if(!document.hidden) scheduleRefresh(); });
+}catch{}
 function renderCloud(){ const c=cloudCfg(), a=authCfg();
  document.getElementById("cloudState").textContent=`Cloud juda hai: ${c.url}. `+SYNC_WARN;
  const ls=document.getElementById("loginState");
  if(ls) ls.textContent=(a&&a.access_token)
-  ?`Login hai${a.email?" ("+a.email+")":""} — Sync dabane par phone-laptop ek hi data dekhenge.`
-  :"Login nahi hai — upar email+password se Cloud login karo, tabhi sync chalega.";
+  ?`Login hai${a.email?" ("+a.email+")":""}${a.expiresAt&&a.expiresAt<=Date.now()?" — token renew hoga, dobara login ki zaroorat nahi":""} — Sync dabane par phone-laptop ek hi data dekhenge.`
+  :(lastAuthError==="expired"
+   ?"Login expire ho gaya hai — upar email+password se dobara Cloud login karo, data device par surakshit hai."
+   :"Login nahi hai — upar email+password se Cloud login karo, tabhi sync chalega.");
  const lo=document.getElementById("cloudLogoutBtn"); if(lo) lo.hidden=!(a&&a.access_token); }
 function renderAIKeys(){ const el=document.getElementById("aiKeyState");
  if(el) el.textContent="AI key browser mein nahi hai — GitHub Secrets mein hai, raat ko cron chalega. "+
@@ -544,24 +586,39 @@ document.getElementById("cloudLoginForm").addEventListener("submit",async e=>{ e
  }catch{ toast("Net nahi hai — login baad mein hoga, kaam offline jaari hai"); } });
 document.getElementById("cloudLogoutBtn").addEventListener("click",async()=>{
  const a=authCfg(), c=cloudCfg();
- try{ if(a&&a.access_token) await fetch(c.url.replace(/\/$/,"")+"/auth/v1/logout",{method:"POST",
+ try{ if(a&&a.access_token) await fetch(c.url.replace(/\/$/,"")+"/auth/v1/logout?scope=local",{method:"POST",
   headers:{apikey:c.anon,Authorization:"Bearer "+a.access_token}}); }catch{}
  try{ localStorage.removeItem("mgmtAuth"); }catch{}
  renderCloud(); toast("Logout ho gaya — data is device par hai, sync ke liye dobara login karna hoga"); });
 
-async function syncNow(){
+function syncNow(){ if(syncPromise) return syncPromise;
+ syncPromise=syncOnce().finally(()=>{ syncPromise=null; }); return syncPromise; }
+async function syncOnce(){
  const c=cloudCfg();
- const token=await ensureToken();
- if(!token){ setSyncState(false,"login nahi hai");
-  toast("Pehle Settings mein Cloud login karo — bina login sync nahi hoga, data device par surakshit hai, kuch nahi uda"); return; }
+ let token=await ensureToken();
+ if(!token){ setSyncState(false,lastAuthError==="expired"?"login expire":"login nahi hai");
+  toast(lastAuthError==="expired"
+   ?"Login expire ho gaya hai — Settings mein dobara Cloud login karo, data device par surakshit hai, kuch nahi uda"
+   :lastAuthError==="net"||lastAuthError==="server"
+   ?"Login renew nahi ho paya (net/server) — thodi der mein Sync dobara dabao, dobara login ki zaroorat nahi. Data device par surakshit hai"
+   :"Pehle Settings mein Cloud login karo — bina login sync nahi hoga, data device par surakshit hai, kuch nahi uda"); return; }
  const base=c.url.replace(/\/$/,"")+"/rest/v1/app_state";
- const head={apikey:c.anon,Authorization:"Bearer "+token,"Content-Type":"application/json"};
+ let head={apikey:c.anon,Authorization:"Bearer "+token,"Content-Type":"application/json"};
+ /* 401 aaye toh ek baar force-refresh karke wahi request dobara — expire par atko mat */
+ const restFetch=async(url,opts)=>{ opts=opts||{};
+  let r=await fetch(url,{...opts,headers:{...head,...(opts.headers||{})}});
+  if(r.status===401){ const t2=await ensureToken(true);
+   if(t2){ token=t2; head={...head,Authorization:"Bearer "+t2};
+    r=await fetch(url,{...opts,headers:{...head,...(opts.headers||{})}}); } }
+  return r; };
  const baseline=(()=>{ try{ return JSON.parse(localStorage.getItem("mgmtSyncBaseline"))||null; }catch{ return null; } })();
  const setBaseline=(local,cloud)=>{ try{ localStorage.setItem("mgmtSyncBaseline",JSON.stringify({local:local||"",cloud:cloud||""})); }catch{} };
  try{
- const got=await fetch(base+"?id=eq.rishabh&select=data,updated_at",{headers:head});
+ const got=await restFetch(base+"?id=eq.rishabh&select=data,updated_at",{});
  if(!got.ok){ setSyncState(false,"sync fail "+got.status);
-  toast("Sync fail ("+got.status+") — login expire ho gaya hoga, Settings mein dobara Cloud login karke dekho. Data device par surakshit hai, kuch nahi uda"); return; }
+  toast(got.status===401||got.status===403
+   ?"Sync fail ("+got.status+") — login expire ho gaya hai, Settings mein dobara Cloud login karo. Data device par surakshit hai, kuch nahi uda"
+   :"Sync fail ("+got.status+") — server taraf dikkat hai, thodi der mein dobara try karo. Data device par surakshit hai, kuch nahi uda"); return; }
  const rows=await got.json();
  const cloudData=rows.length&&rows[0].data?rows[0].data:null;
  const cloudAt=cloudData?(cloudData.updatedAt||""):"";
@@ -582,12 +639,14 @@ async function syncNow(){
    db=migrate(cloudData); safeSet("mgmtAppV1",JSON.stringify(db)); setBaseline(db.updatedAt,cloudAt); renderAll();
    setSyncState(true,"cloud se naya data"); toast("Cloud se channel data aa gaya — queue/AI/flags is device ke hi hain, woh sync nahi hote"); return; }
  }
- const res=await fetch(base,{method:"POST",headers:{...head,Prefer:"resolution=merge-duplicates"},
+ const res=await restFetch(base,{method:"POST",headers:{Prefer:"resolution=merge-duplicates"},
  body:JSON.stringify({id:"rishabh",data:db,updated_at:new Date().toISOString()})});
  setSyncState(res.ok,res.ok?"sync ho gaya":"sync fail "+res.status);
  if(res.ok) setBaseline(localAt,localAt);
  toast(res.ok?"Sync ho gaya — sirf channel data gaya hai, queue/AI/flags is device par hi hain"
-  :"Sync fail ("+res.status+") — login expire ho gaya hoga, Settings mein dobara Cloud login karke dekho. Data device par surakshit hai, kuch nahi uda");
+  :res.status===401||res.status===403
+  ?"Sync fail ("+res.status+") — login expire ho gaya hai, Settings mein dobara Cloud login karo. Data device par surakshit hai, kuch nahi uda"
+  :"Sync fail ("+res.status+") — server taraf dikkat hai, thodi der mein dobara try karo. Data device par surakshit hai, kuch nahi uda");
  }catch{ setSyncState(false,"net nahi hai"); toast("Net nahi hai — kaam offline jaari hai, sync baad mein hoga"); }
 }
 document.getElementById("syncBtn").addEventListener("click",syncNow);
