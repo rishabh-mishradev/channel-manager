@@ -1,0 +1,36 @@
+# Raat ka official chakkar — bot scroll/scrape kabhi nahi.
+# Repo Rishabh ke GitHub par PRIVATE. Private free limit 2,000 Linux
+# minute/mahina — ye halka kaam hai, render yahan nahi hoga.
+# SECRETS (GitHub repo Settings > Secrets, code/browser mein kabhi nahi):
+# GROQ_API_KEY, GEMINI_API_KEY, YT_API_KEY, YT_OAUTH_ACCESS_TOKEN,
+# IG_ACCESS_TOKEN, IG_USER_ID, CF_ACCOUNT_ID, CF_API_TOKEN,
+# PIXABAY_API_KEY, TG_BOT_TOKEN, TG_ARCHIVE_CHAT_ID
+# OAuth/IG token ki expiry hoti hai — refresh/rotation ka dhyaan rakho.
+name: nightly-channel-loop
+on:
+  schedule:
+    - cron: "30 20 * * *"   # 02:00 IST
+  workflow_dispatch:
+jobs:
+  trends-and-prompts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Nightly pack (trend + dynamic prompt + analytics haalat)
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          YT_API_KEY: ${{ secrets.YT_API_KEY }}
+          YT_OAUTH_ACCESS_TOKEN: ${{ secrets.YT_OAUTH_ACCESS_TOKEN }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+        run: python pipeline/nightly_pack.py > nightly-pack.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nightly-pack
+          path: nightly-pack.json
+          retention-days: 14

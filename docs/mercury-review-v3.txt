@@ -1,0 +1,4 @@
+1. Trend form mein score 0 daalne par 5 ho jaata hai — `Number("0")||5` = 5, jabki 1 pe clamp hona chahiye  
+2. `autoDraft` mein agar reply id galat hai toh `r` undefined → `r.draft` pe crash  
+3. `trendToPipeline` mein bhi same — trend id nahi mili toh `t.channel` pe crash  
+4. `renderTrends` mein `CHANNELS[t.channel]` — agar channel invalid hai toh TypeError (koi guard nahi)

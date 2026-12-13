@@ -1,0 +1,31 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*token*.json
+credentials*
+
+# Generated media / outputs
+output/
+*.mp4
+*.mov
+*.mp3
+*.wav
+*.ogg
+*.zip
+
+# Old phone builds (keep only latest v7 in repo)
+channel-manager-phone-v2.html
+channel-manager-phone-v3.html
+channel-manager-phone-v4.html
+channel-manager-phone-v5.html
+channel-manager-phone-v6.html
+design-*-preview.png
+
+# Python / tooling
+__pycache__/
+*.pyc
+node_modules/
+.DS_Store

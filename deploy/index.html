@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="hi-Latn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#faf6f1">
+<meta name="description" content="3 channel, ek jagah.">
+<title>Channel Manager</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+ <div class="brand">
+ <img class="brand-logo" src="icon.svg" alt="" width="46" height="46">
+ <div>
+ <h1>Channel Manager</h1>
+ <p class="sub">3 channel · 3 page</p>
+ </div>
+ </div>
+ <div class="top-actions">
+ <span id="netStatus" class="pill">…</span>
+ <button id="syncBtn" class="btn ghost" type="button">Sync</button>
+ </div>
+</header>
+
+<nav class="tabs" id="tabs">
+ <button data-tab="dashboard" class="active"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg>Aaj</button>
+ <button data-tab="channels"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M9 3l3 3 3-3"/></svg>Channels</button>
+ <button data-tab="schedule"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Schedule</button>
+ <button data-tab="pipeline"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>Pipeline</button>
+ <button data-tab="approval"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>Approval <span id="approvalCount" class="badge"></span></button>
+ <button data-tab="replies"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>Reply <span id="replyCount" class="badge"></span></button>
+ <button data-tab="analysis"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>Analysis</button>
+ <button data-tab="trends"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>Trend</button>
+ <button data-tab="shayari"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L9 18z"/><path d="M14.5 6.5l3 3"/></svg>Shayari</button>
+ <button data-tab="generate"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>Generate</button>
+ <button data-tab="ai"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>AI</button>
+ <button data-tab="settings"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg>Settings</button>
+</nav>
+
+<main>
+ <section id="tab-dashboard" class="tab active">
+  <div class="hero">
+   <div class="hero-eyebrow">Aaj</div>
+   <h2 id="heroTitle">Namaste, Rishabh</h2>
+   <p id="heroSub">Aaj ka kaam.</p>
+   <div class="hero-stats" id="heroStats"></div>
+   <div class="hero-channels" id="heroChannels"></div>
+  </div>
+  <div id="todayLine" class="today"></div>
+  <div class="slider-wrap">
+   <div class="slider-head">
+    <h2>Channels</h2>
+    <div class="slider-nav">
+     <button class="arrow" id="chPrev" type="button" aria-label="Pichhla channel">‹</button>
+     <button class="arrow" id="chNext" type="button" aria-label="Agla channel">›</button>
+    </div>
+   </div>
+   <div class="slider" id="channelCards"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>
+   <div class="slider-dots" id="channelDots"></div>
+  </div>
+  <div class="grid">
+   <div class="card"><h2>Aaj / kal ke post</h2><div id="duePosts"></div></div>
+   <div class="card"><h2>Sudhaar</h2><div id="loopBox"></div></div>
+  </div>
+ </section>
+
+ <section id="tab-channels" class="tab">
+  <h2>Channels</h2>
+  <div id="channelDetail"></div>
+ </section>
+
+ <section id="tab-schedule" class="tab">
+  <h2>Schedule</h2>
+  <p class="hint">Agle 7 din.</p>
+  <div id="scheduleList"></div>
+ </section>
+
+ <section id="tab-pipeline" class="tab">
+  <h2>Pipeline</h2>
+  <form id="postForm" class="card form">
+   <h3>Naya content</h3>
+   <label>Channel
+    <select name="channel"><option value="snap">SnapBakchod</option><option value="ramtech">RamTech Labs</option><option value="editing">Editing</option></select>
+   </label>
+   <label>Platform
+    <select name="platform"><option value="both">YouTube + Instagram</option><option value="youtube">YouTube</option><option value="instagram">Instagram</option></select>
+   </label>
+   <label>Title <input name="title" required placeholder="Title"></label>
+   <label>Hook / Script <textarea name="script" rows="2" placeholder="Pehle 3 second…"></textarea></label>
+   <label>Description <textarea name="description" rows="2" placeholder="Description + hashtag"></textarea></label>
+   <label>Caption <input name="caption" placeholder="Caption + hashtag"></label>
+   <label>Source <input name="source" placeholder="Trend / apna kaam"></label>
+   <label>Music <input name="musicSource" placeholder="Pixabay / apni awaaz"></label>
+   <label>Rights
+    <select name="rights"><option value="green">Green — monetize pakka</option><option value="yellow">Yellow — jaanch baaki</option><option value="red">Red — monetize nahi</option></select>
+   </label>
+   <div class="form-2col">
+    <label>Tareekh <input name="scheduleDate" type="date"></label>
+    <label>Samay <input name="scheduleTime" type="time" value="19:00"></label>
+   </div>
+   <button class="btn" type="submit">Pipeline mein daalo</button>
+  </form>
+  <div id="pipelineBoard"></div>
+ </section>
+
+ <section id="tab-approval" class="tab">
+  <h2>Approval</h2>
+  <p class="hint">Ready — haan ya na.</p>
+  <div id="approvalList"></div>
+ </section>
+
+ <section id="tab-replies" class="tab">
+  <h2>Reply</h2>
+  <p class="hint">Draft auto. Bhejna tumse.</p>
+  <form id="replyForm" class="card form">
+   <h3>Naya comment / DM</h3>
+   <label>Channel
+    <select name="channel"><option value="snap">SnapBakchod</option><option value="ramtech">RamTech Labs</option><option value="editing">Editing</option></select>
+   </label>
+   <label>Platform
+    <select name="platform"><option value="youtube">YouTube</option><option value="instagram">Instagram</option></select>
+   </label>
+   <label>Kisne likha <input name="author" placeholder="Naam / handle"></label>
+   <label>Kya likha <textarea name="text" rows="2" required></textarea></label>
+   <label>Jawab draft <textarea name="draft" rows="2" placeholder="Draft yahan aayega"></textarea></label>
+   <button class="btn" type="submit">Queue mein daalo</button>
+  </form>
+  <div id="replyList"></div>
+ </section>
+
+ <section id="tab-analysis" class="tab">
+  <h2>Analysis</h2>
+  <div class="card"><label class="btn ghost file">CSV / JSON import<input id="metricsFile" type="file" accept=".csv,application/json" hidden></label></div>
+  <div id="analysisList"></div>
+ </section>
+
+ <section id="tab-trends" class="tab">
+  <h2>Trend</h2>
+  <p class="hint">Score zyada = pehle.</p>
+  <form id="trendForm" class="card form">
+   <h3>Naya trend</h3>
+   <label>Channel
+    <select name="channel"><option value="snap">SnapBakchod</option><option value="ramtech">RamTech Labs</option><option value="editing">Editing</option></select>
+   </label>
+   <label>Topic <input name="topic" required placeholder="Kya chal raha hai?"></label>
+   <label>Kahan dekha <input name="source" placeholder="YouTube / Insta / Google Trends"></label>
+   <label>Score (1–10) <input name="score" type="number" min="1" max="10" value="5"></label>
+   <button class="btn" type="submit">Note karo</button>
+  </form>
+  <div id="trendList"></div>
+ </section>
+
+ <section id="tab-shayari" class="tab">
+  <h2>Shayari Bank</h2>
+  <form id="shayariForm" class="card form">
+   <h3>Nayi shayari</h3>
+   <label>Devanagari <textarea name="dev" rows="2" placeholder="देवनागरी में"></textarea></label>
+   <label>Hinglish <textarea name="hing" rows="2" placeholder="Hinglish mein"></textarea></label>
+   <label>Mood <input name="mood" placeholder="romantic / sad / funny"></label>
+   <button class="btn" type="submit">Bank mein rakho</button>
+  </form>
+  <div class="row"><input id="shayariFilter" placeholder="Mood se chhano…"></div>
+  <div id="shayariList"></div>
+ </section>
+
+ <section id="tab-generate" class="tab">
+  <h2>Generate + SEO</h2>
+  <div class="grid">
+   <div class="card mini"><h3>SnapBakchod</h3><p class="meta">Comedy · situation · gaana · shayari</p></div>
+   <div class="card mini"><h3>RamTech</h3><p class="meta">Asal demo hi. Slideshow nahi.</p></div>
+   <div class="card mini"><h3>Editing</h3><p class="meta">Before / after hi. Fake demo nahi.</p></div>
+  </div>
+  <form id="seoForm" class="card form">
+   <h3>SEO pack</h3>
+   <label>Channel <select name="channel"><option value="snap">SnapBakchod</option><option value="ramtech">RamTech Labs</option><option value="editing">Editing</option></select></label>
+   <label>Topic <input name="topic" required placeholder="Reel kis baare mein hai?"></label>
+   <button class="btn" type="submit">Title + caption banao</button>
+  </form>
+  <div id="seoOut"></div>
+ </section>
+
+ <section id="tab-ai" class="tab">
+  <h2>AI Routing</h2>
+  <p class="hint">Ek band, agla auto. Private data online nahi.</p>
+  <div id="aiTable"></div>
+  <div class="card"><h3>Chotu ka router</h3><div id="aiRouterBox"></div></div>
+  <div class="card"><h3>API ginati</h3><div id="quotaBox"></div></div>
+ </section>
+
+ <section id="tab-settings" class="tab">
+  <h2>Settings</h2>
+  <div class="card">
+   <h3>Cloud sync</h3>
+   <p class="hint">Supabase URL + anon key. <b>service_role key kabhi nahi.</b><br><b>Sync abhi pakka nahi hai — login wala setup baaki hai,</b> bina login cloud policy sync rok sakti hai. Dono device par alag badlaav ho toh sync se ek taraf ka data ud sakta hai, pehle backup export karo. Queue, AI queue aur feature flags sync nahi hote.</p>
+   <form id="cloudForm" class="form">
+    <label>Supabase URL <input name="url" placeholder="https://xxxx.supabase.co"></label>
+    <label>Anon key <input name="anon" type="password" placeholder="eyJ…"></label>
+    <button class="btn" type="submit">Save karo</button>
+   </form>
+   <p class="hint" id="cloudState"></p>
+  </div>
+  <div class="card">
+   <h3>AI key</h3>
+   <p class="hint">Key sirf GitHub Secrets mein — browser mein kabhi nahi.</p>
+   <label class="btn ghost file">Nightly pack import<input id="nightlyPackFile" type="file" accept="application/json" hidden></label>
+   <p class="hint" id="aiKeyState"></p>
+  </div>
+  <div class="card">
+   <h3>AI backend</h3>
+   <p class="hint">Sirf HTTPS URL. Key yahan kabhi nahi.</p>
+   <form id="aiBackendForm" class="form">
+    <label>Backend URL <input name="url" placeholder="https://…"></label>
+    <button class="btn" type="submit">Save karo</button>
+   </form>
+   <p class="hint" id="aiBackendState"></p>
+  </div>
+  <div class="card">
+   <h3>Feature flags</h3>
+   <p class="hint">Badlaav tumhari haan se.</p>
+   <div id="featureBox"></div>
+  </div>
+  <div class="card">
+   <h3>Backup</h3>
+   <div class="row">
+    <button id="exportBtn" class="btn ghost" type="button">Export</button>
+    <label class="btn ghost file">Import<input id="importFile" type="file" accept="application/json" hidden></label>
+    <button id="resetBtn" class="btn danger" type="button">Demo reset</button>
+   </div>
+  </div>
+ </section>
+</main>
+
+<footer>3 channel · free stack</footer>
+<div id="toast"></div>
+
+<button class="chat-fab" id="chatFab" type="button" aria-label="Chotu se baat karo">
+ <span class="sahayak-char" aria-hidden="true"><svg viewBox="0 0 100 100" focusable="false">
+ <line class="ant-stem" x1="50" y1="16" x2="50" y2="6"/><circle class="ant-ball" cx="50" cy="6" r="5"/>
+ <circle class="ear" cx="15" cy="54" r="8"/><circle class="ear" cx="85" cy="54" r="8"/>
+ <circle class="face" cx="50" cy="55" r="36"/>
+ <path class="tuft" d="M38 24 Q46 12 54 21 Q60 12 66 23 Q54 18 38 24Z"/>
+ <ellipse class="blush" cx="30" cy="64" rx="7" ry="4.5"/><ellipse class="blush" cx="70" cy="64" rx="7" ry="4.5"/>
+ <g class="eye"><ellipse cx="38" cy="52" rx="5" ry="7"/><circle class="spark" cx="39.8" cy="49" r="1.8"/></g>
+ <g class="eye"><ellipse cx="62" cy="52" rx="5" ry="7"/><circle class="spark" cx="63.8" cy="49" r="1.8"/></g>
+ <path class="mouth-smile" d="M41 66 Q50 74 59 66"/>
+ <circle class="mouth-o" cx="50" cy="69" r="4"/>
+ <circle class="wave-hand" cx="88" cy="78" r="7"/>
+ </svg></span>
+ <span class="fab-badge" id="chatFabBadge"></span>
+</button>
+<div class="chat-panel" id="chatPanel" role="dialog" aria-label="Chotu chat">
+ <div class="chat-head">
+  <div class="chat-avatar"><span class="sahayak-char" aria-hidden="true"><svg viewBox="0 0 100 100" focusable="false">
+  <line class="ant-stem" x1="50" y1="16" x2="50" y2="6"/><circle class="ant-ball" cx="50" cy="6" r="5"/>
+  <circle class="ear" cx="15" cy="54" r="8"/><circle class="ear" cx="85" cy="54" r="8"/>
+  <circle class="face" cx="50" cy="55" r="36"/>
+  <path class="tuft" d="M38 24 Q46 12 54 21 Q60 12 66 23 Q54 18 38 24Z"/>
+  <ellipse class="blush" cx="30" cy="64" rx="7" ry="4.5"/><ellipse class="blush" cx="70" cy="64" rx="7" ry="4.5"/>
+  <g class="eye"><ellipse cx="38" cy="52" rx="5" ry="7"/><circle class="spark" cx="39.8" cy="49" r="1.8"/></g>
+  <g class="eye"><ellipse cx="62" cy="52" rx="5" ry="7"/><circle class="spark" cx="63.8" cy="49" r="1.8"/></g>
+  <path class="mouth-smile" d="M41 66 Q50 74 59 66"/>
+  <circle class="mouth-o" cx="50" cy="69" r="4"/>
+  <circle class="wave-hand" cx="88" cy="78" r="7"/>
+  </svg></span></div>
+  <div><h3>Chotu</h3><p>Sahayak</p></div>
+  <button class="chat-close" id="chatClose" type="button" aria-label="Chat band karo">✕</button>
+ </div>
+ <div class="chat-msgs" id="chatMsgs"></div>
+ <div class="chat-chips" id="chatChips">
+  <button type="button" data-q="Subah ki briefing do">Briefing</button>
+  <button type="button" data-q="Sabse zaroori kaam kya hai?">Sabse zaroori</button>
+  <button type="button" data-q="Aaj kya post hai?">Aaj ka post</button>
+  <button type="button" data-q="Approval kitne baaki hain, kaunsi reel ready hai?">Approval</button>
+  <button type="button" data-q="Teenon channel ka haal batao">Channel haal</button>
+  <button type="button" data-q="Agla post kab dalega?">Agla post</button>
+  <button type="button" data-q="Queue ka hisaab batao">Queue</button>
+  <button type="button" data-q="Health check karo, gadbad hai kya?">Health check</button>
+  <button type="button" data-q="AI router ka haal batao">AI router</button>
+  <button type="button" data-q="Feature list dikhao">Features</button>
+  <button type="button" data-q="Kya karna chahiye, salah do">Salah</button>
+ </div>
+ <div class="queue-box" id="queueBox"></div>
+ <form class="chat-form" id="chatForm">
+  <input id="chatInput" autocomplete="off" placeholder="Puchho…">
+  <button class="chat-send" type="submit" aria-label="Bhejo">↑</button>
+ </form>
+</div>
+
+<nav class="bottom-nav" id="bottomNav" aria-label="Mukhya navigation">
+ <button type="button" data-tab="dashboard" class="active"><span class="ic"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg></span>Aaj</button>
+ <button type="button" data-tab="pipeline"><span class="ic"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 10h4M3 14h4M17 10h4M17 14h4"/></svg></span>Pipeline</button>
+ <button type="button" data-tab="approval"><span class="ic"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg></span>Approval<span id="approvalCountNav" class="badge"></span></button>
+ <button type="button" data-tab="replies"><span class="ic"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg></span>Reply<span id="replyCountNav" class="badge"></span></button>
+ <button type="button" data-tab="analysis"><span class="ic"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg></span>Analysis</button>
+ <button type="button" id="moreBtn" aria-haspopup="true"><span class="ic"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></span>More</button>
+</nav>
+<div class="more-sheet" id="moreSheet" hidden>
+ <div class="more-card">
+  <h3>Sab kuch</h3>
+  <div class="more-grid">
+   <button type="button" data-tab="channels"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M9 3l3 3 3-3"/></svg><span>Channels</span></button>
+   <button type="button" data-tab="schedule"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span>Schedule</span></button>
+   <button type="button" data-tab="trends"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg><span>Trend</span></button>
+   <button type="button" data-tab="shayari"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L9 18z"/><path d="M14.5 6.5l3 3"/></svg><span>Shayari</span></button>
+   <button type="button" data-tab="generate"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg><span>Generate</span></button>
+   <button type="button" data-tab="ai"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg><span>AI</span></button>
+   <button type="button" data-tab="settings"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg><span>Settings</span></button>
+  </div>
+  <button type="button" class="more-close" id="moreClose">Band karo</button>
+ </div>
+</div>
+<script>
+document.addEventListener('click',function(e){
+ var s=document.getElementById('moreSheet');
+ if(e.target.closest('#moreBtn')){s.hidden=!s.hidden;return;}
+ if(e.target.closest('#moreClose')||e.target===s){s.hidden=true;return;}
+ if(e.target.closest('.more-grid [data-tab]')){s.hidden=true;}
+});
+</script>
+<script src="app.js"></script>
+</body>
+</html>
