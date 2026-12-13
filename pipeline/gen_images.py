@@ -2,7 +2,7 @@
 
 Routes (in order):
 1. Cloudflare Workers AI FLUX.1 schnell — 10,000 neurons/day free
-   (~170 images/day at 1024x1024). Needs CF_ACCOUNT_ID + CF_API_TOKEN env.
+   (~170 images/day at 1024x1024). Needs CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN env.
 2. Zhipu CogView-3-Flash — free model, concurrency-limited.
    Needs ZHIPU_API_KEY env.
 3. OVHcloud SDXL anonymous — 2 req/min per IP, retires 2027-02-10.
@@ -23,7 +23,8 @@ def _post(url, payload, headers=None, timeout=180):
         return r.read(), r.headers.get_content_type()
 
 def cloudflare(prompt, w=768, h=1344, seed=42):
-    acc, tok = os.environ.get("CF_ACCOUNT_ID"), os.environ.get("CF_API_TOKEN")
+    acc = os.environ.get("CLOUDFLARE_ACCOUNT_ID") or os.environ.get("CF_ACCOUNT_ID")
+    tok = os.environ.get("CLOUDFLARE_API_TOKEN") or os.environ.get("CF_API_TOKEN")
     if not acc or not tok:
         raise RuntimeError("CF keys not set")
     url = f"https://api.cloudflare.com/client/v4/accounts/{acc}/ai/run/@cf/black-forest-labs/flux-1-schnell"

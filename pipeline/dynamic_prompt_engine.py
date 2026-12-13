@@ -83,7 +83,7 @@ def _llm(prompt):
     if groq:
         req = urllib.request.Request(
             "https://api.groq.com/openai/v1/chat/completions",
-            data=json.dumps({"model": os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile"),
+            data=json.dumps({"model": os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b"),
                              "messages": [{"role": "user", "content": prompt}]}).encode(),
             headers={"Content-Type": "application/json", "Authorization": f"Bearer {groq}"})
         with urllib.request.urlopen(req, timeout=60) as r:

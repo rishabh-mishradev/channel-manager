@@ -3,7 +3,7 @@
 # minute/mahina — ye halka kaam hai, render yahan nahi hoga.
 # SECRETS (GitHub repo Settings > Secrets, code/browser mein kabhi nahi):
 # GROQ_API_KEY, GEMINI_API_KEY, YT_API_KEY, YT_OAUTH_ACCESS_TOKEN,
-# IG_ACCESS_TOKEN, IG_USER_ID, CF_ACCOUNT_ID, CF_API_TOKEN,
+# IG_ACCESS_TOKEN, IG_USER_ID, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, HF_TOKEN,
 # PIXABAY_API_KEY, TG_BOT_TOKEN, TG_ARCHIVE_CHAT_ID
 # OAuth/IG token ki expiry hoti hai — refresh/rotation ka dhyaan rakho.
 name: nightly-channel-loop
@@ -28,6 +28,10 @@ jobs:
           YT_OAUTH_ACCESS_TOKEN: ${{ secrets.YT_OAUTH_ACCESS_TOKEN }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
         run: python pipeline/nightly_pack.py > nightly-pack.json
       - uses: actions/upload-artifact@v4
         with:
