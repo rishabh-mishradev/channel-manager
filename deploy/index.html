@@ -6,9 +6,19 @@
 <meta name="theme-color" content="#faf6f1">
 <meta name="description" content="3 channel, ek jagah.">
 <title>Channel Manager</title>
-<link rel="manifest" href="manifest.webmanifest">
+<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
+<link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Channel Mgr">
 <link rel="stylesheet" href="styles.css">
+<script>
+window.__installPrompt=null;
+window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__installPrompt=e;var b=document.getElementById('installBtn');if(b)b.hidden=false;});
+if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catch(function(){});}
+</script>
 </head>
 <body>
 <header class="topbar">
@@ -21,6 +31,7 @@
  </div>
  <div class="top-actions">
  <span id="netStatus" class="pill">…</span>
+ <button id="installBtn" class="btn ghost" type="button">App lagao</button>
  <button id="syncBtn" class="btn ghost" type="button">Sync</button>
  </div>
 </header>

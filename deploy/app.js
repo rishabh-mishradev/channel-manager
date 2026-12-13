@@ -477,12 +477,79 @@ function renderAI(){
 }
 
 /* ---------- Settings / Sync / Backup ---------- */
-const cloudCfg=()=>{ try{return JSON.parse(localStorage.getItem("mgmtCloud"))||{}}catch{return{}} };
-const SYNC_WARN="Sync abhi pakka nahi hai — login wala setup baaki hai, bina login cloud policy (RLS) sync rok sakti hai. "+
+/* Cloud default juda hai (publishable key public client key hai, suraksha login+RLS se hai).
+   Settings mein apni setting save ho toh woh chalegi, warna ye default. */
+const DEFAULT_CLOUD={url:"https://liwfvgotjqzpjeuttdhg.supabase.co",anon:"sb_publishable_ebIl1aSl2UW9MBJJGbsSDg_6-u7pyXb"};
+const cloudCfg=()=>{ let s={}; try{s=JSON.parse(localStorage.getItem("mgmtCloud"))||{}}catch{}
+ return {url:String(s.url||"").trim()||DEFAULT_CLOUD.url, anon:String(s.anon||"").trim()||DEFAULT_CLOUD.anon}; };
+const SYNC_WARN="Cloud juda hai — Settings mein Cloud login karne ke baad sync pakka chalega, bina login cloud policy (RLS) sync rok degi. "+
  "Sync chale toh bhi ek hi copy badalti hai: dono device par alag badlaav ho toh ek taraf ka data ud sakta hai, isliye pehle backup export karo. "+
  "Queue, AI queue aur feature flags sync mein jate hi nahi — woh is device par hi rahenge.";
-function renderCloud(){ const c=cloudCfg();
- document.getElementById("cloudState").textContent=(c.url?`Cloud setting save hai: ${c.url}. `:"Cloud abhi nahi juda — data is device par hai. ")+SYNC_WARN; }
+const authCfg=()=>{ try{return JSON.parse(localStorage.getItem("mgmtAuth"))||null}catch{return null} };
+/* Login-expire jad (14 Dec): Supabase refresh_token EK hi baar chalta hai (rotation).
+   Ek saath kai sync/refresh (login-sync + online event + manual) wahi purana
+   refresh_token dobara bhej dein toh server use chori samajh kar poora session
+   band kar deta hai — isiliye login baar-baar expire lagta tha. Ilaaj:
+   refresh single-flight (ek samay ek hi), sync bhi single-flight, dusri tab ne
+   renew kar diya ho toh wahi taaza token uthao, 401 par ek baar force-refresh
+   karke retry, aur logout sirf is device ka (scope=local, warna sab device band). */
+let refreshPromise=null, syncPromise=null, refreshTimer=null, lastAuthError="";
+function saveAuth(d,email){ const old=authCfg()||{};
+ const expAt=Number(d.expires_at)?Number(d.expires_at)*1000
+  :Date.now()+((Number(d.expires_in)||3600)*1000);
+ try{ localStorage.setItem("mgmtAuth",JSON.stringify({
+  access_token:d.access_token,
+  refresh_token:d.refresh_token||old.refresh_token||"",
+  expiresAt:expAt,
+  email:email||(d.user&&d.user.email)||old.email||"" })); }catch{}
+ lastAuthError=""; scheduleRefresh(); }
+function scheduleRefresh(){ try{ clearTimeout(refreshTimer); }catch{}
+ const a=authCfg(); if(!a||!a.refresh_token||!a.expiresAt) return;
+ const wait=Math.max(5000,Math.min(a.expiresAt-Date.now()-5*60000,2147483647));
+ refreshTimer=setTimeout(()=>{ refreshAuth(); },wait); }
+async function authPost(path,body){ const c=cloudCfg();
+ return fetch(c.url.replace(/\/$/,"")+"/auth/v1/"+path,{method:"POST",
+  headers:{apikey:c.anon,"Content-Type":"application/json"},body:JSON.stringify(body)}); }
+function refreshAuth(){ if(refreshPromise) return refreshPromise;
+ refreshPromise=(async()=>{ const a=authCfg(); if(!a||!a.refresh_token) return null;
+  /* Dusri tab/window ne renew kar diya ho toh purana refresh_token mat bhejo */
+  if(a.expiresAt&&a.expiresAt>Date.now()+60000) return a.access_token;
+  try{ const r=await authPost("token?grant_type=refresh_token",{refresh_token:a.refresh_token});
+   if(!r.ok){ if(r.status===400||r.status===401){
+     /* Refresh token asal mein mar gaya — purana login saaf karo, saaf bolo */
+     try{ localStorage.removeItem("mgmtAuth"); }catch{}
+     lastAuthError="expired"; renderCloud();
+    } else lastAuthError="server";
+    return null; }
+   const d=await r.json().catch(()=>({}));
+   if(!d.access_token){ lastAuthError="server"; return null; }
+   saveAuth(d,a.email); renderCloud(); return d.access_token;
+  }catch{ lastAuthError="net"; return null; }
+ })().finally(()=>{ refreshPromise=null; });
+ return refreshPromise; }
+/* Sync ke liye taaza token: expire hone wala ho toh refresh_token se renew.
+   force=true matlab server ne 401 diya, expiry jo bhi likhi ho renew karo. */
+async function ensureToken(force){ const a=authCfg(); if(!a||!a.access_token) return null;
+ if(!force&&a.expiresAt&&a.expiresAt>Date.now()+60000) return a.access_token;
+ if(force){ const b=authCfg();
+  /* Force ke beech dusri tab ne naya token de diya ho toh wahi chalao */
+  if(b&&b.access_token!==a.access_token&&b.expiresAt>Date.now()+60000) return b.access_token;
+  try{ const cur=authCfg(); if(cur) localStorage.setItem("mgmtAuth",
+   JSON.stringify({...cur,expiresAt:0})); }catch{} }
+ return (await refreshAuth())||null; }
+scheduleRefresh();
+try{ addEventListener("storage",e=>{ if(e.key==="mgmtAuth"){ scheduleRefresh(); renderCloud(); } });
+ document.addEventListener("visibilitychange",()=>{ if(!document.hidden) scheduleRefresh(); });
+}catch{}
+function renderCloud(){ const c=cloudCfg(), a=authCfg();
+ document.getElementById("cloudState").textContent=`Cloud juda hai: ${c.url}. `+SYNC_WARN;
+ const ls=document.getElementById("loginState");
+ if(ls) ls.textContent=(a&&a.access_token)
+  ?`Login hai${a.email?" ("+a.email+")":""}${a.expiresAt&&a.expiresAt<=Date.now()?" — token renew hoga, dobara login ki zaroorat nahi":""} — Sync dabane par phone-laptop ek hi data dekhenge.`
+  :(lastAuthError==="expired"
+   ?"Login expire ho gaya hai — upar email+password se dobara Cloud login karo, data device par surakshit hai."
+   :"Login nahi hai — upar email+password se Cloud login karo, tabhi sync chalega.");
+ const lo=document.getElementById("cloudLogoutBtn"); if(lo) lo.hidden=!(a&&a.access_token); }
 function renderAIKeys(){ const el=document.getElementById("aiKeyState");
  if(el) el.textContent="AI key browser mein nahi hai — GitHub Secrets mein hai, raat ko cron chalega. "+
  ((db.nightlyPrompts||[]).length?`Nightly pack import hai: ${db.nightlyPrompts.length} prompt.`:"Nightly pack abhi import nahi hua."); }
@@ -506,18 +573,54 @@ document.getElementById("cloudForm").addEventListener("submit",e=>{ e.preventDef
  try{ const payload=JSON.parse(atob(anon.split(".")[1]||"")); if(payload.role==="service_role"){ toast("RUKO — ye service_role key hai, ye kabhi mat daalo. Sirf anon key chalegi"); return; } }catch{}
  localStorage.setItem("mgmtCloud",JSON.stringify({url,anon}));
  renderCloud(); toast("Cloud setting save ho gayi"); });
+document.getElementById("cloudLoginForm").addEventListener("submit",async e=>{ e.preventDefault();
+ const f=new FormData(e.target);
+ const email=String(f.get("email")||"").trim(), password=String(f.get("password")||"");
+ if(!email||!password){ toast("Email aur password dono bharo"); return; }
+ toast("Cloud login ho raha hai…");
+ try{ const r=await authPost("token?grant_type=password",{email,password});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok||!d.access_token){ toast("Login nahi hua ("+r.status+") — email/password jaanch lo, data device par surakshit hai"); return; }
+  saveAuth(d,email); e.target.reset(); renderCloud();
+  toast("Cloud login ho gaya — ab sync pakka chalega"); syncNow();
+ }catch{ toast("Net nahi hai — login baad mein hoga, kaam offline jaari hai"); } });
+document.getElementById("cloudLogoutBtn").addEventListener("click",async()=>{
+ const a=authCfg(), c=cloudCfg();
+ try{ if(a&&a.access_token) await fetch(c.url.replace(/\/$/,"")+"/auth/v1/logout?scope=local",{method:"POST",
+  headers:{apikey:c.anon,Authorization:"Bearer "+a.access_token}}); }catch{}
+ try{ localStorage.removeItem("mgmtAuth"); }catch{}
+ renderCloud(); toast("Logout ho gaya — data is device par hai, sync ke liye dobara login karna hoga"); });
 
-async function syncNow(){
+function syncNow(){ if(syncPromise) return syncPromise;
+ syncPromise=syncOnce().finally(()=>{ syncPromise=null; }); return syncPromise; }
+async function syncOnce(){
  const c=cloudCfg();
- if(!c.url||!c.anon){ toast("Pehle Settings mein cloud jodo — sync login ke baad hi pakka hoga, abhi data device par surakshit hai"); return; }
+ let token=await ensureToken();
+ if(!token){ setSyncState(false,lastAuthError==="expired"?"login expire":"login nahi hai");
+  toast(lastAuthError==="expired"
+   ?"Login expire ho gaya hai — Settings mein dobara Cloud login karo, data device par surakshit hai, kuch nahi uda"
+   :lastAuthError==="net"||lastAuthError==="server"
+   ?"Login renew nahi ho paya (net/server) — thodi der mein Sync dobara dabao, dobara login ki zaroorat nahi. Data device par surakshit hai"
+   :"Pehle Settings mein Cloud login karo — bina login sync nahi hoga, data device par surakshit hai, kuch nahi uda"); return; }
  const base=c.url.replace(/\/$/,"")+"/rest/v1/app_state";
- const head={apikey:c.anon,Authorization:"Bearer "+c.anon,"Content-Type":"application/json"};
+ let head={apikey:c.anon,Authorization:"Bearer "+token,"Content-Type":"application/json"};
+ /* 401 aaye toh ek baar force-refresh karke wahi request dobara — expire par atko mat */
+ const restFetch=async(url,opts)=>{ opts=opts||{};
+  let r=await fetch(url,{...opts,headers:{...head,...(opts.headers||{})}});
+  if(r.status===401){ const t2=await ensureToken(true);
+   if(t2){ token=t2; head={...head,Authorization:"Bearer "+t2};
+    r=await fetch(url,{...opts,headers:{...head,...(opts.headers||{})}}); } }
+  return r; };
  const baseline=(()=>{ try{ return JSON.parse(localStorage.getItem("mgmtSyncBaseline"))||null; }catch{ return null; } })();
  const setBaseline=(local,cloud)=>{ try{ localStorage.setItem("mgmtSyncBaseline",JSON.stringify({local:local||"",cloud:cloud||""})); }catch{} };
  try{
- const got=await fetch(base+"?id=eq.rishabh&select=data,updated_at",{headers:head});
+ const got=await restFetch(base+"?id=eq.rishabh&select=data,updated_at",{});
  if(!got.ok){ setSyncState(false,"sync fail "+got.status);
-  toast("Sync fail ("+got.status+") — login bina cloud policy rok sakti hai, sync login ke baad pakka hoga. Data device par surakshit hai, kuch nahi uda"); return; }
+  toast(got.status===401
+   ?"Sync fail (401) — login expire ho gaya hai, Settings mein dobara Cloud login karo. Data device par surakshit hai, kuch nahi uda"
+   :got.status===403
+   ?"Sync server ne roka (403) — login theek hai, permission jaancho. Data device par surakshit hai, kuch nahi uda"
+   :"Sync fail ("+got.status+") — server taraf dikkat hai, thodi der mein dobara try karo. Data device par surakshit hai, kuch nahi uda"); return; }
  const rows=await got.json();
  const cloudData=rows.length&&rows[0].data?rows[0].data:null;
  const cloudAt=cloudData?(cloudData.updatedAt||""):"";
@@ -538,12 +641,16 @@ async function syncNow(){
    db=migrate(cloudData); safeSet("mgmtAppV1",JSON.stringify(db)); setBaseline(db.updatedAt,cloudAt); renderAll();
    setSyncState(true,"cloud se naya data"); toast("Cloud se channel data aa gaya — queue/AI/flags is device ke hi hain, woh sync nahi hote"); return; }
  }
- const res=await fetch(base,{method:"POST",headers:{...head,Prefer:"resolution=merge-duplicates"},
+ const res=await restFetch(base,{method:"POST",headers:{Prefer:"resolution=merge-duplicates"},
  body:JSON.stringify({id:"rishabh",data:db,updated_at:new Date().toISOString()})});
  setSyncState(res.ok,res.ok?"sync ho gaya":"sync fail "+res.status);
  if(res.ok) setBaseline(localAt,localAt);
  toast(res.ok?"Sync ho gaya — sirf channel data gaya hai, queue/AI/flags is device par hi hain"
-  :"Sync fail ("+res.status+") — login bina cloud policy rok sakti hai, sync login ke baad pakka hoga. Data device par surakshit hai");
+  :res.status===401
+  ?"Sync fail (401) — login expire ho gaya hai, Settings mein dobara Cloud login karo. Data device par surakshit hai, kuch nahi uda"
+  :res.status===403
+  ?"Sync server ne roka (403) — login theek hai, permission jaancho. Data device par surakshit hai, kuch nahi uda"
+  :"Sync fail ("+res.status+") — server taraf dikkat hai, thodi der mein dobara try karo. Data device par surakshit hai, kuch nahi uda");
  }catch{ setSyncState(false,"net nahi hai"); toast("Net nahi hai — kaam offline jaari hai, sync baad mein hoga"); }
 }
 document.getElementById("syncBtn").addEventListener("click",syncNow);
@@ -1150,7 +1257,7 @@ function ansAI(){
 function ansSync(){
  const c=cloudCfg();
  return `Sync ka sach:\n• Net: ${navigator.onLine?"Online":"Offline — kaam jaari hai, data device par surakshit"}\n`+
- `• Cloud: ${c.url?"setting save hai ("+c.url+")":"abhi nahi juda"}. ${SYNC_WARN}\n`+
+ `• Cloud: juda hai (${c.url}), login: ${(authCfg()||{}).email||"nahi hai — Settings mein Cloud login karo"}. ${SYNC_WARN}\n`+
  `• Data: ${db.posts.length} content, ${db.replies.length} reply, ${db.shayari.length} shayari, ${(db.trends||[]).length} trend is device par hai${db.updatedAt?", aakhri badlaav "+db.updatedAt.slice(0,16).replace("T"," "):""}.\n`+
  `• Backup: Settings se JSON export — 3 jagah rakho: phone, laptop, cloud.`;
 }
@@ -1164,7 +1271,7 @@ function ansChecklist(){
  `${tick(s.analysisDue.length===0)} Analysis nipta (${s.analysisDue.length} baaki)\n`+
  `${tick(s.dueTomorrow.length>0)} Kal ka post taiyaar (${s.dueTomorrow.length})\n`+
  `${tick(s.shayariUnused.length>=3)} Shayari bank bhara (${s.shayariUnused.length} unused)\n`+
- `${tick(!!c.url)} Cloud sync juda\n`+
+ `${tick(!!(authCfg()&&authCfg().access_token))} Cloud sync juda (login ke saath)\n`+
  `${tick((db.nightlyPrompts||[]).length>0)} Nightly AI pack import (${(db.nightlyPrompts||[]).length} prompt)\n`+
  `${tick(s.queue.length===0)} Queue saaf (${s.queue.length} baaki)`;
 }
@@ -1827,7 +1934,7 @@ function healthCheck(autoFix){
  /* Sync haal */
  const cloud=cloudCfg();
  let syncState=null; try{ syncState=JSON.parse(localStorage.getItem("mgmtSyncState")); }catch{}
- if(!cloud.url) problems.push("Sync juda nahi hai — data sirf is device par hai, Settings mein free Supabase jodo");
+ if(!(authCfg()&&authCfg().access_token)) problems.push("Cloud login nahi hai — sync nahi chalega, Settings mein Cloud login karo; data device par surakshit hai");
  else if(syncState&&!syncState.ok) problems.push(`Sync fail hua tha (${syncState.msg||"galti"}, ${String(syncState.when||"").slice(0,16).replace("T"," ")}) — net jaanch kar Sync dabao, data device par surakshit hai`);
  if(dbChanged&&fix) save();
  if(fixed.length) lastHealthFixes=fixed;
@@ -2137,7 +2244,7 @@ function ansBackup(){
   (b.last?`Aakhri backup export: ${String(b.last).slice(0,16).replace("T"," ")} (${b.age===0?"aaj":b.age+" din pehle"})`
    :`Is app se backup export ka koi record nahi hai — ho sakta hai kabhi liya hi na ho.`) +
   `\nData: ${db.posts.length} content, ${db.replies.length} reply, ${db.shayari.length} shayari, queue ${loadQueue().length} kaam — lagbhag ${Math.max(1,Math.round(b.bytes/1024))} KB is device par.`+
-  `\nCloud sync: ${c.url?"juda hai":"nahi juda — data sirf is device par hai, backup aur zaroori hai"}`+
+  `\nCloud sync: juda hai${(authCfg()&&authCfg().access_token)?" aur login bhi hai":" par login nahi hai — Settings mein Cloud login karo"}`+
   ((b.age===null||b.age>=7)?`\n\nChetaavni: ${b.age===null?"backup ka record nahi":b.age+" din ho gaye"} — Settings se JSON backup export karke 3 jagah rakho (phone, laptop, cloud). Main yaad dila sakta hoon, export tumhare tap se hoga.`
    :`\nBackup taza hai, fikar nahi. Agla yaad main 7 din par dila dunga.`);
 }
@@ -2436,3 +2543,27 @@ document.getElementById("chatForm").addEventListener("submit",e=>{
 const _bootHealth=healthCheck(true); if(_bootHealth&&_bootHealth.fixed&&_bootHealth.fixed.length){ try{localStorage.setItem("mgmtAppV1",JSON.stringify(db));}catch{} } applyFeatureFlags();
 renderAll(); net();
 if("serviceWorker"in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
+
+// PWA install — button hamesha dikhega (standalone/installed par chhupega)
+let deferredInstall=window.__installPrompt||null;
+const _standalone=window.matchMedia&&window.matchMedia("(display-mode: standalone)").matches||window.navigator.standalone===true;
+function _showInstallBtn(){const b=document.getElementById("installBtn");if(b)b.hidden=_standalone;}
+_showInstallBtn();
+window.addEventListener("beforeinstallprompt",e=>{
+  e.preventDefault(); deferredInstall=e; window.__installPrompt=e; _showInstallBtn();
+});
+window.addEventListener("appinstalled",()=>{
+  deferredInstall=null; window.__installPrompt=null;
+  const b=document.getElementById("installBtn"); if(b) b.hidden=true;
+});
+document.addEventListener("click",async e=>{
+  if(!(e.target && e.target.id==="installBtn"))return;
+  const promptEvent=deferredInstall||window.__installPrompt;
+  if(promptEvent){
+    promptEvent.prompt();
+    try{ await promptEvent.userChoice; }catch(_){}
+    deferredInstall=null; window.__installPrompt=null;
+    return;
+  }
+  alert("App lagane ke liye:\n\n1) Chrome ke upar-right ⋮ menu dabao\n2) 'Install app' chuno (agar 'Add to Home screen' dikhe toh wahi chuno)\n3) Install dabao — Chotu wala icon home screen par aayega\n\nAgar 'Install app' na dikhe: page ek baar refresh karo, 10-20 second ruko, phir ye button dobara dabao. Purana N wala shortcut pehle delete kar do.");
+});

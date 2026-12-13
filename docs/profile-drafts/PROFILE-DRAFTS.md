@@ -34,3 +34,24 @@ abhi kuch post/change nahi (16 Dec taala).
 1. Instagram: profile photo + bio + category, teeno account.
 2. YouTube: channel photo wahi PNG, banner baad mein, about upar wala.
 3. Link: RamTech bio mein website link jab live ho.
+
+## 14 Dec — saare assets ready (bina puche, apply 16 Dec final OK ke baad)
+Har channel ke liye isi folder mein:
+- `<channel>-profile.png` (1080x1080) — IG + YouTube profile photo
+- `<channel>-youtube-banner-2560x1440.png` — YouTube banner, text safe-area centre mein
+- `<channel>-poster-1080x1350.png` — IG poster / pinned post draft
+- `<channel>-highlight-*.png` (1080x1080, 4 each) — IG highlight covers
+  - SnapBakchod: Comedy, Shayari, Gaana, Student
+  - RamTech Labs: Demo, Website, Billing, Review
+  - FrameWala: Wedding, Portrait, Before, After
+
+## Channel description (YouTube About, lamba)
+- SnapBakchod: Comedy, situation, shayari aur gaane — ek student ki asal zindagi, bakchodi ke saath. Gonda se Gwalior tak ka safar, har 2 din nayi video, roz Instagram reel. Dil se banaya, dil tak pahunchana hai.
+- RamTech Labs: Chhote business ke liye website, billing aur management system — asal demo ke saath, bina jhanjhat. Dukaan, cafe, clinic ya koi bhi business ho, digital system chahiye toh DM "DEMO".
+- FrameWala: Wedding aur portrait editing ke asal before/after, settings aur tricks. Reel, shaadi video ya photo edit chahiye toh DM "EDIT". Har frame mein jaadu.
+
+## Links list (bio mein lagane ke liye, final OK ke baad)
+- SnapBakchod IG: YouTube channel link; YT: Instagram @snapbakchod
+- RamTech Labs IG: YouTube channel link (+ website jab live ho); YT: Instagram @ramtechlabs
+- FrameWala IG: YouTube channel link; YT: Instagram @framewala.editing
+- Teeno ek dusre ko cross-link karenge (description mein).

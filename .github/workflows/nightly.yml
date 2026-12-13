@@ -52,6 +52,7 @@ jobs:
         run: |
           python pipeline/posting.py
           python pipeline/nightly_pack.py > nightly-pack.json
+          python -c "import sys; sys.path.insert(0,'pipeline'); import reel_factory; print('reel queue:', [j['id'] for j in reel_factory.QUEUE])"
       - uses: actions/upload-artifact@v4
         with:
           name: nightly-pack

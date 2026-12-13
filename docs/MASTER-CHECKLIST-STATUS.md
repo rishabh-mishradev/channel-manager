@@ -2,7 +2,7 @@
 Source: rudhra-master-checklist.sites.tab.bot
 Mark: ✅ ho gaya (code/test) | 🟡 aadha/baaki Muse ka | 🔑 Rishabh ka kaam (account/key/haan) | ❌ galat/na-manzoor point
 
-#01 GitHub private repo + Secrets — 🟡🔑 workflow taiyaar (.github/workflows/nightly.yml), repo banana + secrets dalna Rishabh ka
+#01 GitHub private repo + Secrets — 🟡🔑 repo ban gaya (rishabh-mishradev/channel-manager, Private, 13 Dec); code pack taiyaar + laptop par commit e6b898b (86 files, secret scan saaf), push Rishabh ko VS Code terminal se ek command mein karna hai (SSH session mein GitHub credential nahi milta); workflow taiyaar (.github/workflows/nightly.yml), secrets dalna Rishabh ka
 #02 Supabase DB + keep-alive — 🟡🔑 schema.sql taiyaar, project/login/keep-alive baaki; RLS login phanda pakda hua
 #03 Vercel dashboard — ❌🟡 Rishabh ne Netlify sahi kaha; app bani hai, permanent hosting login baaki. Vercel zabardasti nahi
 #04 Hybrid storage — ✅ design+routing code pakka; 🔑 Telegram/Drive/Supabase account jodna baaki. ❌ Local PC/HDD wala hissa Rishabh ke faisle ke khilaf (laptop par kuch nahi)

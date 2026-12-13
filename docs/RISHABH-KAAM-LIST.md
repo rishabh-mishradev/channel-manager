@@ -45,3 +45,13 @@
   (drafts docs/profile-drafts/ mein taiyaar), TELEGRAM_CHAT_ID secret,
   YT upload media-bytes hissa asal posting par.
 - Rishabh ke kadam: laptop `git push`, 16 ke baad final OK.
+
+## 14 Dec raat — subah ke liye reel queue (system banayega, Muse haath se NAHI)
+- SnapBakchod: 1 song reel, 1 shayari reel, 1 normal bakchodi reel
+- FrameWala: 1 editing reel
+- RamTech Labs: 1 reel
+- Shayari (Rishabh ki): "Mohabbat ka khy kasur tha jalim / Galtiya toh humse hui thi / Tune hi bana diya ishq ko qaatil / Warna saanson mein bas tu hi thi bas tu hi thi"
+- Song lyrics (Rishabh ke): "Abhi shok ke liye likhta hu / Kabhi jarurat ban jayegi / Aaj lafzon mein bayaan karta hoon, / Kal yehi mohabbat ban jayegi"
+- Tab ki WhatsApp list se sab match karke pura karna hai. Post 16 Dec tak NAHI, final OK ke baad.
+- ✅ Reel factory ban gayi, 5 preview reel system se render (output/reel_queue_14dec/).
+  ACE song job dry-run taiyaar; asal gaane ke liye ACE_ENABLED=true (HF quota).
