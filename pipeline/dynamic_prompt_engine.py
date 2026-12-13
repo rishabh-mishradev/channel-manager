@@ -77,28 +77,47 @@ def local_generate(channel, topic, analytics=None, history=None, seed=None):
             "analytics_note": analytics_weight(analytics or []),
             "visual_rule": b["visual"], "forbidden": b["forbidden"]}
 
+def _openai_chat(url, key, model, prompt):
+    req = urllib.request.Request(url, data=json.dumps(
+        {"model": model, "messages": [{"role": "user", "content": prompt}]}).encode(),
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.loads(r.read())["choices"][0]["message"]["content"]
+
 def _llm(prompt):
-    """Groq pehle, Gemini backup. Key env se, code mein kabhi nahi."""
+    """Chotu ka dimaag: Groq -> Gemini -> NVIDIA Nemotron fallback.
+    Ek fail ho toh agla; key env se, code mein kabhi nahi. Madhav ki
+    keys alag hain — yahan sirf channel-manager wali keys aati hain."""
+    errors = []
     groq = os.environ.get("GROQ_API_KEY")
     if groq:
-        req = urllib.request.Request(
-            "https://api.groq.com/openai/v1/chat/completions",
-            data=json.dumps({"model": os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b"),
-                             "messages": [{"role": "user", "content": prompt}]}).encode(),
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {groq}"})
-        with urllib.request.urlopen(req, timeout=60) as r:
-            return "groq", json.loads(r.read())["choices"][0]["message"]["content"]
+        try:
+            return "groq", _openai_chat("https://api.groq.com/openai/v1/chat/completions",
+                groq, os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b"), prompt)
+        except Exception as e:
+            errors.append(f"groq: {e}")
     gem = os.environ.get("GEMINI_API_KEY")
     if gem:
-        model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
-        req = urllib.request.Request(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-            data=json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode(),
-            headers={"Content-Type": "application/json", "x-goog-api-key": gem})
-        with urllib.request.urlopen(req, timeout=60) as r:
-            d = json.loads(r.read())
-            return "gemini", d["candidates"][0]["content"]["parts"][0]["text"]
-    raise RuntimeError("GROQ_API_KEY/GEMINI_API_KEY env mein nahi hai")
+        try:
+            model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+            req = urllib.request.Request(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                data=json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode(),
+                headers={"Content-Type": "application/json", "x-goog-api-key": gem})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                d = json.loads(r.read())
+                return "gemini", d["candidates"][0]["content"]["parts"][0]["text"]
+        except Exception as e:
+            errors.append(f"gemini: {e}")
+    nv = os.environ.get("NVIDIA_API_KEY")
+    if nv:
+        try:
+            return "nvidia-nemotron", _openai_chat(
+                "https://integrate.api.nvidia.com/v1/chat/completions", nv,
+                os.environ.get("NVIDIA_MODEL", "nvidia/nemotron-3-super-120b-a12b"), prompt)
+        except Exception as e:
+            errors.append(f"nvidia: {e}")
+    raise RuntimeError("koi LLM key kaam nahi ki: " + ("; ".join(errors) or "GROQ/GEMINI/NVIDIA key env mein nahi"))
 
 def generate(channel, topic, analytics=None, history=None, seed=None, use_llm=True):
     base = local_generate(channel, topic, analytics, history, seed)

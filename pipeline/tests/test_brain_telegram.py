@@ -1,0 +1,70 @@
+import json, os, sys, unittest
+from unittest.mock import patch, MagicMock
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import dynamic_prompt_engine as dpe
+import telegram_alert as ta
+
+def fake_resp(payload):
+    m = MagicMock()
+    m.read.return_value = json.dumps(payload).encode()
+    m.__enter__ = lambda s: m
+    m.__exit__ = lambda s, *a: False
+    return m
+
+class BrainFallback(unittest.TestCase):
+    def setUp(self):
+        for k in ("GROQ_API_KEY", "GEMINI_API_KEY", "NVIDIA_API_KEY"):
+            os.environ.pop(k, None)
+
+    def test_no_key_raises(self):
+        with self.assertRaises(RuntimeError):
+            dpe._llm("hi")
+
+    def test_nvidia_fallback_after_groq_gemini_fail(self):
+        os.environ.update(GROQ_API_KEY="x", GEMINI_API_KEY="y", NVIDIA_API_KEY="z")
+        calls = []
+        def fake_open(req, timeout=60):
+            calls.append(req.full_url)
+            if "nvidia" in req.full_url:
+                return fake_resp({"choices": [{"message": {"content": "nemotron jawab"}}]})
+            raise OSError("down")
+        with patch.object(dpe.urllib.request, "urlopen", fake_open):
+            src, text = dpe._llm("script likho")
+        self.assertEqual(src, "nvidia-nemotron")
+        self.assertEqual(text, "nemotron jawab")
+        self.assertEqual(len(calls), 3)
+
+    def test_groq_first(self):
+        os.environ["GROQ_API_KEY"] = "x"
+        with patch.object(dpe.urllib.request, "urlopen",
+                          lambda req, timeout=60: fake_resp(
+                              {"choices": [{"message": {"content": "groq jawab"}}]})):
+            self.assertEqual(dpe._llm("hi"), ("groq", "groq jawab"))
+
+class TelegramDryRun(unittest.TestCase):
+    def setUp(self):
+        for k in ("TELEGRAM_ALERTS_ENABLED", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
+            os.environ.pop(k, None)
+
+    def test_dry_run_no_network(self):
+        with patch.object(ta.urllib.request, "urlopen",
+                          side_effect=AssertionError("network nahi hona chahiye")):
+            r = ta.send_alert("approval chahiye", "approval")
+        self.assertTrue(r["dry_run"])
+        self.assertIn("approval chahiye", r["payload"]["text"])
+
+    def test_missing_chat_id_stays_dry(self):
+        os.environ.update(TELEGRAM_ALERTS_ENABLED="true", TELEGRAM_BOT_TOKEN="t")
+        self.assertTrue(ta.send_alert("x")["dry_run"])
+
+    def test_enabled_sends(self):
+        os.environ.update(TELEGRAM_ALERTS_ENABLED="true",
+                          TELEGRAM_BOT_TOKEN="t", TELEGRAM_CHAT_ID="123")
+        with patch.object(ta.urllib.request, "urlopen",
+                          lambda req, timeout=30: fake_resp({"ok": True})):
+            r = ta.send_alert("ho gaya")
+        self.assertFalse(r["dry_run"])
+        self.assertTrue(r["result"]["ok"])
+
+if __name__ == "__main__":
+    unittest.main()

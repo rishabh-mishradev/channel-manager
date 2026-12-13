@@ -31,3 +31,17 @@
 - Papa ka B2 sirf Papa ka. Laptop/phone par data nahi.
 - Madhav delete nahi — keys usi ke andar hain.
 - Bot se reel scroll/scrape kabhi nahi — sirf official raasta.
+
+## Status update — 14 Dec 2026 raat (sab jud gaya)
+- ✅ GitHub private repo + code, Cloudflare Pages live, phone+laptop login/sync pakka.
+- ✅ Keys GitHub Secrets mein: Groq, Gemini, Cloudflare, HF, Telegram bot,
+  YouTube API + OAuth, teeno YT refresh (force-ssl), teeno IG token,
+  NVIDIA Nemotron (channel-manager key, expiry Dec 2027).
+- ✅ Teeno Instagram Professional (@snapbakchod/@ramtechlabs/@framewala.editing),
+  Meta app Channel Manager, 19 permission.
+- ✅ Auto-posting HAAN par do taale: 16 Dec tak kuch post nahi, uske baad
+  Rishabh ke final OK par hi chalu.
+- ⏳ Bacha: Pixabay key (rate-limit, kal), profile photo/bio lagana
+  (drafts docs/profile-drafts/ mein taiyaar), TELEGRAM_CHAT_ID secret,
+  YT upload media-bytes hissa asal posting par.
+- Rishabh ke kadam: laptop `git push`, 16 ke baad final OK.

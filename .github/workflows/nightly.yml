@@ -6,7 +6,9 @@
 # HF_TOKEN, PIXABAY_API_KEY, TELEGRAM_BOT_TOKEN,
 # YOUTUBE_API_KEY, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
 # YT_REFRESH_SNAP, YT_REFRESH_RAMTECH, YT_REFRESH_EDITING,
-# IG_TOKEN_SNAP, IG_TOKEN_RAMTECH, IG_TOKEN_EDITING
+# IG_TOKEN_SNAP, IG_TOKEN_RAMTECH, IG_TOKEN_EDITING,
+# NVIDIA_API_KEY (Nemotron, channel-manager key; expiry Dec 2027),
+# TELEGRAM_CHAT_ID (bot ko hi ke baad getUpdates se)
 # POSTING GATE (Rishabh, 14 Dec 2026): 16 Dec tak kuch post nahi.
 # POSTING_ENABLED=false + POSTING_NOT_BEFORE=2026-12-16 dono taale.
 # Chalu karna ho toh Rishabh ke final OK ke baad hi POSTING_ENABLED=true.
@@ -44,6 +46,9 @@ jobs:
           IG_TOKEN_SNAP: ${{ secrets.IG_TOKEN_SNAP }}
           IG_TOKEN_RAMTECH: ${{ secrets.IG_TOKEN_RAMTECH }}
           IG_TOKEN_EDITING: ${{ secrets.IG_TOKEN_EDITING }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_ALERTS_ENABLED: "false"
         run: |
           python pipeline/posting.py
           python pipeline/nightly_pack.py > nightly-pack.json
