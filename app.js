@@ -2437,20 +2437,26 @@ const _bootHealth=healthCheck(true); if(_bootHealth&&_bootHealth.fixed&&_bootHea
 renderAll(); net();
 if("serviceWorker"in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
 
-// PWA install — Chrome ka asli install prompt pakdo, shortcut nahi
-let deferredInstall=null;
+// PWA install — button hamesha dikhega (standalone/installed par chhupega)
+let deferredInstall=window.__installPrompt||null;
+const _standalone=window.matchMedia&&window.matchMedia("(display-mode: standalone)").matches||window.navigator.standalone===true;
+function _showInstallBtn(){const b=document.getElementById("installBtn");if(b)b.hidden=_standalone;}
+_showInstallBtn();
 window.addEventListener("beforeinstallprompt",e=>{
-  e.preventDefault(); deferredInstall=e;
-  const b=document.getElementById("installBtn"); if(b) b.hidden=false;
+  e.preventDefault(); deferredInstall=e; window.__installPrompt=e; _showInstallBtn();
 });
 window.addEventListener("appinstalled",()=>{
-  deferredInstall=null;
+  deferredInstall=null; window.__installPrompt=null;
   const b=document.getElementById("installBtn"); if(b) b.hidden=true;
 });
 document.addEventListener("click",async e=>{
-  if(e.target && e.target.id==="installBtn" && deferredInstall){
-    deferredInstall.prompt();
-    try{ await deferredInstall.userChoice; }catch(_){}
-    deferredInstall=null; e.target.hidden=true;
+  if(!(e.target && e.target.id==="installBtn"))return;
+  const promptEvent=deferredInstall||window.__installPrompt;
+  if(promptEvent){
+    promptEvent.prompt();
+    try{ await promptEvent.userChoice; }catch(_){}
+    deferredInstall=null; window.__installPrompt=null;
+    return;
   }
+  alert("App lagane ke liye:\n\n1) Chrome ke upar-right ⋮ menu dabao\n2) 'Install app' chuno (agar 'Add to Home screen' dikhe toh wahi chuno)\n3) Install dabao — Chotu wala icon home screen par aayega\n\nAgar 'Install app' na dikhe: page ek baar refresh karo, 10-20 second ruko, phir ye button dobara dabao. Purana N wala shortcut pehle delete kar do.");
 });

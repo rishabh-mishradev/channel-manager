@@ -14,6 +14,11 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Channel Mgr">
 <link rel="stylesheet" href="styles.css">
+<script>
+window.__installPrompt=null;
+window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__installPrompt=e;var b=document.getElementById('installBtn');if(b)b.hidden=false;});
+if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catch(function(){});}
+</script>
 </head>
 <body>
 <header class="topbar">
@@ -26,7 +31,7 @@
  </div>
  <div class="top-actions">
  <span id="netStatus" class="pill">…</span>
- <button id="installBtn" class="btn ghost" type="button" hidden>App lagao</button>
+ <button id="installBtn" class="btn ghost" type="button">App lagao</button>
  <button id="syncBtn" class="btn ghost" type="button">Sync</button>
  </div>
 </header>
