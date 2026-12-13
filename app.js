@@ -477,12 +477,37 @@ function renderAI(){
 }
 
 /* ---------- Settings / Sync / Backup ---------- */
-const cloudCfg=()=>{ try{return JSON.parse(localStorage.getItem("mgmtCloud"))||{}}catch{return{}} };
-const SYNC_WARN="Sync abhi pakka nahi hai — login wala setup baaki hai, bina login cloud policy (RLS) sync rok sakti hai. "+
+/* Cloud default juda hai (publishable key public client key hai, suraksha login+RLS se hai).
+   Settings mein apni setting save ho toh woh chalegi, warna ye default. */
+const DEFAULT_CLOUD={url:"https://liwfvgotjqzpjeuttdhg.supabase.co",anon:"sb_publishable_ebIl1aSl2UW9MBJJGbsSDg_6-u7pyXb"};
+const cloudCfg=()=>{ let s={}; try{s=JSON.parse(localStorage.getItem("mgmtCloud"))||{}}catch{}
+ return {url:String(s.url||"").trim()||DEFAULT_CLOUD.url, anon:String(s.anon||"").trim()||DEFAULT_CLOUD.anon}; };
+const SYNC_WARN="Cloud juda hai — Settings mein Cloud login karne ke baad sync pakka chalega, bina login cloud policy (RLS) sync rok degi. "+
  "Sync chale toh bhi ek hi copy badalti hai: dono device par alag badlaav ho toh ek taraf ka data ud sakta hai, isliye pehle backup export karo. "+
  "Queue, AI queue aur feature flags sync mein jate hi nahi — woh is device par hi rahenge.";
-function renderCloud(){ const c=cloudCfg();
- document.getElementById("cloudState").textContent=(c.url?`Cloud setting save hai: ${c.url}. `:"Cloud abhi nahi juda — data is device par hai. ")+SYNC_WARN; }
+const authCfg=()=>{ try{return JSON.parse(localStorage.getItem("mgmtAuth"))||null}catch{return null} };
+function saveAuth(d,email){ try{ localStorage.setItem("mgmtAuth",JSON.stringify({
+ access_token:d.access_token, refresh_token:d.refresh_token||"",
+ expiresAt:Date.now()+((Number(d.expires_in)||3600)*1000),
+ email:email||(d.user&&d.user.email)||"" })); }catch{} }
+async function authPost(path,body){ const c=cloudCfg();
+ return fetch(c.url.replace(/\/$/,"")+"/auth/v1/"+path,{method:"POST",
+  headers:{apikey:c.anon,"Content-Type":"application/json"},body:JSON.stringify(body)}); }
+async function refreshAuth(){ const a=authCfg(); if(!a||!a.refresh_token) return null;
+ try{ const r=await authPost("token?grant_type=refresh_token",{refresh_token:a.refresh_token});
+  if(!r.ok) return null; const d=await r.json();
+  if(!d.access_token) return null; saveAuth(d,a.email); return d.access_token; }catch{ return null; } }
+/* Sync ke liye taaza token: expire hone wala ho toh refresh_token se renew */
+async function ensureToken(){ const a=authCfg(); if(!a||!a.access_token) return null;
+ if(a.expiresAt&&a.expiresAt>Date.now()+60000) return a.access_token;
+ return (await refreshAuth())||null; }
+function renderCloud(){ const c=cloudCfg(), a=authCfg();
+ document.getElementById("cloudState").textContent=`Cloud juda hai: ${c.url}. `+SYNC_WARN;
+ const ls=document.getElementById("loginState");
+ if(ls) ls.textContent=(a&&a.access_token)
+  ?`Login hai${a.email?" ("+a.email+")":""} — Sync dabane par phone-laptop ek hi data dekhenge.`
+  :"Login nahi hai — upar email+password se Cloud login karo, tabhi sync chalega.";
+ const lo=document.getElementById("cloudLogoutBtn"); if(lo) lo.hidden=!(a&&a.access_token); }
 function renderAIKeys(){ const el=document.getElementById("aiKeyState");
  if(el) el.textContent="AI key browser mein nahi hai — GitHub Secrets mein hai, raat ko cron chalega. "+
  ((db.nightlyPrompts||[]).length?`Nightly pack import hai: ${db.nightlyPrompts.length} prompt.`:"Nightly pack abhi import nahi hua."); }
@@ -506,18 +531,37 @@ document.getElementById("cloudForm").addEventListener("submit",e=>{ e.preventDef
  try{ const payload=JSON.parse(atob(anon.split(".")[1]||"")); if(payload.role==="service_role"){ toast("RUKO — ye service_role key hai, ye kabhi mat daalo. Sirf anon key chalegi"); return; } }catch{}
  localStorage.setItem("mgmtCloud",JSON.stringify({url,anon}));
  renderCloud(); toast("Cloud setting save ho gayi"); });
+document.getElementById("cloudLoginForm").addEventListener("submit",async e=>{ e.preventDefault();
+ const f=new FormData(e.target);
+ const email=String(f.get("email")||"").trim(), password=String(f.get("password")||"");
+ if(!email||!password){ toast("Email aur password dono bharo"); return; }
+ toast("Cloud login ho raha hai…");
+ try{ const r=await authPost("token?grant_type=password",{email,password});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok||!d.access_token){ toast("Login nahi hua ("+r.status+") — email/password jaanch lo, data device par surakshit hai"); return; }
+  saveAuth(d,email); e.target.reset(); renderCloud();
+  toast("Cloud login ho gaya — ab sync pakka chalega"); syncNow();
+ }catch{ toast("Net nahi hai — login baad mein hoga, kaam offline jaari hai"); } });
+document.getElementById("cloudLogoutBtn").addEventListener("click",async()=>{
+ const a=authCfg(), c=cloudCfg();
+ try{ if(a&&a.access_token) await fetch(c.url.replace(/\/$/,"")+"/auth/v1/logout",{method:"POST",
+  headers:{apikey:c.anon,Authorization:"Bearer "+a.access_token}}); }catch{}
+ try{ localStorage.removeItem("mgmtAuth"); }catch{}
+ renderCloud(); toast("Logout ho gaya — data is device par hai, sync ke liye dobara login karna hoga"); });
 
 async function syncNow(){
  const c=cloudCfg();
- if(!c.url||!c.anon){ toast("Pehle Settings mein cloud jodo — sync login ke baad hi pakka hoga, abhi data device par surakshit hai"); return; }
+ const token=await ensureToken();
+ if(!token){ setSyncState(false,"login nahi hai");
+  toast("Pehle Settings mein Cloud login karo — bina login sync nahi hoga, data device par surakshit hai, kuch nahi uda"); return; }
  const base=c.url.replace(/\/$/,"")+"/rest/v1/app_state";
- const head={apikey:c.anon,Authorization:"Bearer "+c.anon,"Content-Type":"application/json"};
+ const head={apikey:c.anon,Authorization:"Bearer "+token,"Content-Type":"application/json"};
  const baseline=(()=>{ try{ return JSON.parse(localStorage.getItem("mgmtSyncBaseline"))||null; }catch{ return null; } })();
  const setBaseline=(local,cloud)=>{ try{ localStorage.setItem("mgmtSyncBaseline",JSON.stringify({local:local||"",cloud:cloud||""})); }catch{} };
  try{
  const got=await fetch(base+"?id=eq.rishabh&select=data,updated_at",{headers:head});
  if(!got.ok){ setSyncState(false,"sync fail "+got.status);
-  toast("Sync fail ("+got.status+") — login bina cloud policy rok sakti hai, sync login ke baad pakka hoga. Data device par surakshit hai, kuch nahi uda"); return; }
+  toast("Sync fail ("+got.status+") — login expire ho gaya hoga, Settings mein dobara Cloud login karke dekho. Data device par surakshit hai, kuch nahi uda"); return; }
  const rows=await got.json();
  const cloudData=rows.length&&rows[0].data?rows[0].data:null;
  const cloudAt=cloudData?(cloudData.updatedAt||""):"";
@@ -543,7 +587,7 @@ async function syncNow(){
  setSyncState(res.ok,res.ok?"sync ho gaya":"sync fail "+res.status);
  if(res.ok) setBaseline(localAt,localAt);
  toast(res.ok?"Sync ho gaya — sirf channel data gaya hai, queue/AI/flags is device par hi hain"
-  :"Sync fail ("+res.status+") — login bina cloud policy rok sakti hai, sync login ke baad pakka hoga. Data device par surakshit hai");
+  :"Sync fail ("+res.status+") — login expire ho gaya hoga, Settings mein dobara Cloud login karke dekho. Data device par surakshit hai, kuch nahi uda");
  }catch{ setSyncState(false,"net nahi hai"); toast("Net nahi hai — kaam offline jaari hai, sync baad mein hoga"); }
 }
 document.getElementById("syncBtn").addEventListener("click",syncNow);
@@ -1150,7 +1194,7 @@ function ansAI(){
 function ansSync(){
  const c=cloudCfg();
  return `Sync ka sach:\n• Net: ${navigator.onLine?"Online":"Offline — kaam jaari hai, data device par surakshit"}\n`+
- `• Cloud: ${c.url?"setting save hai ("+c.url+")":"abhi nahi juda"}. ${SYNC_WARN}\n`+
+ `• Cloud: juda hai (${c.url}), login: ${(authCfg()||{}).email||"nahi hai — Settings mein Cloud login karo"}. ${SYNC_WARN}\n`+
  `• Data: ${db.posts.length} content, ${db.replies.length} reply, ${db.shayari.length} shayari, ${(db.trends||[]).length} trend is device par hai${db.updatedAt?", aakhri badlaav "+db.updatedAt.slice(0,16).replace("T"," "):""}.\n`+
  `• Backup: Settings se JSON export — 3 jagah rakho: phone, laptop, cloud.`;
 }
@@ -1164,7 +1208,7 @@ function ansChecklist(){
  `${tick(s.analysisDue.length===0)} Analysis nipta (${s.analysisDue.length} baaki)\n`+
  `${tick(s.dueTomorrow.length>0)} Kal ka post taiyaar (${s.dueTomorrow.length})\n`+
  `${tick(s.shayariUnused.length>=3)} Shayari bank bhara (${s.shayariUnused.length} unused)\n`+
- `${tick(!!c.url)} Cloud sync juda\n`+
+ `${tick(!!(authCfg()&&authCfg().access_token))} Cloud sync juda (login ke saath)\n`+
  `${tick((db.nightlyPrompts||[]).length>0)} Nightly AI pack import (${(db.nightlyPrompts||[]).length} prompt)\n`+
  `${tick(s.queue.length===0)} Queue saaf (${s.queue.length} baaki)`;
 }
@@ -1827,7 +1871,7 @@ function healthCheck(autoFix){
  /* Sync haal */
  const cloud=cloudCfg();
  let syncState=null; try{ syncState=JSON.parse(localStorage.getItem("mgmtSyncState")); }catch{}
- if(!cloud.url) problems.push("Sync juda nahi hai — data sirf is device par hai, Settings mein free Supabase jodo");
+ if(!(authCfg()&&authCfg().access_token)) problems.push("Cloud login nahi hai — sync nahi chalega, Settings mein Cloud login karo; data device par surakshit hai");
  else if(syncState&&!syncState.ok) problems.push(`Sync fail hua tha (${syncState.msg||"galti"}, ${String(syncState.when||"").slice(0,16).replace("T"," ")}) — net jaanch kar Sync dabao, data device par surakshit hai`);
  if(dbChanged&&fix) save();
  if(fixed.length) lastHealthFixes=fixed;
@@ -2137,7 +2181,7 @@ function ansBackup(){
   (b.last?`Aakhri backup export: ${String(b.last).slice(0,16).replace("T"," ")} (${b.age===0?"aaj":b.age+" din pehle"})`
    :`Is app se backup export ka koi record nahi hai — ho sakta hai kabhi liya hi na ho.`) +
   `\nData: ${db.posts.length} content, ${db.replies.length} reply, ${db.shayari.length} shayari, queue ${loadQueue().length} kaam — lagbhag ${Math.max(1,Math.round(b.bytes/1024))} KB is device par.`+
-  `\nCloud sync: ${c.url?"juda hai":"nahi juda — data sirf is device par hai, backup aur zaroori hai"}`+
+  `\nCloud sync: juda hai${(authCfg()&&authCfg().access_token)?" aur login bhi hai":" par login nahi hai — Settings mein Cloud login karo"}`+
   ((b.age===null||b.age>=7)?`\n\nChetaavni: ${b.age===null?"backup ka record nahi":b.age+" din ho gaye"} — Settings se JSON backup export karke 3 jagah rakho (phone, laptop, cloud). Main yaad dila sakta hoon, export tumhare tap se hoga.`
    :`\nBackup taza hai, fikar nahi. Agla yaad main 7 din par dila dunga.`);
 }
