@@ -96,6 +96,24 @@ check("refresh net-fail par login nahi udta, dobara login nahi mangta",async()=>
  has(els.get("toast").textContent,"dobara login ki zaroorat nahi");
 });
 
+check("REST 403 par login expire nahi bolta, permission wala saaf message deta hai",async()=>{
+ /* GET par 403 */
+ const getStub=async()=>({ok:false,status:403,json:async()=>[]});
+ const a=loadApp({...cloud,mgmtAuth:auth(Date.now()+3600000)},getStub);
+ await a.t.syncNow();
+ has(a.els.get("toast").textContent,"Sync server ne roka (403)");
+ has(a.els.get("toast").textContent,"login theek hai, permission jaancho");
+ assert.ok(!a.els.get("toast").textContent.includes("expire"),"403 par expire bola");
+ /* POST par 403 */
+ const postStub=async(url,o)=>(o&&o.method==="POST")
+  ?{ok:false,status:403,json:async()=>[]}
+  :{ok:true,status:200,json:async()=>[]};
+ const b=loadApp({...cloud,mgmtAuth:auth(Date.now()+3600000)},postStub);
+ await b.t.syncNow();
+ has(b.els.get("toast").textContent,"Sync server ne roka (403)");
+ assert.ok(!b.els.get("toast").textContent.includes("expire"),"POST 403 par expire bola");
+});
+
 (async()=>{for(const fn of pending)await fn();
  console.log(`\nKul PASS: ${pass}${process.exitCode?" (kuch FAIL hai)":" — sab pass"}`);
  process.exit(process.exitCode||0);})();

@@ -616,8 +616,10 @@ async function syncOnce(){
  try{
  const got=await restFetch(base+"?id=eq.rishabh&select=data,updated_at",{});
  if(!got.ok){ setSyncState(false,"sync fail "+got.status);
-  toast(got.status===401||got.status===403
-   ?"Sync fail ("+got.status+") — login expire ho gaya hai, Settings mein dobara Cloud login karo. Data device par surakshit hai, kuch nahi uda"
+  toast(got.status===401
+   ?"Sync fail (401) — login expire ho gaya hai, Settings mein dobara Cloud login karo. Data device par surakshit hai, kuch nahi uda"
+   :got.status===403
+   ?"Sync server ne roka (403) — login theek hai, permission jaancho. Data device par surakshit hai, kuch nahi uda"
    :"Sync fail ("+got.status+") — server taraf dikkat hai, thodi der mein dobara try karo. Data device par surakshit hai, kuch nahi uda"); return; }
  const rows=await got.json();
  const cloudData=rows.length&&rows[0].data?rows[0].data:null;
@@ -644,8 +646,10 @@ async function syncOnce(){
  setSyncState(res.ok,res.ok?"sync ho gaya":"sync fail "+res.status);
  if(res.ok) setBaseline(localAt,localAt);
  toast(res.ok?"Sync ho gaya — sirf channel data gaya hai, queue/AI/flags is device par hi hain"
-  :res.status===401||res.status===403
-  ?"Sync fail ("+res.status+") — login expire ho gaya hai, Settings mein dobara Cloud login karo. Data device par surakshit hai, kuch nahi uda"
+  :res.status===401
+  ?"Sync fail (401) — login expire ho gaya hai, Settings mein dobara Cloud login karo. Data device par surakshit hai, kuch nahi uda"
+  :res.status===403
+  ?"Sync server ne roka (403) — login theek hai, permission jaancho. Data device par surakshit hai, kuch nahi uda"
   :"Sync fail ("+res.status+") — server taraf dikkat hai, thodi der mein dobara try karo. Data device par surakshit hai, kuch nahi uda");
  }catch{ setSyncState(false,"net nahi hai"); toast("Net nahi hai — kaam offline jaari hai, sync baad mein hoga"); }
 }

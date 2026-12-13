@@ -260,12 +260,15 @@ check("B16 suno/kal/snapshot/backup/post-kardo sahi raaste par", () => {
 check("B2 Settings/ansSync mein login + data-loss chetaavni saaf hai", () => {
   const { t, els } = loadApp();
   t.renderCloud();
-  has(els.get("cloudState").textContent, "login wala setup baaki");
+  has(els.get("cloudState").textContent, "Cloud juda hai");
+  has(els.get("cloudState").textContent, "login karne ke baad sync pakka");
+  has(els.get("loginState").textContent, "Login nahi hai");
   has(els.get("cloudState").textContent, "ud sakta hai");
   has(els.get("cloudState").textContent, "sync mein jate hi nahi");
   const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
-  has(html, "Sync abhi pakka nahi hai");
-  has(t.botAnswer("sync ka haal"), "login wala setup baaki");
+  has(html, "login ke baad sync pakka chalega");
+  has(html, "Cloud login");
+  has(t.botAnswer("sync ka haal"), "login karne ke baad sync pakka");
 });
 check("B2 conflict par confirm mana kare toh local data nahi udta", async () => {
   const cloudDb = { posts: [], replies: [], trends: [], shayari: [], paused: {}, usage: {},
@@ -276,7 +279,7 @@ check("B2 conflict par confirm mana kare toh local data nahi udta", async () => 
     return { ok: true, status: 200, json: async () => [{ data: cloudDb, updated_at: cloudDb.updatedAt }] };
   };
   const { t, els } = loadApp(
-    { mgmtCloud: JSON.stringify({ url: "https://x.supabase.co", anon: "anon" }) },
+    { mgmtCloud: JSON.stringify({ url: "https://x.supabase.co", anon: "anon" }), mgmtAuth: JSON.stringify({ access_token: "tok", refresh_token: "ref", expiresAt: Date.now() + 3600000, email: "x@y.z" }) },
     { fetch: fetchStub, confirm: () => false });
   const before = t.getDb().posts.length;
   assert.ok(before > 0);
@@ -288,12 +291,20 @@ check("B2 conflict par confirm mana kare toh local data nahi udta", async () => 
 check("B2 RLS/login fail par wajah saaf, data surakshit", async () => {
   const fetchStub = async () => ({ ok: false, status: 403, json: async () => [] });
   const { t, els } = loadApp(
-    { mgmtCloud: JSON.stringify({ url: "https://x.supabase.co", anon: "anon" }) },
+    { mgmtCloud: JSON.stringify({ url: "https://x.supabase.co", anon: "anon" }), mgmtAuth: JSON.stringify({ access_token: "tok", refresh_token: "ref", expiresAt: Date.now() + 3600000, email: "x@y.z" }) },
     { fetch: fetchStub });
   const before = t.getDb().posts.length;
   await t.syncNow();
   assert.strictEqual(t.getDb().posts.length, before);
   has(els.get("toast").textContent, "login");
+});
+
+check("B2 login bina sync net par jata hi nahi, saaf bolta hai", async () => {
+  let calls = 0;
+  const { t, els } = loadApp({}, { fetch: async () => { calls++; return { ok: true, status: 200, json: async () => [] }; } });
+  await t.syncNow();
+  assert.strictEqual(calls, 0, "login bina fetch gaya");
+  has(els.get("toast").textContent, "Cloud login karo");
 });
 
 (async () => {
