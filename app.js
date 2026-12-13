@@ -2436,3 +2436,21 @@ document.getElementById("chatForm").addEventListener("submit",e=>{
 const _bootHealth=healthCheck(true); if(_bootHealth&&_bootHealth.fixed&&_bootHealth.fixed.length){ try{localStorage.setItem("mgmtAppV1",JSON.stringify(db));}catch{} } applyFeatureFlags();
 renderAll(); net();
 if("serviceWorker"in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
+
+// PWA install — Chrome ka asli install prompt pakdo, shortcut nahi
+let deferredInstall=null;
+window.addEventListener("beforeinstallprompt",e=>{
+  e.preventDefault(); deferredInstall=e;
+  const b=document.getElementById("installBtn"); if(b) b.hidden=false;
+});
+window.addEventListener("appinstalled",()=>{
+  deferredInstall=null;
+  const b=document.getElementById("installBtn"); if(b) b.hidden=true;
+});
+document.addEventListener("click",async e=>{
+  if(e.target && e.target.id==="installBtn" && deferredInstall){
+    deferredInstall.prompt();
+    try{ await deferredInstall.userChoice; }catch(_){}
+    deferredInstall=null; e.target.hidden=true;
+  }
+});
