@@ -1413,20 +1413,16 @@ def quality_gate(bg_images, lines, kind, audio_meta=None,
 
 # ----------------------------------------------------------------- render
 def _overlay_pill(img, job, idx, total):
-    """Channel pill + line progress dots — har frame par saaf pehchan."""
+    """Upar-left sirf channel logo/naam — Rishabh 14 Dec: progress
+    bindu/dots bilkul nahi, kind label (Shayari/Gaana) bhi nahi."""
     from PIL import ImageDraw, ImageFont
     d = ImageDraw.Draw(img, "RGBA")
-    label = f"{CHANNEL_NAMES[job['channel']]}  •  {KIND_LABELS[job['kind']]}"
-    font = ImageFont.truetype(SANS, 42)
+    label = CHANNEL_NAMES[job['channel']]
+    font = ImageFont.truetype(SANS, 40)
     tw = d.textlength(label, font=font)
-    _rr(d, [64, 256, 140 + tw + 40, 336], 40, fill=(8, 10, 24, 190),
-        outline=(255, 196, 96), width=3)
-    d.ellipse([92, 282, 120, 310], fill=(255, 176, 32))
-    d.text((140, 296), label, font=font, fill=(255, 244, 224), anchor="lm")
-    for i in range(total):                       # progress dots
-        cx = 490 + (i - (total - 1) / 2) * 44
-        d.ellipse([cx - 11, 1496, cx + 11, 1518],
-                  fill=(255, 196, 96) if i == idx else (255, 255, 255, 110))
+    _rr(d, [48, 110, 48 + tw + 56, 182], 36, fill=(8, 10, 24, 165),
+        outline=(255, 196, 96, 200), width=2)
+    d.text((76, 146), label, font=font, fill=(255, 244, 224), anchor="lm")
     return img
 
 
@@ -1539,15 +1535,16 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
         timings = (word_timings(line, dur, VOICE_LEAD,
                                 voice_parts[i]["duration"])
                    if voice_parts else None)
-        vf = (f"scale=1350:2400,zoompan=z='{z}'"
+        vf = (f"scale=1350:2400:flags=lanczos,zoompan=z='{z}'"
               f":x='iw/2-(iw/zoom/2)+{pan}*(on/{frames}-0.5)'"
               f":y='ih/2-(ih/zoom/2)-30*(on/{frames}-0.5)'"
-              f":d={frames}:s=1080x1920:fps=30,"
-              + _drawtext_chain(job, line, dur, tmp, timings)
-              + ",format=yuv420p")
+              f":d={frames}:s=1080x1920:fps=30"
+              + ("" if job["kind"] == "shayari" else
+                 "," + _drawtext_chain(job, line, dur, tmp, timings))
+              + ",unsharp=5:5:0.55:5:5:0.0,eq=saturation=1.06:contrast=1.02,format=yuv420p")
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", bg_png,
                         "-vf", vf, "-t", str(dur), "-c:v", "libx264",
-                        "-crf", "19", "-preset", "fast", seg], check=True)
+                        "-crf", "17", "-preset", "medium", seg], check=True)
         segments.append(seg)
     # crossfade chain (fadeblack dip) — text scene ghost nahi hota
     inputs = []
@@ -1574,9 +1571,9 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
     subprocess.run(["ffmpeg", "-y", "-v", "error", *inputs, "-i", wav,
                     "-filter_complex", ";".join(filt) + f";[{prev}]format=yuv420p[vout]",
                     "-map", "[vout]", "-map", f"{len(segments)}:a",
-                    "-c:v", "libx264", "-crf", "19", "-preset", "fast",
+                    "-c:v", "libx264", "-crf", "17", "-preset", "medium",
                     # loudnorm 96kHz kar deta hai — phone-safe 48kHz pakka
-                    "-c:a", "aac", "-b:a", "160k", "-ar", "48000",
+                    "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
                     "-af", af,
                     "-t", f"{total:.2f}", "-movflags", "+faststart", mp4],
                    check=True)
