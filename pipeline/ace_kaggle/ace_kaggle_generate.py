@@ -274,6 +274,85 @@ def ensure_torchaudio_stub(force=False):
     return True
 
 
+# Kaggle T4 = Turing, compute capability 7.5 (pre-Ampere): native
+# bfloat16 nahi hai, isliye upstream ACE-Step DiT/VAE ko float16
+# deta hai (init_service_orchestrator + memory_utils._get_vae_dtype)
+# aur LM ko bfloat16 (llm_inference). bf16-trained weights float16
+# mein overflow karke "Generation produced NaN or Inf latents" par
+# girte hain — upstream ka apna hint bhi yahi hai: float32 chalao.
+# float32 dheema hai par NaN-free; offload_to_cpu pehle se on hai,
+# isliye T4 16GB mein DiT/LM baari-baari aa jaate hain. Patch sirf
+# cc<8.0 par lagta hai, Ampere+ par kuch nahi badalta.
+_PRE_AMPERE_PATCHES = {
+    "acestep/core/generation/handler/init_service_orchestrator.py": [
+        ("                    self.dtype = torch.float16\n",
+         "                    self.dtype = torch.float32  # pre-Ampere NaN patch\n"),
+        ('"using float16 instead of bfloat16."',
+         '"using float32 instead of bfloat16 (pre-Ampere NaN patch)."'),
+    ],
+    "acestep/core/generation/handler/memory_utils.py": [
+        ("            if cuda_supports_bfloat16(_cuda_device_index(target_device)):\n"
+         "                return torch.bfloat16\n"
+         "            return torch.float16\n",
+         "            if cuda_supports_bfloat16(_cuda_device_index(target_device)):\n"
+         "                return torch.bfloat16\n"
+         "            return torch.float32  # pre-Ampere NaN patch (VAE)\n"),
+    ],
+    "acestep/llm_inference.py": [
+        ('                if device in ["cuda", "xpu"]:\n'
+         "                    self.dtype = torch.bfloat16\n",
+         '                if device in ["cuda", "xpu"]:\n'
+         "                    self.dtype = torch.float32  # pre-Ampere NaN patch (LM)\n"),
+    ],
+}
+
+
+def _gpu_capability():
+    try:
+        import torch
+        if torch.cuda.is_available():
+            return torch.cuda.get_device_capability(0)
+    except Exception:
+        pass
+    return None
+
+
+def patch_pre_ampere(repo_dir, capability=None):
+    """T4/pre-Ampere (cc<8.0) par cloned ACE-Step ko float32 karo.
+    Lautata hai patched fileon ki list; Ampere+/GPU-na-ho toh [].
+    Idempotent: dobara chalane par kuch nahi badalta. ACE import se
+    PEHLE chalana hai (ensure_repo yehi karta hai)."""
+    if capability is None:
+        capability = _gpu_capability()
+    if capability is None or tuple(capability) >= (8, 0):
+        return []
+    os.environ.setdefault("ACESTEP_DTYPE", "float32")
+    patched = []
+    for rel, pairs in _PRE_AMPERE_PATCHES.items():
+        path = os.path.join(repo_dir, rel)
+        if not os.path.exists(path):
+            _log(f"pre-Ampere patch: {rel} nahi mili — upstream badla "
+                 "hoga, NaN aaye toh yahi pehle jaancho")
+            continue
+        src = open(path, encoding="utf-8").read()
+        new = src
+        for old, repl in pairs:
+            if repl in new:
+                continue  # pehle se patched
+            if old not in new:
+                _log(f"pre-Ampere patch: {rel} mein ummeed wala code "
+                     "nahi mila — upstream badla hoga")
+                continue
+            new = new.replace(old, repl, 1)
+        if new != src:
+            open(path, "w", encoding="utf-8").write(new)
+            patched.append(rel)
+    if patched:
+        _log(f"pre-Ampere (cc {capability[0]}.{capability[1]}) float32 "
+             f"patch laga: {', '.join(patched)}")
+    return patched
+
+
 def ensure_repo(repo_dir):
     """ACE-Step 1.5 clone + deps (flash-attn aur torch-parivaar pin
     hata kar — wajah upar _DROP_PKGS par). Pehle se ho toh dobara nahi."""
@@ -297,6 +376,7 @@ def ensure_repo(repo_dir):
         # sys.path mein daal kar seedha wahi se import hota hai
         # (generate() bhi yehi karta hai).
         open(marker, "w").write("ok\n")
+    patch_pre_ampere(repo_dir)  # T4 float16 NaN — import se pehle
     if repo_dir not in sys.path:
         sys.path.insert(0, repo_dir)
     return repo_dir

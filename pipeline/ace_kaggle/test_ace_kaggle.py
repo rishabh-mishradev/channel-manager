@@ -148,6 +148,53 @@ def test_torchaudio_pin_drop_stub():
     assert "clean_requirements" in nb_src
 
 
+def test_pre_ampere_float32_patch():
+    # T4 (cc 7.5) par upstream float16/bfloat16 NaN deta hai —
+    # cloned repo float32 ho, Ampere (8.6) par kuch na badle,
+    # dobara chalane par idempotent rahe.
+    snippets = {
+        "acestep/core/generation/handler/init_service_orchestrator.py":
+            "                    self.dtype = torch.float16\n"
+            '                        "using float16 instead of bfloat16.")\n',
+        "acestep/core/generation/handler/memory_utils.py":
+            "            if cuda_supports_bfloat16(_cuda_device_index(target_device)):\n"
+            "                return torch.bfloat16\n"
+            "            return torch.float16\n",
+        "acestep/llm_inference.py":
+            '                if device in ["cuda", "xpu"]:\n'
+            "                    self.dtype = torch.bfloat16\n",
+    }
+    with tempfile.TemporaryDirectory() as d:
+        for rel, body in snippets.items():
+            p = os.path.join(d, rel)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            open(p, "w", encoding="utf-8").write(body)
+        assert kg.patch_pre_ampere(d, capability=(8, 6)) == []
+        assert "float16" in open(os.path.join(
+            d, "acestep/core/generation/handler/"
+               "init_service_orchestrator.py"), encoding="utf-8").read()
+        patched = kg.patch_pre_ampere(d, capability=(7, 5))
+        assert sorted(patched) == sorted(snippets), patched
+        for rel in snippets:
+            body = open(os.path.join(d, rel), encoding="utf-8").read()
+            assert "torch.float32" in body, rel
+            assert "torch.float16" not in body, rel
+        assert "torch.bfloat16" not in open(os.path.join(
+            d, "acestep/llm_inference.py"), encoding="utf-8").read()
+        assert kg.patch_pre_ampere(d, capability=(7, 5)) == []
+        # GPU-na-ho (VM) ya pehle-se-patched (Kaggle): dono par []
+        assert kg.patch_pre_ampere(d, capability=None) == []
+    here = os.path.dirname(os.path.abspath(__file__))
+    src = open(os.path.join(here, "ace_kaggle_generate.py"),
+               encoding="utf-8").read()
+    assert src.index("patch_pre_ampere(repo_dir)") < \
+        src.index("from acestep.handler import")
+    nb = json.load(open(os.path.join(here, "ace_kaggle.ipynb"),
+                        encoding="utf-8"))
+    nb_src = "\n".join("".join(c.get("source", [])) for c in nb["cells"])
+    assert "patch_pre_ampere" in nb_src and "pre-Ampere" in nb_src
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:
