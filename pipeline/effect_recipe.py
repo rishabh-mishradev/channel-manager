@@ -1,8 +1,8 @@
 """FrameWala Effect Recipe Engine (ChatGPT plan amal, 14 Dec).
 
 Har category mein 1000+ combo: effect x transition x thumbnail x
-song_mood x hook x pacing. Last-50 cooldown per category — pichhli
-50 reel (usi category) ka combo dobara nahi. Persistent history
+song_mood x hook x pacing. Last-60 cooldown per category — pichhli
+60 reel (usi category) ka combo dobara nahi. Persistent history
 state["framewalaHistory"] mein rehti hai; performance snapshots
 state["framewalaSnapshots"] mein, achha chalne wala style zyada
 chuna jata hai. System hi banata hai, haath se reel nahi.
@@ -26,7 +26,7 @@ AXES = {
              "photo_bhejo", "edit_ka_kamaal"],
     "pacing": ["fast_beat", "slow_hold", "word_by_word", "drop_sync"],
 }
-COOLDOWN = 50
+COOLDOWN = 60  # FrameWala bhi last-60 (Phase 1.2)
 
 def combo_count():
     n = 1
@@ -48,7 +48,7 @@ def _candidate(category, seed, counter):
     return r
 
 def pick_recipe(history=None, category=None, seed="", snapshots=None):
-    """History: recipe dicts (persistent). Last-50 per category
+    """History: recipe dicts (persistent). Last-60 per category
     cooldown + sabse kam use category + performance score."""
     history = [h for h in (history or []) if isinstance(h, dict)]
     if category is None:

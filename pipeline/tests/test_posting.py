@@ -89,10 +89,14 @@ def main():
     import tempfile as _tf
     import generation_jobs as _gj
     from media_probe import probe_audio as _pa
-    _st = {"posts": [{"id": "p1", "channel": "snap", "status": "APPROVED",
-                      "title": "T", "caption": "cap #x",
-                      "media_url": "https://cdn.example/reel.mp4",
-                      "scheduleDate": "2026-01-01"}]}
+    import channel_manifest as _cm
+    _post0 = {"id": "p1", "channel": "snap", "platform": "both", "status": "APPROVED",
+              "title": "T", "caption": "cap #x",
+              "media_url": "https://cdn.example/reel.mp4",
+              "scheduleDate": "2026-01-01",
+              "asset_sha256": _cm.asset_sha(b"x" * 20000)}
+    _post0["approval_fingerprint"] = _cm.approval_sha(_post0)
+    _st = {"posts": [_post0]}
     _calls = {"yt": 0, "ig": 0}
     def _yt(*a, **k):
         _calls["yt"] += 1

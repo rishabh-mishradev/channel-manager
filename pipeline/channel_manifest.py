@@ -16,9 +16,11 @@ MANIFEST = {
                  "weekly": {"shayari": 3, "comedy": 4, "song_teaser_ig": 1,
                             "song_long_yt": 1}, "jobs_per_night": 3},
         "editing": {"name": "FrameWala", "handle": "@framewala.editing",
-                    "weekly": {"reels": 6}, "jobs_per_night": 2},
+                    "weekly": {"reels": 6}, "jobs_per_night": 2,
+                    "distribution": "PENDING_OWNER_DECISION"},
         "ramtech": {"name": "RamTech Labs", "handle": "@ramtechlabs",
-                    "weekly": {"reels": 6}, "jobs_per_night": 2},
+                    "weekly": {"reels": 6}, "jobs_per_night": 2,
+                    "distribution": "PENDING_OWNER_DECISION"},
     },
     "novelty_cooldown": 60,
     "quota": {  # free routes; khatm = wait, paid kabhi nahi
@@ -29,6 +31,50 @@ MANIFEST = {
     },
 }
 CHANNELS = tuple(MANIFEST["channels"])
+IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30),
+                        "Asia/Kolkata")
+
+def ist_today(now=None):
+    """Aaj ki tareekh hamesha IST (Asia/Kolkata) mein — runner UTC
+    ho toh bhi 16/17 Dec ka taala IST se chalega."""
+    if now is None:
+        return datetime.datetime.now(IST).date()
+    if isinstance(now, datetime.datetime):
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=datetime.timezone.utc)
+        return now.astimezone(IST).date()
+    return now
+
+def destinations(post):
+    """Post kahan jayega — sirf saaf likha hua. FrameWala/RamTech
+    6-total ya 6-per-platform Rishabh ka faisla baaki hai:
+    PENDING_OWNER_DECISION par 'both' maan kar post nahi hoga.
+    Explicit destinations list (owner-approved) hi chalegi."""
+    ch = post.get("channel")
+    if ch not in CHANNELS:
+        return {"ok": False, "destinations": [],
+                "wajah": f"channel galat: {ch}"}
+    ds = post.get("destinations")
+    if isinstance(ds, (list, tuple)) and ds:
+        ds = [str(d).strip().lower() for d in ds]
+        if all(d in ("youtube", "instagram") for d in ds):
+            return {"ok": True, "destinations": list(dict.fromkeys(ds))}
+        return {"ok": False, "destinations": [],
+                "wajah": "destinations galat — post band"}
+    plat = str(post.get("platform") or "").strip().lower()
+    if plat in ("youtube", "instagram"):
+        return {"ok": True, "destinations": [plat]}
+    if MANIFEST["channels"][ch].get("distribution") == \
+            "PENDING_OWNER_DECISION":
+        return {"ok": False, "destinations": [],
+                "status": "PENDING_OWNER_DECISION",
+                "wajah": "PENDING_OWNER_DECISION: 6 kul ya 6 har "
+                         "platform — Rishabh ka faisla baaki, "
+                         "post band"}
+    if plat == "both":
+        return {"ok": True, "destinations": ["youtube", "instagram"]}
+    return {"ok": False, "destinations": [],
+            "wajah": "platform saaf nahi — post band"}
 
 def weekly_counts():
     """Manifest ek sach: channel weekly jod = kul short + long."""
@@ -56,7 +102,7 @@ def posting_allowed(today=None, env=None):
         gate = max(floor, datetime.date.fromisoformat(str(nb)))
     except ValueError:
         return False, "POSTING_NOT_BEFORE galat — suraksha ke liye band"
-    today = today or datetime.date.today()
+    today = ist_today(today)
     if today < gate:
         return False, f"16 Dec tak band hai; {gate} se pehle post nahi"
     return True, "posting chalu (final OK mil gaya)"
@@ -66,23 +112,45 @@ _APPROVAL_FIELDS = ("title", "script", "caption", "description",
                     "media_url", "video_url", "audio_url",
                     "channel", "platform", "scheduleDate", "scheduleTime")
 
+def _media_sha_hex(post, media_bytes=None):
+    if media_bytes:
+        return hashlib.sha256(media_bytes).hexdigest()
+    raw = str(post.get("asset_sha256") or post.get("media_sha256")
+              or "").strip().lower().removeprefix("sha256-")
+    return raw if re_fullmatch_hex(raw) else ""
+
+def re_fullmatch_hex(s):
+    return len(s) == 64 and all(c in "0123456789abcdef" for c in s)
+
 def approval_sha(post, media_bytes=None):
+    """SHA-256 approval: metadata fields + exact media file ka SHA.
+    Media bytes na hon toh post.asset_sha256 (registry wala) chahiye;
+    dono na hon toh khaali — approval banta hi nahi."""
+    media_hex = _media_sha_hex(post, media_bytes)
+    if not media_hex:
+        return ""
     h = hashlib.sha256()
     for k in _APPROVAL_FIELDS:
         h.update(str(post.get(k) or "").encode()); h.update(b"\0")
-    if media_bytes:
-        h.update(hashlib.sha256(media_bytes).digest())
+    h.update(media_hex.encode())
     return "sha256-" + h.hexdigest()
 
 def approval_valid(post, media_bytes=None):
-    fp = post.get("approval_fingerprint") or ""
+    """Sirf SHA-256 chalega — purana FNV band, fingerprint na ho
+    toh band, media SHA na ho toh band (bina media approval nahi)."""
+    fp = str(post.get("approval_fingerprint") or "")
     if not fp:
         return {"ok": False, "wajah": "approval fingerprint nahi hai"}
-    if fp.startswith("sha256-"):
-        ok = fp == approval_sha(post, media_bytes)
-    else:  # purana FNV (app) — peeche ki sangatata
-        import ramtech_p0
-        ok = fp == ramtech_p0.approval_fingerprint(post)
+    if not fp.startswith("sha256-"):
+        return {"ok": False,
+                "wajah": "purana FNV fingerprint band — SHA-256 "
+                         "approval dobara chahiye"}
+    want = approval_sha(post, media_bytes)
+    if not want:
+        return {"ok": False,
+                "wajah": "media ka exact SHA nahi — bina media "
+                         "approval nahi"}
+    ok = fp == want
     return {"ok": ok, "wajah": "" if ok else
             "approve ke baad badlav — dobara approval chahiye"}
 
@@ -99,7 +167,15 @@ def novelty_gate(state, channel, script="", visual="", audio="", hook=""):
     if not filled:
         return {"ok": False, "wajah": "NOVELTY_CHECK_BLOCKED — kuch jaanchne ko nahi",
                 "status": "blocked"}
-    led = [e for e in state.get("noveltyLedger", [])
+    if not isinstance(state, dict) or \
+            not isinstance(state.get("noveltyLedger"), list):
+        return {"ok": False, "status": "blocked",
+                "wajah": "NOVELTY_CHECK_BLOCKED — novelty ledger "
+                         "nahi mila / padha nahi gaya"}
+    if any(not isinstance(e, dict) for e in state["noveltyLedger"]):
+        return {"ok": False, "status": "blocked",
+                "wajah": "NOVELTY_CHECK_BLOCKED — ledger kharab hai"}
+    led = [e for e in state["noveltyLedger"]
            if e.get("channel") == channel][-MANIFEST["novelty_cooldown"]:]
     for e in led:
         if any(e.get(k + "_sig") == v for k, v in filled.items()):
@@ -109,7 +185,9 @@ def novelty_gate(state, channel, script="", visual="", audio="", hook=""):
 
 def novelty_record(state, channel, job_id="", **kw):
     r = novelty_gate(state, channel, **kw)
-    led = state.setdefault("noveltyLedger", [])
+    if not r["ok"]:
+        return r  # blocked jaanch ledger mein nahi ghusegi
+    led = state["noveltyLedger"]
     led.append({"channel": channel, "job_id": job_id,
                 **{k + "_sig": v for k, v in r.get("sig", {}).items()}})
     del led[:-2000]
@@ -121,11 +199,15 @@ def quota_route(kind, available=None):
     routes = MANIFEST["quota"].get(kind, [])
     available = available or {}
     for r in routes:
-        if available.get(r, True):
+        if available.get(r) is True:  # sirf pakka khula route
             return {"status": "ready", "route": r}
+    unknown = (not routes) or any(r not in available for r in routes)
     return {"status": ("waiting_for_free_gpu" if kind == "song"
                        else "waiting_for_free_quota"), "route": None,
-            "wajah": "free quota khatm — wait karo, paid fallback nahi"}
+            "wajah": ("quota ka haal pata nahi — wait karo, "
+                      "paid fallback nahi" if unknown else
+                      "free quota khatm — wait karo, "
+                      "paid fallback nahi")}
 
 # --- Quota states (schema check se milte hue) ---
 JOB_STATES = ("queued", "running", "rendered", "uploaded", "done",
@@ -146,13 +228,29 @@ def asset_check(state, sha, job_id=""):
                              f"channel {e.get('channel')})"}
     return {"ok": True}
 
-def asset_register(state, sha, channel, job_id=""):
+def asset_register(state, sha, channel, job_id="", **meta):
+    """Append-only registry: wahi SHA dobara register = purani entry
+    hi sach, nayi entry se badlav nahi. Meta: content_type, source,
+    rights, media_ref, thumbnail_sha, audio_sha."""
+    if channel not in CHANNELS:
+        return {"ok": False, "status": "blocked",
+                "wajah": f"channel galat: {channel}"}
+    if not (isinstance(sha, str) and sha.startswith("sha256-")
+            and re_fullmatch_hex(sha[7:])):
+        return {"ok": False, "status": "blocked",
+                "wajah": "asset SHA-256 sahi nahi — register band"}
     r = asset_check(state, sha, job_id)
     if r["ok"]:
         reg = state.setdefault("assetRegistry", [])
         if not any(e.get("sha") == sha for e in reg):
-            reg.append({"sha": sha, "channel": channel, "job_id": job_id})
-            del reg[:-5000]
+            reg.append({"sha": sha, "channel": channel,
+                        "job_id": job_id,
+                        "registered_at": datetime.datetime.now(
+                            IST).isoformat(),
+                        **{k: meta[k] for k in
+                           ("content_type", "source", "rights",
+                            "media_ref", "thumbnail_sha",
+                            "audio_sha") if meta.get(k)}})
     return r
 
 def nightly_quota(env=None):

@@ -27,7 +27,7 @@ def test_sha_approval_badlav_bekar():
     assert not cm.approval_valid(p2, b"video-bytes")["ok"]
 
 def test_novelty_gate_last60():
-    st = {}
+    st = {"noveltyLedger": []}  # ledger maujood, khaali = jaanch chalegi
     assert cm.novelty_gate(st, "snap", script="naya")["ok"]
     cm.novelty_record(st, "snap", job_id="1", script="naya")
     assert not cm.novelty_gate(st, "snap", script="naya")["ok"]
@@ -36,7 +36,8 @@ def test_novelty_gate_last60():
 
 def test_quota_router_wait_no_paid():
     assert cm.quota_route("song", {"kaggle": True})["route"] == "kaggle"
-    assert cm.quota_route("song", {"kaggle": False})["route"] == "hf_zerogpu"
+    assert cm.quota_route("song", {"kaggle": False, "hf_zerogpu": True})["route"] == "hf_zerogpu"
+    assert cm.quota_route("song", {"kaggle": False})["route"] is None  # unknown = wait
     r = cm.quota_route("song", {"kaggle": False, "hf_zerogpu": False})
     assert r["status"] == "waiting_for_free_gpu" and r["route"] is None
 

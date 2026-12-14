@@ -103,7 +103,7 @@ function seed(){
  {id:uid(),channel:"ramtech",platform:"youtube",format:"long",title:"LONG: Website banane ka poora demo",script:"10-15 min screen-record + awaaz, chapter ke saath",description:"",caption:"",source:"Apna kaam",musicSource:"Pixabay",rights:"green",status:"IDEA",scheduleDate:"",scheduleTime:"19:00",views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()},
  {id:uid(),channel:"editing",platform:"youtube",format:"long",title:"LONG: Wedding film poora sample",script:"5-10 min asal kaam, pehle-baad",description:"",caption:"",source:"Purana kaam",musicSource:"Library music",rights:"green",status:"IDEA",scheduleDate:"",scheduleTime:"19:00",views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()},
  ],
- replies:[], trends:[], generation_jobs:[],
+ replies:[], trends:[], generation_jobs:[], noveltyLedger:[], assetRegistry:[],
  nightlyPrompts:[], nightlyReplyDrafts:[], replyLedger:[], nightlyAnalytics:null,
  nightlyWinnerFlop:null, nightlyPosting:null, nightlyPackBuilt:"", nightlyPostingPlans:[],
  shayari:[{id:uid(),dev:"",hing:"(Apni pehli shayari yahan jodo)",mood:"romantic",used:false,date:today()}],
@@ -132,6 +132,8 @@ function _cleanPost(x){
  generated_at:String(x.generated_at||""),
  requested_at:String(x.requested_at||""),approved_at:String(x.approved_at||""),
  approval_status:String(x.approval_status||""),posting_status:String(x.posting_status||""),
+ approval_fingerprint:String(x.approval_fingerprint||""),asset_sha256:String(x.asset_sha256||""),
+ destinations:Array.isArray(x.destinations)?x.destinations.filter(d=>["youtube","instagram"].includes(d)):[],
  posted_url:safeMediaUrl(x.posted_url),posted_at:String(x.posted_at||""),
  watch_time_hours:+x.watch_time_hours||0,avg_percentage_viewed:+x.avg_percentage_viewed||0,
  avg_view_duration:String(x.avg_view_duration||""),impressions:+x.impressions||0,ctr:+x.ctr||0,
@@ -262,6 +264,7 @@ function migrate(d){
     generation_artifact:String(j.generation_artifact||""),
     generated_at:String(j.generated_at||"")}); }
   return out; })(),
+ noveltyLedger:_objs(d.noveltyLedger), assetRegistry:_objs(d.assetRegistry),
  updatedAt:d.updatedAt||"" };
 }
 let db;
@@ -455,9 +458,9 @@ function renderPipeline(){
 window.stepPost=(id,d)=>{ const p=db.posts.find(x=>x.id===id); if(!p)return; const i=STAGES.indexOf(p.status)+d;
  if(i<0||i>=STAGES.length){toast("Isse aage/peeche stage nahi hai");return;}
  if(STAGES[i]==="APPROVED" && p.rights==="red"){toast("Rights red — approve nahi hoga");return;}
- if(STAGES[i]==="APPROVED" && !hasMedia(p) && !confirm("Media abhi nahi aaya hai — bina dekhe approve karein? Posting backend karega, ye click post nahi karega."))return;
+ if(STAGES[i]==="APPROVED" && !approvalFingerprint(p)){toast("Media ka exact SHA nahi hai — bina media dekhe approval band hai. Pehle generation se media aane do.");return;}
  if(STAGES[i]==="POSTED" && !(p.posted_url||p.posted_at)){toast("POSTED haath se nahi hoga — sirf backend confirmation (posted_url/posted_at) aane par hoga. Abhi ye approved/queue mein hi rahega.");return;}
- if(STAGES[i]==="APPROVED") markApproved(p);
+ if(STAGES[i]==="APPROVED" && !markApproved(p)){toast("Approval band — media/SHA nahi hai");return;}
  p.status=STAGES[i]; save(); renderAll(); };
 window.delPost=id=>{ const p=db.posts.find(x=>x.id===id); if(!p)return; if(!confirm('Pakka? "'+p.title+'"delete kar dein?'))return; db.posts=db.posts.filter(x=>x.id!==id); save(); renderAll(); toast('Delete ho gaya'); };
 window.copyPostPack=async id=>{ const p=db.posts.find(x=>x.id===id); if(!p)return;
@@ -493,20 +496,56 @@ function renderApproval(){
 }
 /* Approve = sirf haan. Status APPROVED (approval_status:'approved') + approved_at;
    asal posting backend karega, POSTED sirf backend ke posted_url/posted_at par. */
-function approvalFingerprint(p){const t=[p.title,p.script,p.caption,p.description,p.media_url,p.video_url,p.audio_url].join("|");let h=0x811c9dc5;for(let i=0;i<t.length;i++){h^=t.charCodeAt(i);h=Math.imul(h,0x01000193)>>>0}return "fnv-"+h.toString(16)}
-function markApproved(p){ p.status="APPROVED"; p.approval_status="approved"; p.approval_fingerprint=approvalFingerprint(p);
- p.approved_at=new Date().toISOString(); p.posting_status="pending_backend"; }
+/* SHA-256 (sync, chhota) — approval fingerprint backend se ek jaisa.
+   FNV band hai (Phase 1.2): bina media/exact SHA approval nahi. */
+function sha256Hex(str){
+ const K=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+ let H=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+ const utf8=unescape(encodeURIComponent(str));
+ const bytes=new Uint8Array(utf8.length);
+ for(let i=0;i<utf8.length;i++)bytes[i]=utf8.charCodeAt(i);
+ const bitLen=bytes.length*8;
+ const total=((bytes.length+9+63)>>6)<<6; const buf=new Uint8Array(total);
+ buf.set(bytes); buf[bytes.length]=0x80;
+ const dv=new DataView(buf.buffer); dv.setUint32(total-4,bitLen>>>0);
+ dv.setUint32(total-8,Math.floor(bitLen/4294967296));
+ const rr=(x,n)=>(x>>>n)|(x<<(32-n));
+ for(let off=0;off<total;off+=64){ const w=new Uint32Array(64);
+  for(let i=0;i<16;i++)w[i]=dv.getUint32(off+i*4);
+  for(let i=16;i<64;i++){const s0=rr(w[i-15],7)^rr(w[i-15],18)^(w[i-15]>>>3);
+   const s1=rr(w[i-2],17)^rr(w[i-2],19)^(w[i-2]>>>10);
+   w[i]=(w[i-16]+s0+w[i-7]+s1)>>>0;}
+  let[a,b,c,d,e,f,g,h]=H;
+  for(let i=0;i<64;i++){const S1=rr(e,6)^rr(e,11)^rr(e,25);
+   const ch=(e&f)^(~e&g); const t1=(h+S1+ch+K[i]+w[i])>>>0;
+   const S0=rr(a,2)^rr(a,13)^rr(a,22); const mj=(a&b)^(a&c)^(b&c);
+   const t2=(S0+mj)>>>0; h=g;g=f;f=e;e=(d+t1)>>>0;d=c;c=b;b=a;a=(t1+t2)>>>0;}
+  H=[(H[0]+a)>>>0,(H[1]+b)>>>0,(H[2]+c)>>>0,(H[3]+d)>>>0,
+     (H[4]+e)>>>0,(H[5]+f)>>>0,(H[6]+g)>>>0,(H[7]+h)>>>0]; }
+ return H.map(x=>x.toString(16).padStart(8,"0")).join(""); }
+function mediaShaHex(p){
+ const raw=String(p.asset_sha256||p.media_sha256||"").toLowerCase().replace(/^sha256-/,"");
+ if(/^[0-9a-f]{64}$/.test(raw))return raw;
+ const reg=Array.isArray(db.assetRegistry)?db.assetRegistry:[];
+ const hit=[...reg].reverse().find(e=>e&&(e.job_id===p.id||e.post_id===p.id));
+ const s=String((hit&&hit.sha)||"").toLowerCase().replace(/^sha256-/,"");
+ return /^[0-9a-f]{64}$/.test(s)?s:""; }
+function approvalFingerprint(p){ const media=mediaShaHex(p); if(!media)return "";
+ const fields=[p.title,p.script,p.caption,p.description,p.media_url,p.video_url,p.audio_url,p.channel,p.platform,p.scheduleDate,p.scheduleTime];
+ return "sha256-"+sha256Hex(fields.map(v=>String(v||"")+"\0").join("")+media); }
+function markApproved(p){ const fp=approvalFingerprint(p);
+ if(!hasMedia(p)||!fp)return false;
+ p.status="APPROVED"; p.approval_status="approved"; p.approval_fingerprint=fp;
+ p.approved_at=new Date().toISOString(); p.posting_status="pending_backend"; return true; }
 window.approvePost=id=>{ const p=db.posts.find(x=>x.id===id); if(!p)return; if(p.rights==="red"){toast("Rights red hai, post band hai");return;}
- if(!hasMedia(p) && !confirm("Media abhi nahi aaya hai — bina video/audio/thumbnail dekhe approve karein?\nApprove se post nahi hoga, posting backend karega."))return;
- markApproved(p); save(); renderAll();
+ if(!markApproved(p)){toast("Approval band — media ka exact SHA nahi hai. Pehle media aane do, bina dekhe approve nahi hoga.");return;}
+ save(); renderAll();
  toast("Approved ho gaya ("+p.approved_at.slice(0,16).replace("T"," ")+") — post abhi nahi hua, posting backend karega. POSTED backend confirmation par hi hoga"); };
 window.movePost=(id,st)=>{ const p=db.posts.find(x=>x.id===id); if(!p||!STAGES.includes(st))return;
  if(st==="APPROVED"&&p.rights==="red"){toast("Rights red — approve nahi hoga");return;}
- /* Bina-media approve yahan bhi warning-confirm se guzrega, approvePost/stepPost jaisa hi —
-    movePost('APPROVED') woh kinara tha jahan bina dekhe approve ho jata tha. */
- if(st==="APPROVED"&&!hasMedia(p)&&!confirm("Media abhi nahi aaya hai — bina video/audio/thumbnail dekhe approve karein?\nApprove se post nahi hoga, posting backend karega."))return;
  if(st==="POSTED"&&!(p.posted_url||p.posted_at)){toast("POSTED haath se nahi hoga — sirf backend confirmation (posted_url/posted_at) par hoga");return;}
- if(st==="APPROVED") markApproved(p); else p.status=st;
+ if(st==="APPROVED"&&!markApproved(p)){toast("Approval band — media ka exact SHA nahi hai");return;}
+ else if(st!=="APPROVED") p.status=st;
  save(); renderAll(); toast("Content "+STAGE_HI[st]+" mein gaya"); };
 
 /* ---------- Replies ---------- */
@@ -2727,13 +2766,9 @@ function approvalWalkReply(t){
   return `RUKO — “${bad.title}” ab Ready nahi hai (abhi ${STAGE_HI[bad.status]||bad.status} par hai), isliye tumhari haan/na uspar nahi lagayi. Kuch approve nahi hua.\n\n`+approvalItemText(); }
  if(/^(haan|ha|approve|approve karo|haan approve|pakka)\b/.test(s)){
   if(p.rights==="red") return `RUKO — “${p.title}” rights red hai, approve nahi hoga chahe haan bolo. “Na” bolkar roko ya “agla” bolkar chhodo.\n\n`+approvalItemText();
-  /* Bina-media approve walk mein bhi warning-confirm se guzrega (approvePost jaisa):
-     pehli haan par chetaavni, dusri haan par hi approve — bina dekhe chup-chaap nahi. */
-  if(!hasMedia(p)&&approvalWalk.awaitingNoMediaId!==p.id){
-   approvalWalk.awaitingNoMediaId=p.id;
-   return `RUKO — “${p.title}” ka media abhi nahi aaya hai (video/audio/thumbnail kuch nahi). Bina dekhe approve karna hai toh ek baar phir “haan” bolo, tabhi approve hoga. “Na” = roko • “agla” = chhodo • “band” = walk band. Approve se post nahi hoga, posting backend karega.`; }
   approvalWalk.awaitingNoMediaId=null;
-  markApproved(p); approvalWalk.done++; save(); try{ renderAll(); }catch{}
+  if(!markApproved(p)) return `RUKO — “${p.title}” ka media/exact SHA abhi nahi aaya hai, bina dekhe approval band hai. Media aane par hi haan chalegi. “Na” = roko • “agla” = chhodo • “band” = walk band.`;
+  approvalWalk.done++; save(); try{ renderAll(); }catch{}
   return `Approve ho gaya: “${p.title}” (${p.approved_at.slice(0,16).replace("T"," ")}). Post abhi nahi hua — posting backend karega, POSTED backend confirmation (posted_url/posted_at) par hi hoga.\n\n`+approvalItemText(); }
  if(/^(na|nahi|roko|rok do)\b/.test(s)){
   approvalWalk.awaitingNoMediaId=null;

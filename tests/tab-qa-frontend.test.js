@@ -188,15 +188,20 @@ check("6 media player: video/audio/thumbnail/empty + javascript: URL rejected", 
   assert.ok(els.get("approvalList").innerHTML.includes("<video controls"));
   assert.ok(els.get("approvalList").innerHTML.includes("posting backend karega"));
 });
-check("6 approve sach: bina media warning-confirm, approved+approved_at, POSTED nahi", () => {
+check("6 approve sach: bina media/SHA approval band, media+SHA par SHA-256 approval", () => {
   let allow = false;
   const { t, els, win } = loadApp(null, { confirm: () => allow });
   const ready = t.getDb().posts.find(p => p.status === "READY");
   win.approvePost(ready.id);
-  assert.strictEqual(ready.status, "READY", "confirm na ho toh approve nahi");
+  assert.strictEqual(ready.status, "READY", "bina media approval band");
   allow = true;
   win.approvePost(ready.id);
+  assert.strictEqual(ready.status, "READY", "confirm se bhi bina media approve nahi");
+  ready.video_url = "https://x.test/reel.mp4";
+  ready.asset_sha256 = "sha256-"+"a".repeat(64);
+  win.approvePost(ready.id);
   assert.strictEqual(ready.status, "APPROVED");
+  assert.ok(ready.approval_fingerprint.startsWith("sha256-"), ready.approval_fingerprint);
   assert.strictEqual(ready.approval_status, "approved");
   assert.ok(ready.approved_at);
   assert.ok(toastOf(els).includes("post abhi nahi hua"), toastOf(els));
@@ -207,14 +212,14 @@ check("6 approve sach: bina media warning-confirm, approved+approved_at, POSTED 
   win.stepPost(ready.id, 1);
   assert.strictEqual(ready.status, "POSTED", "backend saboot ho toh POSTED chalega");
 });
-check("6 movePost APPROVED: bina media warning-confirm, media ho toh seedha", () => {
+check("6 movePost APPROVED: bina media/SHA band, media+SHA ho toh seedha", () => {
   let allow = false; const seen = [];
   const { t, win } = loadApp(null, { confirm: msg => { seen.push(msg); return allow; } });
   const ready = t.getDb().posts.find(p => p.status === "READY");
   win.movePost(ready.id, "APPROVED");
-  assert.strictEqual(ready.status, "READY", "confirm na ho toh movePost approve nahi karega");
-  assert.ok(seen[0].includes("Media abhi nahi aaya"), seen[0]);
-  allow = true;
+  assert.strictEqual(ready.status, "READY", "bina media movePost approve nahi karega");
+  ready.video_url = "https://x.test/reel.mp4";
+  ready.asset_sha256 = "sha256-"+"b".repeat(64);
   win.movePost(ready.id, "APPROVED");
   assert.strictEqual(ready.status, "APPROVED");
   assert.strictEqual(ready.approval_status, "approved");
@@ -223,27 +228,27 @@ check("6 movePost APPROVED: bina media warning-confirm, media ho toh seedha", ()
   const { t: t2, win: win2 } = loadApp(null, { confirm: () => { throw new Error("media par confirm nahi puchhna tha"); } });
   const ready2 = t2.getDb().posts.find(p => p.status === "READY");
   ready2.video_url = "https://x.test/reel.mp4";
+  ready2.asset_sha256 = "sha256-"+"c".repeat(64);
   win2.movePost(ready2.id, "APPROVED");
   assert.strictEqual(ready2.status, "APPROVED");
 });
-check("6 Chotu approval-walk: bina media pehli haan = warning, dusri haan = approve", () => {
+check("6 Chotu approval-walk: bina media/SHA haan par bhi approval band", () => {
   const { t } = loadApp();
   const ready = t.getDb().posts.find(p => p.status === "READY");
   const start = t.botAnswer("approval ek ek karke chalao");
   assert.ok(start.includes(ready.title), start);
   const warn = t.botAnswer("haan");
-  assert.ok(warn.includes("RUKO") && warn.includes("media abhi nahi aaya")
-    && warn.includes("phir “haan”"), warn);
-  assert.strictEqual(ready.status, "READY", "warning ke baad bina dusri haan approve nahi");
+  assert.ok(warn.includes("RUKO") && warn.includes("approval band"), warn);
+  assert.strictEqual(ready.status, "READY", "bina media haan par approve nahi");
   const done = t.botAnswer("haan");
-  assert.ok(done.includes("Approve ho gaya"), done);
-  assert.strictEqual(ready.status, "APPROVED");
-  assert.ok(ready.approved_at);
+  assert.ok(done.includes("RUKO"), done);
+  assert.strictEqual(ready.status, "READY");
 });
-check("6 Chotu approval-walk: media ho toh ek haan, warning ke baad na = roko", () => {
+check("6 Chotu approval-walk: media+SHA ho toh ek haan, bina media na = roko", () => {
   const { t } = loadApp();
   const ready = t.getDb().posts.find(p => p.status === "READY");
   ready.video_url = "https://x.test/reel.mp4";
+  ready.asset_sha256 = "sha256-"+"d".repeat(64);
   t.botAnswer("approval ek ek karke chalao");
   const done = t.botAnswer("haan");
   assert.ok(done.includes("Approve ho gaya"), done);

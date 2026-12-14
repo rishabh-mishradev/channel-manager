@@ -306,11 +306,11 @@ def main():
             merged, today=datetime.date(2026, 12, 14))
     finally:
         posting._request = old_request
-    check("APPROVED post ka dry-run plan bana",
-          len(plans) == 1 and plans[0]["status"] == "dry-run"
-          and plans[0]["youtube"]["dry_run"] is True
-          and plans[0]["instagram"]["dry_run"] is True
-          and plans[0]["posting_allowed"] is False)
+    # FrameWala distribution PENDING_OWNER_DECISION (Phase 1.2):
+    # APPROVED ho tab bhi 'both' maan kar plan/post nahi, network zero.
+    check("APPROVED editing post pending faisle par blocked",
+          len(plans) == 1 and plans[0]["status"] == "blocked"
+          and "PENDING_OWNER_DECISION" in plans[0]["error"])
 
     # ---- Supabase client: nakli opener, secret print nahi ----
     calls = []

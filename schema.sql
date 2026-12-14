@@ -153,3 +153,39 @@ on conflict (id) do nothing;
 --   -- delete from public.app_state where id = 'rishabh';
 -- Delete wali line tabhi chalana jab user-id row par poora data
 -- pakka dikh raha ho — wahi purani copy ka aakhri backup hai.
+
+-- Asset registry (Phase 1.2, 14 Dec 2026): exact file ka SHA-256,
+-- append-only. Wahi file dusre job/channel par dobara nahi jayegi;
+-- approval isi SHA se bandha hai, file badli toh approval bekaar.
+-- Ye SQL bhi Rishabh ko Supabase SQL editor mein chalana hai —
+-- code se apne aap nahi chalta, chalaye bina ye table live nahi hai.
+create table if not exists public.asset_registry (
+  asset_id text primary key,
+  sha256 text not null unique
+    check (sha256 ~ '^sha256-[0-9a-f]{64}$'),
+  channel text not null check (channel in ('snap','editing','ramtech')),
+  job_id text not null default '',
+  content_type text not null default '',
+  source text not null default '',
+  rights text not null default '',
+  media_ref text not null default '',
+  thumbnail_sha text not null default '',
+  audio_sha text not null default '',
+  metadata_sha text not null default '',
+  owner_id uuid default auth.uid(),
+  created_at timestamptz not null default now()
+);
+alter table public.asset_registry enable row level security;
+grant select, insert on public.asset_registry to authenticated;
+revoke update, delete on public.asset_registry from authenticated;
+revoke all on public.asset_registry from anon, public;
+grant select, insert on public.asset_registry to service_role;
+revoke update, delete on public.asset_registry from service_role;
+drop policy if exists "own assets select" on public.asset_registry;
+drop policy if exists "own assets insert" on public.asset_registry;
+create policy "own assets select" on public.asset_registry
+  for select to authenticated using (owner_id = auth.uid());
+create policy "own assets insert" on public.asset_registry
+  for insert to authenticated with check (owner_id = auth.uid());
+create index if not exists asset_registry_channel_idx
+  on public.asset_registry (channel, created_at);

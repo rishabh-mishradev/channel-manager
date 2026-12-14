@@ -1,0 +1,42 @@
+# Sirf test — post/upload/secret kuch nahi (Phase 1.2).
+# Offline suite: network/GPU/quota kharch bilkul nahi.
+name: tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Render deps (ffmpeg + fonts)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          python -m pip install -q pillow
+      - name: Pipeline tests (offline)
+        run: |
+          fail=0
+          for f in pipeline/tests/test_*.py; do
+            echo "== $f"
+            python "$f" || fail=1
+          done
+          exit $fail
+      - name: JS tests (offline)
+        run: |
+          fail=0
+          for f in tests/*.test.js; do
+            echo "== $f"
+            node "$f" || fail=1
+          done
+          exit $fail

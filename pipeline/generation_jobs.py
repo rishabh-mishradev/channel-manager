@@ -646,7 +646,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
         if isinstance(_lyr, (list, tuple)):
             _lyr = " ".join(str(x) for x in _lyr)
         _nov = _cm.novelty_gate(
-            state, _ch if _ch in _cm.CHANNELS else "snap",
+            state, _ch,  # ajnabee channel = blocked, snap fallback nahi
             script=str(item.get("script") or _lyr or item.get("topic") or ""),
             hook=str(item.get("hook_line") or item.get("title") or ""))
         if not _nov["ok"]:  # fail-closed: khaali jaanch bhi blocked
@@ -744,9 +744,17 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 _f = result.get("file") or ""
                 _data = open(_f, "rb").read() if _f and os.path.exists(_f) \
                     else str(result.get("media_url") or item.get("id") or "")
+                _sha = _cm3.asset_sha(_data)
                 _ar = _cm3.asset_register(
-                    state, _cm3.asset_sha(_data),
-                    item.get("channel") or "snap", str(item.get("id") or ""))
+                    state, _sha,
+                    item.get("channel") or "snap", str(item.get("id") or ""),
+                    content_type=str(kind or ""),
+                    media_ref=str(result.get("media_url") or ""))
+                if _ar["ok"]:
+                    for _p in state.get("posts") or []:
+                        if isinstance(_p, dict) and _p.get("id") in (
+                                item.get("id"), item.get("post_id")):
+                            _p["asset_sha256"] = _sha
                 if not _ar["ok"]:
                     result["generation_status"] = "blocked"
                     result["generation_error"] = _ar["wajah"]
@@ -896,8 +904,9 @@ def posting_plans(state, local_files=None, today=None, poster=None):
     Taala khula + media bytes runner par nahi = blocked, post nahi.
     local_files: {post_id: path} is run mein bani file ke liye."""
     import posting
+    import channel_manifest as _cm0
     local_files = local_files or {}
-    today = today or datetime.date.today()
+    today = _cm0.ist_today(today)
     plans = []
     for post in (state.get("posts") or []):
         if not isinstance(post, dict) or post.get("status") != "APPROVED":
@@ -909,14 +918,54 @@ def posting_plans(state, local_files=None, today=None, poster=None):
         if channel not in supabase_sync.CHANNEL_NAMES:
             continue
         import channel_manifest as _cm3
-        _av = _cm3.approval_valid(post)
-        if post.get("approval_fingerprint") and not _av["ok"]:
+        _dest = _cm3.destinations(post)
+        if not _dest["ok"]:
             plans.append({"id": post.get("id"), "channel": channel,
-                          "status": "blocked", "error": _av["wajah"]})
+                          "status": "blocked", "error": _dest["wajah"]})
+            continue
+        plats = _dest["destinations"]
+        # SHA approval: fingerprint missing/FNV = blocked (dry-run mein
+        # bhi). Exact bytes ki jaanch taale khulne par delivery se
+        # pehle hogi; taale band hon toh network bilkul nahi.
+        _fp = str(post.get("approval_fingerprint") or "")
+        if not _fp.startswith("sha256-"):
+            plans.append({"id": post.get("id"), "channel": channel,
+                          "status": "blocked",
+                          "error": "SHA-256 approval fingerprint nahi "
+                                   "(missing/FNV band) — dobara "
+                                   "approval chahiye"})
             continue
         allowed, why = posting.posting_gate(today=today)
         path = local_files.get(post.get("id"))
         media_url = str(post.get("media_url") or "")
+        _dl_tmp = None
+        if allowed:
+            _bytes = None
+            try:
+                if path and os.path.isfile(path):
+                    _bytes = open(path, "rb").read()
+                elif media_url.startswith("https://"):
+                    _dl = (poster or {}).get("download") or _download_media
+                    _dl_tmp = _dl(media_url)
+                    _bytes = open(_dl_tmp, "rb").read()
+            except Exception as e:  # noqa: BLE001
+                _bytes = None
+                plans.append({"id": post.get("id"), "channel": channel,
+                              "status": "blocked",
+                              "error": f"media bytes padhe nahi gaye "
+                                       f"({e}) — post band"})
+                continue
+            _av = _cm3.approval_valid(post, _bytes)
+            if not _av["ok"]:
+                if _dl_tmp:
+                    try: os.unlink(_dl_tmp)
+                    except OSError: pass
+                plans.append({"id": post.get("id"), "channel": channel,
+                              "status": "blocked",
+                              "error": _av["wajah"]})
+                continue
+            if _dl_tmp and not path:
+                path = _dl_tmp  # wahi exact file aage jayegi
         entry = {"id": post.get("id"), "channel": channel,
                  "title": post.get("title") or "",
                  "posting_allowed": allowed, "gate_note": why}
@@ -929,7 +978,7 @@ def posting_plans(state, local_files=None, today=None, poster=None):
         # Duplicate rok: ledger/post mein pehle se posted/attempting
         # ho toh us platform par dobara publish bilkul nahi.
         if allowed:
-            for _plat in ("youtube", "instagram"):
+            for _plat in plats:
                 _prev = _already_posted(state, post, _plat)
                 if _prev:
                     entry[_plat] = {
@@ -937,16 +986,16 @@ def posting_plans(state, local_files=None, today=None, poster=None):
                         "posted_url": _prev.get("posted_url") or "",
                         "note": "duplicate rok — ledger mein pehle se hai"}
         if allowed:
-            for _plat in ("youtube", "instagram"):
+            for _plat in plats:
                 if _plat not in entry:
                     _led = {"post_id": post.get("id"), "platform": _plat,
                             "status": "attempting",
                             "attempted_at": datetime.datetime.now(
                                 datetime.timezone.utc).isoformat()}
                     _ledger(state).append(_led)
-        yt_path, yt_tmp = path, None
-        if allowed and "youtube" not in entry and not path \
-                and media_url.startswith("https://"):
+        yt_path, yt_tmp = path, _dl_tmp
+        if allowed and "youtube" in plats and "youtube" not in entry \
+                and not path and media_url.startswith("https://"):
             # Sirf URL hai: pehle local MP4 download, phir YT bytes.
             try:
                 dl = (poster or {}).get("download") or _download_media
@@ -957,7 +1006,7 @@ def posting_plans(state, local_files=None, today=None, poster=None):
             except Exception as e:  # noqa: BLE001
                 entry["youtube"] = {"status": "blocked",
                                     "error": f"media download fail: {e}"}
-        if "youtube" in entry:
+        if "youtube" in entry or "youtube" not in plats:
             pass
         else:
             yt = (poster or {}).get("yt") or posting.yt_upload
@@ -970,7 +1019,7 @@ def posting_plans(state, local_files=None, today=None, poster=None):
                 privacy="private", today=today)
         caption = post.get("caption") or post.get("title") or ""
         ig_route = os.environ.get("IG_UPLOAD_ROUTE", "video_url").strip().lower()
-        if "instagram" in entry:
+        if "instagram" in entry or "instagram" not in plats:
             pass
         elif allowed and ig_route == "resumable" and path:
             # Bytes seedha Meta ko — public host hi nahi (Facebook Login
@@ -1006,13 +1055,14 @@ def posting_plans(state, local_files=None, today=None, poster=None):
                 ig = (poster or {}).get("ig") or posting.ig_post_reel
                 entry["instagram"] = ig(channel, media_url, caption,
                                         today=today)
-        elif allowed and not media_url.startswith("https://"):
+        elif allowed and "instagram" in plats and \
+                not media_url.startswith("https://") and not path:
             entry["instagram"] = {"status": "blocked",
                                   "error": "Instagram ko public https "
                                            "video_url ya local file "
                                            "(temp host ke liye) chahiye — "
                                            "dono nahi, post nahi hua"}
-        else:
+        elif "instagram" in plats:
             ig = (poster or {}).get("ig") or posting.ig_post_reel
             entry["instagram"] = ig(
                 channel, media_url or "https://example.invalid/reel.mp4",
@@ -1020,7 +1070,7 @@ def posting_plans(state, local_files=None, today=None, poster=None):
         # Idempotency + result save (P0): ledger mein posted/attempting
         # ho toh dobara publish nahi; safal publish post mein save.
         if allowed:
-            for platform in ("youtube", "instagram"):
+            for platform in plats:
                 res = entry.get(platform)
                 if isinstance(res, dict) and not res.get("dry_run") \
                         and not res.get("error") \

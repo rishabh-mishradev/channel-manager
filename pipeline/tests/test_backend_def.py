@@ -326,9 +326,15 @@ class IgPosting(Base):
 
 class TempHostWiring(Base):
     def _state(self):
-        return {"posts": [{"id": "p1", "channel": "snap", "status": "APPROVED",
-                           "scheduleDate": "2026-12-15", "title": "T",
-                           "caption": "cap #tag", "media_url": ""}]}
+        import channel_manifest as cm
+        with open("/tmp/x.mp4", "wb") as fh:
+            fh.write(b"video-bytes")
+        post = {"id": "p1", "channel": "snap", "platform": "both", "status": "APPROVED",
+                "scheduleDate": "2026-12-15", "title": "T",
+                "caption": "cap #tag", "media_url": "",
+                "asset_sha256": cm.asset_sha(b"video-bytes")}
+        post["approval_fingerprint"] = cm.approval_sha(post)
+        return {"posts": [post]}
 
     def test_dry_run_host_upload_nahi(self):
         # taale band (default): host/ig/yt network bilkul nahi

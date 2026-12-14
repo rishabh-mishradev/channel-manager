@@ -104,7 +104,8 @@ def weekly_seed(state, today=None):
             continue
         chk = ledger_check(state, topic=topic, cta=cta)
         state.setdefault("posts", []).append({
-            "id": jid, "channel": "ramtech", "platform": "both",
+            "id": jid, "channel": "ramtech",
+            "platform": "PENDING_OWNER_DECISION", "destinations": [],
             "title": topic, "topic": topic, "cta": cta, "script": "",
             "description": "", "caption": "", "rights": "green",
             "status": "IDEA", "generation_status": "hold",
@@ -115,22 +116,11 @@ def weekly_seed(state, today=None):
         seeded.append(jid)
     return seeded
 
-def approval_fingerprint(post):
-    # App (JS) ke FNV hash se milta-julta — ek hi fingerprint dono jagah
-    t = "|".join(str(post.get(k) or "") for k in
-                 ("title", "script", "caption", "description",
-                  "media_url", "video_url", "audio_url"))
-    h = 0x811c9dc5
-    for ch in t:
-        h ^= ord(ch)
-        h = (h * 0x01000193) & 0xFFFFFFFF
-    return "fnv-" + format(h, "x")
+def approval_fingerprint(post, media_bytes=None):
+    # SHA-256 hi chalega (Phase 1.2) — purana FNV band.
+    import channel_manifest
+    return channel_manifest.approval_sha(post, media_bytes)
 
-def approval_valid(post):
-    fp = post.get("approval_fingerprint")
-    if not fp:
-        return {"ok": False, "wajah": "approval fingerprint nahi hai"}
-    if fp != approval_fingerprint(post):
-        return {"ok": False,
-                "wajah": "approve ke baad badlav — dobara approval chahiye"}
-    return {"ok": True}
+def approval_valid(post, media_bytes=None):
+    import channel_manifest
+    return channel_manifest.approval_valid(post, media_bytes)

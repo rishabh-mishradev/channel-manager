@@ -31,8 +31,10 @@ def main():
     assert len({p["topic"] for p in st["posts"]})==6
     # approval fingerprint
     p={"title":"x","script":"s","media_url":"https://m/v.mp4"}
-    p["approval_fingerprint"]=rp.approval_fingerprint(p)
-    assert rp.approval_valid(p)["ok"]
-    p["script"]="badla"; assert not rp.approval_valid(p)["ok"]
+    p["approval_fingerprint"]=rp.approval_fingerprint(p, b"video-bytes")
+    assert p["approval_fingerprint"].startswith("sha256-")
+    assert rp.approval_valid(p, b"video-bytes")["ok"]
+    assert not rp.approval_valid(p, b"badla")["ok"]
+    p["script"]="badla"; assert not rp.approval_valid(p, b"video-bytes")["ok"]
     print("test_ramtech_p0 PASS")
 if __name__=="__main__": main()

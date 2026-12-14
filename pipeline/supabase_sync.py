@@ -722,6 +722,13 @@ def normalize_generation_jobs(state):
             jobs.append(item)
     state["generation_jobs"] = jobs
     state.pop("generationQueue", None)
+    # Ledger/registry purane state mein na hon toh khaali se shuru —
+    # ye load-boundary hai; novelty_gate khud missing ledger par
+    # blocked hi rahega (kharab type yahan theek nahi hoga).
+    if "noveltyLedger" not in state:
+        state["noveltyLedger"] = []
+    if "assetRegistry" not in state:
+        state["assetRegistry"] = []
     return state
 
 
