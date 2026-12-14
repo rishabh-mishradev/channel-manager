@@ -400,7 +400,8 @@ def _run_reel(item, out_dir, env):
     lines = _lines(item)
     job = {"id": str(item.get("id") or "queued-reel"), "channel": channel,
            "kind": kind, "lines": lines or None,
-           "topic": item.get("topic") or item.get("title") or ""}
+           "topic": item.get("topic") or item.get("title") or "",
+           "variety_history": item.get("variety_history") or []}
     audio_path = None
     if kind == "song":
         # Gaana pehle: lyrics/gate fail ho toh script par LLM quota
@@ -443,7 +444,7 @@ def _run_reel(item, out_dir, env):
                  os.path.basename(meta.get("file") or "reel.mp4"),
                  {"route": meta.get("background_source") or "",
                   "duration_sec": meta.get("duration_sec"),
-                  "probe": probe})
+                  "probe": probe, "variety": job.get("variety")})
 
 
 def _run_template(item, out_dir, env):
@@ -629,6 +630,9 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
         job_dir = os.path.join(out_dir, str(item.get("id") or "job"))
         run_item = dict(item)
         run_item["_prompt_history"] = prompt_history
+        # FrameWala persistent history: last-50 cooldown state se.
+        run_item["variety_history"] = list(
+            state.get("framewalaHistory") or [])
         ch = item.get("channel") or "snap"
         suffix = f" | {supabase_sync.CHANNEL_NAMES.get(ch, '')}"
         title = str(item.get("title") or "")
@@ -660,6 +664,22 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
         result = run_job(run_item, job_dir, env=env, runners=runners,
                          uploader=uploader)
         supabase_sync.apply_job_result(state, item.get("id"), result)
+        variety = (result.get("variety") or run_item.get("variety")
+                   or {})
+        if variety.get("recipe") and result.get(
+                "generation_status") == "done":
+            try:
+                import effect_recipe
+                effect_recipe.append_history(state, variety["recipe"])
+                post = next((p for p in state.get("posts") or []
+                             if isinstance(p, dict) and p.get("id") in
+                             (item.get("id"), item.get("post_id"))), {})
+                effect_recipe.record_snapshot(state, variety["recipe"], {
+                    "views": post.get("views"), "likes": post.get("likes"),
+                    "shares": post.get("shares"),
+                    "retention": post.get("retention")})
+            except Exception:
+                pass
         if on_status:
             try:
                 on_status(state)

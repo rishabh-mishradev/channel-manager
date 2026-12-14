@@ -48,6 +48,11 @@ STYLES = [
      "song_mood": "trending_reel_audio", "reference": "vn_template_beat_sync",
      "lines": ["Template ready hai", "Beat sync perfect",
                "Photo daalo, reel taiyaar", "Apni photo bhejo, reel banao"]},
+    {"style": "party_edit", "label": "Party Edit",
+     "effect": "confetti_beat_burst", "thumbnail": "party_neon_frame",
+     "song_mood": "party_dj_beat", "reference": "party_drop_cuts",
+     "lines": ["Party ka full dhamaka", "Beat par confetti barsa",
+               "Har pal celebration", "Apni party clip bhejo"]},
     {"style": "before_after", "label": "Before After",
      "effect": "slider_split_reveal", "thumbnail": "split_before_after",
      "song_mood": "phonk_beat", "reference": "slider_reveal_drop",
@@ -75,6 +80,16 @@ def pick_next(history=None, seed=""):
         tie = hashlib.sha256((seed + s["style"]).encode()).hexdigest()
         return (used_styles.count(s["style"]), tie)
     pick = dict(sorted(pool, key=rank)[0])
-    pick["combo_key"] = combo_key(pick)
-    pick["unique"] = combo_key(pick) not in used_keys
+    try:
+        import effect_recipe
+        recipe = effect_recipe.pick_recipe(history, category=pick["style"],
+                                           seed=seed)
+        pick.update({k: recipe[k] for k in
+                     ("effect", "transition", "thumbnail", "song_mood",
+                      "hook", "pacing")})
+        pick["recipe"] = recipe
+        pick["combo_key"] = recipe["combo_key"]
+    except Exception:
+        pick["combo_key"] = combo_key(pick)
+    pick["unique"] = pick["combo_key"] not in used_keys
     return pick

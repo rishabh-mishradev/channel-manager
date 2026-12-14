@@ -868,12 +868,29 @@ def _dull(img):
     return ImageEnhance.Contrast(out).enhance(0.82)
 
 
-def editing_scene(idx, total):
+STYLE_PALETTES = {
+    "animation_2d": ((20,20,60),(255,140,40),"2D ANIMATION"),
+    "lyric_typography": ((10,10,16),(255,220,90),"LYRICS"),
+    "pencil_art": ((235,230,220),(60,55,50),"PENCIL ART"),
+    "portrait_edit": ((50,24,40),(255,180,200),"PORTRAIT"),
+    "wedding_cinematic": ((40,26,14),(255,205,120),"WEDDING"),
+    "haldi_edit": ((90,60,4),(255,205,30),"HALDI"),
+    "color_grade": ((14,30,34),(90,230,210),"COLOR GRADE"),
+    "vn_template": ((24,24,70),(140,180,255),"VN TEMPLATE"),
+    "party_edit": ((46,8,60),(255,90,200),"PARTY"),
+    "before_after": ((26,16,44),(255,176,32),"BEFORE / AFTER"),
+}
+def editing_scene(idx, total, style=None):
     """Before/after split scene — slider har line par aage badhta hai.
     Nakli AI photo demo nahi: code se bana landscape, dull vs vibrant."""
     from PIL import Image, ImageDraw
-    img = _gradient((26, 16, 44), (58, 30, 70))
+    bg, accent, tag = STYLE_PALETTES.get(style or "before_after",
+                                         STYLE_PALETTES["before_after"])
+    img = _gradient(bg, tuple(min(255, c + 34) for c in bg))
     d = ImageDraw.Draw(img, "RGBA")
+    _rr(d, [90, 250, 90 + 34 + 26 * len(tag), 330], 20,
+        fill=accent + (235,))
+    _text(d, (107, 290), tag, 42, (24, 18, 8), SANS, "lm")
     for gx in range(60, W, 110):
         for gy in range(60, H, 110):
             d.ellipse([gx, gy, gx + 5, gy + 5], fill=(255, 210, 150, 40))
@@ -1064,7 +1081,7 @@ def backgrounds(job, n_lines, out_dir, lines=None):
                                          afters[i % len(afters)], i)
                     for i in range(n_lines)], \
                 f"asal before/after jodi x{min(len(befores), len(afters))}"
-        return [editing_scene(i, n_lines) for i in range(n_lines)], \
+        return [editing_scene(i, n_lines, (job.get("variety") or {}).get("style")) for i in range(n_lines)], \
             "drawn-before-after MOCKUP (asal jodi inputs/editing mein " \
             "before-1.jpg/after-1.jpg daalo toh wahi chalegi)"
     assets = os.path.join(out_dir, "assets")
