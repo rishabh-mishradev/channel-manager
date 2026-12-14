@@ -101,7 +101,7 @@ function seed(){
  {id:uid(),channel:"editing",platform:"youtube",format:"long",title:"LONG: Wedding film poora sample",script:"5-10 min asal kaam, pehle-baad",description:"",caption:"",source:"Purana kaam",musicSource:"Library music",rights:"green",status:"IDEA",scheduleDate:"",scheduleTime:"19:00",views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()},
  ],
  replies:[], trends:[], generation_jobs:[],
- nightlyPrompts:[], nightlyReplyDrafts:[], nightlyAnalytics:null,
+ nightlyPrompts:[], nightlyReplyDrafts:[], replyLedger:[], nightlyAnalytics:null,
  nightlyWinnerFlop:null, nightlyPosting:null, nightlyPackBuilt:"", nightlyPostingPlans:[],
  shayari:[{id:uid(),dev:"",hing:"(Apni pehli shayari yahan jodo)",mood:"romantic",used:false,date:today()}],
  paused:{}, usage:{},
@@ -210,9 +210,15 @@ function migrate(d){
  : Array.isArray(d.reels) ? d.reels.map(r=>({platform:"both",description:"",source:"",scheduleDate:"",scheduleTime:"19:00",
  likes:0,comments:0,shares:0,saves:0,retention:0,analysisNote:"",...r})) : [];
  return { posts:raw.map(_cleanPost).filter(Boolean),
- replies:_objs(d.replies).map(r=>({id:cleanId(r.id),channel:CHANNELS[r.channel]?r.channel:"snap",
+ replies:_objs(d.replies).map(r=>({id:cleanId(r.id),comment_id:String(r.comment_id||r.id||""),
+  channel:CHANNELS[r.channel]?r.channel:"snap",
   platform:r.platform==="instagram"?"instagram":"youtube",author:String(r.author||""),text:String(r.text||""),
-  draft:String(r.draft||""),status:r.status==="DONE"?"DONE":"PENDING",created:String(r.created||today())})),
+  draft:String(r.draft||""),kind:String(r.kind||""),action:String(r.action||""),
+  needs_approval:r.needs_approval!==false,dedup_key:String(r.dedup_key||""),
+  status:["DONE","SENT","APPROVED"].includes(r.status)?r.status:"PENDING",
+  approved_at:String(r.approved_at||""),sent_at:String(r.sent_at||""),
+  reply_error:String(r.reply_error||""),created:String(r.created||today())})),
+ replyLedger:_objs(d.replyLedger||d.reply_ledger),
  trends:_objs(d.trends).map(t=>({id:cleanId(t.id),channel:CHANNELS[t.channel]?t.channel:"snap",
   topic:String(t.topic||""),source:String(t.source||""),score:Math.max(1,Math.min(10,+t.score||5)),created:String(t.created||today())})),
  shayari:_objs(d.shayari).map(x=>({id:cleanId(x.id),dev:String(x.dev||""),hing:String(x.hing||""),
@@ -498,7 +504,18 @@ window.movePost=(id,st)=>{ const p=db.posts.find(x=>x.id===id); if(!p||!STAGES.i
 
 /* ---------- Replies ---------- */
 function renderReplies(){
- const list = db.replies.filter(r=>r.status==="PENDING");
+ /* nightlyReplyDrafts bhi Reply UI mein — dedupe id/dedup_key/text, ledger sent chhodo */
+ const seen=new Set(db.replies.map(r=>r.dedup_key||r.id));
+ const sentKeys=new Set((db.replyLedger||[]).filter(x=>["sent","attempting"].includes(x.status)).map(x=>x.dedup_key));
+ for(const d of db.nightlyReplyDrafts||[]){
+  const key=d.dedup_key||d.id;
+  if(!key||seen.has(key)||sentKeys.has(key)) continue;
+  if(db.replies.some(r=>r.text===d.text&&r.channel===d.channel)) continue;
+  seen.add(key);
+  db.replies.push({id:d.id,comment_id:d.comment_id||d.id,channel:d.channel,platform:d.platform||"instagram",
+   author:d.author||"",text:d.text||"",draft:d.draft||"",kind:d.kind||"",action:d.action||"",
+   needs_approval:true,dedup_key:d.dedup_key||"",status:"PENDING",created:today()}); }
+ const list = db.replies.filter(r=>["PENDING","APPROVED"].includes(r.status));
  document.getElementById("replyList").innerHTML = list.length ? list.map(r=>`
  <div class="item"><h3>${esc(r.author||"Koi")} — ${CHANNELS[r.channel].name} ${PLATFORM_HI[r.platform]||""}</h3>
  <div class="meta">“${esc(r.text)}”<br>Jawab draft: ${esc(r.draft||"— draft baaki hai")}</div>
@@ -506,6 +523,8 @@ function renderReplies(){
  <button class="btn small" onclick="autoDraft('${r.id}')">Draft banao</button>
  <button class="btn ghost small" onclick="copyReply('${r.id}')">Jawab copy karo</button>
  <button class="btn ghost small" onclick="editReply('${r.id}')">Draft badlo</button>
+ ${r.status==="APPROVED"?`<span class="tag green">Approved — backend bhejega</span>`
+  :`<button class="btn small" onclick="approveReply('${r.id}')">Approve — bhejo</button>`}
  <button class="btn danger small" onclick="doneReply('${r.id}')">Ho gaya</button>
  </div></div>`).join("")
  : `<div class="card meta">Reply queue khaali hai </div>`;
@@ -515,6 +534,12 @@ window.copyReply=async id=>{ const r=db.replies.find(x=>x.id===id); if(!r)return
  try{ await navigator.clipboard.writeText(r.draft); toast("Jawab copy ho gaya"); }catch{ prompt("Copy kar lo:",r.draft); } };
 window.editReply=id=>{ const r=db.replies.find(x=>x.id===id); if(!r)return; const v=prompt("Jawab ka draft:",r.draft||"");
  if(v!==null){ r.draft=v; save(); renderAll(); } };
+window.approveReply=id=>{ const r=db.replies.find(x=>x.id===id); if(!r)return;
+ if(!r.draft){toast("Pehle draft likho");return;}
+ if((db.replyLedger||[]).some(x=>x.dedup_key&&x.dedup_key===r.dedup_key&&["sent","attempting"].includes(x.status))){
+  toast("Ye jawab pehle ja chuka hai — duplicate nahi jayega"); return; }
+ r.status="APPROVED"; r.approved_at=new Date().toISOString(); save(); renderAll();
+ toast("Approved — bhejna backend karega, SENT confirmation par hi hoga"); };
 window.doneReply=id=>{ const r=db.replies.find(x=>x.id===id); if(!r)return; r.status="DONE"; save(); renderAll(); };
 document.getElementById("replyForm").addEventListener("submit",e=>{
  e.preventDefault(); const f=new FormData(e.target);
@@ -544,7 +569,8 @@ function nightlyAnalyticsCard(){
   :`<div class="meta">Winner/flop: ${esc(wf.note||"abhi data kam hai")}</div>`):"";
  return `<div class="card"><h3>Nightly analytics (backend)</h3>
  <div class="meta">${Array.isArray(a.range)?"Range: "+esc(a.range.join(" se "))+"<br>":""}${db.nightlyPackBuilt?"Pack bana: "+esc(String(db.nightlyPackBuilt).slice(0,16).replace("T"," ")):""}</div>
- ${part("YouTube daily",a.youtube_daily)}${part("YouTube videos",a.youtube_videos)}${part("Instagram",a.instagram_limit)}${wfLine}</div>`;
+ ${a.channels?Object.entries(a.channels).map(([ch,v])=>part(ch+" YouTube",v.youtube)+part(ch+" Instagram",v.instagram)).join("")
+  :part("YouTube daily",a.youtube_daily)+part("YouTube videos",a.youtube_videos)+part("Instagram",a.instagram_limit||a.instagram_media)}${wfLine}</div>`;
 }
 function renderAnalysis(){
  const list = db.posts.filter(p=>["POSTED","ANALYSED","IMPROVE"].includes(p.status));
@@ -586,8 +612,8 @@ const CSV_HEADER_MAP={
  "video title":"title","title":"title","video":"title","content":"title","video name":"title",
  "views":"views","likes":"likes","comments":"comments","shares":"shares","saves":"saves",
  "watch time (hours)":"watch_time_hours","watch time hours":"watch_time_hours","watch_time_hours":"watch_time_hours",
- "average percentage viewed (%)":"retention","average percentage viewed":"retention",
- "avg percentage viewed (%)":"retention","retention":"retention","avg_percentage_viewed":"retention",
+ "average percentage viewed (%)":"avg_percentage_viewed","average percentage viewed":"avg_percentage_viewed",
+ "avg percentage viewed (%)":"avg_percentage_viewed","retention":"retention","avg_percentage_viewed":"avg_percentage_viewed",
  "average view duration":"avg_view_duration","avg_view_duration":"avg_view_duration",
  "impressions":"impressions","impressions click-through rate (%)":"ctr",
  "impressions click-through rate":"ctr","click-through rate (%)":"ctr","ctr":"ctr","ctr (%)":"ctr",
@@ -613,10 +639,9 @@ window.importMetrics=async file=>{ const text=await file.text(); let rows=[];
   const cand=db.posts.filter(x=>x.title.trim().toLowerCase().replace(/\s*\|[^|]*$/,"")===t);
   if(cand.length===1) p=cand[0]; }
  if(!p) continue;
- for(const k of ["views","likes","comments","shares","saves","retention","watch_time_hours",
+ for(const k of ["views","likes","comments","shares","saves","retention","avg_percentage_viewed","watch_time_hours",
    "impressions","ctr","subscribers","subscribers_lost","revenue"]){
   const n=_metricNum(row[k]); if(n!==null) p[k]=n; }
- if(row.retention!==undefined) p.avg_percentage_viewed=p.retention;
  if(row.avg_view_duration) p.avg_view_duration=String(row.avg_view_duration);
  if(p.status==="POSTED") p.status="ANALYSED"; hit++; }
  save(); renderAll(); toast(hit?hit+" post ke number import ho gaye":"Koi title match nahi hua — CSV mein 'Video title' (ya title) column rakho"); };

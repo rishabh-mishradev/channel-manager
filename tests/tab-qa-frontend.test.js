@@ -156,7 +156,7 @@ check("5 CSV: quoted comma + escaped quote + CRLF + YouTube Studio headers", asy
   await win.importMetrics({ text: async () => csv });
   assert.strictEqual(post.views, 1234);
   assert.strictEqual(post.watch_time_hours, 56.5);
-  assert.strictEqual(post.retention, 62.5);
+  assert.strictEqual(post.retention, 0); // avg% alag field, retention nahi
   assert.strictEqual(post.avg_percentage_viewed, 62.5);
   assert.strictEqual(post.impressions, 10000);
   assert.strictEqual(post.ctr, 4.5);

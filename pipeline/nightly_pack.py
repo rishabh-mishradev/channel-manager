@@ -73,15 +73,15 @@ TOPICS = {"snap": "shayari intezaar", "ramtech": "cafe QR ordering demo",
 
 
 def build_pack(history=None, hook_history=None, topics=None, today=None,
-               analytics=None, use_llm=True, history_source=None):
+               analytics=None, use_llm=True, history_source=None, posts=None):
     """history: pichhle prompt hash (purana->naya). hook_history:
     {channel: [hook_id...]}. Dono nightly_run state se deta hai;
     na milein toh repo-file fallback (local) / khaali hook history."""
     topics = topics or TOPICS
     today = today or datetime.date.today().isoformat()
     if analytics is None:
-        analytics = pull_all(days=14)
-    rows = (analytics.get("youtube_videos") or {}).get("rows") or []
+        analytics = pull_all(days=14, posts=posts)
+    rows = analytics.get("rows") or (analytics.get("youtube_videos") or {}).get("rows") or []
     from_state = history is not None or hook_history is not None
     history = list(dict.fromkeys(
         history if history is not None else _history_hashes()))

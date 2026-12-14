@@ -31,7 +31,12 @@ def parse_csv_metrics(text):
         rows.append({"title": title, "views": num("views"),
                      "likes": num("likes"), "comments": num("comments"),
                      "shares": num("shares"), "saves": num("saves"),
-                     "retention": num("retention", "average percentage viewed")})
+                     # retention (pehle-3s) aur avg % viewed alag hain
+                     "retention": num("retention"),
+                     "avg_percentage_viewed": num(
+                         "average percentage viewed (%)",
+                         "average percentage viewed",
+                         "avg_percentage_viewed")})
     return rows
 
 def _get(url, headers=None):
@@ -114,11 +119,19 @@ def normalize_rows(rows, platform):
                         pass
             return 0.0
         views = n("views", "reach")
-        row = {"platform": platform, "id": r.get("video") or r.get("id") or "",
+        row = {"platform": platform, "channel": r.get("channel") or "",
+               "id": r.get("video") or r.get("id") or "",
+               "external_id": r.get("video") or r.get("id") or "",
                "title": r.get("title") or r.get("caption") or "",
                "views": views, "likes": n("likes"), "comments": n("comments"),
                "shares": n("shares"), "saves": n("saves", "saved"),
-               "retention": n("retention", "averageViewPercentage")}
+               "retention": n("retention"),
+               "avg_percentage_viewed": n("avg_percentage_viewed",
+                                           "averageViewPercentage",
+                                           "average percentage viewed"),
+               "watch_time_hours": n("watch_time_hours") or
+                   (n("estimatedMinutesWatched") / 60 if r.get("estimatedMinutesWatched") is not None else 0),
+               "subscribers": n("subscribers", "subscribersGained")}
         row["score"] = round(views + 20 * row["shares"] + 20 * row["saves"]
                              + 5 * row["comments"], 1)
         out.append(row)
@@ -134,16 +147,139 @@ def winner_flop(rows):
     return {"enough_data": True, "winners": rows[:3], "flops": rows[-3:],
             "note": "winner ke 3 angle naye andaaz mein, flop wala andaaz 14 din band"}
 
-def pull_all(days=14, opener=None):
+CHANNELS = ("snap", "ramtech", "editing")
+
+def youtube_channel_analytics(channel, start, end, limit=25, opener=None,
+                              token_opener=None):
+    """Per-channel: YT_REFRESH_<CH> exchange karke usi channel ka data."""
+    import posting
+    tok = posting.yt_access_token(channel, opener=token_opener)
+    if "error" in tok:
+        return {"source": "youtube-analytics-api", "channel": channel, **tok, "rows": []}
+    q = urllib.parse.urlencode({
+        "ids": "channel==MINE", "startDate": start, "endDate": end,
+        "metrics": "views,estimatedMinutesWatched,averageViewPercentage,likes,comments,shares,subscribersGained",
+        "dimensions": "video", "sort": "-views", "maxResults": limit})
+    url = f"https://youtubeanalytics.googleapis.com/v2/reports?{q}"
+    d = opener(url, {"Authorization": f"Bearer {tok['access_token']}"}) if opener else _get(url, {"Authorization": f"Bearer {tok['access_token']}"})
+    cols = [c["name"] for c in d.get("columnHeaders", [])]
+    raw = [dict(zip(cols, r), channel=channel) for r in d.get("rows", [])]
+    return {"source": "youtube-analytics-api", "channel": channel,
+            "rows": normalize_rows(raw, "youtube"),
+            "note": "data 48-72 ghante peeche rehta hai"}
+
+def instagram_channel_analytics(channel, limit=25, opener=None):
+    """Per-channel IG_TOKEN_<CH> loop ka ek hissa: media + insights."""
+    import posting
+    token = os.environ.get(f"IG_TOKEN_{channel.upper()}")
+    if not token:
+        return {"source": "instagram-graph-api", "channel": channel,
+                "error": f"IG_TOKEN_{channel.upper()} nahi — GitHub Secrets jaancho", "rows": []}
+    uid = posting.IG_USER_ID[channel]
+    call = opener or (lambda url, headers=None: _get(url, headers))
+    q = urllib.parse.urlencode({"fields": "id,caption,media_type,timestamp,permalink",
+                                "limit": limit, "access_token": token})
+    d = call(f"https://graph.facebook.com/v21.0/{uid}/media?{q}")
+    rows = []
+    for m in d.get("data", []):
+        iq = urllib.parse.urlencode({"metric": "views,reach,saved,shares,likes,comments",
+                                     "access_token": token})
+        try:
+            ins = call(f"https://graph.facebook.com/v21.0/{m['id']}/insights?{iq}")
+            vals = {x.get("name"): ((x.get("values") or [{}])[0].get("value", 0))
+                    for x in ins.get("data", [])}
+        except Exception as e:
+            vals = {}; m = {**m, "insights_error": str(e)[:200]}
+        rows.append({**m, **vals, "channel": channel})
+    return {"source": "instagram-graph-api", "channel": channel,
+            "rows": normalize_rows(rows, "instagram")}
+
+def _external_ids(post):
+    ids = {}
+    for plat, keys in (("youtube", ("youtube_video_id", "yt_video_id")),
+                       ("instagram", ("instagram_media_id", "ig_media_id"))):
+        for k in keys:
+            if post.get(k): ids[plat] = str(post[k])
+    urls = post.get("posted_urls") if isinstance(post.get("posted_urls"), dict) else {}
+    for plat, url in list(urls.items()) + [("youtube", post.get("posted_url") or "")]:
+        u = str(url or "")
+        if "youtu" in u:
+            tail = u.rstrip("/").split("/")[-1].split("?")[0].split("=")[-1]
+            if tail: ids.setdefault("youtube", tail)
+        if "instagram.com" in u:
+            parts = [x for x in u.split("/") if x]
+            if parts: ids.setdefault("instagram", parts[-1])
+    return ids
+
+def map_metrics_to_posts(rows, posts):
+    """Rows -> {post_id: metrics}. Pehle external id, phir ek-matra title."""
+    posts = [p for p in posts or [] if isinstance(p, dict) and p.get("id")]
+    by_ext, by_title = {}, {}
+    for p in posts:
+        for plat, ext in _external_ids(p).items():
+            by_ext[(plat, ext)] = p
+        by_title.setdefault(str(p.get("title") or "").strip().lower(), []).append(p)
+    out = {}
+    for r in rows or []:
+        p = by_ext.get((r.get("platform"), str(r.get("external_id") or r.get("id") or "")))
+        if p is None:
+            cand = by_title.get(str(r.get("title") or "").strip().lower(), [])
+            if len(cand) == 1: p = cand[0]
+        if p is None: continue
+        m = {k: r.get(k, 0) for k in ("views","likes","comments","shares","saves",
+             "retention","avg_percentage_viewed","watch_time_hours","subscribers")}
+        m.update(platform=r.get("platform"), channel=r.get("channel") or p.get("channel"),
+                 external_id=str(r.get("external_id") or r.get("id") or ""))
+        # dono platform aayein toh jodo, retention/avg alag rakho (max nahi, YT wala)
+        prev = out.get(p["id"])
+        if prev:
+            for k in ("views","likes","comments","shares","saves","subscribers"):
+                m[k] = (prev.get(k) or 0) + (m.get(k) or 0)
+            m["retention"] = prev.get("retention") or m.get("retention") or 0
+            m["avg_percentage_viewed"] = prev.get("avg_percentage_viewed") or m.get("avg_percentage_viewed") or 0
+        out[p["id"]] = m
+    return out
+
+def apply_metrics_to_posts(state, metrics_by_post_id):
+    n = 0
+    for p in state.get("posts") or []:
+        m = (metrics_by_post_id or {}).get(p.get("id")) if isinstance(p, dict) else None
+        if not m: continue
+        for k in ("views","likes","comments","shares","saves","retention",
+                  "avg_percentage_viewed","watch_time_hours","subscribers"):
+            if m.get(k) is not None: p[k] = m[k]
+        p["metrics_platform"] = m.get("platform"); p["metrics_external_id"] = m.get("external_id")
+        if p.get("status") == "POSTED": p["status"] = "ANALYSED"
+        n += 1
+    return n
+
+def pull_all_channels(days=14, posts=None, opener=None, token_opener=None):
+    """3 YT refresh exchange + 3 IG token loop, ek adapter se."""
+    import datetime
+    end = datetime.date.today(); start = end - datetime.timedelta(days=days)
+    channels, rows = {}, []
+    for ch in CHANNELS:
+        try: yt = youtube_channel_analytics(ch, str(start), str(end), opener=opener, token_opener=token_opener)
+        except Exception as e: yt = {"channel": ch, "error": str(e)[:300], "rows": []}
+        try: ig = instagram_channel_analytics(ch, opener=opener)
+        except Exception as e: ig = {"channel": ch, "error": str(e)[:300], "rows": []}
+        channels[ch] = {"youtube": yt, "instagram": ig}
+        rows += (yt.get("rows") or []) + (ig.get("rows") or [])
+    rows = sorted(rows, key=lambda x: -x.get("score", 0))
+    return {"range": [str(start), str(end)], "channels": channels, "rows": rows,
+            "metrics_by_post_id": map_metrics_to_posts(rows, posts or []),
+            "youtube_videos": {"rows": [r for r in rows if r.get("platform")=="youtube"]},
+            "instagram_media": {"rows": [r for r in rows if r.get("platform")=="instagram"]}}
+
+
+def pull_all(days=14, opener=None, posts=None, token_opener=None):
     """Ek call mein sab: YT din + YT video + IG limit + IG media.
     Token na ho toh har hissa saaf skip, nakli number kabhi nahi."""
     import datetime
     end = datetime.date.today(); start = end - datetime.timedelta(days=days)
-    return {"range": [str(start), str(end)],
-            "youtube_daily": youtube_analytics(str(start), str(end)),
-            "youtube_videos": youtube_video_analytics(str(start), str(end), opener=opener),
-            "instagram_limit": instagram_publishing_limit(),
-            "instagram_media": instagram_media_list(opener=opener)}
+    # Asal raasta per-channel adapter hai; purana ek-token wala nahi.
+    return pull_all_channels(days=days, posts=posts, opener=opener,
+                             token_opener=token_opener)
 
 if __name__ == "__main__":
     print(json.dumps(pull_all(), ensure_ascii=False, indent=2))

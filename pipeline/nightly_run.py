@@ -116,7 +116,8 @@ def run(env=None, pack=None, client=None, runners=None,
             state = client.fetch()
             hashes, hooks = supabase_sync.extract_histories(state)
             pack = build_pack(history=hashes, hook_history=hooks,
-                              history_source="supabase-state")
+                              history_source="supabase-state",
+                              posts=state.get("posts"))
         else:
             pack = build_pack()
     summary = {"pack_built": pack.get("built"),
@@ -191,6 +192,11 @@ def run(env=None, pack=None, client=None, runners=None,
             path = os.path.join(out_dir, str(j["id"]), j["artifact"])
             if os.path.isfile(path):
                 local_files[j["id"]] = path
+    try:
+        from comment_dm_engine import process_approved_replies
+        summary["reply_sends"] = process_approved_replies(state)
+    except Exception as e:
+        summary["reply_sends"] = [{"status": "failed", "error": str(e)[:300]}]
     summary["posting_plans"] = generation_jobs.posting_plans(
         state, local_files=local_files)
     # Posting plan ka hisaab state mein bhi (app field judne par dikhega)

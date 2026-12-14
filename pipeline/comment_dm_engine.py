@@ -174,8 +174,96 @@ def nightly_reply_drafts(channels=("snap", "ramtech", "editing")):
             if d["dedup_key"] in seen:
                 continue
             seen.add(d["dedup_key"])
-            drafts.append({"id": c["id"], "text": c["text"], "channel": ch,
+            drafts.append({"id": c["id"], "comment_id": c["id"],
+                           "text": c["text"], "author": c.get("author", ""),
+                           "channel": ch, "platform": "instagram",
+                           "media_id": c.get("media_id", ""),
                            "draft": d["draft"], "kind": d["kind"],
-                           "action": d["action"], "needs_approval": d["needs_approval"],
+                           "action": d["action"],
+                           # Bhejna hamesha Rishabh ki haan ke baad
+                           "needs_approval": True, "status": "PENDING",
+                           "dedup_key": d["dedup_key"],
                            "draft_source": d["draft_source"]})
     return drafts, status
+
+
+def _reply_ledger(state):
+    led = state.get("replyLedger")
+    if not isinstance(led, list):
+        led = state.get("reply_ledger") if isinstance(state.get("reply_ledger"), list) else []
+        state["replyLedger"] = led
+    return led
+
+def send_reply(reply, state=None, opener=None, today=None):
+    """Approval + ledger dedupe + posting taale. Bina APPROVED bhejna nahi;
+    ledger mein sent/attempting ho toh dobara nahi (duplicate rok)."""
+    import datetime, posting
+    state = state if isinstance(state, dict) else {}
+    dedup = reply.get("dedup_key") or hashlib.sha256(
+        f"{reply.get('channel')}:{reply.get('comment_id') or reply.get('id')}".encode()).hexdigest()[:16]
+    reply["dedup_key"] = dedup
+    if reply.get("status") != "APPROVED" and not reply.get("approved_at"):
+        return {"status": "blocked", "error": "approval nahi — Rishabh ki haan pehle"}
+    if reply.get("action") == "flag_hide" or not reply.get("draft"):
+        return {"status": "blocked", "error": "flag/draft-khaali par bhejna nahi"}
+    led = _reply_ledger(state)
+    prev = next((x for x in led if x.get("dedup_key") == dedup), None)
+    if prev and prev.get("status") in ("sent", "attempting"):
+        return {"status": "already-" + prev["status"], "dedup_key": dedup,
+                "note": "duplicate rok — ledger mein pehle se hai"}
+    allowed, why = posting.posting_gate(today=today)
+    if not allowed:
+        return {"status": "dry-run", "dry_run": True, "dedup_key": dedup, "note": why}
+    entry = prev or {"dedup_key": dedup, "comment_id": reply.get("comment_id") or reply.get("id"),
+                     "channel": reply.get("channel"), "platform": reply.get("platform", "instagram")}
+    if prev is None: led.append(entry)
+    entry.update(status="attempting",
+                 attempted_at=datetime.datetime.now(datetime.timezone.utc).isoformat())
+    call = opener or posting._request
+    try:
+        if reply.get("platform") == "youtube":
+            tok = posting.yt_access_token(reply["channel"], opener=opener)
+            if "error" in tok: raise RuntimeError(tok["error"])
+            d = call("https://www.googleapis.com/youtube/v3/comments?part=snippet",
+                     data=None, headers={"Authorization": f"Bearer {tok['access_token']}",
+                                         "Content-Type": "application/json"},
+                     method="POST") if False else None
+            # _request form-encoded hai; YT JSON ke liye seedha urllib
+            import urllib.request as _u
+            req = _u.Request("https://www.googleapis.com/youtube/v3/comments?part=snippet",
+                data=json.dumps({"snippet": {"parentId": entry["comment_id"],
+                    "textOriginal": reply["draft"]}}).encode(),
+                headers={"Authorization": f"Bearer {tok['access_token']}",
+                         "Content-Type": "application/json"}, method="POST")
+            with _u.urlopen(req, timeout=60) as r: d = json.loads(r.read() or b"{}")
+            rid = d.get("id", "")
+        else:
+            token = os.environ.get(f"IG_TOKEN_{str(reply.get('channel','')).upper()}")
+            if not token: raise RuntimeError("IG token nahi — GitHub Secrets jaancho")
+            if reply.get("action") == "private_reply":
+                uid = posting.IG_USER_ID[reply["channel"]]
+                d = call(f"{posting.GRAPH}/{uid}/messages", data={
+                    "recipient": json.dumps({"comment_id": entry["comment_id"]}),
+                    "message": json.dumps({"text": reply["draft"]}),
+                    "access_token": token})
+            else:
+                d = call(f"{posting.GRAPH}/{entry['comment_id']}/replies",
+                         data={"message": reply["draft"], "access_token": token})
+            if isinstance(d, dict) and d.get("error"): raise RuntimeError(str(d["error"])[:300])
+            rid = (d or {}).get("id", "")
+    except Exception as e:
+        entry.update(status="failed", error=str(e)[:300])
+        reply["reply_error"] = str(e)[:300]
+        return {"status": "failed", "error": str(e)[:300], "dedup_key": dedup}
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    entry.update(status="sent", sent_at=now, reply_id=str(rid))
+    reply.update(status="SENT", sent_at=now, reply_id=str(rid))
+    return {"status": "sent", "sent_at": now, "reply_id": str(rid), "dedup_key": dedup}
+
+def process_approved_replies(state, opener=None, today=None):
+    out = []
+    for r in state.get("replies") or []:
+        if isinstance(r, dict) and (r.get("status") == "APPROVED" or r.get("approved_at")) \
+                and r.get("status") != "SENT":
+            out.append({"id": r.get("id"), **send_reply(r, state=state, opener=opener, today=today)})
+    return out

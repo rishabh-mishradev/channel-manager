@@ -640,6 +640,32 @@ def merge_pack_into_state(state, pack, now=None):
     # (14 Dec milan), isliye nightly ka hisaab app tak pahunchta hai.
     if pack.get("analytics") is not None:
         st["nightlyAnalytics"] = pack["analytics"]
+        try:
+            from analytics_api import apply_metrics_to_posts
+            apply_metrics_to_posts(
+                st, (pack["analytics"] or {}).get("metrics_by_post_id"))
+        except Exception:
+            pass
+    # nightlyReplyDrafts asal Reply queue mein (dedupe id/dedup_key/ledger)
+    replies = st.get("replies") if isinstance(st.get("replies"), list) else []
+    seen_r = {str(r.get("dedup_key") or r.get("id") or "")
+              for r in replies if isinstance(r, dict)}
+    sent_keys = {str(x.get("dedup_key") or "")
+                 for x in st.get("replyLedger") or []
+                 if isinstance(x, dict) and x.get("status") in ("sent", "attempting")}
+    for d in drafts:
+        key = str(d.get("dedup_key") or d.get("id") or "")
+        if not key or key in seen_r or key in sent_keys:
+            continue
+        seen_r.add(key)
+        replies.append({"id": d.get("id"), "comment_id": d.get("comment_id") or d.get("id"),
+                        "channel": d.get("channel"), "platform": d.get("platform", "instagram"),
+                        "author": d.get("author", ""), "text": d.get("text", ""),
+                        "draft": d.get("draft") or "", "kind": d.get("kind", ""),
+                        "action": d.get("action", ""), "needs_approval": True,
+                        "dedup_key": d.get("dedup_key", ""), "status": "PENDING",
+                        "created": today})
+    st["replies"] = replies
     if pack.get("winnerFlop") is not None:
         st["nightlyWinnerFlop"] = pack["winnerFlop"]
     if pack.get("posting") is not None:
