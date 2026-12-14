@@ -48,7 +48,7 @@ TEMPLATES = {
         "ek_shabd_rukna": "Ek tap… aur {topic} ka kaam khatm",
         "number": "3 jagah jahan {topic} aapka paisa kha raha hai",
         "kahani": "Ek dukaan, {topic} ki pareshani, aur ek chhota system",
-        "challenge": "72 ghante mein {topic} ka starter setup — dekho kaise",
+        "challenge": "{topic} ka starter setup — demo dekho kaise",
         "myth_buster": "Myth: {topic} ke liye bada software chahiye — nahi chahiye",
         "pov": "Customer ki nazar se {topic}: bina intezaar, seedha kaam",
         "secret_tip": "Ek setting on karo, {topic} ki aadhi galti khatm",

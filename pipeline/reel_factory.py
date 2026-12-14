@@ -52,7 +52,7 @@ QUEUE = [
     {"id": "framewala-editing", "channel": "editing", "kind": "editing", "lines": None,
      "topic": "FrameWala variety editing, har reel unique style"},
     {"id": "ramtech-reel", "channel": "ramtech", "kind": "ramtech", "lines": None,
-     "topic": "chhote business ke liye website, 72 ghante mein live"},
+     "topic": "chhote business ke liye website demo"},
 ]
 CHANNEL_NAMES = {"snap": "SnapBakchod", "editing": "FrameWala",
                  "ramtech": "RamTech Labs"}
@@ -525,7 +525,7 @@ def script_lines(job, history=None, hook=None):
                     "Apni photo bhejo, reel banao"],
         "ramtech": ["Dukaan hai, website nahi?",
                     "Customer Google par dhoondhta hai",
-                    "72 ghante mein site live",
+                    "Site live, demo dekho",
                     "RamTech Labs — pehla kadam aaj"],
     }
     return fall[job["kind"]], "local-fallback"
@@ -769,7 +769,7 @@ def ramtech_scene(idx, total):
               (255, 255, 255), SANS, "mm")
     # floating cards (left, line-wise highlight)
     cards = [("Google par", "milega", (0, 190, 220)),
-             ("72 ghante", "mein live", (255, 176, 32)),
+             ("Live demo", "dekho", (255, 176, 32)),
              ("Order seedha", "phone par", (80, 220, 140))]
     for i, (a, b, c) in enumerate(cards):
         cy = 830 + i * 138

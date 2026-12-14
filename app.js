@@ -493,7 +493,8 @@ function renderApproval(){
 }
 /* Approve = sirf haan. Status APPROVED (approval_status:'approved') + approved_at;
    asal posting backend karega, POSTED sirf backend ke posted_url/posted_at par. */
-function markApproved(p){ p.status="APPROVED"; p.approval_status="approved";
+function approvalFingerprint(p){const t=[p.title,p.script,p.caption,p.description,p.media_url,p.video_url,p.audio_url].join("|");let h=0x811c9dc5;for(let i=0;i<t.length;i++){h^=t.charCodeAt(i);h=Math.imul(h,0x01000193)>>>0}return "fnv-"+h.toString(16)}
+function markApproved(p){ p.status="APPROVED"; p.approval_status="approved"; p.approval_fingerprint=approvalFingerprint(p);
  p.approved_at=new Date().toISOString(); p.posting_status="pending_backend"; }
 window.approvePost=id=>{ const p=db.posts.find(x=>x.id===id); if(!p)return; if(p.rights==="red"){toast("Rights red hai, post band hai");return;}
  if(!hasMedia(p) && !confirm("Media abhi nahi aaya hai — bina video/audio/thumbnail dekhe approve karein?\nApprove se post nahi hoga, posting backend karega."))return;

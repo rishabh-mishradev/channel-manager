@@ -662,6 +662,23 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                     seed=f"job:{item.get('id')}")
             except Exception:
                 pass
+        # RamTech P0 gate: 72h daava / privacy / mockup-HOLD
+        if _ch == "ramtech":
+            import ramtech_p0 as _rp
+            _g = _rp.gate(item)
+            if not _g["ok"]:
+                _st = "blocked"  # hold bhi blocked lifecycle, wajah saaf
+                supabase_sync.apply_job_result(state, item.get("id"), {
+                    "generation_status": _st, "kind": kind,
+                    "generation_error": _g["wajah"],
+                    "generation_note": "HOLD concept" if _g.get("status")=="hold" else "gate"})
+                summary.append({"id": item.get("id"),
+                    "container": entry["container"], "channel": _ch,
+                    "kind": kind, "generation_status": _st,
+                    "generation_lifecycle": "blocked", "media_url": "",
+                    "thumbnail_url": "", "artifact": "", "route": "",
+                    "error": _g["wajah"], "media_note": "", "note": "ramtech-p0 gate"})
+                continue
         # Running pehle state mein + turant upsert (on_status) — app
         # mein Queued atka na dikhe jab asal kaam chal raha ho.
         supabase_sync.mark_job_running(state, item.get("id"))
@@ -708,6 +725,12 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                         "combo_key") or item.get("kind") or ""),
                     audio=str(item.get("kind") or ""),
                     job_id=str(item.get("id") or ""))
+                if (item.get("channel") or "") == "ramtech":
+                    import ramtech_p0 as _rp2
+                    _rp2.ledger_record(state, topic=str(item.get("topic") or item.get("title") or ""),
+                        hook=str(item.get("hook_line") or item.get("title") or ""),
+                        demo=str(item.get("visual_source") or "real"),
+                        cta=str(item.get("cta") or ""), job_id=str(item.get("id") or ""))
                 if kind in ("song", "song_reel"):
                     result["song_outputs"] = p0_amal.song_outputs()
             except Exception:
@@ -847,6 +870,12 @@ def posting_plans(state, local_files=None, today=None, poster=None):
             continue
         channel = post.get("channel")
         if channel not in supabase_sync.CHANNEL_NAMES:
+            continue
+        import ramtech_p0 as _rp3
+        _av = _rp3.approval_valid(post)
+        if post.get("approval_fingerprint") and not _av["ok"]:
+            plans.append({"id": post.get("id"), "channel": channel,
+                          "status": "blocked", "error": _av["wajah"]})
             continue
         allowed, why = posting.posting_gate(today=today)
         path = local_files.get(post.get("id"))

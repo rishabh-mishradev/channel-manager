@@ -224,6 +224,11 @@ def run(env=None, pack=None, client=None, runners=None,
         supabase_sync.renew_signed_urls(state, _renew) if _renew
         else {"renewed": 0, "failed": [], "skipped_no_path": 0})
     summary["song_reel_seed"] = ensure_song_reel_job(state, env)
+    try:
+        import ramtech_p0 as _rp
+        summary["ramtech_weekly_seed"] = _rp.weekly_seed(state)
+    except Exception as e:
+        summary["ramtech_weekly_seed"] = {"error": str(e)[:200]}
     # Test reel pehle se seed nahi: song reel MP4 de de toh dohra
     # render/quota bekaar. Neeche MP4 na bane tabhi fallback seed.
     uploader = client.upload_media
