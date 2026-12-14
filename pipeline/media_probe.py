@@ -10,10 +10,12 @@ import shutil
 import subprocess
 
 
-def probe_media(path):
+def probe_media(path, width=1080, height=1920, min_duration=3,
+                max_duration=180):
     out = {"path": path, "ok": False, "problems": [], "duration": 0,
            "width": 0, "height": 0, "video_codec": "", "audio_codec": "",
-           "pix_fmt": "", "fps": 0, "bytes": 0}
+           "pix_fmt": "", "fps": 0, "bytes": 0, "video_streams": 0,
+           "audio_streams": 0}
     if not path or not os.path.isfile(path):
         out["problems"].append(f"file nahi mili: {path}")
         return out
@@ -37,6 +39,14 @@ def probe_media(path):
     except (TypeError, ValueError):
         out["duration"] = 0
     streams = data.get("streams") or []
+    out["video_streams"] = sum(1 for s in streams
+                                if s.get("codec_type") == "video")
+    out["audio_streams"] = sum(1 for s in streams
+                                if s.get("codec_type") == "audio")
+    if out["video_streams"] != 1 or out["audio_streams"] != 1:
+        out["problems"].append(
+            f"stream ginati video={out['video_streams']} "
+            f"audio={out['audio_streams']} hai, 1+1 chahiye")
     video = next((s for s in streams if s.get("codec_type") == "video"),
                  None)
     audio = next((s for s in streams if s.get("codec_type") == "audio"),
@@ -57,9 +67,10 @@ def probe_media(path):
         if out["video_codec"] != "h264":
             out["problems"].append(
                 f"video codec {out['video_codec']!r} hai, h264 chahiye")
-        if (out["width"], out["height"]) != (1080, 1920):
+        if (out["width"], out["height"]) != (width, height):
             out["problems"].append(
-                f"size {out['width']}x{out['height']} hai, 1080x1920 chahiye")
+                f"size {out['width']}x{out['height']} hai, "
+                f"{width}x{height} chahiye")
         if out["pix_fmt"] != "yuv420p":
             out["problems"].append(
                 f"pix_fmt {out['pix_fmt']!r} hai, yuv420p chahiye (phone-safe)")
@@ -72,9 +83,10 @@ def probe_media(path):
         if out["audio_codec"] != "aac":
             out["problems"].append(
                 f"audio codec {out['audio_codec']!r} hai, aac chahiye")
-    if not (3 <= out["duration"] <= 180):
+    if not (min_duration <= out["duration"] <= max_duration):
         out["problems"].append(
-            f"duration {out['duration']}s hai, 3-180s chahiye")
+            f"duration {out['duration']}s hai, "
+            f"{min_duration}-{max_duration}s chahiye")
     out["ok"] = not out["problems"]
     return out
 

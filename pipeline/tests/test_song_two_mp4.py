@@ -1,0 +1,126 @@
+"""Gate 6: gaane se DO alag MP4 — full 16:9 + teaser 9:16 <=30s,
+dono ffprobe jaanch, alag SHA, queue wiring se dono asset register.
+Audio/background test fixture hai (CI offline) — asal gaana ACE se
+aata hai, ye test sirf system wiring ka saboot hai."""
+import os
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import generation_jobs as gj
+import reel_factory as rf
+import song_video as sv
+from media_probe import probe_media
+
+tmp = tempfile.mkdtemp(prefix="song_two_mp4_")
+# 32s test audio (teaser kata hua 30s pakka dikhe)
+audio = os.path.join(tmp, "gaana.mp3")
+subprocess.run(
+    ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+     "-i", "aevalsrc=0.25*sin(2*PI*220*t)+0.2*sin(2*PI*330*t)"
+           ":s=48000:d=32",
+     "-c:a", "libmp3lame", "-b:a", "192k", audio], check=True)
+
+# Detail wala background fixture (blank gradient gate par rukega)
+from PIL import Image, ImageDraw
+import random
+random.seed(7)
+bgs = []
+for i in range(2):
+    img = Image.new("RGB", (1080, 1920), (30 + i * 40, 24, 60))
+    d = ImageDraw.Draw(img)
+    for k in range(1400):
+        x, y = random.randint(0, 1080), random.randint(0, 1920)
+        r = random.randint(8, 90)
+        d.ellipse([x - r, y - r, x + r, y + r],
+                  fill=(random.randint(40, 210), random.randint(30, 160),
+                        random.randint(60, 220)))
+    bgs.append(img)
+
+lines = ["Abhi shok ke liye likhta hu", "Kabhi jarurat ban jayegi"]
+job = {"id": "test-song", "channel": "snap", "kind": "song"}
+
+# --- segment hisaab: teaser pehle 30s hi, line kata hua
+segs, total = sv._segments_for(lines, 60.0, 30.0)
+assert segs == [(0, 30.0)] and total == 30.0, segs
+segs, total = sv._segments_for(lines * 2, 60.0, 30.0)
+assert [i for i, _ in segs] == [0, 1] and total == 30.0, segs
+
+# --- asal render dono
+meta = sv.render_song_outputs(
+    job, lines, os.path.join(tmp, "out"), audio, bgs=bgs,
+    bg_source="generated-line-photo via cloudflare x2")
+assert meta["status"] == "preview-ready", meta["reasons"]
+long_o, teaser_o = meta["outputs"]["long"], meta["outputs"]["teaser"]
+assert (long_o["width"], long_o["height"]) == (1920, 1080)
+assert (teaser_o["width"], teaser_o["height"]) == (1080, 1920)
+assert long_o["platform"] == "youtube"
+assert teaser_o["platform"] == "instagram"
+assert long_o["probe"]["ok"] and teaser_o["probe"]["ok"], (
+    long_o["probe"], teaser_o["probe"])
+assert long_o["probe"]["video_codec"] == "h264"
+assert long_o["probe"]["audio_codec"] == "aac"
+assert long_o["probe"]["pix_fmt"] == "yuv420p"
+assert 30 < long_o["duration_sec"] <= 32.5, long_o["duration_sec"]
+assert teaser_o["duration_sec"] <= 30.5, teaser_o["duration_sec"]
+assert long_o["sha256"] != teaser_o["sha256"]
+assert long_o["probe"]["video_streams"] == 1
+assert long_o["probe"]["audio_streams"] == 1
+assert teaser_o["probe"]["video_streams"] == 1
+assert teaser_o["probe"]["audio_streams"] == 1
+assert long_o["bytes"] > 10000 and teaser_o["bytes"] > 10000
+print("do-mp4 render+ffprobe PASS",
+      f"long {long_o['duration_sec']}s {long_o['bytes']}B",
+      f"teaser {teaser_o['duration_sec']}s {teaser_o['bytes']}B")
+
+# --- probe galat size / lamba teaser pakadta hai (fail-closed)
+bad = probe_media(long_o["file"], width=1080, height=1920)
+assert not bad["ok"] and any("1920x1080" in p or "1080x1920" in p
+                             for p in bad["problems"]), bad
+bad2 = probe_media(long_o["file"], width=1920, height=1080,
+                   max_duration=30.5)
+assert not bad2["ok"], bad2
+print("probe fail-closed PASS")
+
+# --- queue wiring: song_reel job -> dono MP4, dono upload, dono asset
+gj._run_song = lambda item, out_dir, env: {
+    "generation_status": "done", "file": audio, "artifact": "gaana.mp3"}
+import song_video as _sv
+_sv.render_song_outputs = lambda job_, lines_, out_dir, audio_path: meta
+state = {"posts": [{"id": "song-post", "channel": "snap",
+                    "generation_kind": "song_reel",
+                    "generation_status": "queued", "status": "SCRIPT",
+                    "lyrics": "\n".join(lines)}],
+         "generation_jobs": [], "noveltyLedger": []}
+uploads = []
+
+
+def uploader(path, object_path):
+    uploads.append(object_path)
+    return {"url": f"https://example.test/{object_path}",
+            "bucket": "media", "object_path": object_path}
+
+
+summary = gj.run_queued_jobs(state, os.path.join(tmp, "queue"),
+                             env={}, uploader=uploader)
+assert summary[0]["generation_status"] == "done", summary
+so = summary[0]["song_outputs"]
+assert set(so) == {"long", "teaser"}, so
+assert so["long"]["sha256"] != so["teaser"]["sha256"]
+assert so["long"]["media_url"].endswith("-long.mp4")
+assert so["teaser"]["media_url"].endswith("-teaser.mp4")
+assert len(uploads) == 2, uploads
+reg = state.get("assetRegistry") or []
+types = sorted(e.get("content_type") for e in reg)
+assert types == ["song_long", "song_teaser"], reg
+assert all(e.get("audio_sha") for e in reg), reg
+post = state["posts"][0]
+assert post["status"] == "READY", post
+assert post["song_outputs"]["long"]["probe"]["ok"]
+assert post["song_outputs"]["teaser"]["duration_sec"] <= 30.5
+assert "file" not in post["song_outputs"]["long"]  # local path state mein nahi
+assert so["long"]["asset_id"] and so["teaser"]["asset_id"]
+assert so["long"]["asset_id"] != so["teaser"]["asset_id"]
+print("queue wiring PASS (dono upload + dono asset + READY)")
+print("song-two-mp4 PASS")
