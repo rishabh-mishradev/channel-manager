@@ -311,7 +311,11 @@ class SupabaseState:
         try:
             from media_host import supabase_signed_url
             env2 = dict(self.env)
-            env2.setdefault("SUPABASE_SERVICE_KEY", self._key)
+            # Khaali override jad (ChatGPT P0): workflow mein secret na
+            # ho toh SUPABASE_SERVICE_KEY="" env mein aa jata hai aur
+            # setdefault use badalta nahi — signed URL bina wajah fail.
+            if not (env2.get("SUPABASE_SERVICE_KEY") or "").strip():
+                env2["SUPABASE_SERVICE_KEY"] = self._key
             env2["SUPABASE_URL"] = self.url
             signed = supabase_signed_url(object_path, expires_in=604800,
                                          env=env2)
@@ -684,6 +688,56 @@ def normalize_generation_jobs(state):
     return state
 
 
+def lifecycle_of(status, item=None):
+    """Queued/Running/Generated/Ready/Blocked — app ke saath ek naam."""
+    st = str(status or "").lower()
+    if st == "blocked":
+        return "blocked"
+    if st == "running":
+        return "running"
+    if st == "queued":
+        return "queued"
+    if st == "rendered":
+        return "rendered"      # file bani, upload baaki/fail — retry
+    if st == "uploaded":
+        return "uploaded"      # cloud par hai, READY baaki
+    if st == "done":
+        if item and item.get("status") == "READY":
+            return "ready"
+        if item and (item.get("media_url") or item.get("video_url")
+                     or item.get("audio_url")):
+            return "uploaded"
+        return "generated"
+    return st
+
+
+def _stale_running(item, now=None):
+    """Crash/timeout par 'running' atka job hamesha ke liye mara nahi:
+    started_at 3 ghante se purana (ya hai hi nahi) toh dobara queued."""
+    import datetime
+    raw = str(item.get("started_at") or "")
+    if not raw:
+        return True
+    try:
+        started = datetime.datetime.fromisoformat(
+            raw.replace("Z", "+00:00"))
+        if started.tzinfo is None:
+            started = started.replace(tzinfo=datetime.timezone.utc)
+        current = now or datetime.datetime.now(datetime.timezone.utc)
+        return (current - started).total_seconds() > 3 * 3600
+    except ValueError:
+        return True
+
+
+def mark_job_running(state, job_id, now=None):
+    """Job shuru hote hi Running state mein likho (nightly ise turant
+    upsert karta hai, app sync par Running dikhega — Queued par atka
+    jhooth nahi). Jude post par bhi wahi haal."""
+    return apply_job_result(state, job_id, {
+        "generation_status": "running", "generation_error": "",
+        "started_at": _now_iso(now), "_keep_generated_at": True}, now=now)
+
+
 def find_queued_jobs(state):
     """Queued kaam uthao: pehle generation_jobs (canonical), phir woh
     post jiska job nahi hai. Post + uska job dono queued hon toh kaam
@@ -699,6 +753,15 @@ def find_queued_jobs(state):
              if isinstance(p, dict)}
     queued_post_ids, seen_ids = set(), set()
     for job in state["generation_jobs"]:
+        if job.get("generation_status") == "running" and _stale_running(job):
+            job["generation_status"] = "queued"
+            job["generation_lifecycle"] = "queued"
+            job["generation_error"] = ("pichhla run Running par atka tha "
+                                       "(crash/timeout) — dobara queue")
+        if job.get("generation_status") == "rendered" and \
+                int(job.get("retry_count") or 0) < 3:
+            job["generation_status"] = "queued"   # upload retry: dobara render+upload
+            job["generation_lifecycle"] = "queued"
         if job.get("generation_status") != "queued":
             continue
         if job.get("id") in seen_ids:
@@ -717,6 +780,10 @@ def find_queued_jobs(state):
     for post in state.get("posts") or []:
         if not isinstance(post, dict):
             continue
+        if post.get("generation_status") == "running" \
+                and _stale_running(post):
+            post["generation_status"] = "queued"
+            post["generation_lifecycle"] = "queued"
         if post.get("generation_status") != "queued":
             continue
         if post.get("id") in queued_post_ids or post.get("id") in seen_ids:
@@ -767,6 +834,21 @@ def apply_job_result(state, job_id, result, now=None):
             if not isinstance(item, dict) or item.get("id") not in target_ids:
                 continue
             item["generation_status"] = status
+            if result.get("started_at"):
+                item["started_at"] = result["started_at"]
+            elif status == "running" and not item.get("started_at"):
+                item["started_at"] = _now_iso(now)
+            if status in ("done", "blocked"):
+                item["finished_at"] = _now_iso(now)
+            if status == "rendered":
+                item["rendered_at"] = _now_iso(now)
+                item["retry_count"] = int(item.get("retry_count") or 0) + 1
+                item["upload_status"] = "failed"
+            if result.get("media_url") or result.get("video_url") \
+                    or result.get("audio_url") or result.get("thumbnail_url"):
+                item["uploaded_at"] = _now_iso(now)
+                item["upload_status"] = "uploaded"
+            item["generation_lifecycle"] = lifecycle_of(status, item)
             if container == "generation_jobs":
                 item["status"] = status     # app ka dusra naam bhi wahi haal
             if result.get("media_url"):
@@ -780,22 +862,38 @@ def apply_job_result(state, job_id, result, now=None):
             if result.get("artifact"):
                 item["generation_artifact"] = result["artifact"]
             item["generation_error"] = result.get("generation_error") or ""
-            item["generated_at"] = _now_iso(now)
+            if not result.get("_keep_generated_at"):
+                item["generated_at"] = _now_iso(now)
             if container == "posts":
                 # Asal media ban gaya toh post Approval (READY) mein
                 # jayega — pehle done job ke baad bhi post SCRIPT par
                 # atka rehta tha, player dikhta hi nahi tha (14 Dec).
-                if status == "done" and (result.get("media_url")
-                                         or result.get("video_url")
-                                         or result.get("audio_url")) \
+                # Thumbnail/photo done hona reel Ready hona NAHI hai:
+                # READY sirf asal video/audio par (kind jaanch ke saath).
+                _kind = str(result.get("kind")
+                            or item.get("generation_kind") or "").lower()
+                if status == "done" and _kind not in ("thumbnail", "image") \
+                        and (result.get("video_url")
+                             or result.get("audio_url")
+                             or (result.get("media_url")
+                                 and _kind in ("reel", "song", "template", ""))) \
                         and item.get("status") in ("IDEA", "SCRIPT",
                                                    "MAKING", ""):
                     item["status"] = "READY"
+                    item["generation_lifecycle"] = "ready"
                 lines = [ln for ln in
                          str(item.get("analysisNote") or "").splitlines()
                          if not ln.startswith(NOTE_PREFIX)]
                 lines.append(note_line)
                 item["analysisNote"] = "\n".join(lines)
             touched += 1
+    if status == "done":
+        _ready_ids = {p.get("id") for p in st.get("posts") or []
+                      if isinstance(p, dict) and p.get("status") == "READY"
+                      and p.get("id") in target_ids}
+        if _ready_ids:
+            for job in st.get("generation_jobs") or []:
+                if isinstance(job, dict) and job.get("id") in target_ids:
+                    job["generation_lifecycle"] = "ready"
     st["updatedAt"] = _now_iso(now)
     return touched

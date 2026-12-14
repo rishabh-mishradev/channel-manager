@@ -174,7 +174,8 @@ def run(env=None, pack=None, client=None, runners=None,
     summary["test_reel_seed"] = ensure_reel_job(state, env)
     uploader = client.upload_media
     jobs = generation_jobs.run_queued_jobs(
-        state, out_dir, env=env, runners=runners, uploader=uploader)
+        state, out_dir, env=env, runners=runners, uploader=uploader,
+        on_status=lambda st: client.upsert(st))
     summary["generation_jobs"] = jobs
     # Ledger table mein bhi hisaab (table na bani ho toh wajah, rukna nahi)
     ledger = [client.upsert_generation_job(j) for j in jobs

@@ -38,8 +38,21 @@ jobs:
           python-version: "3.12"
       - name: Render deps (reel_factory ke liye — ffmpeg runner par hai)
         run: |
-          pip install --quiet pillow numpy
-          sudo apt-get install -y -qq fonts-noto-core fonts-dejavu-core >/dev/null 2>&1 || true
+          pip install --quiet -r requirements-render.txt
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-noto-core fonts-noto-extra fonts-dejavu-core
+          python3 - <<'PYEOF'
+          import sys; sys.path.insert(0, "pipeline")
+          import reel_factory as rf
+          checks = rf.font_check()
+          for name, c in checks.items():
+              print(name, c)
+          bad = [n for n, c in checks.items() if not c["ok"]]
+          if bad:
+              raise SystemExit(f"font asal load fail: {bad}")
+          import edge_tts, websockets
+          print("edge-tts/websockets import ok")
+          PYEOF
       - name: Nightly chakkar (pack + queued job + Supabase sync)
         env:
           POSTING_ENABLED: "false"
@@ -61,7 +74,6 @@ jobs:
           ENSURE_REEL_JOB: ${{ github.event_name == 'workflow_dispatch' }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           # Optional: app ki user-id row pakki karni ho toh ye secret
           # banao; na ho toh backend khud user-id row dhoondhta hai,
           # legacy 'rishabh' sirf fallback hai (supabase_sync.py).
@@ -105,14 +117,12 @@ jobs:
       - name: MP4 saboot jaanch (ffprobe)
         if: github.event_name == 'workflow_dispatch'
         run: |
-          mp4=$(find output/generation -name '*.mp4' -size +10k | head -1)
-          if [ -z "$mp4" ]; then
-            echo "::error::Koi asal MP4 nahi bana — generation fail hai, summary dekho"
+          # Sakht acceptance: 1080x1920 h264/aac yuv420p fps duration
+          # — sirf MP4 milna saboot nahi (ChatGPT P0)
+          if ! python3 pipeline/media_probe.py; then
             cat nightly-summary.json || true
             exit 1
           fi
-          echo "MP4 mila: $mp4 ($(stat -c%s "$mp4") bytes)"
-          ffprobe -v error -show_entries stream=codec_type,codec_name,width,height -show_entries format=duration,size -of default=noprint_wrappers=1 "$mp4"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

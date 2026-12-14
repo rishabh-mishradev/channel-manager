@@ -86,6 +86,35 @@ SANS_R = _pick_font("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
                     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
                     "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
                     r"C:\Windows\Fonts\arialbd.ttf")
+DEVANAGARI = _pick_font(
+    "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSerifDevanagari-Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    r"C:\Windows\Fonts\Nirmala.ttc",
+    r"C:\Windows\Fonts\Nirmala.ttf",
+    r"C:\Windows\Fonts\mangalb.ttf")
+
+
+def font_check():
+    """Font asal mein load hota hai ya sirf path hai — Pillow se khol
+    kar jaancho (ChatGPT P0: fonts-noto install + asal load). Wapas
+    {naam: {path, ok, wajah}}; workflow ispar fail hoga."""
+    from PIL import ImageFont
+    out = {}
+    for name, path in (("serif", SERIF), ("sans", SANS),
+                       ("sans_r", SANS_R), ("devanagari", DEVANAGARI)):
+        try:
+            f = ImageFont.truetype(path, 42)
+            # Devanagari + Latin dono ke akshar naap kar dekho (tofu
+            # dabba bhi width deta hai, isliye naam bhi jaancho)
+            ok = f.getlength("Mohabbat") > 0 and f.getlength("मोहब्बत") > 0
+            out[name] = {"path": path, "ok": bool(ok),
+                         "family": f.getname()[0]}
+        except Exception as e:  # noqa: BLE001
+            out[name] = {"path": path, "ok": False, "wajah": str(e)}
+    return out
+
+
 ACE_STYLE = ("Emotional Indian Punjabi-Hindi romantic sad acoustic ballad, "
              "soulful male vocal, soft acoustic guitar, warm piano, subtle "
              "tabla, mellow strings, intimate studio mix")
@@ -1181,6 +1210,37 @@ def _read_wav_mono(path):
     return np.frombuffer(raw, dtype=np.float32).copy()
 
 
+import re as _re
+_VOICE_RE = _re.compile(r"^[a-z]{2}-[A-Z]{2}-[A-Za-z]+Neural$")
+_RATE_RE = _re.compile(r"^[+-]\d+%$")
+_PITCH_RE = _re.compile(r"^[+-]\d+Hz$")
+
+
+def validate_voice_profile(prof):
+    """Voice naam/rate/pitch jaanch — galat profile par TTS chup-chaap
+    fail hone ke bajaye saaf wajah (ChatGPT P0)."""
+    problems = []
+    if not _VOICE_RE.match(str(prof.get("voice") or "")):
+        problems.append(f"voice naam galat: {prof.get('voice')!r} "
+                        "(hi-IN-SwaraNeural jaisa chahiye)")
+    if not _RATE_RE.match(str(prof.get("rate") or "")):
+        problems.append(f"rate galat: {prof.get('rate')!r} (-8% jaisa)")
+    if not _PITCH_RE.match(str(prof.get("pitch") or "")):
+        problems.append(f"pitch galat: {prof.get('pitch')!r} (+2Hz jaisa)")
+    return problems
+
+
+def validate_voice_part(part, line):
+    """Bani awaaz asal hai: lambai, peak, khamoshi nahi."""
+    problems = []
+    dur = float(part.get("duration") or 0)
+    if not (0.4 <= dur <= 20):
+        problems.append(f"awaaz lambai {dur}s ajeeb hai ({line!r})")
+    if float(part.get("peak") or 0) < 0.05:
+        problems.append(f"awaaz lagbhag khamosh hai ({line!r})")
+    return problems
+
+
 def synth_voice(lines, kind, assets_dir):
     """Har line poori EK saans mein Edge TTS se. Returns list of
     {samples(float32 mono), duration, peak, spoken}. Cache assets/voice
@@ -1189,6 +1249,9 @@ def synth_voice(lines, kind, assets_dir):
     import time
     import numpy as np
     prof = VOICE_PROFILES[kind]
+    _vp = validate_voice_profile(prof)
+    if _vp:
+        raise RuntimeError("voice profile galat: " + "; ".join(_vp))
     here = os.path.dirname(os.path.abspath(__file__))
     tunnel = os.path.join(here, "edge_tts_tunnel.py")
     vdir = os.path.join(assets_dir, "voice")
@@ -1204,11 +1267,15 @@ def synth_voice(lines, kind, assets_dir):
             last = None
             for attempt in range(3):
                 try:
-                    subprocess.check_call(
+                    _r = subprocess.run(
                         [_tts_python(), tunnel, spoken, prof["voice"], mp3,
                          prof["rate"], prof["pitch"]],
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                        timeout=90)
+                        capture_output=True, text=True, timeout=90)
+                    if _r.returncode != 0:
+                        raise RuntimeError(
+                            "edge-tts tunnel fail: "
+                            + ((_r.stderr or _r.stdout or "").strip()[-300:]
+                               or f"exit {_r.returncode}"))
                     if os.path.getsize(mp3) > 2000:
                         break
                     raise RuntimeError("TTS khaali file")
@@ -1233,9 +1300,13 @@ def synth_voice(lines, kind, assets_dir):
         rms = float(np.sqrt(np.mean(x ** 2))) or 1.0
         gain = min(10 ** (-19 / 20) / rms, 0.90 / (np.abs(x).max() or 1))
         x = (x * gain).astype(np.float32)
-        parts.append({"samples": x, "duration": round(len(x) / 44100, 3),
-                      "peak": round(float(np.abs(x).max()), 3),
-                      "spoken": spoken})
+        part = {"samples": x, "duration": round(len(x) / 44100, 3),
+                "peak": round(float(np.abs(x).max()), 3),
+                "spoken": spoken}
+        _bad = validate_voice_part(part, line)
+        if _bad:
+            raise RuntimeError("voice validation fail: " + "; ".join(_bad))
+        parts.append(part)
     return parts
 
 

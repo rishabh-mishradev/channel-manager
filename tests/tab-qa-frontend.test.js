@@ -272,7 +272,7 @@ check("6 migrate: backend media/generation/posted field udte nahi", () => {
 /* 3 — sw.js cache suraksha (static + asal simulation) */
 check("3 sw.js: same-origin + r.ok + basic hi cache, version badha", async () => {
   const sw = fs.readFileSync(path.join(__dirname, "..", "sw.js"), "utf8");
-  assert.ok(sw.includes('const CACHE="mgmt-v16"'));
+  assert.ok(sw.includes('const CACHE="mgmt-v17"'));
   assert.ok(sw.includes("url.origin!==self.location.origin"));
   assert.ok(sw.includes("r.ok") && sw.includes('r.type==="basic"'));
   assert.ok(sw.includes('e.request.method!=="GET"'));
@@ -514,7 +514,7 @@ check("milan Pipeline: job status + wajah + media dikhta hai", () => {
   t.renderPipeline();
   const html = els.get("pipelineBoard").innerHTML;
   assert.ok(html.includes("generation_jobs"), html.slice(0, 400));
-  assert.ok(html.includes("Hostel reel") && html.includes("blocked"), html);
+  assert.ok(html.includes("Hostel reel") && html.includes("Blocked"), html);
   assert.ok(html.includes("photo key nahi hai"), html);
   assert.ok(html.includes("Gaana reel") && html.includes("media kholo"), html);
 });
@@ -524,7 +524,10 @@ check("milan SEO job: script + generation_kind backend ko jata hai", () => {
   win.seoToPipeline("snap");
   const job = t.getDb().generation_jobs[0];
   assert.strictEqual(job.generation_kind, "reel");
-  assert.ok(job.script.includes("nightly/backend"), job.script);
+  /* SEO generic line script nahi hai — khaali script par backend
+     asal script banata hai, generic line reel par nahi chhapti. */
+  assert.strictEqual(job.script, "");
+  assert.ok(job.topic, "topic backend ko jana chahiye");
   assert.ok(job.description && job.caption);
 });
 check("milan sync: generation_jobs + nightlyAnalytics cloud push mein jate hain", async () => {

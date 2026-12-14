@@ -415,10 +415,22 @@ def _run_reel(item, out_dir, env):
         out["file"] = meta.get("file")     # artifact mein phir bhi jaye
         out["artifact"] = os.path.basename(meta.get("file") or "")
         return out
+    # Sakht ffprobe acceptance: 1080x1920 h264/aac yuv420p na ho toh
+    # done nahi, blocked + wajah (file artifact mein phir bhi jayegi)
+    from media_probe import probe_media
+    probe = probe_media(meta.get("file"))
+    if not probe["ok"]:
+        out = _blocked("MP4 ffprobe acceptance fail: "
+                       + "; ".join(probe["problems"]))
+        out["file"] = meta.get("file")
+        out["artifact"] = os.path.basename(meta.get("file") or "")
+        out["probe"] = probe
+        return out
     return _done(meta.get("file"),
                  os.path.basename(meta.get("file") or "reel.mp4"),
                  {"route": meta.get("background_source") or "",
-                  "duration_sec": meta.get("duration_sec")})
+                  "duration_sec": meta.get("duration_sec"),
+                  "probe": probe})
 
 
 def _run_template(item, out_dir, env):
@@ -506,6 +518,7 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
             up = {"error": supabase_sync.redact(str(e), env)}
         if up.get("url"):
             result["media_url"] = up["url"]
+            result["upload_status"] = "uploaded"
             # App player field kind ke hisaab se (thumbnail poster,
             # gaana audio, reel video) — apply_job_result inhe state
             # mein likhta hai.
@@ -516,6 +529,15 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
                 result[field] = up["url"]
             result["media_note"] = up.get("note") or ""
         else:
+            # Rendered != Uploaded != READY (ChatGPT P0): file bani par
+            # cloud par nahi gayi toh 'done' jhooth hai. Status
+            # 'rendered' — agla nightly retry karega (retry_count<3),
+            # post READY nahi hoga, wajah saaf rahegi.
+            result["generation_status"] = "rendered"
+            result["upload_status"] = "failed"
+            result["generation_error"] = (
+                "file bani (rendered) par upload fail: "
+                f"{up.get('error')} — agla nightly retry karega")
             result["media_note"] = ("public URL nahi bana "
                                     f"({up.get('error')}) — file "
                                     "nightly artifact mein hai")
@@ -523,7 +545,7 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
 
 
 def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
-                    limit=None):
+                    limit=None, on_status=None):
     """State ke saare queued job chalao, nateeja state mein likho.
     Wapas summary list (secret kabhi nahi, file path sirf naam)."""
     env = env if env is not None else os.environ
@@ -597,14 +619,33 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                     seed=f"job:{item.get('id')}")
             except Exception:
                 pass
+        # Running pehle state mein + turant upsert (on_status) — app
+        # mein Queued atka na dikhe jab asal kaam chal raha ho.
+        supabase_sync.mark_job_running(state, item.get("id"))
+        if on_status:
+            try:
+                on_status(state)
+            except Exception:
+                pass            # status upsert fail = kaam na ruke
         result = run_job(run_item, job_dir, env=env, runners=runners,
                          uploader=uploader)
         supabase_sync.apply_job_result(state, item.get("id"), result)
+        if on_status:
+            try:
+                on_status(state)
+            except Exception:
+                pass
         summary.append({
             "id": item.get("id"), "container": entry["container"],
             "channel": item.get("channel") or "snap",
             "kind": result.get("kind"),
             "generation_status": result["generation_status"],
+            "generation_lifecycle": supabase_sync.lifecycle_of(
+                result["generation_status"],
+                next((p for p in state.get("posts") or []
+                      if isinstance(p, dict)
+                      and p.get("id") in (item.get("id"),
+                                          item.get("post_id"))), None)),
             "media_url": result.get("media_url") or "",
             "thumbnail_url": result.get("thumbnail_url") or "",
             "artifact": result.get("artifact") or "",

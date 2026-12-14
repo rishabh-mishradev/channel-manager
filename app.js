@@ -123,6 +123,8 @@ function _cleanPost(x){
  media_url:safeMediaUrl(x.media_url),video_url:safeMediaUrl(x.video_url),audio_url:safeMediaUrl(x.audio_url),
  thumbnail_url:safeMediaUrl(x.thumbnail_url),generation_status:String(x.generation_status||""),
  generation_error:String(x.generation_error||""),generation_artifact:String(x.generation_artifact||""),
+ generation_kind:String(x.generation_kind||""),generation_lifecycle:String(x.generation_lifecycle||""),
+ started_at:String(x.started_at||""),finished_at:String(x.finished_at||""),
  generated_at:String(x.generated_at||""),
  requested_at:String(x.requested_at||""),approved_at:String(x.approved_at||""),
  approval_status:String(x.approval_status||""),posting_status:String(x.posting_status||""),
@@ -135,15 +137,44 @@ function _cleanPost(x){
 function safeMediaUrl(u){ const v=String(u||"").trim();
  return (/^https?:\/\//i.test(v)||/^blob:/i.test(v)||/^\/(?!\/)/.test(v)||/^[\w.-]+\//.test(v))?v:""; }
 function postMedia(p){ if(!p) return {};
- return {video:safeMediaUrl(p.video_url)||(/\.(mp4|webm|mov)(\?|#|$)/i.test(p.media_url||"")?safeMediaUrl(p.media_url):""),
-  audio:safeMediaUrl(p.audio_url)||(/\.(mp3|m4a|ogg|wav)(\?|#|$)/i.test(p.media_url||"")?safeMediaUrl(p.media_url):""),
-  thumb:safeMediaUrl(p.thumbnail_url),
-  generic:(!p.video_url&&!p.audio_url)?safeMediaUrl(p.media_url):""}; }
+ /* Post par media_url na aaya ho par jude job par ho (sync aadha) toh
+    player wahi chalaye — Approval khaali dikhana jhooth hoga. */
+ const jobs=(typeof db!=="undefined"&&Array.isArray(db.generation_jobs))
+  ?db.generation_jobs.filter(j=>j.post_id===p.id):[];
+ const jm=k=>{ for(let i=jobs.length-1;i>=0;i--){ const v=safeMediaUrl(jobs[i][k]); if(v) return v; } return ""; };
+ const media=safeMediaUrl(p.media_url)||jm("media_url");
+ const video=safeMediaUrl(p.video_url)||jm("video_url");
+ const audio=safeMediaUrl(p.audio_url)||jm("audio_url");
+ return {video:video||(/\.(mp4|webm|mov)(\?|#|$)/i.test(media)?media:""),
+  audio:audio||(/\.(mp3|m4a|ogg|wav)(\?|#|$)/i.test(media)?media:""),
+  thumb:safeMediaUrl(p.thumbnail_url)||jm("thumbnail_url"),
+  generic:(!video&&!audio)?media:""}; }
 function hasMedia(p){ const m=postMedia(p); return !!(m.video||m.audio||m.thumb||m.generic); }
+/* Generation lifecycle — ek hi sach har jagah: Queued -> Running ->
+   Rendered (file bani, upload baaki) -> Uploaded (cloud par) ->
+   Ready (Approval player) / Blocked (wajah).
+   Backend status queued/running/done/blocked rakhta hai; done+media
+   aur post READY ho toh Ready, done par media/READY na ho toh Generated. */
+function genLifecycle(x,post){
+ const st=String((x&&x.generation_status)||(x&&x.status)||"").toLowerCase();
+ const lc=String((x&&x.generation_lifecycle)||"").toLowerCase();
+ if(st==="blocked"||lc==="blocked") return "Blocked";
+ if(st==="rendered"||lc==="rendered") return "Rendered";
+ if(st==="uploaded"||lc==="uploaded") return "Uploaded";
+ if(st==="running"||lc==="running") return "Running";
+ if(st==="queued"||lc==="queued") return "Queued";
+ if(st==="done"||lc==="generated"||lc==="ready"){
+   if(lc==="ready"||(post&&post.status==="READY")) return "Ready";
+   return "Generated"; }
+ return lc?lc[0].toUpperCase()+lc.slice(1):""; }
+function jobForPost(post,kind){
+ const jobs=Array.isArray(db.generation_jobs)?db.generation_jobs:[];
+ const mine=jobs.filter(j=>j.post_id===post.id&&(!kind||j.generation_kind===kind));
+ return mine[mine.length-1]||null; }
 /* Approval tab ka player — media ho toh asal preview, na ho toh saaf khaali haal */
 function mediaPlayerHTML(p){ const m=postMedia(p);
- if(m.video) return `<div class="media-preview"><video controls preload="metadata" src="${esc(m.video)}"${m.thumb?` poster="${esc(m.thumb)}"`:""}></video></div>`;
- if(m.audio) return `<div class="media-preview">${m.thumb?`<img class="media-thumb" src="${esc(m.thumb)}" alt="Thumbnail preview">`:""}<audio controls preload="metadata" src="${esc(m.audio)}"></audio></div>`;
+ if(m.video) return `<div class="media-preview"><video controls preload="metadata" playsinline src="${esc(m.video)}"${m.thumb?` poster="${esc(m.thumb)}"`:""}></video><div class="meta"><a href="${esc(m.video)}" target="_blank" rel="noopener">Video kholo / download</a></div></div>`;
+ if(m.audio) return `<div class="media-preview">${m.thumb?`<img class="media-thumb" src="${esc(m.thumb)}" alt="Thumbnail preview">`:""}<audio controls preload="metadata" src="${esc(m.audio)}"></audio><div class="meta"><a href="${esc(m.audio)}" target="_blank" rel="noopener">Gaana kholo / download</a></div></div>`;
  if(m.thumb) return `<div class="media-preview"><img class="media-thumb" src="${esc(m.thumb)}" alt="Thumbnail preview"></div>`;
  if(m.generic) return `<div class="media-preview"><a href="${esc(m.generic)}" target="_blank" rel="noopener">Media kholo (preview nahi ban paya)</a></div>`;
  return `<div class="media-empty">Media abhi nahi aaya — video/audio/thumbnail backend se aane par yahi dikhega. Bina dekhe approve karna hai toh warning par haan karna hoga.</div>`; }
@@ -207,6 +238,14 @@ function migrate(d){
     caption:String(j.caption||""),generation_kind:String(j.generation_kind||j.kind||""),
     status:st,generation_status:st,requested_at:String(j.requested_at||""),
     source:String(j.source||""),media_url:safeMediaUrl(j.media_url),
+    video_url:safeMediaUrl(j.video_url),audio_url:safeMediaUrl(j.audio_url),
+    thumbnail_url:safeMediaUrl(j.thumbnail_url),lyrics:String(j.lyrics||""),
+    lines:Array.isArray(j.lines)?j.lines.map(String):[],
+    reel_kind:String(j.reel_kind||""),thumbnail_title:String(j.thumbnail_title||""),
+    image_prompt:String(j.image_prompt||""),topic:String(j.topic||""),
+    generation_lifecycle:String(j.generation_lifecycle||""),
+    started_at:String(j.started_at||""),finished_at:String(j.finished_at||""),
+    route:String(j.route||""),generation_note:String(j.generation_note||""),
     generation_error:String(j.generation_error||""),
     generation_artifact:String(j.generation_artifact||""),
     generated_at:String(j.generated_at||"")}); }
@@ -319,18 +358,68 @@ function renderSchedule(){
 /* ---------- Pipeline ---------- */
 function backendStatusCard(){
  const jobs=Array.isArray(db.generation_jobs)?db.generation_jobs:[];
- const q=jobs.filter(j=>j.generation_status==="queued"||j.status==="queued").length;
- const done=jobs.filter(j=>j.generation_status==="done"||j.status==="done").length;
- const blocked=jobs.filter(j=>j.generation_status==="blocked"||j.status==="blocked").length;
- const jobLines=jobs.slice(-10).reverse().map(j=>{ const st=esc(j.generation_status||j.status||"");
-  return `<div class="meta">• ${esc(j.title||j.id)} — <b>${st}</b>${j.generation_error?" — "+esc(j.generation_error):""}${j.media_url?` — <a href="${esc(safeMediaUrl(j.media_url))}" target="_blank" rel="noopener">media kholo</a>`:""}${j.generation_artifact?" — artifact: "+esc(j.generation_artifact):""}</div>`; }).join("");
+ const postById={}; (db.posts||[]).forEach(p=>postById[p.id]=p);
+ const lc=j=>genLifecycle(j,postById[j.post_id]);
+ const n=name=>jobs.filter(j=>lc(j)===name).length;
+ const readyPosts=(db.posts||[]).filter(p=>p.status==="READY"&&hasMedia(p)).length;
+ const jobLines=jobs.slice(-10).reverse().map(j=>{
+  const when=j.finished_at||j.started_at||j.requested_at||"";
+  return `<div class="meta">• ${esc(j.title||j.id)} (${esc(j.generation_kind||"reel")}) — <b>${esc(lc(j)||"—")}</b>${when?" • "+esc(String(when).slice(0,16).replace("T"," ")):""}${j.generation_error?" — "+esc(j.generation_error):""}${j.media_url?` — <a href="${esc(safeMediaUrl(j.media_url))}" target="_blank" rel="noopener">media kholo</a>`:""}${j.generation_artifact?" — artifact: "+esc(j.generation_artifact):""}</div>`; }).join("");
  return `<div class="card"><h3>Backend pipeline status</h3>
- <p class="meta">Generation queue (generation_jobs): <b>${q} queued</b> • ${done} done • ${blocked} blocked. Video/song/image nightly backend (GitHub Actions, roz 02:00 IST) banata hai, browser nahi. Queue sync se Supabase jaati hai, nateeja wapas sync mein yahi dikhta hai.</p>${jobLines}
+ <p class="meta">Generation lifecycle: <b>${n("Queued")} Queued</b> • <b>${n("Running")} Running</b> • <b>${n("Rendered")} Rendered</b> • <b>${n("Uploaded")} Uploaded</b> • <b>${readyPosts} Ready</b> (Approval player) • ${n("Blocked")} Blocked. Har post par <b>Reel / Gaana / Thumbnail banao</b> dabao — asal job queue (generation_jobs) mein jayega, sync se Supabase, nightly/backend (GitHub Actions) banayega. Browser khud generation nahi karta, isliye Queued matlab abhi bana nahi hai.</p>${jobLines}
  <p class="meta">Posting taala: <b>16 Dec 2026 tak band</b> (POSTING_ENABLED=false) — approve se post nahi hota, POSTED sirf backend posted_url par.</p>
  <div class="actions"><button class="btn small" onclick="document.getElementById('syncBtn').click()">Sync karo</button>
  <a class="btn ghost small" target="_blank" rel="noopener" href="https://github.com/rishabh-mishradev/channel-manager/actions/workflows/nightly.yml">GitHub par abhi chalao (Run workflow)</a></div>
  <p class="meta">GitHub token browser mein kabhi nahi rakha — isliye trigger wahi ek click hai, baaki sab khud.</p></div>`;
 }
+/* Asal Generate button ka ek hi raasta: post se job queue mein.
+   Duplicate active job (Queued/Running, wahi post+kind) dobara nahi
+   banega. Gaane ke liye lyrics script se, na ho toh prompt — khaali
+   lyrics par job queue mein jhootha nahi jayega. */
+function queueGeneration(postId,kind,opts){ opts=opts||{};
+ kind=["reel","song","thumbnail","image"].includes(kind)?kind:"reel";
+ const post=(db.posts||[]).find(p=>p.id===postId); if(!post) return null;
+ const reason=formatViolation(post.channel,post);
+ if(reason){ toast("Roka gaya: "+reason); return null; }
+ db.generation_jobs=Array.isArray(db.generation_jobs)?db.generation_jobs:[];
+ const active=db.generation_jobs.find(j=>j.post_id===post.id&&j.generation_kind===kind
+   &&["Queued","Running","Rendered"].includes(genLifecycle(j,post)));
+ if(active){ toast("Ye kaam pehle se "+genLifecycle(active,post)+" hai — duplicate job nahi banaya"); return active; }
+ let lyrics=String(opts.lyrics||post.lyrics||"").trim();
+ if(kind==="song"&&!lyrics){
+   const script=String(post.script||"").trim();
+   if(script.split(/\n/).filter(Boolean).length>=2) lyrics=script;
+   else if(opts.prompt!==false&&typeof prompt==="function"){
+     lyrics=String(prompt("Gaane ke lyrics likho (har line alag) — bina lyrics gaana nahi banega:","")||"").trim(); }
+   if(!lyrics){ toast("Lyrics bina gaana queue mein nahi gaya — pehle script/lyrics likho"); return null; } }
+ const requested_at=new Date().toISOString();
+ const job={id:uid(),post_id:post.id,channel:post.channel,title:post.title,
+  script:/^Generation queue mein hai/.test(post.script||"")?"":(post.script||""),
+  description:post.description||"",caption:post.caption||"",
+  generation_kind:kind,status:"queued",generation_status:"queued",
+  generation_lifecycle:"queued",requested_at,started_at:"",finished_at:"",
+  source:opts.source||"Generate button",lyrics,
+  lines:lyrics?lyrics.split(/\n/).map(x=>x.trim()).filter(Boolean):[],
+  reel_kind:kind==="song"?"song":(post.reel_kind||""),
+  thumbnail_title:post.title,image_prompt:post.script||post.title,topic:post.title,
+  media_url:"",video_url:"",audio_url:"",thumbnail_url:"",
+  generation_error:"",generation_artifact:"",generated_at:""};
+ db.generation_jobs.push(job);
+ post.generation_status="queued"; post.generation_lifecycle="queued";
+ post.generation_kind=kind; post.requested_at=requested_at; post.generation_error="";
+ /* Dobara generate = phir Ban rahi; Approved/Posted ko haath nahi */
+ if(["IDEA","SCRIPT","READY"].includes(post.status)) post.status="MAKING";
+ save(); renderAll();
+ /* Login ho toh queue turant cloud — warna local mein surakshit,
+    sync hote hi backend uthayega. Toast mein dono sach alag. */
+ let syncNote="sync hote hi backend uthayega";
+ try{ if(typeof authCfg==="function"&&authCfg()&&authCfg().access_token
+   &&typeof syncNow==="function"){ syncNow(); syncNote="cloud sync bhej diya, backend uthayega"; } }catch{}
+ toast({reel:"Reel",song:"Gaana",thumbnail:"Thumbnail",image:"Photo"}[kind]
+  +" queue mein gaya (generation_status: queued) — generation abhi shuru nahi hua, abhi bana nahi hai, "+syncNote+" (nightly/backend 02:00 IST ya GitHub Run workflow)");
+ return job; }
+window.queueGeneration=queueGeneration;
+window.generateForPost=(id,kind)=>queueGeneration(id,kind);
 function renderPipeline(){
  document.getElementById("pipelineBoard").innerHTML = backendStatusCard() + `<div class="slider-head"><div><h2>Stage slider</h2><p class="hint">Idea se Sudhaar tak — side mein swipe/scroll karo, har stage apna column hai.</p></div></div><div class="kanban" id="kanbanBoard">` + STAGES.map(st=>{
  const items = db.posts.filter(p=>p.status===st);
@@ -338,11 +427,14 @@ function renderPipeline(){
  (items.length ? items.map(p=>`
  <div class="item"><h3>${esc(p.title)}</h3>
  <div class="meta">${CHANNELS[p.channel].name} • ${PLATFORM_HI[p.platform]||""}${p.scheduleDate?` • ${p.scheduleDate} ${p.scheduleTime||""}`:""}<br>
- Script: ${esc(p.script||"—")}<br>Views: ${p.views||0} • Flop: ${p.flops||0}/3${p.generation_status?`<br>Generation: ${esc(p.generation_status)}${p.requested_at?" • manga: "+esc(String(p.requested_at).slice(0,16).replace("T"," ")):""}${p.generation_error?" — "+esc(p.generation_error):""}${p.media_url?` — <a href="${esc(safeMediaUrl(p.media_url))}" target="_blank" rel="noopener">media kholo</a>`:""}${p.generation_status==="queued"?" (nightly/backend job uthayega)":""}`:""}${p.approved_at?`<br>Approved: ${esc(String(p.approved_at).slice(0,16).replace("T"," "))} — posting backend karega`:""}${p.posted_url?`<br>Posted: <a href="${esc(p.posted_url)}" target="_blank" rel="noopener">${esc(p.posted_url)}</a>${p.posted_at?" • "+esc(String(p.posted_at).slice(0,16).replace("T"," ")):""}`:""}</div>
+ Script: ${esc(p.script||"—")}<br>Views: ${p.views||0} • Flop: ${p.flops||0}/3${p.generation_status?`<br>Generation: ${esc(genLifecycle(p,p)||p.generation_status)} (${esc(p.generation_status)})${p.requested_at?" • manga: "+esc(String(p.requested_at).slice(0,16).replace("T"," ")):""}${p.generation_error?" — "+esc(p.generation_error):""}${p.media_url?` — <a href="${esc(safeMediaUrl(p.media_url))}" target="_blank" rel="noopener">media kholo</a>`:""}${p.generation_status==="queued"?" (nightly/backend job uthayega)":""}`:""}${p.approved_at?`<br>Approved: ${esc(String(p.approved_at).slice(0,16).replace("T"," "))} — posting backend karega`:""}${p.posted_url?`<br>Posted: <a href="${esc(p.posted_url)}" target="_blank" rel="noopener">${esc(p.posted_url)}</a>${p.posted_at?" • "+esc(String(p.posted_at).slice(0,16).replace("T"," ")):""}`:""}</div>
  <div style="margin-top:6px">${rightsTag(p.rights)}</div>
  <div class="actions">
  ${STAGES.indexOf(st)>0?`<button class="btn ghost small" onclick="stepPost('${p.id}',-1)">Peeche</button>`:""}
  ${STAGES.indexOf(st)<STAGES.length-1?`<button class="btn small" onclick="stepPost('${p.id}',1)">Aage</button>`:""}
+ <button class="btn small" onclick="generateForPost('${p.id}','reel')">Reel banao</button>
+ <button class="btn small" onclick="generateForPost('${p.id}','song')">Gaana banao</button>
+ <button class="btn ghost small" onclick="generateForPost('${p.id}','thumbnail')">Thumbnail banao</button>
  <button class="btn ghost small" onclick="copyPostPack('${p.id}')">Title+Desc+Caption copy</button>
  <button class="btn danger small" onclick="delPost('${p.id}')" aria-label="Delete karo">Delete</button>
  </div></div>`).join("") : `<div class="stage-empty">Is stage mein abhi kuch nahi</div>`) + `</div>`;
@@ -375,7 +467,7 @@ function renderApproval(){
  document.getElementById("approvalList").innerHTML = list.length ? list.map(p=>`
  <div class="item"><h3>${esc(p.title)}</h3>
  <div class="meta">${CHANNELS[p.channel].name} • ${PLATFORM_HI[p.platform]||""}${p.scheduleDate?` • ${p.scheduleDate} ${p.scheduleTime||""}`:""}<br>
- Script: ${esc(p.script||"—")}<br>Description: ${esc(p.description||"—")}<br>Caption: ${esc(p.caption||"—")}<br>Music: ${esc(p.musicSource||"—")}${p.generation_status?`<br>Generation: ${esc(p.generation_status)}`:""}</div>
+ Script: ${esc(p.script||"—")}<br>Description: ${esc(p.description||"—")}<br>Caption: ${esc(p.caption||"—")}<br>Music: ${esc(p.musicSource||"—")}${p.generation_status?`<br>Generation: <b>${esc(genLifecycle(p,p)||p.generation_status)}</b>${p.generation_error?" — "+esc(p.generation_error):""}`:""}</div>
  ${mediaPlayerHTML(p)}
  <div style="margin-top:8px">${rightsTag(p.rights)}</div>
  <div class="meta">Approve matlab sirf haan (approved) — post yahan se nahi hoga, posting backend karega. POSTED tabhi dikhega jab backend posted_url/posted_at dega.</div>
@@ -955,12 +1047,7 @@ window.seoToPipeline=ch=>{ const p=window._seo; if(!p)return;
   rights:"green",status:"SCRIPT",generation_status:"queued",requested_at});
  if(!added) return; /* format guard ki wajah toast mein */
  /* Backend isi queue ko app_state se uthayega — browser khud generation nahi karta */
- db.generation_jobs=Array.isArray(db.generation_jobs)?db.generation_jobs:[];
- db.generation_jobs.push({id:uid(),post_id:added.id,channel:ch,title:p.title,
-  script:added.script||"",description:p.desc,caption:p.caption,generation_kind:"reel",
-  status:"queued",generation_status:"queued",requested_at,source:"Generation + SEO"});
- save(); renderAll();
- toast("Queue mein gaya (generation_status: queued) — generation abhi shuru nahi hua, nightly/backend job uthayega tab banega"); };
+ queueGeneration(added.id,"reel",{source:"Generation + SEO",prompt:false}); };
 
 /* ---------- Tabs / Net / Boot ---------- */
 function goTab(name){

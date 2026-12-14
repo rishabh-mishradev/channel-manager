@@ -107,7 +107,10 @@ def supabase_signed_url(object_path, expires_in=7200, env=None, opener=None):
     """Supabase Storage signed URL (service key env se, code mein nahi).
     Bucket private rakho, signed link hi bahar jaye."""
     env = env if env is not None else os.environ
-    base, key = env.get("SUPABASE_URL"), env.get("SUPABASE_SERVICE_KEY")
+    base = (env.get("SUPABASE_URL") or "").strip()
+    # Khaali SUPABASE_SERVICE_KEY asal ROLE key ko na roke (P0 jad)
+    key = ((env.get("SUPABASE_SERVICE_KEY") or "").strip()
+           or (env.get("SUPABASE_SERVICE_ROLE_KEY") or "").strip())
     bucket = env.get("SUPABASE_MEDIA_BUCKET", "media-temp")
     if not base or not key:
         return {"error": "SUPABASE_URL/SUPABASE_SERVICE_KEY env mein nahi — "

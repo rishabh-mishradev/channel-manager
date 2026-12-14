@@ -71,7 +71,9 @@ def supabase_keepalive(env=None, opener=None):
     """#02: 7 din pause se bachne ke liye halki REST ping. Key env se."""
     env = env if env is not None else os.environ
     base = (env.get("SUPABASE_URL") or "").rstrip("/")
-    key = env.get("SUPABASE_ANON_KEY") or env.get("SUPABASE_SERVICE_KEY")
+    key = ((env.get("SUPABASE_ANON_KEY") or "").strip()
+           or (env.get("SUPABASE_SERVICE_KEY") or "").strip()
+           or (env.get("SUPABASE_SERVICE_ROLE_KEY") or "").strip())
     if not base or not key:
         return {"ok": False, "dry_run": True,
                 "wajah": "SUPABASE_URL/ANON_KEY secret nahi — keep-alive band, "
