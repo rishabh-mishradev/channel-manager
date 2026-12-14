@@ -117,15 +117,83 @@ def browser_mockup(screenshot, out_png, url_label="", bg="#0b1020", accent="#35d
     canvas.save(out_png)
     return out_png
 
+def _font(size):
+    from PIL import ImageFont
+    for p in ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+              "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf"):
+        if os.path.exists(p):
+            return ImageFont.truetype(p, size)
+    return ImageFont.load_default()
+
+
 def fallback_card(out_png, title, channel="ramtech"):
-    """Key/clip na ho toh: saaf gradient card (nakli B-roll nahi)."""
+    """Key/clip na ho toh: saaf brand card (nakli B-roll nahi, imaandaari
+    se card hi dikhega). Title wrap hokar bada likhta hai."""
+    import textwrap
     from PIL import Image, ImageDraw
     from brand_bible import channel_brand
     brand = channel_brand(channel)
     def hexcol(s): return tuple(int(s[i:i+2], 16) for i in (1, 3, 5))
-    img = Image.new("RGB", (1080, 1920), hexcol(brand["colors"]["bg"]))
+    bg, accent = hexcol(brand["colors"]["bg"]), hexcol(brand["colors"]["accent"])
+    img = Image.new("RGB", (1080, 1920), bg)
     d = ImageDraw.Draw(img)
-    d.rectangle([0, 1500, 1080, 1920], fill=hexcol(brand["colors"]["accent"]))
-    d.text((540, 900), title[:80], fill=(255, 255, 255), anchor="mm")
+    for y in range(1920):                      # halka gradient, khaali nahi
+        t = y / 1920
+        d.line([(0, y), (1080, y)],
+               fill=tuple(int(bg[i] + (accent[i] - bg[i]) * t * 0.35)
+                          for i in range(3)))
+    d.rectangle([0, 1640, 1080, 1920], fill=accent)
+    lines = textwrap.wrap((title or channel).strip(), width=22)[:5]
+    font = _font(76)
+    y = 960 - (len(lines) - 1) * 52
+    for line in lines:
+        d.text((540, y), line, font=font, fill=(255, 255, 255), anchor="mm")
+        y += 104
+    d.text((540, 1780), brand.get("name", channel), font=_font(44),
+           fill=(255, 255, 255), anchor="mm")
+    parent = os.path.dirname(os.path.abspath(out_png))
+    os.makedirs(parent, exist_ok=True)
     img.save(out_png)
     return out_png
+
+
+def resolve_broll(channel, topic, out_dir, history=None, screenshot=None,
+                  search_fn=None):
+    """B-roll pakka milega — raasta jo bhi ho, reel rukegi nahi:
+    1. Pixabay/Pexels asal clip (plan ki har query, dedup ke saath)
+    2. RamTech + asal screenshot ho toh phone mockup (asal UI)
+    3. Warna brand fallback card
+    Wapas: {kind: clip|mockup|fallback_card, source, path|url, credit,
+    wajah} — wajah mein saaf likha ki clip kyun nahi mila (key/429/khaali),
+    taaki report mein nakli "B-roll lag gaya" na bane."""
+    plan = broll_plan(channel, topic, history=history)
+    if search_fn is None:
+        from clip_engine import broll_search as search_fn
+    wajah = []
+    for query in plan["queries"]:
+        try:
+            results = search_fn(query)
+        except Exception as e:                 # search_fn bhi gir sakta hai
+            wajah.append(f"{query!r}: search fail ({type(e).__name__})")
+            continue
+        clips = dedup_clips([r for r in results if r.get("url")],
+                            history=history)
+        if clips:
+            return {"kind": "clip", "source": clips[0].get("source"),
+                    "url": clips[0]["url"], "credit": clips[0].get("credit", ""),
+                    "query": query, "clip": clips[0], "wajah": wajah}
+        wajah += [r["error"] for r in results if r.get("error")]
+    os.makedirs(out_dir, exist_ok=True)
+    slug = hashlib.sha256((channel + topic).encode()).hexdigest()[:8]
+    if channel == "ramtech" and screenshot and os.path.isfile(screenshot):
+        path = phone_mockup(screenshot,
+                            os.path.join(out_dir, f"broll-mockup-{slug}.png"),
+                            caption=topic[:60])
+        return {"kind": "mockup", "source": "asal-screenshot", "path": path,
+                "credit": "", "wajah": wajah,
+                "note": "clip nahi mila — asal screenshot mockup laga"}
+    path = fallback_card(os.path.join(out_dir, f"broll-fallback-{slug}.png"),
+                         topic, channel=channel)
+    return {"kind": "fallback_card", "source": "brand-card", "path": path,
+            "credit": "", "wajah": wajah,
+            "note": "clip nahi mila — brand card laga, nakli B-roll nahi"}

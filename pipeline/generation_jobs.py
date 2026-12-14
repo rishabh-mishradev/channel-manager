@@ -1,0 +1,709 @@
+"""Generation jobs — app queue ke 'queued' item asal pipeline se chalao.
+
+Nightly (nightly_run.py) state se generation_status == 'queued' wale
+item uthata hai aur yahan bhejta hai:
+  kind song   -> ACE-Step asal raasta: official HF Space, fail ho toh
+                 fallback Spaces (ACE_ROUTE=auto pakka; quota khatm
+                 par fallback nahi — quota caller-wise ek hi hai).
+                 Lyrics job mein na hon toh blocked — purana gaana
+                 chup-chaap dobara nahi gayega. Ek raat mein ek hi
+                 gaana (ACE_SONGS_PER_NIGHT, ZeroGPU quota).
+  kind image  -> gen_images router, SIRF photo-quality route
+                 (Cloudflare/Zhipu — painting wale Pollinations/OVH
+                 draft route yahan kabhi nahi, Rishabh ka niyam)
+  kind thumbnail -> FLUX (Cloudflare/Zhipu, 1280x720) background +
+                 thumbnail_engine Pillow text A/B/C variant. FLUX bg
+                 sirf Snap par (RamTech/Editing par AI visual BAN —
+                 wahan asal screenshot/before-after bg_path se aayega,
+                 warna brand-rang Pillow variant, note mein saaf).
+  kind reel/video (default) -> reel_factory.render_with_meta
+                 (andar gen_images per-line photo + quality gate)
+
+Jo asal mein nahi chal sakta (key nahi, quota, quality gate fail,
+kind samajh nahi aaya) uska status 'blocked' + saaf wajah — jhootha
+'done' kabhi nahi. Done matlab file asal mein bani aur size > 0 hai.
+
+Auto-post: posting_plans() READY/APPROVED post ke liye posting.py
+chalata hai — dono taale (POSTING_ENABLED + POSTING_NOT_BEFORE)
+posting.py ke andar hi hain; taala band ho toh dry-run payload,
+network bilkul nahi. Taale khule hon tab bhi media bytes runner par
+na hon toh post nahi, 'blocked' wajah milegi.
+
+Runners inject ho sakte hain (tests ke liye) — default asal module.
+"""
+import datetime
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import supabase_sync
+
+_KIND_ALIASES = {
+    "song": "song", "gaana": "song", "audio": "song", "ace": "song",
+    "image": "image", "photo": "image", "tasveer": "image",
+    "thumbnail": "thumbnail", "thumb": "thumbnail",
+    "reel": "reel", "video": "reel", "short": "reel",
+    # backend d: FFmpeg/Whisper/Remotion template asal queue se
+    "template": "template", "before_after": "template",
+    "caption": "template", "word_caption": "template",
+    "hook_card": "template", "ken_burns": "template",
+    "remotion": "template",
+}
+_CHANNEL_KIND = {"snap": "shayari", "ramtech": "ramtech",
+                 "editing": "editing"}
+_REEL_KINDS = ("song", "shayari", "bakchodi", "ramtech", "editing")
+
+
+def job_kind(item):
+    raw = str(item.get("generation_kind") or item.get("kind")
+              or item.get("type") or "").strip().lower()
+    if raw in _KIND_ALIASES:
+        return _KIND_ALIASES[raw]
+    if raw:
+        return None                      # ajnabee kind — blocked hoga
+    text = " ".join(str(item.get(k) or "") for k in
+                    ("title", "topic", "script")).lower()
+    if "gaana" in text or "lyrics" in text or "song" in text:
+        return "song"
+    return "reel"
+
+
+def _lines(item, limit=6):
+    raw = item.get("lines") or item.get("lyrics") or item.get("script") or ""
+    if isinstance(raw, list):
+        lines = [str(x).strip() for x in raw if str(x).strip()]
+    else:
+        lines = [ln.strip(" -*#") for ln in str(raw).splitlines()
+                 if ln.strip()]
+    return lines[:limit] if limit else lines
+
+
+def _blocked(wajah):
+    return {"generation_status": "blocked", "generation_error": wajah,
+            "media_url": ""}
+
+
+def _done(path, artifact, extra=None):
+    if not path or not os.path.isfile(path) or os.path.getsize(path) == 0:
+        return _blocked(f"file bani hi nahi / khaali hai: {path}")
+    out = {"generation_status": "done", "generation_error": "",
+           "media_url": "", "file": path, "artifact": artifact,
+           "bytes": os.path.getsize(path)}
+    out.update(extra or {})
+    return out
+
+
+# ---------------- asal runners (default) ----------------
+
+def _ace_official(payload, out_dir, env):
+    import reel_factory as rf
+    return rf.ace_submit(payload, out_dir, env=env)
+
+
+def _ace_fallback(payload, out_dir, env):
+    # ace_kaggle folder pipeline ke andar hai — path jod kar import.
+    import sys as _sys
+    _dir = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "ace_kaggle")
+    if _dir not in _sys.path:
+        _sys.path.insert(0, _dir)
+    import ace_spaces
+    return ace_spaces.submit_with_fallback(payload, out_dir, env=env)
+
+
+# Tests inhe badal kar bina network/quota poora raasta jaanchte hain.
+ACE_SUBMITTERS = {"official": _ace_official, "fallback": _ace_fallback}
+
+
+def _quota_error(text):
+    t = str(text or "").lower()
+    return "quota" in t or "exceeded" in t or "zero gpu" in t \
+        or "zerogpu" in t
+
+
+def _kaggle_jobs_file(item, payload, out_dir):
+    """HF quota/route fail ho toh Kaggle ke liye taiyaar jobs.json
+    artifact mein rakho (ace_kaggle/load_jobs wala shape). Kaggle par
+    notebook chalana ab bhi haath ka kaam hai — account/GPU wahan hai,
+    yahan se asal mein nahi chal sakta, isliye file + wajah hi sach hai."""
+    import json as _json
+    job = {"id": str(item.get("id") or "ace-song"),
+           "lyrics": payload["lyrics"], "style": payload["style"],
+           "bpm": payload["bpm"], "duration": payload["duration"],
+           "vocal_language": payload.get("vocal_language", "hi"),
+           "seed": -1}
+    path = os.path.join(out_dir, "ace-kaggle-jobs.json")
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            _json.dump({"jobs": [job]}, f, ensure_ascii=False, indent=2)
+        return path
+    except OSError:
+        return ""
+
+
+def _run_song(item, out_dir, env):
+    if env.get("ACE_ENABLED") != "true":
+        return _blocked("ACE_ENABLED=true nahi hai — gaana nightly mein "
+                        "band hai (HF quota bachana); ace-song workflow "
+                        "haath se chalao ya ACE_ENABLED secret/env kholo")
+    if not env.get("HF_TOKEN") and env.get("ACE_ANONYMOUS") != "true":
+        return _blocked("HF_TOKEN GitHub Secret nahi mila — ACE-Step "
+                        "bina token nahi chalega (anonymous quota par "
+                        "bharosa nahi)")
+    # Lyrics gate: job ke apne lyrics/lines, ya ACE_LYRICS env.
+    # Kuch na ho toh purana pakka gaana chup-chaap dobara NAHI gayega
+    # (pehle current_lyrics() fallback yahi karta tha).
+    lines = _lines(item, limit=40)
+    if not lines and (env.get("ACE_LYRICS") or "").strip():
+        import reel_factory as rf
+        lines = rf.current_lyrics(env=env)
+    if not lines:
+        return _blocked("gaane ke lyrics job mein nahi hain — lyrics/"
+                        "lines/script mein apne shabd do; purana gaana "
+                        "dobara nahi gaya jayega")
+    import reel_factory as rf
+    payload = rf.ace_payload(
+        lines, bpm=item.get("bpm"), duration=item.get("duration"),
+        style=item.get("style") or item.get("ace_style"), env=env)
+    route = str(env.get("ACE_ROUTE") or item.get("ace_route")
+                or "auto").strip().lower()
+    if route not in ("auto", "official", "fallback"):
+        return _blocked(f"ACE_ROUTE samajh nahi aaya: {route!r} — "
+                        "auto/official/fallback mein se do")
+    attempts = []
+    order = (["official", "fallback"] if route == "auto" else [route])
+    for name in order:
+        job = ACE_SUBMITTERS[name](payload, out_dir, env)
+        attempts.append(f"{name}: {job.get('status')}")
+        if job.get("status") == "audio-ready" and \
+                rf.is_audio_file(job.get("audio_file") or ""):
+            return _done(job["audio_file"],
+                         os.path.basename(job["audio_file"]),
+                         {"route": f"ace-step-{name}",
+                          "generation_note":
+                              f"ACE {name} route, {len(lines)} line lyrics"})
+        err = job.get("error") or job.get("status") or "anjaan fail"
+        attempts[-1] += f" ({str(err)[:160]})"
+        if _quota_error(err):
+            # ZeroGPU quota caller-wise hai — doosra Space wahi quota
+            # hai, aur try karke waqt/quota mat jalao.
+            attempts.append("quota khatm — fallback nahi chalaya")
+            break
+    kaggle = _kaggle_jobs_file(item, payload, out_dir)
+    out = _blocked("ACE-Step fail: " + " | ".join(attempts)
+                   + (" — Kaggle jobs file artifact mein hai "
+                      "(ace-kaggle-jobs.json), notebook haath se chalana "
+                      "hoga" if kaggle else ""))
+    if kaggle:
+        out["artifact"] = os.path.basename(kaggle)
+        out["file"] = kaggle
+    out["route"] = "ace-step-" + route
+    return out
+
+
+def _run_image(item, out_dir, env):
+    # Painting niyam: sirf Cloudflare/Zhipu photo-quality route.
+    has_cf = bool((env.get("CLOUDFLARE_ACCOUNT_ID")
+                   or env.get("CF_ACCOUNT_ID"))
+                  and (env.get("CLOUDFLARE_API_TOKEN")
+                       or env.get("CF_API_TOKEN")))
+    has_zhipu = bool(env.get("ZHIPU_API_KEY"))
+    if not (has_cf or has_zhipu):
+        return _blocked("photo-quality image key nahi hai "
+                        "(CLOUDFLARE_API_TOKEN+ACCOUNT_ID ya "
+                        "ZHIPU_API_KEY GitHub Secret chahiye) — "
+                        "painting-jaisi draft route (Pollinations/OVH) "
+                        "niyam se band hai, isliye image nahi bani")
+    import gen_images
+    prompt = (item.get("image_prompt") or item.get("prompt")
+              or item.get("topic") or item.get("title") or "")
+    if not str(prompt).strip():
+        return _blocked("image prompt khaali hai — title/topic/prompt do")
+    os.makedirs(out_dir, exist_ok=True)
+    path = os.path.join(out_dir, f"{item.get('id') or 'image'}.jpg")
+    errors = []
+    for name, fn in gen_images.ROUTES:
+        if name not in gen_images.PHOTO_QUALITY_ROUTES:
+            continue
+        try:
+            data = fn(gen_images.scene_prompt(str(prompt)),
+                      w=int(item.get("width") or 768),
+                      h=int(item.get("height") or 1344), seed=42)
+            if len(data) < 5000 or not gen_images._is_image(data):
+                raise RuntimeError(f"image nahi aayi ({len(data)} bytes)")
+            with open(path, "wb") as f:
+                f.write(data)
+            return _done(path, os.path.basename(path), {"route": name})
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{name}: {e}")
+    return _blocked("photo route fail: " + " | ".join(errors))
+
+
+
+# ---------------- thumbnail: FLUX bg + Pillow text ----------------
+
+def _flux_bg(prompt, out_dir, env, seed=42):
+    """1280x720 asal-photo background, sirf photo-quality route
+    (Cloudflare FLUX / Zhipu). Painting draft route yahan bhi band.
+    Wapas (path, route) ya (None, wajah)."""
+    has_cf = bool((env.get("CLOUDFLARE_ACCOUNT_ID")
+                   or env.get("CF_ACCOUNT_ID"))
+                  and (env.get("CLOUDFLARE_API_TOKEN")
+                       or env.get("CF_API_TOKEN")))
+    has_zhipu = bool(env.get("ZHIPU_API_KEY"))
+    if not (has_cf or has_zhipu):
+        return None, ("FLUX key nahi hai (CLOUDFLARE_API_TOKEN+"
+                      "ACCOUNT_ID ya ZHIPU_API_KEY GitHub Secret)")
+    import gen_images
+    errors = []
+    for name, fn in gen_images.ROUTES:
+        if name not in gen_images.PHOTO_QUALITY_ROUTES:
+            continue
+        if name == "cloudflare" and not has_cf:
+            continue
+        if name == "zhipu" and not has_zhipu:
+            continue
+        try:
+            data = fn(gen_images.scene_prompt(str(prompt)),
+                      w=1280, h=720, seed=seed)
+            if len(data) < 5000 or not gen_images._is_image(data):
+                raise RuntimeError(f"image nahi aayi ({len(data)} bytes)")
+            path = os.path.join(out_dir, "thumb-bg.jpg")
+            with open(path, "wb") as f:
+                f.write(data)
+            return path, name
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{name}: {e}")
+    return None, "FLUX route fail: " + " | ".join(errors)
+
+
+def _run_thumbnail(item, out_dir, env):
+    """Thumbnail asal mein: title text Pillow se crisp, background
+    Snap par FLUX asal photo (variant C), RamTech/Editing par AI bg
+    BAN hai isliye asal screenshot (bg_path) ya brand-rang variant.
+    FLUX na mile toh A/B variant phir bhi banta hai par route/note
+    mein saaf likhta hai ki FLUX nahi chala — jhootha FLUX daava nahi.
+    item.require_flux=true ho toh FLUX bina blocked."""
+    channel = item.get("channel") if item.get("channel") in \
+        supabase_sync.CHANNEL_NAMES else "snap"
+    title = str(item.get("thumbnail_title") or item.get("hook_line")
+                or item.get("title") or item.get("topic") or "").strip()
+    # Nightly IDEA title ke peeche channel naam hota hai — thumbnail
+    # par woh dohra nahi chahiye.
+    suffix = f" | {supabase_sync.CHANNEL_NAMES[channel]}"
+    if title.endswith(suffix):
+        title = title[:-len(suffix)].strip()
+    if not title:
+        return _blocked("thumbnail title khaali hai — thumbnail_title/"
+                        "hook_line/title do")
+    os.makedirs(out_dir, exist_ok=True)
+    bg_path, bg_route, bg_note = None, "", ""
+    given_bg = item.get("bg_path") or item.get("background_path")
+    if given_bg and os.path.isfile(str(given_bg)):
+        bg_path, bg_route = str(given_bg), "asal-screenshot"
+    elif channel == "snap":
+        scene = (item.get("image_prompt") or item.get("topic")
+                 or title)
+        bg_path, bg_route_or_err = _flux_bg(scene, out_dir, env)
+        if bg_path:
+            bg_route = f"{bg_route_or_err}-flux"
+        else:
+            bg_note = bg_route_or_err
+    else:
+        bg_note = (f"{supabase_sync.CHANNEL_NAMES[channel]} par FLUX/AI "
+                   "background niyam se band hai (asal demo/before-after "
+                   "chahiye) — bg_path mein asal screenshot do toh "
+                   "variant C usi par banega")
+    if not bg_path and item.get("require_flux"):
+        return _blocked("FLUX thumbnail maanga tha par bg nahi bana: "
+                        + bg_note)
+    import thumbnail_engine
+    variants = thumbnail_engine.ab_variants(title, channel, out_dir,
+                                            bg_image=bg_path)
+    if not variants:
+        return _blocked("thumbnail variant ek bhi nahi bana")
+    main = next((v for v in variants if v["variant"] == "C"),
+                variants[0])
+    route = (f"{bg_route}+thumbnail-engine" if bg_path
+             else "pillow-thumbnail-engine (FLUX nahi chala)")
+    note = (f"thumbnail {main['variant']} variant, kul "
+            f"{len(variants)} A/B/C artifact mein"
+            + (f"; {bg_note}" if bg_note else ""))
+    return _done(main["path"], os.path.basename(main["path"]),
+                 {"route": route, "generation_note": note,
+                  "thumbnail_variants": [
+                      {"variant": v["variant"],
+                       "artifact": os.path.basename(v["path"]),
+                       "bytes": v["bytes"],
+                       "contrast": v["contrast_text_bg"]}
+                      for v in variants]})
+
+
+def make_prompt_thumbnail(prompt, out_dir, env=None, uploader=None):
+    """Nightly prompt ke liye thumbnail (queue job ke bina bhi asal
+    wiring): wahi _run_thumbnail, phir uploader mile toh signed URL.
+    Wapas {thumbnail_url, route, note, artifact} — URL na bane toh
+    khaali + wajah, jhootha URL nahi."""
+    env = env if env is not None else os.environ
+    item = {"id": f"nightly-thumb-{prompt.get('channel') or 'snap'}",
+            "channel": prompt.get("channel"),
+            "thumbnail_title": prompt.get("hook_line")
+            or prompt.get("topic") or "",
+            "topic": prompt.get("topic") or "",
+            "image_prompt": prompt.get("image_prompt")
+            or prompt.get("topic") or ""}
+    result = _run_thumbnail(item, out_dir, env)
+    out = {"channel": item["channel"],
+           "generation_status": result["generation_status"],
+           "route": result.get("route") or "",
+           "note": result.get("generation_note")
+           or result.get("generation_error") or "",
+           "artifact": result.get("artifact") or "",
+           "thumbnail_url": ""}
+    if result["generation_status"] == "done" and uploader \
+            and result.get("file"):
+        object_path = (f"thumbnails/{item['channel']}/"
+                       f"{os.path.basename(result['file'])}")
+        try:
+            up = uploader(result["file"], object_path)
+        except Exception as e:  # noqa: BLE001
+            up = {"error": supabase_sync.redact(str(e), env)}
+        if up.get("url"):
+            out["thumbnail_url"] = up["url"]
+        else:
+            out["note"] += (f"; URL nahi bana ({up.get('error')}) — "
+                            "file artifact mein hai")
+    return out
+
+
+def _run_reel(item, out_dir, env):
+    import reel_factory as rf
+    channel = item.get("channel") if item.get("channel") in \
+        supabase_sync.CHANNEL_NAMES else "snap"
+    kind = str(item.get("reel_kind") or "").strip().lower()
+    if kind not in _REEL_KINDS:
+        kind = _CHANNEL_KIND[channel]
+    lines = _lines(item)
+    job = {"id": str(item.get("id") or "queued-reel"), "channel": channel,
+           "kind": kind, "lines": lines or None,
+           "topic": item.get("topic") or item.get("title") or ""}
+    audio_path = None
+    if kind == "song":
+        # Gaana pehle: lyrics/gate fail ho toh script par LLM quota
+        # jalana bekaar hai (pehle script banti thi, phir gaana rukta).
+        song = _run_song(item, out_dir, env)
+        if song["generation_status"] != "done":
+            return song          # gaana nahi toh song-reel bhi nahi
+        audio_path = song["file"]
+        if not lines:
+            lines = _lines(item, limit=6)
+    if not lines:
+        # Dedupe + hook rotation queue tak: history/hook item mein
+        # run_queued_jobs state se bhar kar deta hai (_prompt_history).
+        hook = item.get("_hook") or (
+            {"hook_id": item.get("hook_id"),
+             "hook_line": item.get("hook_line")}
+            if item.get("hook_line") else None)
+        lines, _src = rf.script_lines(
+            job, history=item.get("_prompt_history"), hook=hook)
+    meta = rf.render_with_meta(job, lines, out_dir, audio_path=audio_path)
+    if meta.get("status") != "preview-ready":
+        reasons = "; ".join((meta.get("quality") or {}).get("reasons")
+                            or [meta.get("status") or "quality gate fail"])
+        out = _blocked(f"reel bani par quality gate par ruki: {reasons}")
+        out["file"] = meta.get("file")     # artifact mein phir bhi jaye
+        out["artifact"] = os.path.basename(meta.get("file") or "")
+        return out
+    return _done(meta.get("file"),
+                 os.path.basename(meta.get("file") or "reel.mp4"),
+                 {"route": meta.get("background_source") or "",
+                  "duration_sec": meta.get("duration_sec")})
+
+
+def _run_template(item, out_dir, env):
+    """kind=template: clip_engine registry (FFmpeg) / Whisper caption /
+    Remotion. Item fields: template (naam), image/raw/edited/video/
+    audio_path/clips/screenshots/title/words/composition/props —
+    runner-local path hone chahiye (state mein file path tabhi kaam
+    karega jab file usi runner par ho; na ho toh blocked + wajah)."""
+    import clip_engine
+    name = str(item.get("template") or item.get("generation_kind")
+               or item.get("kind") or "").strip().lower()
+    if name in ("caption", "word_caption"):
+        name = "word_caption"
+    if name not in clip_engine.TEMPLATES:
+        return _blocked(
+            f"template {name!r} nahi hai — "
+            f"{sorted(clip_engine.TEMPLATES)} mein se do")
+    kw = {}
+    for field in ("image", "raw", "edited", "video", "audio_path",
+                  "clips", "screenshots", "title", "subtitle", "words",
+                  "composition", "props", "seconds"):
+        if item.get(field) not in (None, ""):
+            kw[field] = item[field]
+    # file wale field asal mein hain ya nahi — pehle saaf jaanch
+    for field in ("image", "raw", "edited", "video"):
+        if field in kw and not os.path.isfile(str(kw[field])):
+            return _blocked(
+                f"template {name}: {field} file runner par nahi mili "
+                f"({kw[field]}) — file pehle generation/artifact se "
+                "yahan lao, state mein sirf path likhne se file nahi aati")
+    os.makedirs(out_dir, exist_ok=True)
+    out = os.path.join(out_dir, f"{item.get('id') or 'template'}.mp4")
+    try:
+        r = clip_engine.render_template(name, out, **kw)
+    except Exception as e:  # noqa: BLE001
+        return _blocked(f"template {name} fail: {e}"[:300])
+    return _done(r["file"], os.path.basename(out),
+                 {"route": f"template:{name}",
+                  "duration_sec": r["probe"]["duration"]})
+
+
+_DEFAULT_RUNNERS = {"song": _run_song, "image": _run_image,
+                    "thumbnail": _run_thumbnail,
+                    "reel": _run_reel, "template": _run_template}
+
+
+def run_job(item, out_dir, env=None, runners=None, uploader=None):
+    """Ek queued item chalao. uploader(path, object_path)->{url|error}
+    mile toh done file ka media_url banta hai; na mile/fail ho toh
+    artifact naam rehta hai, media_url khaali — jhootha URL nahi."""
+    env = env if env is not None else os.environ
+    runners = {**_DEFAULT_RUNNERS, **(runners or {})}
+    kind = job_kind(item)
+    if kind is None:
+        return _blocked(f"generation kind samajh nahi aaya: "
+                        f"{item.get('generation_kind') or item.get('kind')!r}"
+                        " — song/image/thumbnail/reel mein se do")
+    os.makedirs(out_dir, exist_ok=True)
+    try:
+        result = runners[kind](item, out_dir, env)
+    except Exception as e:  # noqa: BLE001 — wajah state mein jayegi
+        result = _blocked(supabase_sync.redact(
+            f"{kind} generation fail: {type(e).__name__}: {e}", env))
+    result["kind"] = kind
+    if result.get("generation_status") == "done" and result.get("file"):
+        # Telegram archive (backend e): ARCHIVE_ENABLED=true ho tabhi
+        # bhejta hai, warna sirf route/manifest hisaab — network nahi.
+        try:
+            from storage_archive import archive_file
+            result["archive"] = archive_file(
+                result["file"],
+                caption=f"{item.get('channel') or ''} "
+                        f"{item.get('title') or item.get('id') or ''}".strip(),
+                manifest_path=os.path.join(out_dir, "archive-manifest.json"),
+                env=env)
+        except Exception as e:  # noqa: BLE001 — archive main kaam na roke
+            result["archive"] = {"status": f"archive jaanch fail: {e}"[:200]}
+    if (result.get("generation_status") == "done" and uploader
+            and result.get("file")):
+        object_path = (f"generation/{item.get('id') or 'job'}/"
+                       f"{os.path.basename(result['file'])}")
+        try:
+            up = uploader(result["file"], object_path)
+        except Exception as e:  # noqa: BLE001
+            up = {"error": supabase_sync.redact(str(e), env)}
+        if up.get("url"):
+            result["media_url"] = up["url"]
+            # App player field kind ke hisaab se (thumbnail poster,
+            # gaana audio, reel video) — apply_job_result inhe state
+            # mein likhta hai.
+            field = {"thumbnail": "thumbnail_url", "song": "audio_url",
+                     "reel": "video_url",
+                     "template": "video_url"}.get(kind)
+            if field:
+                result[field] = up["url"]
+            result["media_note"] = up.get("note") or ""
+        else:
+            result["media_note"] = ("public URL nahi bana "
+                                    f"({up.get('error')}) — file "
+                                    "nightly artifact mein hai")
+    return result
+
+
+def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
+                    limit=None):
+    """State ke saare queued job chalao, nateeja state mein likho.
+    Wapas summary list (secret kabhi nahi, file path sirf naam)."""
+    env = env if env is not None else os.environ
+    if limit is None:
+        try:
+            limit = int(env.get("GENERATION_JOBS_LIMIT") or 3)
+        except ValueError:
+            limit = 3
+    queued = supabase_sync.find_queued_jobs(state)
+    # Dedupe/hook history state se har job tak (reel script ke liye).
+    prompt_history, hook_history = supabase_sync.extract_histories(state)
+    try:
+        song_cap = int(env.get("ACE_SONGS_PER_NIGHT") or 1)
+    except ValueError:
+        song_cap = 1
+    songs_run = 0
+    summary = []
+    for idx, entry in enumerate(queued):
+        item = entry["item"]
+        kind = job_kind(item)
+        is_song = kind == "song" or (
+            kind == "reel"
+            and str(item.get("reel_kind") or "").lower() == "song")
+        if idx >= max(0, limit):
+            summary.append({
+                "id": item.get("id"), "container": entry["container"],
+                "kind": kind, "generation_status": "queued",
+                "media_url": "", "artifact": "", "route": "",
+                "error": f"ek raat mein {limit} job ki seema — agle "
+                         "nightly mein chalega (GENERATION_JOBS_LIMIT)",
+                "media_note": ""})
+            continue
+        if is_song and songs_run >= max(0, song_cap):
+            # ZeroGPU ~5 min/roz: dusra gaana quota par hi marega aur
+            # nightly timeout mein state sync bhi atka sakta hai.
+            summary.append({
+                "id": item.get("id"), "container": entry["container"],
+                "kind": kind, "generation_status": "queued",
+                "media_url": "", "artifact": "", "route": "",
+                "error": f"ek raat mein {song_cap} gaana ki seema "
+                         "(ACE_SONGS_PER_NIGHT, HF ZeroGPU quota) — "
+                         "agle nightly mein chalega",
+                "media_note": ""})
+            continue
+        if is_song:
+            songs_run += 1
+        job_dir = os.path.join(out_dir, str(item.get("id") or "job"))
+        run_item = dict(item)
+        run_item["_prompt_history"] = prompt_history
+        ch = item.get("channel") or "snap"
+        suffix = f" | {supabase_sync.CHANNEL_NAMES.get(ch, '')}"
+        title = str(item.get("title") or "")
+        if not run_item.get("hook_line") and title.endswith(suffix) \
+                and len(title) > len(suffix):
+            # Nightly IDEA post ka title hi hook line hai — script
+            # usi hook par bane, agla hook utha kar title se alag nahi.
+            run_item["_hook"] = {"hook_line": title[:-len(suffix)]}
+        elif not run_item.get("hook_line") and hook_history.get(ch):
+            # Aakhri hook dobara nahi: agla hook rotation se, par
+            # history yahan aage nahi badhti (woh nightly pack ka
+            # kaam hai) — sirf is job ki script ke liye chuna gaya.
+            try:
+                from hook_rotation import next_hook
+                run_item["_hook"] = next_hook(
+                    ch, item.get("topic") or item.get("title") or "reel",
+                    history=hook_history[ch],
+                    seed=f"job:{item.get('id')}")
+            except Exception:
+                pass
+        result = run_job(run_item, job_dir, env=env, runners=runners,
+                         uploader=uploader)
+        supabase_sync.apply_job_result(state, item.get("id"), result)
+        summary.append({
+            "id": item.get("id"), "container": entry["container"],
+            "channel": item.get("channel") or "snap",
+            "kind": result.get("kind"),
+            "generation_status": result["generation_status"],
+            "media_url": result.get("media_url") or "",
+            "thumbnail_url": result.get("thumbnail_url") or "",
+            "artifact": result.get("artifact") or "",
+            "route": result.get("route") or "",
+            "error": result.get("generation_error") or "",
+            "media_note": result.get("media_note") or "",
+            "note": result.get("generation_note") or ""})
+    return summary
+
+
+# ---------------- auto-post plan (taalon ke peeche) ----------------
+
+def posting_plans(state, local_files=None, today=None, poster=None):
+    """APPROVED post (schedule aaj ya pehle) ke liye posting.py chalao.
+    Taala band = dry-run payload, network nahi (posting.py ka niyam).
+    Taala khula + media bytes runner par nahi = blocked, post nahi.
+    local_files: {post_id: path} is run mein bani file ke liye."""
+    import posting
+    local_files = local_files or {}
+    today = today or datetime.date.today()
+    plans = []
+    for post in (state.get("posts") or []):
+        if not isinstance(post, dict) or post.get("status") != "APPROVED":
+            continue
+        sched = str(post.get("scheduleDate") or "")
+        if sched and sched > today.isoformat():
+            continue
+        channel = post.get("channel")
+        if channel not in supabase_sync.CHANNEL_NAMES:
+            continue
+        allowed, why = posting.posting_gate(today=today)
+        path = local_files.get(post.get("id"))
+        media_url = str(post.get("media_url") or "")
+        entry = {"id": post.get("id"), "channel": channel,
+                 "title": post.get("title") or "",
+                 "posting_allowed": allowed, "gate_note": why}
+        if allowed and not path and not media_url.startswith("https://"):
+            entry.update(status="blocked",
+                         error="taale khule hain par media file/URL "
+                               "runner ke paas nahi — post nahi hua")
+            plans.append(entry)
+            continue
+        if allowed and not path:
+            # Sirf URL hai: IG chal sakta hai, YT ko bytes chahiye.
+            entry["youtube"] = {"status": "blocked",
+                                "error": "YouTube ko media bytes chahiye, "
+                                         "runner par file nahi hai"}
+        else:
+            yt = (poster or {}).get("yt") or posting.yt_upload
+            entry["youtube"] = yt(
+                channel, post.get("title") or "",
+                post.get("description") or "",
+                [t for t in str(post.get("caption") or "").split()
+                 if t.startswith("#")],
+                video_url=media_url or None, video_path=path,
+                privacy="private", today=today)
+        caption = post.get("caption") or post.get("title") or ""
+        ig_route = os.environ.get("IG_UPLOAD_ROUTE", "video_url").strip().lower()
+        if allowed and ig_route == "resumable" and path:
+            # Bytes seedha Meta ko — public host hi nahi (Facebook Login
+            # app shart; fail ho toh wajah mein video_url raasta likha hai)
+            ig = (poster or {}).get("ig_resumable") or \
+                posting.ig_post_reel_resumable
+            entry["instagram"] = ig(channel, path, caption, today=today)
+        elif allowed and not media_url.startswith("https://") and path:
+            # Temp host asal wiring (backend f): local file hai, public
+            # URL nahi — Litterbox 72h temp link banao, phir IG usi se
+            # uthayega. Sirf taale khule hon tab; dry-run mein upload
+            # bilkul nahi (neeche wala else dry payload dega).
+            host = (poster or {}).get("host")
+            try:
+                if host:
+                    hosted = host(path)
+                else:
+                    from media_host import litterbox_upload
+                    hosted = litterbox_upload(path, retention="72h")
+                media_url = hosted["url"]
+                entry["instagram_host"] = {
+                    "route": hosted.get("route", "litterbox"),
+                    "retention": hosted.get("retention", "72h"),
+                    "note": "temp link — publish FINISHED ke baad kaam "
+                            "khatm, link khud udega"}
+            except Exception as e:  # noqa: BLE001
+                entry["instagram"] = {
+                    "status": "blocked",
+                    "error": f"temp host (Litterbox) fail: {e} — IG post "
+                             "nahi hua, YT par asar nahi"}
+                media_url = ""
+            if media_url:
+                ig = (poster or {}).get("ig") or posting.ig_post_reel
+                entry["instagram"] = ig(channel, media_url, caption,
+                                        today=today)
+        elif allowed and not media_url.startswith("https://"):
+            entry["instagram"] = {"status": "blocked",
+                                  "error": "Instagram ko public https "
+                                           "video_url ya local file "
+                                           "(temp host ke liye) chahiye — "
+                                           "dono nahi, post nahi hua"}
+        else:
+            ig = (poster or {}).get("ig") or posting.ig_post_reel
+            entry["instagram"] = ig(
+                channel, media_url or "https://example.invalid/reel.mp4",
+                caption, today=today)
+        entry["status"] = ("dry-run" if not allowed else "attempted")
+        plans.append(entry)
+    return plans

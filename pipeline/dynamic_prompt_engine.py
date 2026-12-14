@@ -6,7 +6,7 @@ banta hai; key na ho toh local combinatorial engine chalta hai (nakli
 quota/number kahin nahi — jo chala wahi likha jata hai).
 
 Channel format niyam (audit 13 Dec 2026, sahi point):
-- SnapBakchod: painting/AI visual chalega (shayari/gaana/comedy).
+- SnapBakchod: har line ki ekdum real-life photo, subject kuch bhi ho (painting/anime/cartoon BAN).
 - RamTech: painting/generic slideshow BAN — asal software demo/screen-record.
 - Editing: fake AI demo BAN — asal before/after split-screen.
 """
@@ -14,9 +14,9 @@ import hashlib, json, os, random, urllib.request
 
 _FALLBACK_BRAND_BIBLE = {
     "snap": {"tone": "dil se, naram polite, relatable student-life bakchodi",
-             "visual": "har line ki painting-style tasveer YA asal Indian mahaul",
+             "visual": "har line ki ekdum real-life photo — asal insaan/janwar/ped-paudhe/car/bus, painting/anime/cartoon BAN",
              "cta": "Follow karo, roz nayi reel",
-             "forbidden": ["wahi photo baar-baar", "sar-sar background", "rough awaaz"]},
+             "forbidden": ["painting style", "anime/cartoon/illustration/CGI", "wahi photo baar-baar", "sar-sar background", "rough awaaz"]},
     "ramtech": {"tone": "professional, naram samjhane wali Hinglish",
                 "visual": "ASAL software demo — screen recording / UI mockup, painting BAN",
                 "cta": "Comment DEMO",
@@ -39,7 +39,7 @@ BLOCKS = {
     "snap": {"hook": ["Pehli line mein dil wali baat", "Sawaal se shuruaat",
                       "Ulta sach pehle 2 second mein", "Ek shabd par rukna"],
              "mood": ["intezaar", "yaad", "muskurahat", "hostel raat", "baarish"],
-             "camera": ["dheema zoom", "painting par halka movement", "ek line shabd-dar-shabd"]},
+             "camera": ["dheema zoom", "photo par halka Ken Burns movement", "ek line shabd-dar-shabd"]},
     "ramtech": {"hook": ["Dukaan wale ki asal pareshani pehle", "Pehle-baad ka farak",
                          "Ek tap mein kaam", "Galti jo roz hoti hai"],
                 "mood": ["cafe", "hotel", "lab", "dukaan", "clinic"],
@@ -61,21 +61,37 @@ def analytics_weight(analytics):
                                          + 20 * a.get("saves", 0)))
     return f"winner DNA: {best.get('title','?')} ({best.get('views',0)} views) — usi hook andaaz par naya angle"
 
-def local_generate(channel, topic, analytics=None, history=None, seed=None):
+def local_generate(channel, topic, analytics=None, history=None, seed=None,
+                   hook=None):
+    """hook: hook_rotation.next_hook() ka nateeja (dict) ya hook_line
+    string. Hook prompt + hash dono mein jata hai — rotation badla toh
+    prompt bhi asal mein badla, sirf naam ka hook nahi (14 Dec fix:
+    pehle hook rotation nightly prompt se juda hi nahi tha aur seed
+    topic+channel pakka hone se har raat wahi combo/hash banta tha)."""
     if channel not in BRAND_BIBLE:
         raise ValueError(f"channel galat: {channel}")
     rng = random.Random(seed if seed is not None else _hash(topic + channel))
     b, blocks = BRAND_BIBLE[channel], BLOCKS[channel]
     combo = {k: rng.choice(v) for k, v in blocks.items()}
-    prompt = (f"[{channel}] Topic: {topic}. Hook: {combo['hook']}. Mood: {combo['mood']}. "
+    hook_line = hook.get("hook_line") if isinstance(hook, dict) else hook
+    hook_id = hook.get("hook_id") if isinstance(hook, dict) else None
+    hook_part = (f"Hook line (pehli line yahi andaaz): {hook_line}. "
+                 if hook_line else f"Hook: {combo['hook']}. ")
+    prompt = (f"[{channel}] Topic: {topic}. {hook_part}Mood: {combo['mood']}. "
               f"Camera: {combo['camera']}. Visual niyam: {b['visual']}. "
               f"Tone: {b['tone']}. CTA: {b['cta']}. BAN: {', '.join(b['forbidden'])}.")
     h = _hash(prompt)
     repeat = h in (history or [])
-    return {"channel": channel, "topic": topic, "prompt": prompt, "hash": h,
-            "repeat_90d": repeat, "source": "local-dynamic-engine",
-            "analytics_note": analytics_weight(analytics or []),
-            "visual_rule": b["visual"], "forbidden": b["forbidden"]}
+    out = {"channel": channel, "topic": topic, "prompt": prompt, "hash": h,
+           "repeat_90d": repeat, "source": "local-dynamic-engine",
+           "combo": combo,
+           "analytics_note": analytics_weight(analytics or []),
+           "visual_rule": b["visual"], "forbidden": b["forbidden"]}
+    if hook_line:
+        out["hook_line"] = hook_line
+    if hook_id:
+        out["hook_id"] = hook_id
+    return out
 
 def _openai_chat(url, key, model, prompt):
     req = urllib.request.Request(url, data=json.dumps(
@@ -119,10 +135,26 @@ def _llm(prompt):
             errors.append(f"nvidia: {e}")
     raise RuntimeError("koi LLM key kaam nahi ki: " + ("; ".join(errors) or "GROQ/GEMINI/NVIDIA key env mein nahi"))
 
-def generate(channel, topic, analytics=None, history=None, seed=None, use_llm=True):
-    base = local_generate(channel, topic, analytics, history, seed)
+def generate(channel, topic, analytics=None, history=None, seed=None,
+             use_llm=True, hook=None, max_attempts=40):
+    """Dedupe asal mein: hash history mein ho toh seed badal-badal kar
+    naya combo dhoondho (LLM call se PEHLE, quota ek hi baar jale).
+    Pehle repeat par wahi prompt warning ke saath wapas jata tha aur
+    nightly use phir bhi bhej deta tha. Saare combo khatm ho jayein
+    tabhi repeat_90d=True + warning milega — woh sach hai, chhupa nahi."""
+    history = list(history or [])
+    base = None
+    for attempt in range(max(1, max_attempts)):
+        s = seed if attempt == 0 else f"{seed if seed is not None else topic + channel}#{attempt}"
+        cand = local_generate(channel, topic, analytics, history, s,
+                              hook=hook)
+        cand["dedupe_attempts"] = attempt + 1
+        base = cand
+        if not cand["repeat_90d"]:
+            break
     if base["repeat_90d"]:
-        base["warning"] = "90 din mein repeat — seed/topic badlo"
+        base["warning"] = ("90 din mein repeat — saare combo history mein "
+                           "hain, topic badlo")
         return base
     if use_llm:
         try:

@@ -75,7 +75,8 @@ class TestTokenRefresh(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             p = os.path.join(td, "env")
             write_env_file(r, p)
-            self.assertEqual(oct(os.stat(p).st_mode)[-3:], "600")
+            if sys.platform != "win32":  # Windows par chmod 600 nahi lagta
+                self.assertEqual(oct(os.stat(p).st_mode)[-3:], "600")
         self.assertFalse(refresh_token({}, opener=lambda u: {})["ok"])
 
 class TestBrollMockup(unittest.TestCase):
@@ -140,7 +141,8 @@ class TestThumbnailHumanSafe(unittest.TestCase):
                 self.assertGreater(r["contrast_text_bg"], 4.5)
                 self.assertTrue(os.path.exists(r["html"]))
             hindi = ab_variants("दिल अब भी वही अटका है", "snap", td)
-            self.assertIn("Devanagari", hindi[0]["font"])
+            self.assertTrue(any(w in hindi[0]["font"] for w in
+                                ("Devanagari", "Nirmala", "mangal")))
     def test_24_human_ratio(self):
         today = datetime.date(2026, 12, 13)
         entries = [{"channel": "snap", "date": "2026-12-12", "kinds": ["ai_only"]},

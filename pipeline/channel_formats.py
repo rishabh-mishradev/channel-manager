@@ -1,23 +1,43 @@
 """Channel format niyam + asal reel banane wale template (ffmpeg).
 
-Painting sirf SnapBakchod. RamTech = asal software demo.
+SnapBakchod = har line ki ekdum real-life photo — asal ladka/ladki,
+janwar, ped-paudhe, car/bus, subject kuch bhi ho (painting/anime/
+cartoon BAN, Rishabh 14 Dec pakka). RamTech = asal software demo.
 Editing = asal before/after split-screen. Fake demo dono par BAN.
 """
-import os, subprocess
+import os, subprocess, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from real_photo_rules import banned_style_in
 
+_REAL_BAN = ["painting", "painterly", "anime", "cartoon",
+             "illustration", "cgi", "digital_art", "stock_photo"]
 FORMAT_RULES = {
-    "snap": {"allowed": ["painting", "ai_visual", "comedy", "shayari", "song", "ken_burns", "wan_clip"],
-             "banned": []},
-    "ramtech": {"allowed": ["screen_record", "ui_demo", "dashboard", "face", "motion_graphics", "broll_real", "mini_mockup"],
-                "banned": ["painting", "ai_visual", "generic_slideshow"]},
+    "snap": {"allowed": ["photo_realistic", "real_life_photo", "comedy",
+                         "shayari", "song", "ken_burns"],
+             "banned": _REAL_BAN},
+    "ramtech": {"allowed": ["screen_record", "ui_demo", "dashboard", "face",
+                            "motion_graphics", "motion_graphics_explainer",
+                            "broll_real", "real_broll", "live_demo",
+                            "mockup_clip", "mini_mockup"],
+                "banned": _REAL_BAN + ["ai_visual", "generic_slideshow"]},
     "editing": {"allowed": ["before_after", "real_work", "settings_overlay", "flash_cut", "raw_edited"],
-                "banned": ["fake_ai_demo", "ai_visual"]},
+                "banned": _REAL_BAN + ["fake_ai_demo", "ai_visual"]},
 }
 
 def check_format(channel, fmt):
+    """Exact naam hi nahi — 'painting style', 'Anime Visual',
+    'cartoon_photo' jaise roop bhi pakde jayenge."""
     rule = FORMAT_RULES[channel]
-    if fmt in rule["banned"]:
+    norm = str(fmt or "").strip().lower().replace("_", " ").replace("-", " ")
+    if norm in [b.replace("_", " ") for b in rule["banned"]] \
+            or banned_style_in(norm) \
+            or any(b.replace("_", " ") in norm for b in rule["banned"]):
         raise ValueError(f"{channel} par '{fmt}' BAN hai — "
+                         f"chalega sirf: {', '.join(rule['allowed'])}; "
+                         "har photo ekdum real-life hogi")
+    allowed = [a.replace("_", " ") for a in rule["allowed"]]
+    if norm not in allowed and not any(a in norm for a in allowed):
+        raise ValueError(f"{channel} par '{fmt}' allowed format nahi hai — "
                          f"chalega sirf: {', '.join(rule['allowed'])}")
     return True
 

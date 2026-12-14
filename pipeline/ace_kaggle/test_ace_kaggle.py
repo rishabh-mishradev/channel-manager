@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""ace_kaggle ke test — bina GPU, bina network, bina quota.
+Chalao: python3 -m pytest pipeline/ace_kaggle/test_ace_kaggle.py -q
+ya seedha: python3 pipeline/ace_kaggle/test_ace_kaggle.py"""
+import json, os, sys, tempfile
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ace_kaggle_generate as kg
+import ace_spaces as sp
+
+PAYLOAD = {"style": "s", "lyrics": "[Verse]\nx", "vocal_language": "hi",
+           "bpm": 84, "duration": 60, "thinking": True}
+
+
+def test_default_jobs_recipe():
+    jobs = kg.load_jobs(None)
+    assert jobs[0]["bpm"] == 84 and jobs[0]["vocal_language"] == "hi"
+    assert "Abhi shok ke liye likhta hu" in jobs[0]["lyrics"]
+
+
+def test_example_jobs_file():
+    p = os.path.join(os.path.dirname(__file__), "jobs.example.json")
+    jobs = kg.load_jobs(p)
+    assert [j["id"] for j in jobs] == ["take1-roman-hi",
+                                       "take2-devanagari-hi",
+                                       "take3-roman-seed42"]
+    assert "अभी शौक" in jobs[1]["lyrics"]
+
+
+def test_bad_jobs_rejected():
+    for bad in ([{"id": "a"}], [{"id": "a", "lyrics": "x", "duration": 5}],
+                [{"id": "a", "lyrics": "x"}, {"id": "a", "lyrics": "y"}]):
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                         delete=False) as f:
+            json.dump(bad, f)
+            path = f.name
+        try:
+            kg.load_jobs(path)
+            raise AssertionError(f"bad jobs pass ho gaye: {bad}")
+        except ValueError:
+            pass
+        finally:
+            os.unlink(path)
+
+
+def test_dry_run_no_network():
+    assert kg.main(["--dry-run"]) == 0
+    info = kg.check_env()
+    assert "ready_for_generation" in info and "platform" in info
+
+
+def test_space_data_shapes():
+    # 14 Dec 2026 live /gradio_api/info jaanch ke param counts
+    assert len(sp.space_data("openvoicelabs", PAYLOAD)) == 7
+    assert len(sp.space_data("tk-ace-step", PAYLOAD)) == 16
+    assert len(sp.space_data("yfc-demo", PAYLOAD)) == 10
+    assert sp.space_data("openvoicelabs", PAYLOAD)[3] == "hi"
+    assert sp.space_data("tk-ace-step", PAYLOAD)[7] == "hi"
+    assert sp.space_data("tk-ace-step", PAYLOAD)[8] == "turbo"  # quota-bachat
+    assert sp.FALLBACK_ORDER[-1] == "yfc-demo"  # vocal_language nahi hai
+
+
+def test_fallback_dry_run_bina_token():
+    for k in ("ACE_ENABLED", "HF_TOKEN", "ACE_ANONYMOUS"):
+        os.environ.pop(k, None)
+    with tempfile.TemporaryDirectory() as d:
+        job = sp.submit_with_fallback(PAYLOAD, d)
+        assert job["status"] == "dry-run" and job["attempts"] == []
+        assert os.path.exists(os.path.join(d, "ace-spaces-job.json"))
+
+
+def test_notebook_valid_json():
+    p = os.path.join(os.path.dirname(__file__), "ace_kaggle.ipynb")
+    nb = json.load(open(p, encoding="utf-8"))
+    assert nb["nbformat"] == 4 and len(nb["cells"]) >= 5
+    src = "\n".join("".join(c.get("source", [])) for c in nb["cells"])
+    assert "ace_kaggle_generate" in src and "HF_TOKEN" not in src
+
+
+if __name__ == "__main__":
+    fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    for fn in fns:
+        fn()
+        print("PASS", fn.__name__)
+    print(f"{len(fns)}/{len(fns)} pass")

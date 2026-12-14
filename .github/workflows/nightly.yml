@@ -1,14 +1,21 @@
 # Raat ka official chakkar — bot scroll/scrape kabhi nahi.
 # Repo Rishabh ke GitHub par PRIVATE. Private free limit 2,000 Linux
-# minute/mahina — ye halka kaam hai, render yahan nahi hoga.
+# minute/mahina — pack halka hai; queued generation job ho tabhi render
+# hota hai (ek raat mein GENERATION_JOBS_LIMIT=3 tak).
 # SECRETS (GitHub repo Settings > Secrets, code/browser mein kabhi nahi):
 # GROQ_API_KEY, GEMINI_API_KEY, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN,
+# ZHIPU_API_KEY (gen_images CogView portrait route — secret abhi banana hai,
+#   bina iske Zhipu route nightly mein bhi band rahega; 14 Dec jaanch),
 # HF_TOKEN, PIXABAY_API_KEY, TELEGRAM_BOT_TOKEN,
 # YOUTUBE_API_KEY, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
 # YT_REFRESH_SNAP, YT_REFRESH_RAMTECH, YT_REFRESH_EDITING,
 # IG_TOKEN_SNAP, IG_TOKEN_RAMTECH, IG_TOKEN_EDITING,
 # NVIDIA_API_KEY (Nemotron, channel-manager key; expiry Dec 2027),
-# TELEGRAM_CHAT_ID (bot ko hi ke baad getUpdates se)
+# TELEGRAM_CHAT_ID (bot ko hi ke baad getUpdates se),
+# SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY (Bug 2, 14 Dec 2026: nightly
+#   pack seedha Supabase app_state mein likhta hai, manual import khatm.
+#   Service role key SIRF yahan GitHub Secret mein — browser/app/chat
+#   mein kabhi nahi. Na ho toh sync saaf skip + artifact fallback.)
 # POSTING GATE (Rishabh, 14 Dec 2026): 16 Dec tak kuch post nahi.
 # POSTING_ENABLED=false + POSTING_NOT_BEFORE=2026-12-16 dono taale.
 # Chalu karna ho toh Rishabh ke final OK ke baad hi POSTING_ENABLED=true.
@@ -17,23 +24,48 @@ on:
   schedule:
     - cron: "30 20 * * *"   # 02:00 IST
   workflow_dispatch:
+concurrency:
+  group: nightly-channel-loop
+  cancel-in-progress: false
 jobs:
   trends-and-prompts:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Nightly pack (trend + dynamic prompt + analytics haalat)
+      - name: Render deps (reel_factory ke liye — ffmpeg runner par hai)
+        run: pip install --quiet pillow numpy
+      - name: Nightly chakkar (pack + queued job + Supabase sync)
         env:
           POSTING_ENABLED: "false"
           POSTING_NOT_BEFORE: "2026-12-16"
+          ACE_ENABLED: "true"
+          # Song job asal raasta: official Space, fail par fallback
+          # Spaces; quota khatm par fallback band (code mein gate).
+          # Ek raat ek gaana — ZeroGPU quota ~5 min/roz.
+          ACE_ROUTE: "auto"
+          ACE_SONGS_PER_NIGHT: "1"
+          ACE_TIMEOUT: "1200"
+          # Har nightly prompt ka thumbnail: Snap FLUX bg + Pillow
+          # text, RamTech/Editing brand-rang (AI bg wahan BAN).
+          THUMBNAIL_NIGHTLY: "true"
+          GENERATION_JOBS_LIMIT: "3"
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          # Optional: app ki user-id row pakki karni ho toh ye secret
+          # banao; na ho toh backend khud user-id row dhoondhta hai,
+          # legacy 'rishabh' sirf fallback hai (supabase_sync.py).
+          SUPABASE_STATE_ROW_ID: ${{ secrets.SUPABASE_STATE_ROW_ID }}
+          SUPABASE_MEDIA_BUCKET: "media-temp"
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -49,12 +81,77 @@ jobs:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_ALERTS_ENABLED: "false"
-        run: |
-          python pipeline/posting.py
-          python pipeline/nightly_pack.py > nightly-pack.json
-          python -c "import sys; sys.path.insert(0,'pipeline'); import reel_factory; print('reel queue:', [j['id'] for j in reel_factory.QUEUE])"
+          # Telegram archive (backend e): private archive channel ki id
+          # secret mein dalne + ARCHIVE_ENABLED=true karne par hi bhejega
+          TG_ARCHIVE_CHAT_ID: ${{ secrets.TG_ARCHIVE_CHAT_ID }}
+          ARCHIVE_ENABLED: "false"
+          # IG route: video_url = temp host (Litterbox/Supabase signed);
+          # resumable sirf Facebook Login app pakka ho tab
+          IG_UPLOAD_ROUTE: "video_url"
+          # Remotion nightly mein band (GH minute + Chromium bhaari);
+          # khaas motion-graphics local/haath se
+          REMOTION_ENABLED: "false"
+        run: python pipeline/nightly_run.py
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: nightly-pack
-          path: nightly-pack.json
+          path: |
+            nightly-pack.json
+            nightly-summary.json
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: generation-media
+          path: output/generation/
+          if-no-files-found: ignore
+          retention-days: 14
+      # ACE-Step gaya gaana — token yahi hai (GitHub Secret), local nahi.
+      # Anonymous route 14 Dec fail hua (Space error null). Ek attempt,
+      # fail ho toh nightly nahi rukega, error job file mein rahega.
+      # Quota guard (14 Dec): upar wale chakkar mein queued song job
+      # chal chuka ho (done/blocked, route ace-*) toh ye alag ACE step
+      # KHUD skip hoga — pehle ye sirf note mein tha aur dispatch par
+      # quota dugna jal sakta tha.
+      - name: ACE-Step song (SnapBakchod lyrics)
+        # Sirf haath se Run workflow par — roz schedule par wahi gaana
+        # dobara bana kar HF quota jalana band (14 Dec sudhaar).
+        if: github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        timeout-minutes: 18
+        env:
+          ACE_ENABLED: "true"
+          ACE_TIMEOUT: "1200"
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python - <<'PY'
+          import json, os, sys
+          try:
+              summ = json.load(open("nightly-summary.json"))
+          except Exception:
+              summ = {}
+          ran = [j for j in summ.get("generation_jobs") or []
+                 if j.get("generation_status") != "queued"
+                 and (j.get("kind") == "song"
+                      or str(j.get("route") or "").startswith("ace-"))]
+          if ran:
+              print("ACE skip: queued song job is run mein chal chuka "
+                    f"hai ({ran[0].get('id')}, "
+                    f"{ran[0].get('generation_status')}) — quota dugna "
+                    "nahi jalega. Alag gaana chahiye toh ace-song "
+                    "workflow chalao.")
+              raise SystemExit(0)
+          sys.path.insert(0, "pipeline")
+          import reel_factory as rf
+          job = rf.ace_submit(rf.ace_payload(rf.current_lyrics()),
+                              "ace-out")
+          print("ace status:", job["status"])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ace-song
+          path: ace-out/
           retention-days: 14

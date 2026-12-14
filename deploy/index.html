@@ -119,7 +119,7 @@ if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catc
 
  <section id="tab-approval" class="tab">
   <h2>Approval</h2>
-  <p class="hint">Ready — haan ya na.</p>
+  <p class="hint">Ready — media dekho, phir haan ya na. Approve se post nahi hota, posting backend karega.</p>
   <div id="approvalList"></div>
  </section>
 
@@ -181,11 +181,11 @@ if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catc
   <h2>Generate + SEO</h2>
   <div class="grid">
    <div class="card mini"><h3>SnapBakchod</h3><p class="meta">Comedy · situation · gaana · shayari</p></div>
-   <div class="card mini"><h3>RamTech</h3><p class="meta">Asal demo hi. Slideshow nahi.</p></div>
+   <div class="card mini"><h3>RamTech</h3><p class="meta">Asal demo, motion-graphics explainer, real B-roll, live demo, mockup clip. Painting nahi.</p></div>
    <div class="card mini"><h3>Editing</h3><p class="meta">Before / after hi. Fake demo nahi.</p></div>
   </div>
   <form id="seoForm" class="card form">
-   <h3>SEO pack</h3>
+   <h3>SEO pack <span class="meta">(template draft — behtar SEO nightly AI se)</span></h3>
    <label>Channel <select name="channel"><option value="snap">SnapBakchod</option><option value="ramtech">RamTech Labs</option><option value="editing">Editing</option></select></label>
    <label>Topic <input name="topic" required placeholder="Reel kis baare mein hai?"></label>
    <button class="btn" type="submit">Title + caption banao</button>
@@ -205,11 +205,19 @@ if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catc
   <h2>Settings</h2>
   <div class="card">
    <h3>Cloud sync</h3>
-   <p class="hint">Supabase URL + anon key. <b>service_role key kabhi nahi.</b><br><b>Sync abhi pakka nahi hai — login wala setup baaki hai,</b> bina login cloud policy sync rok sakti hai. Dono device par alag badlaav ho toh sync se ek taraf ka data ud sakta hai, pehle backup export karo. Queue, AI queue aur feature flags sync nahi hote.</p>
+   <p class="hint"><b>Phone-laptop ek hi data.</b> Jo device par sabse naya kaam hoga wahi dono par dikhega — app khulte hi sync khud ho jata hai. Dono taraf ek saath badlaav ho toh naya wala jeetega, purani copy backup mein surakshit rahegi.</p>
+   <form id="cloudLoginForm" class="form">
+    <label>Email <input name="email" type="email" autocomplete="username" placeholder="tumhara email"></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password" placeholder="cloud password"></label>
+    <button class="btn" type="submit">Cloud login</button>
+   </form>
+   <p class="hint" id="loginState"></p>
+   <button id="cloudLogoutBtn" class="btn ghost" type="button" hidden>Logout (is device ka local data + cache saaf hoga)</button>
+   <p class="hint">Cloud setting badalni ho toh hi neeche bharo, warna default juda hai. <b>service_role key kabhi nahi.</b></p>
    <form id="cloudForm" class="form">
     <label>Supabase URL <input name="url" placeholder="https://xxxx.supabase.co"></label>
-    <label>Anon key <input name="anon" type="password" placeholder="eyJ…"></label>
-    <button class="btn" type="submit">Save karo</button>
+    <label>Anon key <input name="anon" type="password" placeholder="publishable key"></label>
+    <button class="btn ghost" type="submit">Setting save karo</button>
    </form>
    <p class="hint" id="cloudState"></p>
   </div>

@@ -1,0 +1,105 @@
+# ACE-Step asal gaya gaana — sirf haath se (workflow_dispatch), schedule nahi.
+# HF_TOKEN GitHub Secret se aata hai; code/chat mein kabhi nahi.
+# Posting ismein hai hi nahi — audio sirf artifact mein milega.
+# Chalane ka ek kadam: GitHub repo > Actions > ace-song > Run workflow,
+# phir run ke neeche "ace-song" artifact download karo.
+# Quota sach: HF ZeroGPU free account ~5 min GPU/roz — ek run = ek gaana.
+# Dobara Run dabane se pehle pehle run ka nateeja dekho; quota khatm ho
+# toh Kaggle raasta hai (pipeline/ace_kaggle/), quota reset 24 ghante baad.
+name: ace-song
+on:
+  workflow_dispatch:
+    inputs:
+      lyrics:
+        description: "Gaane ke lyrics (har line | se alag; khaali = Rishabh ke diye hue)"
+        required: false
+        default: ""
+      bpm:
+        description: "BPM (khaali = 84 pakki recipe)"
+        required: false
+        default: ""
+      duration:
+        description: "Gaane ki lambai second mein (khaali = 60)"
+        required: false
+        default: ""
+      style:
+        description: "Style prompt (khaali = pakki sad-ballad recipe)"
+        required: false
+        default: ""
+      route:
+        description: "official = ACE-Music Space; fallback = doosre Spaces (ace_spaces.py)"
+        required: false
+        default: "official"
+        type: choice
+        options: ["official", "fallback"]
+# Ek samay par ek hi run — do run saath chale toh quota dugna jalta hai.
+concurrency:
+  group: ace-song
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  ace-song:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Secret jaanch (value kabhi print nahi)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$HF_TOKEN" ]; then
+            echo "::error::HF_TOKEN secret khaali hai — repo Settings > Secrets mein channel-manager wala HF token rakho. Bina token anonymous quota (~2 min/roz) par gaana nahi banega, isliye run yahi roka."
+            exit 1
+          fi
+          echo "HF_TOKEN secret maujood hai (value nahi dikhayi)."
+      - name: ACE-Step generation (Rishabh ke lyrics, recipe pakki)
+        env:
+          ACE_ENABLED: "true"
+          ACE_TIMEOUT: "1500"
+          ACE_LYRICS: ${{ inputs.lyrics }}
+          ACE_BPM: ${{ inputs.bpm }}
+          ACE_DURATION: ${{ inputs.duration }}
+          ACE_STYLE: ${{ inputs.style }}
+          ACE_ROUTE: ${{ inputs.route }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python - <<'PY'
+          import json, os, sys
+          sys.path.insert(0, "pipeline")
+          sys.path.insert(0, "pipeline/ace_kaggle")
+          import reel_factory as rf
+          # Khaali input env mein khaali string aati hai; ace_payload
+          # ACE_BPM/ACE_DURATION ko int() karta hai — khaali par phatega,
+          # isliye khaali env yahi hata do (recipe default lagega).
+          for k in ("ACE_BPM", "ACE_DURATION", "ACE_STYLE", "ACE_LYRICS"):
+              if not os.environ.get(k, "").strip():
+                  os.environ.pop(k, None)
+          payload = rf.ace_payload(rf.current_lyrics())
+          if os.environ.get("ACE_ROUTE") == "fallback":
+              import ace_spaces
+              job = ace_spaces.submit_with_fallback(
+                  payload, "output/ace_step_test")
+          else:
+              job = rf.ace_submit(payload, "output/ace_step_test")
+          summary = {k: job.get(k) for k in
+                     ("status", "auth", "space", "audio_file",
+                      "audio_bytes", "generation_status", "seed", "error")}
+          print(json.dumps(summary, ensure_ascii=False, indent=2))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a",
+                    encoding="utf-8") as f:
+              f.write("## ACE-Step nateeja\n\n```json\n"
+                      + json.dumps(summary, ensure_ascii=False, indent=2)
+                      + "\n```\n")
+          sys.exit(0 if job["status"] == "audio-ready" else 1)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ace-song
+          path: output/ace_step_test/
+          if-no-files-found: warn
+          retention-days: 14

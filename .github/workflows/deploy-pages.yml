@@ -1,0 +1,16 @@
+name: deploy-channel-manager
+on:
+  push:
+    branches: [main]
+    paths: ["deploy/**", "app.js", "index.html", "styles.css", "sw.js"]
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cloudflare Pages deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4 pages deploy deploy --project-name=channel-manager-rishabh --branch=main

@@ -52,13 +52,14 @@ const LONG_PLAN = {
  editing: ["Wedding film — poora sample","Photo edit pehle-baad — poora process","Reel editing sikhaya — step by step","Portrait shoot + edit — poora kaam"],
  },
 };
-/* Audit 13 Dec 2026 — format niyam pakka:
- Painting/AI visual sirf SnapBakchod. RamTech = asal software demo.
- Editing = asal before/after. Fake demo dono par BAN. */
+/* Real-life niyam (Rishabh 14 Dec pakka): har photo ekdum asal —
+ ladka/ladki, janwar, ped-paudhe, car/bus kuch bhi ho.
+ Painting/anime/cartoon/illustration/CGI sab BAN. RamTech = asal demo,
+ Editing = asal before/after. */
 const FORMAT_RULES = {
- snap: {rule:"Painting/AI visual chalega — shayari/gaana/comedy", banned:[]},
- ramtech: {rule:"Asal software demo/screen-record hi chalega — painting BAN", banned:["painting","ai visual","slideshow"]},
- editing: {rule:"Asal before/after split-screen hi chalega — fake AI demo BAN", banned:["fake ai","ai demo","painting"]},
+ snap: {rule:"Har line ki ekdum real-life photo — asal insaan/janwar/ped-paudhe/car/bus, painting/anime/cartoon BAN", banned:["painting","anime","cartoon","illustration","cgi","stock"], allowed:["real-life photo","asal photo","live shoot"]},
+ ramtech: {rule:"Asal demo/screen-record, motion-graphics explainer, Pexels/Pixabay real B-roll, live demo aur mockup clip chalega — painting/anime/cartoon phir bhi BAN", banned:["painting","anime","cartoon","illustration","cgi","ai visual"], allowed:["motion-graphics explainer","motion graphics explainer","pexels real b-roll","pixabay real b-roll","real b-roll","live demo","mockup clip","screen-record","screen record"]},
+ editing: {rule:"Asal before/after split-screen hi chalega — fake AI demo BAN", banned:["fake ai","ai demo","painting","anime","cartoon","illustration","cgi"], allowed:["before/after","split-screen","asal kaam"]},
 };
 const PLATFORM_HI = { youtube:"YouTube", instagram:"Instagram", both:"+ Dono" };
 const STAGES = ["IDEA","SCRIPT","MAKING","READY","APPROVED","POSTED","ANALYSED","IMPROVE"];
@@ -99,7 +100,9 @@ function seed(){
  {id:uid(),channel:"ramtech",platform:"youtube",format:"long",title:"LONG: Website banane ka poora demo",script:"10-15 min screen-record + awaaz, chapter ke saath",description:"",caption:"",source:"Apna kaam",musicSource:"Pixabay",rights:"green",status:"IDEA",scheduleDate:"",scheduleTime:"19:00",views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()},
  {id:uid(),channel:"editing",platform:"youtube",format:"long",title:"LONG: Wedding film poora sample",script:"5-10 min asal kaam, pehle-baad",description:"",caption:"",source:"Purana kaam",musicSource:"Library music",rights:"green",status:"IDEA",scheduleDate:"",scheduleTime:"19:00",views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()},
  ],
- replies:[], trends:[],
+ replies:[], trends:[], generation_jobs:[],
+ nightlyPrompts:[], nightlyReplyDrafts:[], nightlyAnalytics:null,
+ nightlyWinnerFlop:null, nightlyPosting:null, nightlyPackBuilt:"", nightlyPostingPlans:[],
  shayari:[{id:uid(),dev:"",hing:"(Apni pehli shayari yahan jodo)",mood:"romantic",used:false,date:today()}],
  paused:{}, usage:{},
  };
@@ -114,8 +117,61 @@ function _cleanPost(x){
  source:String(x.source||""),musicSource:String(x.musicSource||""),rights:["green","yellow","red"].includes(String(x.rights||"").toLowerCase())?String(x.rights).toLowerCase():"yellow",
  status:STAGES.includes(String(x.status||"").toUpperCase())?String(x.status).toUpperCase():"IDEA",scheduleDate:String(x.scheduleDate||""),scheduleTime:String(x.scheduleTime||"19:00"),
  views:+x.views||0,likes:+x.likes||0,comments:+x.comments||0,shares:+x.shares||0,saves:+x.saves||0,retention:+x.retention||0,
- flops:+x.flops||0,analysisNote:String(x.analysisNote||""),created:String(x.created||today()),format:x.format==="long"?"long":"short"};
+ flops:+x.flops||0,analysisNote:String(x.analysisNote||""),created:String(x.created||today()),format:x.format==="long"?"long":"short",
+ /* Backend se aaye field migrate mein udne nahi chahiye — media player, generation
+    queue, approval aur asal posting ka saboot yahi hai. */
+ media_url:safeMediaUrl(x.media_url),video_url:safeMediaUrl(x.video_url),audio_url:safeMediaUrl(x.audio_url),
+ thumbnail_url:safeMediaUrl(x.thumbnail_url),generation_status:String(x.generation_status||""),
+ generation_error:String(x.generation_error||""),generation_artifact:String(x.generation_artifact||""),
+ generated_at:String(x.generated_at||""),
+ requested_at:String(x.requested_at||""),approved_at:String(x.approved_at||""),
+ approval_status:String(x.approval_status||""),posting_status:String(x.posting_status||""),
+ posted_url:safeMediaUrl(x.posted_url),posted_at:String(x.posted_at||""),
+ watch_time_hours:+x.watch_time_hours||0,avg_percentage_viewed:+x.avg_percentage_viewed||0,
+ avg_view_duration:String(x.avg_view_duration||""),impressions:+x.impressions||0,ctr:+x.ctr||0,
+ subscribers:+x.subscribers||0,subscribers_lost:+x.subscribers_lost||0,revenue:+x.revenue||0};
 }
+/* Media URL sirf http(s)/relative/blob — javascript: jaisi cheez player mein nahi jayegi */
+function safeMediaUrl(u){ const v=String(u||"").trim();
+ return (/^https?:\/\//i.test(v)||/^blob:/i.test(v)||/^\/(?!\/)/.test(v)||/^[\w.-]+\//.test(v))?v:""; }
+function postMedia(p){ if(!p) return {};
+ return {video:safeMediaUrl(p.video_url)||(/\.(mp4|webm|mov)(\?|#|$)/i.test(p.media_url||"")?safeMediaUrl(p.media_url):""),
+  audio:safeMediaUrl(p.audio_url)||(/\.(mp3|m4a|ogg|wav)(\?|#|$)/i.test(p.media_url||"")?safeMediaUrl(p.media_url):""),
+  thumb:safeMediaUrl(p.thumbnail_url),
+  generic:(!p.video_url&&!p.audio_url)?safeMediaUrl(p.media_url):""}; }
+function hasMedia(p){ const m=postMedia(p); return !!(m.video||m.audio||m.thumb||m.generic); }
+/* Approval tab ka player — media ho toh asal preview, na ho toh saaf khaali haal */
+function mediaPlayerHTML(p){ const m=postMedia(p);
+ if(m.video) return `<div class="media-preview"><video controls preload="metadata" src="${esc(m.video)}"${m.thumb?` poster="${esc(m.thumb)}"`:""}></video></div>`;
+ if(m.audio) return `<div class="media-preview">${m.thumb?`<img class="media-thumb" src="${esc(m.thumb)}" alt="Thumbnail preview">`:""}<audio controls preload="metadata" src="${esc(m.audio)}"></audio></div>`;
+ if(m.thumb) return `<div class="media-preview"><img class="media-thumb" src="${esc(m.thumb)}" alt="Thumbnail preview"></div>`;
+ if(m.generic) return `<div class="media-preview"><a href="${esc(m.generic)}" target="_blank" rel="noopener">Media kholo (preview nahi ban paya)</a></div>`;
+ return `<div class="media-empty">Media abhi nahi aaya — video/audio/thumbnail backend se aane par yahi dikhega. Bina dekhe approve karna hai toh warning par haan karna hoga.</div>`; }
+
+/* ---------- Format guard: HAR pipeline push isi ek darwaze se ---------- */
+/* "painting BAN hai / no painting / bina cartoon" jaisi manahi wali baat
+   violation nahi hai — warna nightly prompt khud apne niyam par atak jayega. */
+function formatViolation(channel,item){
+ const rules=FORMAT_RULES[channel]; if(!rules) return "channel galat hai ("+channel+")";
+ const hay=[item&&item.title,item&&item.script,item&&item.source,item&&item.description,item&&item.caption]
+  .map(x=>String(x||"")).join(" \n ").toLowerCase();
+ for(const w of rules.banned){ let i=hay.indexOf(w);
+  while(i>=0){ const around=hay.slice(Math.max(0,i-32),i+w.length+32);
+   if(!/(\bban\b|banned|nahi|\bno\b|without|bina|\bmat\b|never|not allowed)/.test(around))
+    return CHANNELS[channel].name+" par '"+w+"' BAN hai — "+rules.rule;
+   i=hay.indexOf(w,i+w.length); } }
+ return "";
+}
+/* Central guarded push. Blocked ho toh null + saaf wajah (toast), pipeline mein nahi jayega. */
+function addPipelineItem(item,opts){ opts=opts||{};
+ const reason=formatViolation(item&&item.channel,item||{});
+ if(reason){ if(opts.toast!==false) toast("Roka gaya: "+reason); return null; }
+ const post={id:uid(),platform:"both",description:"",caption:"",source:"",musicSource:"Pixabay / library",
+  rights:"green",status:"IDEA",scheduleDate:"",scheduleTime:"19:00",views:0,likes:0,comments:0,shares:0,
+  saves:0,retention:0,flops:0,analysisNote:"",created:today(),...item};
+ if(!post.id) post.id=uid();
+ db.posts.push(post); return post; }
+const guardedPush=addPipelineItem;
 const _objs=a=>Array.isArray(a)?a.filter(x=>x&&typeof x==="object"):[];
 function migrate(d){
  if(!d || typeof d!=="object") return seed();
@@ -132,6 +188,29 @@ function migrate(d){
   mood:String(x.mood||""),used:truthyUsed(x.used),date:String(x.date||today())})),
  paused:(d.paused&&typeof d.paused==="object")?d.paused:{}, usage:(d.usage&&typeof d.usage==="object")?d.usage:{},
  nightlyPrompts:_objs(d.nightlyPrompts), nightlyReplyDrafts:_objs(d.nightlyReplyDrafts),
+ /* Backend ke nightly hisaab migrate mein udne nahi chahiye — Analysis
+    tab nightlyAnalytics dikhata hai, baaki bhi saath rehte hain. */
+ nightlyAnalytics:(d.nightlyAnalytics&&typeof d.nightlyAnalytics==="object")?d.nightlyAnalytics:null,
+ nightlyWinnerFlop:(d.nightlyWinnerFlop&&typeof d.nightlyWinnerFlop==="object")?d.nightlyWinnerFlop:null,
+ nightlyPosting:(d.nightlyPosting&&typeof d.nightlyPosting==="object")?d.nightlyPosting:null,
+ nightlyPackBuilt:String(d.nightlyPackBuilt||""),
+ nightlyPostingPlans:_objs(d.nightlyPostingPlans),
+ /* Canonical naam generation_jobs hai (backend wahi padhta/likhta hai);
+    purana generationQueue mile toh usi mein mil jata hai, id dedupe. */
+ generation_jobs:(()=>{ const seen=new Set(),out=[];
+  for(const j of [..._objs(d.generation_jobs),..._objs(d.generationQueue)]){
+   const id=cleanId(j.id); if(seen.has(id)) continue; seen.add(id);
+   const st=String(j.generation_status||j.status||"");
+   out.push({id,post_id:j.post_id?cleanId(j.post_id):"",
+    channel:CHANNELS[j.channel]?j.channel:"snap",title:String(j.title||""),
+    script:String(j.script||""),description:String(j.description||""),
+    caption:String(j.caption||""),generation_kind:String(j.generation_kind||j.kind||""),
+    status:st,generation_status:st,requested_at:String(j.requested_at||""),
+    source:String(j.source||""),media_url:safeMediaUrl(j.media_url),
+    generation_error:String(j.generation_error||""),
+    generation_artifact:String(j.generation_artifact||""),
+    generated_at:String(j.generated_at||"")}); }
+  return out; })(),
  updatedAt:d.updatedAt||"" };
 }
 let db;
@@ -165,7 +244,7 @@ function renderDashboard(){
  /* Hero summary — kholte hi samajh aaye */
  const heroStats=document.getElementById("heroStats");
  if(heroStats){
- const stat=(n,lbl,go,tab)=>`<button type="button"class="stat"data-goto="${tab}"><span class="num"data-count="${n}">${n}</span><span class="lbl">${lbl}</span><span class="go">${go} </span></button>`;
+ const stat=(n,lbl,go,tab)=>`<button type="button" class="stat" data-goto="${tab}"><span class="num" data-count="${n}">${n}</span><span class="lbl">${lbl}</span><span class="go">${go}</span></button>`;
  heroStats.innerHTML =
  stat(dueToday,"Aaj ke post schedule par","Schedule dekho","schedule")+
  stat(ready,"Approval ke liye ready","Approval kholo","approval")+
@@ -175,7 +254,7 @@ function renderDashboard(){
  const heroCh=document.getElementById("heroChannels");
  if(heroCh) heroCh.innerHTML = Object.entries(CHANNELS).map(([k,c])=>{
  const inPipe=db.posts.filter(p=>p.channel===k && !["POSTED","ANALYSED","IMPROVE"].includes(p.status)).length;
- return `<button type="button"class="hero-chip"data-goto="channels"><span class="dot ${k}"></span>${c.name} • pipeline mein ${inPipe}${db.paused[k]?" • ruka":""}</button>`;
+ return `<button type="button" class="hero-chip" data-goto="channels"><span class="dot ${k}"></span>${c.name} • pipeline mein ${inPipe}${db.paused[k]?" • ruka":""}</button>`;
  }).join("");
  document.getElementById("channelCards").innerHTML = Object.entries(CHANNELS).map(([k,c])=>{
  const posted = db.posts.filter(p=>p.channel===k && ["POSTED","ANALYSED","IMPROVE"].includes(p.status)).length;
@@ -184,7 +263,7 @@ function renderDashboard(){
  const pct = Math.min(100, Math.round(posted/c.target*100));
  const next = db.posts.filter(p=>p.channel===k && p.scheduleDate && !["POSTED","ANALYSED","IMPROVE"].includes(p.status))
  .sort((a,b)=>(a.scheduleDate+a.scheduleTime).localeCompare(b.scheduleDate+b.scheduleTime))[0];
- return `<div class="card ch-card ch-${k}"data-goto="channels"role="button"tabindex="0"aria-label="${c.name} ka poora haal dekho"><h2>${c.name}</h2>
+ return `<div class="card ch-card ch-${k}" data-goto="channels" role="button" tabindex="0" aria-label="${c.name} ka poora haal dekho"><h2>${c.name}</h2>
  <div class="meta"> ${c.yt} • ${c.insta}</div>
  <div class="ch-nums">
  <div><b><span data-count="${posted}">${posted}</span>/${c.target}</b><span>Posted / lakshya</span></div>
@@ -219,12 +298,12 @@ function renderChannels(){
  <div class="meta">YouTube: ${c.yt} — ${c.ytCadence}<br>Instagram: ${c.insta} — ${c.instaCadence}<br>
  Content: ${c.content}<br>Format niyam: ${FORMAT_RULES[k].rule}<br>Long video: ${c.longCadence} • Topic: ${LONG_PLAN.topics[k].join(" • ")}<br>Hafte ka lakshya: ${c.target} post • Kul views: ${views.toLocaleString("en-IN")} • Reply baaki: ${replies}<br>
  ${byStage}<br>Agla post: ${db.paused[k]?"Channel ruka hua hai":next?postLine(next):"schedule khaali hai"}</div>
- <div class="actions"><button class="btn ghost small"onclick="togglePause('${k}')">${db.paused[k]?"Channel phir chalu karo":"Channel roko"}</button></div></div>`;
+ <div class="actions"><button class="btn ghost small" onclick="togglePause('${k}')">${db.paused[k]?"Channel phir chalu karo":"Channel roko"}</button></div></div>`;
  }).join("");
 }
 
 window.togglePause=k=>{ if(!CHANNELS[k])return; db.paused[k]=!db.paused[k]; save(); renderAll();
- toast(db.paused[k]?" "+CHANNELS[k].name+"ruk gaya — schedule par post nahi jayega":" "+CHANNELS[k].name+"phir chalu ho gaya"); };
+ toast(db.paused[k]?CHANNELS[k].name+" ruk gaya — schedule par post nahi jayega":CHANNELS[k].name+" phir chalu ho gaya"); };
 
 /* ---------- Schedule ---------- */
 function renderSchedule(){
@@ -238,26 +317,43 @@ function renderSchedule(){
 }
 
 /* ---------- Pipeline ---------- */
+function backendStatusCard(){
+ const jobs=Array.isArray(db.generation_jobs)?db.generation_jobs:[];
+ const q=jobs.filter(j=>j.generation_status==="queued"||j.status==="queued").length;
+ const done=jobs.filter(j=>j.generation_status==="done"||j.status==="done").length;
+ const blocked=jobs.filter(j=>j.generation_status==="blocked"||j.status==="blocked").length;
+ const jobLines=jobs.slice(-10).reverse().map(j=>{ const st=esc(j.generation_status||j.status||"");
+  return `<div class="meta">• ${esc(j.title||j.id)} — <b>${st}</b>${j.generation_error?" — "+esc(j.generation_error):""}${j.media_url?` — <a href="${esc(safeMediaUrl(j.media_url))}" target="_blank" rel="noopener">media kholo</a>`:""}${j.generation_artifact?" — artifact: "+esc(j.generation_artifact):""}</div>`; }).join("");
+ return `<div class="card"><h3>Backend pipeline status</h3>
+ <p class="meta">Generation queue (generation_jobs): <b>${q} queued</b> • ${done} done • ${blocked} blocked. Video/song/image nightly backend (GitHub Actions, roz 02:00 IST) banata hai, browser nahi. Queue sync se Supabase jaati hai, nateeja wapas sync mein yahi dikhta hai.</p>${jobLines}
+ <p class="meta">Posting taala: <b>16 Dec 2026 tak band</b> (POSTING_ENABLED=false) — approve se post nahi hota, POSTED sirf backend posted_url par.</p>
+ <div class="actions"><button class="btn small" onclick="document.getElementById('syncBtn').click()">Sync karo</button>
+ <a class="btn ghost small" target="_blank" rel="noopener" href="https://github.com/rishabh-mishradev/channel-manager/actions/workflows/nightly.yml">GitHub par abhi chalao (Run workflow)</a></div>
+ <p class="meta">GitHub token browser mein kabhi nahi rakha — isliye trigger wahi ek click hai, baaki sab khud.</p></div>`;
+}
 function renderPipeline(){
- document.getElementById("pipelineBoard").innerHTML = `<div class="slider-head"><div><h2>Stage slider</h2><p class="hint">Idea se Sudhaar tak — side mein swipe/scroll karo, har stage apna column hai.</p></div></div><div class="kanban"id="kanbanBoard">` + STAGES.map(st=>{
+ document.getElementById("pipelineBoard").innerHTML = backendStatusCard() + `<div class="slider-head"><div><h2>Stage slider</h2><p class="hint">Idea se Sudhaar tak — side mein swipe/scroll karo, har stage apna column hai.</p></div></div><div class="kanban" id="kanbanBoard">` + STAGES.map(st=>{
  const items = db.posts.filter(p=>p.status===st);
  return `<div class="stage-col"><h3>${STAGE_HI[st]} <span class="count">${items.length}</span></h3>` +
  (items.length ? items.map(p=>`
  <div class="item"><h3>${esc(p.title)}</h3>
  <div class="meta">${CHANNELS[p.channel].name} • ${PLATFORM_HI[p.platform]||""}${p.scheduleDate?` • ${p.scheduleDate} ${p.scheduleTime||""}`:""}<br>
- Script: ${esc(p.script||"—")}<br>Views: ${p.views||0} • Flop: ${p.flops||0}/3</div>
+ Script: ${esc(p.script||"—")}<br>Views: ${p.views||0} • Flop: ${p.flops||0}/3${p.generation_status?`<br>Generation: ${esc(p.generation_status)}${p.requested_at?" • manga: "+esc(String(p.requested_at).slice(0,16).replace("T"," ")):""}${p.generation_error?" — "+esc(p.generation_error):""}${p.media_url?` — <a href="${esc(safeMediaUrl(p.media_url))}" target="_blank" rel="noopener">media kholo</a>`:""}${p.generation_status==="queued"?" (nightly/backend job uthayega)":""}`:""}${p.approved_at?`<br>Approved: ${esc(String(p.approved_at).slice(0,16).replace("T"," "))} — posting backend karega`:""}${p.posted_url?`<br>Posted: <a href="${esc(p.posted_url)}" target="_blank" rel="noopener">${esc(p.posted_url)}</a>${p.posted_at?" • "+esc(String(p.posted_at).slice(0,16).replace("T"," ")):""}`:""}</div>
  <div style="margin-top:6px">${rightsTag(p.rights)}</div>
  <div class="actions">
- ${STAGES.indexOf(st)>0?`<button class="btn ghost small"onclick="stepPost('${p.id}',-1)">Peeche</button>`:""}
- ${STAGES.indexOf(st)<STAGES.length-1?`<button class="btn small"onclick="stepPost('${p.id}',1)">Aage </button>`:""}
- <button class="btn ghost small"onclick="copyPostPack('${p.id}')">Title+Desc+Caption copy</button>
- <button class="btn danger small"onclick="delPost('${p.id}')"aria-label="Delete karo">Delete</button>
+ ${STAGES.indexOf(st)>0?`<button class="btn ghost small" onclick="stepPost('${p.id}',-1)">Peeche</button>`:""}
+ ${STAGES.indexOf(st)<STAGES.length-1?`<button class="btn small" onclick="stepPost('${p.id}',1)">Aage</button>`:""}
+ <button class="btn ghost small" onclick="copyPostPack('${p.id}')">Title+Desc+Caption copy</button>
+ <button class="btn danger small" onclick="delPost('${p.id}')" aria-label="Delete karo">Delete</button>
  </div></div>`).join("") : `<div class="stage-empty">Is stage mein abhi kuch nahi</div>`) + `</div>`;
  }).join("") + `</div>`;
 }
 window.stepPost=(id,d)=>{ const p=db.posts.find(x=>x.id===id); if(!p)return; const i=STAGES.indexOf(p.status)+d;
  if(i<0||i>=STAGES.length){toast("Isse aage/peeche stage nahi hai");return;}
  if(STAGES[i]==="APPROVED" && p.rights==="red"){toast("Rights red — approve nahi hoga");return;}
+ if(STAGES[i]==="APPROVED" && !hasMedia(p) && !confirm("Media abhi nahi aaya hai — bina dekhe approve karein? Posting backend karega, ye click post nahi karega."))return;
+ if(STAGES[i]==="POSTED" && !(p.posted_url||p.posted_at)){toast("POSTED haath se nahi hoga — sirf backend confirmation (posted_url/posted_at) aane par hoga. Abhi ye approved/queue mein hi rahega.");return;}
+ if(STAGES[i]==="APPROVED") markApproved(p);
  p.status=STAGES[i]; save(); renderAll(); };
 window.delPost=id=>{ const p=db.posts.find(x=>x.id===id); if(!p)return; if(!confirm('Pakka? "'+p.title+'"delete kar dein?'))return; db.posts=db.posts.filter(x=>x.id!==id); save(); renderAll(); toast('Delete ho gaya'); };
 window.copyPostPack=async id=>{ const p=db.posts.find(x=>x.id===id); if(!p)return;
@@ -266,13 +362,10 @@ window.copyPostPack=async id=>{ const p=db.posts.find(x=>x.id===id); if(!p)retur
  catch{ prompt("Copy kar lo:",txt); } };
 document.getElementById("postForm").addEventListener("submit",e=>{
  e.preventDefault(); const f=new FormData(e.target);
- const hay=((f.get("title")||"")+" "+(f.get("script")||"")+" "+(f.get("source")||"")).toLowerCase();
- const bad=FORMAT_RULES[f.get("channel")].banned.find(w=>hay.includes(w));
- if(bad){ toast(" "+CHANNELS[f.get("channel")].name+"par '"+bad+"' BAN hai — "+FORMAT_RULES[f.get("channel")].rule); return; }
- db.posts.push({id:uid(),channel:f.get("channel"),platform:f.get("platform"),title:f.get("title"),script:f.get("script"),
+ const added=addPipelineItem({channel:f.get("channel"),platform:f.get("platform"),title:f.get("title"),script:f.get("script"),
  description:f.get("description"),caption:f.get("caption"),source:f.get("source"),musicSource:f.get("musicSource"),
- rights:f.get("rights"),status:"IDEA",scheduleDate:f.get("scheduleDate")||"",scheduleTime:f.get("scheduleTime")||"19:00",
- views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()});
+ rights:f.get("rights"),status:"IDEA",scheduleDate:f.get("scheduleDate")||"",scheduleTime:f.get("scheduleTime")||"19:00"});
+ if(!added) return; /* wajah toast mein aa gayi */
  save(); renderAll(); e.target.reset(); toast("Content pipeline mein aa gaya");
 });
 
@@ -282,19 +375,34 @@ function renderApproval(){
  document.getElementById("approvalList").innerHTML = list.length ? list.map(p=>`
  <div class="item"><h3>${esc(p.title)}</h3>
  <div class="meta">${CHANNELS[p.channel].name} • ${PLATFORM_HI[p.platform]||""}${p.scheduleDate?` • ${p.scheduleDate} ${p.scheduleTime||""}`:""}<br>
- Script: ${esc(p.script||"—")}<br>Description: ${esc(p.description||"—")}<br>Caption: ${esc(p.caption||"—")}<br>Music: ${esc(p.musicSource||"—")}</div>
+ Script: ${esc(p.script||"—")}<br>Description: ${esc(p.description||"—")}<br>Caption: ${esc(p.caption||"—")}<br>Music: ${esc(p.musicSource||"—")}${p.generation_status?`<br>Generation: ${esc(p.generation_status)}`:""}</div>
+ ${mediaPlayerHTML(p)}
  <div style="margin-top:8px">${rightsTag(p.rights)}</div>
- ${p.rights==="red"?`<div class="meta"style="color:var(--red)">Ye post nahi hogi — pehle music/media badlo.</div>`:""}
+ <div class="meta">Approve matlab sirf haan (approved) — post yahan se nahi hoga, posting backend karega. POSTED tabhi dikhega jab backend posted_url/posted_at dega.</div>
+ ${p.rights==="red"?`<div class="meta" style="color:var(--red)">Ye post nahi hogi — pehle music/media badlo.</div>`:""}
  <div class="actions">
  <button class="btn small" ${p.rights==="red"?"disabled":""} onclick="approvePost('${p.id}')">Approve</button>
- <button class="btn ghost small"onclick="movePost('${p.id}','SCRIPT')">Badlo</button>
- <button class="btn danger small"onclick="movePost('${p.id}','IDEA')">Roko</button>
+ <button class="btn ghost small" onclick="movePost('${p.id}','SCRIPT')">Badlo</button>
+ <button class="btn danger small" onclick="movePost('${p.id}','IDEA')">Roko</button>
  </div></div>`).join("")
  : `<div class="card meta">Approval ke liye kuch nahi hai. Pipeline mein content READY karo, yahan aa jayega.</div>`;
 }
+/* Approve = sirf haan. Status APPROVED (approval_status:'approved') + approved_at;
+   asal posting backend karega, POSTED sirf backend ke posted_url/posted_at par. */
+function markApproved(p){ p.status="APPROVED"; p.approval_status="approved";
+ p.approved_at=new Date().toISOString(); p.posting_status="pending_backend"; }
 window.approvePost=id=>{ const p=db.posts.find(x=>x.id===id); if(!p)return; if(p.rights==="red"){toast("Rights red hai, post band hai");return;}
- p.status="APPROVED"; save(); renderAll(); toast("Approved — schedule par ek click mein post ready hai"); };
-window.movePost=(id,st)=>{ const p=db.posts.find(x=>x.id===id); if(!p||!STAGES.includes(st))return; p.status=st; save(); renderAll(); toast("Content "+STAGE_HI[st]+"mein gaya"); };
+ if(!hasMedia(p) && !confirm("Media abhi nahi aaya hai — bina video/audio/thumbnail dekhe approve karein?\nApprove se post nahi hoga, posting backend karega."))return;
+ markApproved(p); save(); renderAll();
+ toast("Approved ho gaya ("+p.approved_at.slice(0,16).replace("T"," ")+") — post abhi nahi hua, posting backend karega. POSTED backend confirmation par hi hoga"); };
+window.movePost=(id,st)=>{ const p=db.posts.find(x=>x.id===id); if(!p||!STAGES.includes(st))return;
+ if(st==="APPROVED"&&p.rights==="red"){toast("Rights red — approve nahi hoga");return;}
+ /* Bina-media approve yahan bhi warning-confirm se guzrega, approvePost/stepPost jaisa hi —
+    movePost('APPROVED') woh kinara tha jahan bina dekhe approve ho jata tha. */
+ if(st==="APPROVED"&&!hasMedia(p)&&!confirm("Media abhi nahi aaya hai — bina video/audio/thumbnail dekhe approve karein?\nApprove se post nahi hoga, posting backend karega."))return;
+ if(st==="POSTED"&&!(p.posted_url||p.posted_at)){toast("POSTED haath se nahi hoga — sirf backend confirmation (posted_url/posted_at) par hoga");return;}
+ if(st==="APPROVED") markApproved(p); else p.status=st;
+ save(); renderAll(); toast("Content "+STAGE_HI[st]+" mein gaya"); };
 
 /* ---------- Replies ---------- */
 function renderReplies(){
@@ -303,10 +411,10 @@ function renderReplies(){
  <div class="item"><h3>${esc(r.author||"Koi")} — ${CHANNELS[r.channel].name} ${PLATFORM_HI[r.platform]||""}</h3>
  <div class="meta">“${esc(r.text)}”<br>Jawab draft: ${esc(r.draft||"— draft baaki hai")}</div>
  <div class="actions">
- <button class="btn small"onclick="autoDraft('${r.id}')">Draft banao</button>
- <button class="btn ghost small"onclick="copyReply('${r.id}')">Jawab copy karo</button>
- <button class="btn ghost small"onclick="editReply('${r.id}')">Draft badlo</button>
- <button class="btn danger small"onclick="doneReply('${r.id}')">Ho gaya</button>
+ <button class="btn small" onclick="autoDraft('${r.id}')">Draft banao</button>
+ <button class="btn ghost small" onclick="copyReply('${r.id}')">Jawab copy karo</button>
+ <button class="btn ghost small" onclick="editReply('${r.id}')">Draft badlo</button>
+ <button class="btn danger small" onclick="doneReply('${r.id}')">Ho gaya</button>
  </div></div>`).join("")
  : `<div class="card meta">Reply queue khaali hai </div>`;
 }
@@ -332,30 +440,94 @@ function verdict(p){
  if(p.views>0 && p.views<200) return "Reach kam — title/thumbnail/caption jaancho, samay badal kar dekho";
  return "Number bharo, phir salah milegi";
 }
+function nightlyAnalyticsCard(){
+ const a=db.nightlyAnalytics; if(!a||typeof a!=="object") return "";
+ const part=(label,v)=>{ if(!v||typeof v!=="object") return "";
+  if(v.error) return `<div class="meta">${label}: ${esc(v.error)}</div>`;
+  const rows=Array.isArray(v.rows)?v.rows.length:null;
+  return `<div class="meta">${label}: ${rows!==null?rows+" row aaya":"data aaya"}${v.source?" ("+esc(v.source)+")":""}</div>`; };
+ const wf=db.nightlyWinnerFlop;
+ const wfLine=(wf&&typeof wf==="object")?(wf.enough_data
+  ?`<div class="meta">Winner/flop: ${esc(wf.note||"winner par 3 angle, flop format 14 din band")}</div>`
+  :`<div class="meta">Winner/flop: ${esc(wf.note||"abhi data kam hai")}</div>`):"";
+ return `<div class="card"><h3>Nightly analytics (backend)</h3>
+ <div class="meta">${Array.isArray(a.range)?"Range: "+esc(a.range.join(" se "))+"<br>":""}${db.nightlyPackBuilt?"Pack bana: "+esc(String(db.nightlyPackBuilt).slice(0,16).replace("T"," ")):""}</div>
+ ${part("YouTube daily",a.youtube_daily)}${part("YouTube videos",a.youtube_videos)}${part("Instagram",a.instagram_limit)}${wfLine}</div>`;
+}
 function renderAnalysis(){
  const list = db.posts.filter(p=>["POSTED","ANALYSED","IMPROVE"].includes(p.status));
- document.getElementById("analysisList").innerHTML = list.length ? list.map(p=>`
+ document.getElementById("analysisList").innerHTML = nightlyAnalyticsCard() + (list.length ? list.map(p=>`
  <div class="item"><h3>${esc(p.title)}</h3>
  <div class="meta">${CHANNELS[p.channel].name} • ${PLATFORM_HI[p.platform]||""} • ${STAGE_HI[p.status]}<br>
- Views ${p.views||0} • Like ${p.likes||0} • Comment ${p.comments||0} • Share ${p.shares||0} • Save ${p.saves||0} • Retention ${p.retention||0}% • Flop ${p.flops||0}/3<br>
+ Views ${p.views||0} • Like ${p.likes||0} • Comment ${p.comments||0} • Share ${p.shares||0} • Save ${p.saves||0} • Retention ${p.retention||0}% • Flop ${p.flops||0}/3${p.watch_time_hours?` • Watch time ${p.watch_time_hours} ghante`:""}${p.avg_percentage_viewed?` • Avg % viewed ${p.avg_percentage_viewed}%`:""}${p.impressions?` • Impressions ${p.impressions}`:""}${p.ctr?` • CTR ${p.ctr}%`:""}${p.subscribers?` • Subscribers ${p.subscribers}`:""}${p.revenue?` • Revenue ${p.revenue}`:""}${p.posted_url?`<br>Posted: <a href="${esc(p.posted_url)}" target="_blank" rel="noopener">${esc(p.posted_url)}</a>`:""}<br>
  <b>${verdict(p)}</b>${p.analysisNote?`<br>Note: ${esc(p.analysisNote)}`:""}</div>
  <div class="actions">
- <button class="btn small"onclick="fillMetrics('${p.id}')">Number bharo</button>
- <button class="btn ghost small"onclick="markFlop('${p.id}')">Flop</button>
- <button class="btn ghost small"onclick="markWinner('${p.id}')">Winner — 3 naye angle</button>
+ <button class="btn small" onclick="fillMetrics('${p.id}')">Number bharo</button>
+ <button class="btn ghost small" onclick="markFlop('${p.id}')">Flop</button>
+ <button class="btn ghost small" onclick="markWinner('${p.id}')">Winner — 3 naye angle</button>
  </div></div>`).join("")
- : `<div class="card meta">Abhi koi posted content nahi hai. Post hote hi analysis yahan aayega.</div>`;
+ : `<div class="card meta">Abhi koi posted content nahi hai. Post hote hi analysis yahan aayega.</div>`);
 }
+/* Asal CSV parser — quoted comma, "" escaped quote, CRLF, BOM, quoted newline.
+   YouTube Studio export aise hi aata hai; seedha split(",") title tod deta tha. */
+function parseCSV(text){
+ const src=String(text||"").replace(/^\uFEFF/,"");
+ const firstLine=src.split(/\r\n|\r|\n/,1)[0]||"";
+ const delim=(firstLine.split("\t").length>firstLine.split(",").length)?"\t"
+  :(firstLine.split(";").length>firstLine.split(",").length)?";":",";
+ const rows=[]; let row=[],field="",inQ=false;
+ for(let i=0;i<src.length;i++){ const ch=src[i];
+  if(inQ){ if(ch==='"'){ if(src[i+1]==='"'){ field+='"'; i++; } else inQ=false; }
+   else field+=ch; }
+  else if(ch==='"'&&field==="") inQ=true;
+  else if(ch===delim){ row.push(field); field=""; }
+  else if(ch==="\r"||ch==="\n"){ if(ch==="\r"&&src[i+1]==="\n") i++;
+   row.push(field); field=""; if(row.some(v=>String(v).trim()!=="")) rows.push(row); row=[]; }
+  else field+=ch; }
+ row.push(field); if(row.some(v=>String(v).trim()!=="")) rows.push(row);
+ if(rows.length<2) return [];
+ const head=rows[0].map(h=>String(h).trim());
+ return rows.slice(1).map(vals=>{ const o={}; head.forEach((h,i)=>{ o[h]=vals[i]!==undefined?vals[i]:""; }); return o; });
+}
+/* YouTube Studio asal header + purane chhote header, dono ek map se */
+const CSV_HEADER_MAP={
+ "video title":"title","title":"title","video":"title","content":"title","video name":"title",
+ "views":"views","likes":"likes","comments":"comments","shares":"shares","saves":"saves",
+ "watch time (hours)":"watch_time_hours","watch time hours":"watch_time_hours","watch_time_hours":"watch_time_hours",
+ "average percentage viewed (%)":"retention","average percentage viewed":"retention",
+ "avg percentage viewed (%)":"retention","retention":"retention","avg_percentage_viewed":"retention",
+ "average view duration":"avg_view_duration","avg_view_duration":"avg_view_duration",
+ "impressions":"impressions","impressions click-through rate (%)":"ctr",
+ "impressions click-through rate":"ctr","click-through rate (%)":"ctr","ctr":"ctr","ctr (%)":"ctr",
+ "subscribers":"subscribers","subscribers gained":"subscribers","subscribers lost":"subscribers_lost",
+ "estimated revenue (usd)":"revenue","your estimated revenue (usd)":"revenue",
+ "estimated revenue":"revenue","revenue":"revenue","revenue (usd)":"revenue",
+ "video publish time":"publish_time","publish time":"publish_time","date":"publish_time"};
+function mapMetricsRow(row){ const out={};
+ for(const [k,v] of Object.entries(row||{})){
+  const key=CSV_HEADER_MAP[String(k).trim().toLowerCase().replace(/^\uFEFF/,"")]
+   ||(/revenue/.test(String(k).toLowerCase())?"revenue":null);
+  if(key&&out[key]===undefined) out[key]=v; }
+ return out; }
+const _metricNum=v=>{ if(v===undefined||v===null||String(v).trim()===""||String(v).trim()==="-") return null;
+ const n=Number(String(v).replace(/[,\s%₹$]/g,"")); return Number.isFinite(n)?n:null; };
 window.importMetrics=async file=>{ const text=await file.text(); let rows=[];
  try{ const d=JSON.parse(text); rows=Array.isArray(d)?d:(d.posts||[]); }
- catch{ const lines=text.trim().split(/\r?\n/); const head=lines[0].split(",").map(h=>h.trim().toLowerCase());
- rows=lines.slice(1).map(l=>{ const v=l.split(","); const o={}; head.forEach((h,i)=>o[h]=v[i]); return o; }); }
- let hit=0; for(const row of rows){ const t=String(row.title||"").toLowerCase();
- const p=db.posts.find(x=>x.title.toLowerCase()===t); if(!p) continue;
- for(const k of ["views","likes","comments","shares","saves","retention"])
- if(row[k]!==undefined && row[k]!=="") p[k]=Number(String(row[k]).replace(/[^0-9.]/g,""))||0;
+ catch{ rows=parseCSV(text); }
+ let hit=0; for(const raw of rows){ const row=mapMetricsRow(raw);
+ const t=String(row.title||"").trim().toLowerCase(); if(!t||t==="total") continue;
+ let p=db.posts.find(x=>x.title.trim().toLowerCase()===t);
+ if(!p){ /* "Title | Channel" wala SEO suffix CSV title mein na ho toh ek-matra match hi lo */
+  const cand=db.posts.filter(x=>x.title.trim().toLowerCase().replace(/\s*\|[^|]*$/,"")===t);
+  if(cand.length===1) p=cand[0]; }
+ if(!p) continue;
+ for(const k of ["views","likes","comments","shares","saves","retention","watch_time_hours",
+   "impressions","ctr","subscribers","subscribers_lost","revenue"]){
+  const n=_metricNum(row[k]); if(n!==null) p[k]=n; }
+ if(row.retention!==undefined) p.avg_percentage_viewed=p.retention;
+ if(row.avg_view_duration) p.avg_view_duration=String(row.avg_view_duration);
  if(p.status==="POSTED") p.status="ANALYSED"; hit++; }
- save(); renderAll(); toast(hit?` ${hit} post ke number import ho gaye`:"Koi title match nahi hua — CSV mein title column rakho"); };
+ save(); renderAll(); toast(hit?hit+" post ke number import ho gaye":"Koi title match nahi hua — CSV mein 'Video title' (ya title) column rakho"); };
 window.fillMetrics=id=>{ const p=db.posts.find(x=>x.id===id); if(!p)return;
  const ask=(label,key)=>{ const v=prompt(label+" (abhi: "+(p[key]||0)+")",p[key]||0); if(v!==null){ const n=Number(String(v).replace(/[,\s]/g,"")); if(Number.isFinite(n)&&n>=0)p[key]=n; } };
  ask("Views","views"); ask("Likes","likes"); ask("Comments","comments"); ask("Shares","shares"); ask("Saves","saves"); ask("Pehle 3 second retention %","retention");
@@ -366,10 +538,13 @@ window.fillMetrics=id=>{ const p=db.posts.find(x=>x.id===id); if(!p)return;
 window.markFlop=id=>{ const p=db.posts.find(x=>x.id===id); if(!p)return; p.flops=(p.flops||0)+1; p.status="IMPROVE"; save(); renderAll();
  toast(p.flops>=3?" 3 flop — ye format band":"Flop note ho gaya, sudhaar mein gayi"); };
 window.markWinner=id=>{ const p=db.posts.find(x=>x.id===id); if(!p)return;
- for(let i=1;i<=3;i++) db.posts.push({id:uid(),channel:p.channel,platform:p.platform,format:p.format==="long"?"long":"short",title:p.title+" — naya angle "+i,
- script:"Winner format, naya hook",description:"",caption:"",source:"Winner se",musicSource:p.musicSource,rights:p.rights,
- status:"IDEA",scheduleDate:"",scheduleTime:"19:00",views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()});
- save(); renderAll(); toast("Winner par 3 naye angle ban gaye ("+(p.format==="long"?"long":"short")+" format waisa hi)"+(p.rights==="red"?" — dhyaan: rights red hai, angle bhi red rahenge, approve nahi honge":"")); };
+ let made=0,blocked=0;
+ for(let i=1;i<=3;i++){ const a=addPipelineItem({channel:p.channel,platform:p.platform,format:p.format==="long"?"long":"short",title:p.title+" — naya angle "+i,
+ script:"Winner format, naya hook",source:"Winner se",musicSource:p.musicSource,rights:p.rights,status:"IDEA"},{toast:false});
+  if(a)made++; else blocked++; }
+ save(); renderAll();
+ toast(blocked?("Winner ke "+made+" angle bane, "+blocked+" format guard ne roke — "+formatViolation(p.channel,p))
+  :"Winner par 3 naye angle ban gaye ("+(p.format==="long"?"long":"short")+" format waisa hi)"+(p.rights==="red"?" — dhyaan: rights red hai, angle bhi red rahenge, approve nahi honge":"")); };
 
 
 /* ---------- AI: browser mein key KABHI nahi (Tab follow-up 13 Dec) ----------
@@ -421,15 +596,15 @@ function renderTrends(){
  <div class="meta">${CHANNELS[t.channel].name} • Score ${t.score}/10 ${t.score>=8?"garam":t.score>=5?"theek":"thanda"}<br>
  Kahan dekha: ${esc(t.source||"—")} • Note: ${esc(t.created||"")}</div>
  <div class="actions">
- <button class="btn small"onclick="trendToPipeline('${t.id}')">Pipeline mein idea banao</button>
- <button class="btn danger small"onclick="delTrend('${t.id}')"aria-label="Delete karo">Delete</button>
+ <button class="btn small" onclick="trendToPipeline('${t.id}')">Pipeline mein idea banao</button>
+ <button class="btn danger small" onclick="delTrend('${t.id}')" aria-label="Delete karo">Delete</button>
  </div></div>`).join("")
  : `<div class="card meta">Trend khaali hai. Hafte mein ek baar teenon channel ke aas-paas ki reel dekho aur yahan note karo.</div>`;
 }
 window.trendToPipeline=id=>{ const t=db.trends.find(x=>x.id===id); if(!t)return;
- db.posts.push({id:uid(),channel:t.channel,platform:"both",title:t.topic,script:"Trend par apna andaaz — hook pehle 3 second mein",
- description:"",caption:"",source:"Trend: "+(t.source||""),musicSource:"Pixabay / library",rights:"green",status:"IDEA",
- scheduleDate:"",scheduleTime:"19:00",views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()});
+ const added=addPipelineItem({channel:t.channel,platform:"both",title:t.topic,script:"Trend par apna andaaz — hook pehle 3 second mein",
+ source:"Trend: "+(t.source||""),rights:"green",status:"IDEA"});
+ if(!added) return; /* format guard ki wajah toast mein */
  save(); renderAll(); toast("Trend pipeline mein idea ban gaya"); };
 window.delTrend=id=>{ if(!db.trends.some(x=>x.id===id))return; if(!confirm('Pakka? Ye trend delete kar dein?'))return; db.trends=db.trends.filter(x=>x.id!==id); save(); renderAll(); };
 document.getElementById("trendForm").addEventListener("submit",e=>{ e.preventDefault(); const f=new FormData(e.target);
@@ -443,18 +618,19 @@ function renderShayari(){
  const list=db.shayari.filter(s=>!q||(s.mood||"").toLowerCase().includes(q));
  document.getElementById("shayariList").innerHTML=list.length?list.map(s=>`
  <div class="item"><div style="white-space:pre-line">${esc(s.dev||s.hing)}</div>
- ${s.dev&&s.hing?`<div class="meta"style="white-space:pre-line">${esc(s.hing)}</div>`:""}
+ ${s.dev&&s.hing?`<div class="meta" style="white-space:pre-line">${esc(s.hing)}</div>`:""}
  <div class="meta">Mood: ${esc(s.mood||"—")} • Likhi: ${esc(s.date)} • ${s.used?"Istemaal ho gayi":"Unused"}</div>
  <div class="actions">
- ${s.used?"":`<button class="btn small"onclick="useShayari('${s.id}')">Reel banao</button>`}
- <button class="btn danger small"onclick="delShayari('${s.id}')"aria-label="Delete karo">Delete</button>
+ ${s.used?"":`<button class="btn small" onclick="useShayari('${s.id}')">Reel banao</button>`}
+ <button class="btn danger small" onclick="delShayari('${s.id}')" aria-label="Delete karo">Delete</button>
  </div></div>`).join("")
  :`<div class="card meta">Is mood ki shayari nahi mili.</div>`;
 }
-window.useShayari=id=>{ const s=db.shayari.find(x=>x.id===id); if(!s)return; s.used=true;
- db.posts.push({id:uid(),channel:"snap",platform:"both",title:"Shayari reel — "+(s.mood||"nayi"),script:(s.hing||s.dev||"").slice(0,120),
- description:"",caption:"",source:"Apni shayari",musicSource:"Pixabay beat + apni awaaz",rights:"green",status:"SCRIPT",
- scheduleDate:"",scheduleTime:"19:00",views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()});
+window.useShayari=id=>{ const s=db.shayari.find(x=>x.id===id); if(!s)return;
+ const added=addPipelineItem({channel:"snap",platform:"both",title:"Shayari reel — "+(s.mood||"nayi"),script:(s.hing||s.dev||"").slice(0,120),
+ source:"Apni shayari",musicSource:"Pixabay beat + apni awaaz",rights:"green",status:"SCRIPT"});
+ if(!added) return;
+ s.used=true;
  save(); renderAll(); toast("Shayari se reel pipeline mein ban gayi"); };
 window.delShayari=id=>{ if(!db.shayari.some(x=>x.id===id))return; if(!confirm('Pakka? Ye shayari delete kar dein?'))return; db.shayari=db.shayari.filter(x=>x.id!==id); save(); renderAll(); };
 document.getElementById("shayariForm").addEventListener("submit",e=>{ e.preventDefault(); const f=new FormData(e.target);
@@ -464,14 +640,14 @@ document.getElementById("shayariFilter").addEventListener("input",renderShayari)
 
 /* ---------- AI Routing ---------- */
 function renderAI(){
- document.getElementById("aiTable").innerHTML=`<div class="card"style="overflow-x:auto"><table>
+ document.getElementById("aiTable").innerHTML=`<div class="card" style="overflow-x:auto"><table>
  <tr><th>Kaam</th><th>Pehla AI</th><th>Backup 1</th><th>Backup 2</th></tr>
  ${AI_ROUTING.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td></tr>`).join("")}</table></div>`;
  const routerBox=document.getElementById("aiRouterBox");
- if(routerBox) routerBox.innerHTML=`<div class="meta"style="white-space:pre-line">${esc(ansAIRouter())}</div>`;
- const usage=db.usage||{}; const names=["Groq","Gemini","Cloudflare","Pollinations"];
+ if(routerBox) routerBox.innerHTML=`<div class="meta" style="white-space:pre-line">${esc(ansAIRouter())}</div>`;
+ const usage=db.usage||{}; const names=["Groq","Gemini","NVIDIA","Cloudflare","Pollinations"];
  document.getElementById("quotaBox").innerHTML=
- `<div class="meta">Ye <b>asal ginati</b>hai — sirf asli API call par badhti hai. Nakli quota bar hata diya gaya hai (audit 13 Dec).</div>`+
+ `<div class="meta">Ye <b>asal ginati</b> hai — sirf asli API call par badhti hai. Nakli quota bar hata diya gaya hai (audit 13 Dec).</div>`+
  names.map(n=>{ const u=usage[n]||{calls:0,last:""};
  return `<div class="meta">${n}: ${u.calls} call${u.last?" • aakhri "+u.last.slice(0,16).replace("T"," "):" • abhi ek bhi nahi"}</div>`; }).join("");
 }
@@ -482,10 +658,19 @@ function renderAI(){
 const DEFAULT_CLOUD={url:"https://liwfvgotjqzpjeuttdhg.supabase.co",anon:"sb_publishable_ebIl1aSl2UW9MBJJGbsSDg_6-u7pyXb"};
 const cloudCfg=()=>{ let s={}; try{s=JSON.parse(localStorage.getItem("mgmtCloud"))||{}}catch{}
  return {url:String(s.url||"").trim()||DEFAULT_CLOUD.url, anon:String(s.anon||"").trim()||DEFAULT_CLOUD.anon}; };
-const SYNC_WARN="Cloud juda hai — Settings mein Cloud login karne ke baad sync pakka chalega, bina login cloud policy (RLS) sync rok degi. "+
- "Sync chale toh bhi ek hi copy badalti hai: dono device par alag badlaav ho toh ek taraf ka data ud sakta hai, isliye pehle backup export karo. "+
- "Queue, AI queue aur feature flags sync mein jate hi nahi — woh is device par hi rahenge.";
+const SYNC_WARN="Phone-laptop ek hi data: jo device par sabse naya kaam hoga wahi dono par dikhega. "+
+ "App khulte hi aur net aate hi sync khud ho jata hai. Dono taraf ek saath badlaav ho jaye toh naya wala jeetega aur purani copy is device par backup mein surakshit reh jayegi — kuch nahi udega.";
 const authCfg=()=>{ try{return JSON.parse(localStorage.getItem("mgmtAuth"))||null}catch{return null} };
+/* Cloud row id ab user-id based hai (pehle hardcoded "rishabh" tha).
+   User id login jawab (user.id) se, na mile toh JWT ke sub se; dono na milein
+   toh purani legacy row hi chalegi taaki sync toote nahi. */
+const LEGACY_CLOUD_ROW="rishabh";
+function jwtSub(tok){ try{ const part=String(tok||"").split(".")[1]||"";
+  const b64=part.replace(/-/g,"+").replace(/_/g,"/");
+  const json=atob(b64+"=".repeat((4-b64.length%4)%4)); /* JWT mein padding nahi hoti, atob ko chahiye */
+  return JSON.parse(json).sub||""; }catch{ return ""; } }
+function cloudRowId(){ const a=authCfg()||{};
+ return String(a.user_id||jwtSub(a.access_token)||LEGACY_CLOUD_ROW); }
 /* Login-expire jad (14 Dec): Supabase refresh_token EK hi baar chalta hai (rotation).
    Ek saath kai sync/refresh (login-sync + online event + manual) wahi purana
    refresh_token dobara bhej dein toh server use chori samajh kar poora session
@@ -494,6 +679,9 @@ const authCfg=()=>{ try{return JSON.parse(localStorage.getItem("mgmtAuth"))||nul
    renew kar diya ho toh wahi taaza token uthao, 401 par ek baar force-refresh
    karke retry, aur logout sirf is device ka (scope=local, warna sab device band). */
 let refreshPromise=null, syncPromise=null, refreshTimer=null, lastAuthError="";
+/* Logout ke baad purana in-flight sync/refresh local data/login wapas na
+   bana de — logout par generation badhta hai, purana kaam chup-chaap rukta hai. */
+let sessionGen=0;
 function saveAuth(d,email){ const old=authCfg()||{};
  const expAt=Number(d.expires_at)?Number(d.expires_at)*1000
   :Date.now()+((Number(d.expires_in)||3600)*1000);
@@ -501,7 +689,8 @@ function saveAuth(d,email){ const old=authCfg()||{};
   access_token:d.access_token,
   refresh_token:d.refresh_token||old.refresh_token||"",
   expiresAt:expAt,
-  email:email||(d.user&&d.user.email)||old.email||"" })); }catch{}
+  email:email||(d.user&&d.user.email)||old.email||"",
+  user_id:(d.user&&d.user.id)||old.user_id||jwtSub(d.access_token)||"" })); }catch{}
  lastAuthError=""; scheduleRefresh(); }
 function scheduleRefresh(){ try{ clearTimeout(refreshTimer); }catch{}
  const a=authCfg(); if(!a||!a.refresh_token||!a.expiresAt) return;
@@ -512,17 +701,22 @@ async function authPost(path,body){ const c=cloudCfg();
   headers:{apikey:c.anon,"Content-Type":"application/json"},body:JSON.stringify(body)}); }
 function refreshAuth(){ if(refreshPromise) return refreshPromise;
  refreshPromise=(async()=>{ const a=authCfg(); if(!a||!a.refresh_token) return null;
+  const myRefresh=a.refresh_token;
+  const stillMine=()=>{ const cur=authCfg(); return !!cur&&cur.refresh_token===myRefresh; };
   /* Dusri tab/window ne renew kar diya ho toh purana refresh_token mat bhejo */
   if(a.expiresAt&&a.expiresAt>Date.now()+60000) return a.access_token;
   try{ const r=await authPost("token?grant_type=refresh_token",{refresh_token:a.refresh_token});
    if(!r.ok){ if(r.status===400||r.status===401){
-     /* Refresh token asal mein mar gaya — purana login saaf karo, saaf bolo */
+     /* Refresh token asal mein mar gaya — purana login saaf karo, saaf bolo.
+        Logout/naya login beech mein ho gaya ho toh uska login mat chhuo. */
+     if(!stillMine()) return null;
      try{ localStorage.removeItem("mgmtAuth"); }catch{}
      lastAuthError="expired"; renderCloud();
     } else lastAuthError="server";
     return null; }
    const d=await r.json().catch(()=>({}));
    if(!d.access_token){ lastAuthError="server"; return null; }
+   if(!stillMine()) return null; /* logout ho chuka — login wapas mat banao */
    saveAuth(d,a.email); renderCloud(); return d.access_token;
   }catch{ lastAuthError="net"; return null; }
  })().finally(()=>{ refreshPromise=null; });
@@ -557,14 +751,25 @@ document.getElementById("nightlyPackFile").addEventListener("change",async e=>{
  const f=e.target.files[0]; if(!f)return;
  try{ const pack=JSON.parse(await f.text());
  db.nightlyPrompts=pack.prompts||[]; db.nightlyReplyDrafts=pack.replyDrafts||[];
+ if(pack.analytics) db.nightlyAnalytics=pack.analytics;
+ if(pack.winnerFlop) db.nightlyWinnerFlop=pack.winnerFlop;
+ if(pack.posting) db.nightlyPosting=pack.posting;
+ if(pack.built) db.nightlyPackBuilt=pack.built;
  const aiHit=applyNightlyAIAnswers(pack);
- if(pack.usage) db.usage=pack.usage;
- for(const pr of db.nightlyPrompts) if(CHANNELS[pr.channel]&&!db.posts.some(x=>x.title===(pr.topic||"Nightly idea")+" | "+CHANNELS[pr.channel].name))
- db.posts.push({id:uid(),channel:pr.channel,platform:"both",title:(pr.topic||"Nightly idea")+" | "+CHANNELS[pr.channel].name,
- script:pr.script||pr.prompt||"",description:"",caption:"",source:"Nightly cron ("+(pr.source||"local")+")",
- musicSource:"Pixabay / library",rights:"green",status:"IDEA",scheduleDate:"",scheduleTime:"19:00",
- views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:pr.analytics_note||"",created:today()});
- save(); renderAll(); toast("Nightly pack import ho gaya — "+db.nightlyPrompts.length+"idea pipeline mein"+(aiHit?", "+aiHit+"AI jawab aa gaya — Chotu se puchho":"")); }
+ if(pack.usage){ db.usage=db.usage||{}; for(const [n,u] of Object.entries(pack.usage)){ const cur=db.usage[n]||{calls:0,last:""}; cur.calls=(cur.calls||0)+(u.calls||0); if(u.last&&u.last>cur.last)cur.last=u.last; db.usage[n]=cur; } }
+ let nightlyAdded=0,nightlyBlocked=0; const blockedWhy=[];
+ for(const pr of db.nightlyPrompts) if(CHANNELS[pr.channel]&&!db.posts.some(x=>x.title===(pr.topic||"Nightly idea")+" | "+CHANNELS[pr.channel].name)){
+  const item={channel:pr.channel,platform:"both",title:(pr.topic||"Nightly idea")+" | "+CHANNELS[pr.channel].name,
+  script:pr.script||pr.prompt||"",description:pr.description||"",caption:pr.caption||"",
+  source:"Nightly cron ("+(pr.source||"local")+")",rights:"green",status:"IDEA",
+  analysisNote:pr.analytics_note||"",
+  media_url:pr.media_url||"",video_url:pr.video_url||"",audio_url:pr.audio_url||"",thumbnail_url:pr.thumbnail_url||""};
+  if(addPipelineItem(item,{toast:false})) nightlyAdded++;
+  else { nightlyBlocked++; const w=formatViolation(pr.channel,item); if(w&&!blockedWhy.includes(w)) blockedWhy.push(w); } }
+ save(); renderAll();
+ toast("Nightly pack import ho gaya — "+nightlyAdded+" idea pipeline mein"
+  +(nightlyBlocked?", "+nightlyBlocked+" format guard ne roke ("+blockedWhy.join("; ")+")":"")
+  +(aiHit?", "+aiHit+" AI jawab aa gaya — Chotu se puchho":"")); }
  catch{ toast("Nightly pack file sahi nahi hai"); } });
 document.getElementById("metricsFile").addEventListener("change",e=>{ if(e.target.files[0]) importMetrics(e.target.files[0]); });
 document.getElementById("cloudForm").addEventListener("submit",e=>{ e.preventDefault(); const f=new FormData(e.target);
@@ -585,17 +790,35 @@ document.getElementById("cloudLoginForm").addEventListener("submit",async e=>{ e
   toast("Cloud login ho gaya — ab sync pakka chalega"); syncNow();
  }catch{ toast("Net nahi hai — login baad mein hoga, kaam offline jaari hai"); } });
 document.getElementById("cloudLogoutBtn").addEventListener("click",async()=>{
+ if(!confirm("Logout karne par is device ka local cached data aur app cache saaf ho jayega.\nJo kaam cloud par sync nahi hua hai woh ud sakta hai — pehle Sync/Backup pakka kar lo.\nPhir bhi logout karein?"))return;
+ sessionGen++; /* in-flight sync/refresh ab local data wapas nahi banayega */
+ try{ clearTimeout(refreshTimer); }catch{}
  const a=authCfg(), c=cloudCfg();
  try{ if(a&&a.access_token) await fetch(c.url.replace(/\/$/,"")+"/auth/v1/logout?scope=local",{method:"POST",
   headers:{apikey:c.anon,Authorization:"Bearer "+a.access_token}}); }catch{}
- try{ localStorage.removeItem("mgmtAuth"); }catch{}
- renderCloud(); toast("Logout ho gaya — data is device par hai, sync ke liye dobara login karna hoga"); });
+ /* Local cached data saaf — cloud setting (URL/anon) aur feature setting rehti hai,
+    asal channel data/queue/backup-copy is device se hat jata hai. */
+ for(const k of ["mgmtAuth","mgmtAppV1","mgmtSyncBaseline","mgmtSyncBackup","mgmtSyncState",
+   "mgmtScheduleUndo","mgmtWorkQueue","mgmtAIQueue","mgmtHealthSnapshot","mgmtLastBackup","mgmtAIKeys"])
+  try{ localStorage.removeItem(k); }catch{}
+ try{ if(window.caches&&caches.keys){ const ks=await caches.keys();
+  await Promise.all(ks.map(k=>caches.delete(k))); } }catch{}
+ db=seed(); /* purana data screen par bhi nahi rahega; save nahi karte, warna cache phir ban jayega */
+ /* Chotu chat + form mein bacha purana data bhi screen se saaf */
+ try{ const cm=document.getElementById("chatMsgs"); if(cm) cm.innerHTML="";
+  const ci=document.getElementById("chatInput"); if(ci) ci.value="";
+  const lf=document.getElementById("cloudLoginForm"); if(lf&&lf.reset) lf.reset();
+  chatWelcomed=false; }catch{}
+ try{ renderAll(); }catch{ renderCloud(); }
+ toast("Logout ho gaya — is device ka local data aur app cache saaf hai. Dobara login par cloud se data wapas aayega"); });
 
 function syncNow(){ if(syncPromise) return syncPromise;
  syncPromise=syncOnce().finally(()=>{ syncPromise=null; }); return syncPromise; }
 async function syncOnce(){
+ const gen=sessionGen;
  const c=cloudCfg();
  let token=await ensureToken();
+ if(gen!==sessionGen) return; /* beech mein logout — kuch wapas mat banao */
  if(!token){ setSyncState(false,lastAuthError==="expired"?"login expire":"login nahi hai");
   toast(lastAuthError==="expired"
    ?"Login expire ho gaya hai — Settings mein dobara Cloud login karo, data device par surakshit hai, kuch nahi uda"
@@ -614,38 +837,57 @@ async function syncOnce(){
  const baseline=(()=>{ try{ return JSON.parse(localStorage.getItem("mgmtSyncBaseline"))||null; }catch{ return null; } })();
  const setBaseline=(local,cloud)=>{ try{ localStorage.setItem("mgmtSyncBaseline",JSON.stringify({local:local||"",cloud:cloud||""})); }catch{} };
  try{
- const got=await restFetch(base+"?id=eq.rishabh&select=data,updated_at",{});
+ const rowId=cloudRowId();
+ const got=await restFetch(base+"?id=eq."+encodeURIComponent(rowId)+"&select=data,updated_at",{});
  if(!got.ok){ setSyncState(false,"sync fail "+got.status);
   toast(got.status===401
    ?"Sync fail (401) — login expire ho gaya hai, Settings mein dobara Cloud login karo. Data device par surakshit hai, kuch nahi uda"
    :got.status===403
    ?"Sync server ne roka (403) — login theek hai, permission jaancho. Data device par surakshit hai, kuch nahi uda"
    :"Sync fail ("+got.status+") — server taraf dikkat hai, thodi der mein dobara try karo. Data device par surakshit hai, kuch nahi uda"); return; }
- const rows=await got.json();
- const cloudData=rows.length&&rows[0].data?rows[0].data:null;
+ let rows=await got.json();
+ if(gen!==sessionGen) return;
+ /* Migration: user-id wali row khaali ho aur purani "rishabh" row mein data ho
+    toh wahi data padho; neeche push user-id row par hoga, purani row backup
+    ki tarah chhui nahi jayegi — sync tootta nahi, data bhi nahi udta. */
+ let fromLegacy=false;
+ const rowKhaali=r=>!r||!r.data||typeof r.data!=="object"||!Object.keys(r.data).length;
+ if((!rows.length||rowKhaali(rows[0]))&&rowId!==LEGACY_CLOUD_ROW){
+  try{ const legacy=await restFetch(base+"?id=eq."+encodeURIComponent(LEGACY_CLOUD_ROW)+"&select=data,updated_at",{});
+   if(legacy.ok){ const lr=await legacy.json(); if(lr.length&&!rowKhaali(lr[0])){ rows=lr; fromLegacy=true; } } }catch{} }
+ if(gen!==sessionGen) return;
+ const cloudData=rows.length&&!rowKhaali(rows[0])?rows[0].data:null;
  const cloudAt=cloudData?(cloudData.updatedAt||""):"";
- const localAt=db.updatedAt||"";
- if(cloudData&&cloudAt!==localAt){
+ let localAt=db.updatedAt||"";
+ /* Cloud data hai par updatedAt nahi aur local bhi khaali/seed hai toh
+    cloud hi asal hai — seed push karke use dabana nahi hai. */
+ const cloudBinaSamay=!!cloudData&&!cloudAt&&!localAt;
+ if(cloudData&&(cloudAt!==localAt||cloudBinaSamay)){
   /* Dono taraf badlaav (ya pehli baar dono mein data) = data-loss ka khatra, bina puchhe overwrite nahi */
   const localChanged=!baseline||baseline.local!==localAt;
   const cloudChanged=!baseline||baseline.cloud!==cloudAt;
   if(localChanged&&cloudChanged){
-   const cloudNewer=cloudAt>localAt;
-   if(!confirm("Sync chetaavni: is device aur cloud dono par alag data hai. "+
-    (cloudNewer?"Cloud wala naya lag raha hai — OK dabane se is device ka bina-sync badlaav ud jayega."
-               :"Is device wala naya lag raha hai — OK dabane se cloud ka data ud jayega.")+
-    "\nQueue/AI queue/flags sync nahi hote. Pehle backup export karna sabse surakshit hai. Aage badhein?")){
-    setSyncState(false,"conflict par roka"); toast("Sync rok diya — kuch nahi uda. Pehle backup export karo, phir faisla karo"); return; }
+   /* Asal takraav: latest-wins, haari copy backup mein — bina daraye, bina roke */
+   try{ localStorage.setItem("mgmtSyncBackup",JSON.stringify({at:new Date().toISOString(),
+    side:cloudAt>localAt?"is device ki purani copy":"cloud ki purani copy",
+    data:cloudAt>localAt?db:cloudData})); }catch{}
   }
-  if(cloudAt>localAt){
-   db=migrate(cloudData); safeSet("mgmtAppV1",JSON.stringify(db)); setBaseline(db.updatedAt,cloudAt); renderAll();
-   setSyncState(true,"cloud se naya data"); toast("Cloud se channel data aa gaya — queue/AI/flags is device ke hi hain, woh sync nahi hote"); return; }
+  if(cloudAt>localAt||cloudBinaSamay){
+   db=migrate(cloudData); safeSet("mgmtAppV1",JSON.stringify(db)); renderAll();
+   if(!fromLegacy){ setBaseline(db.updatedAt,cloudAt);
+    setSyncState(true,"cloud se naya data"); toast("Latest kaam aa gaya — phone-laptop ek hi data hai"); return; }
+   /* Legacy se aaya data isi sync mein user-id row par bhi likho —
+      warna user row banti hi nahi aur backend ko legacy par hi
+      rehna padta. Neeche wala push wahi karega. */
+   localAt=db.updatedAt||cloudAt; }
  }
+ if(gen!==sessionGen) return;
  const res=await restFetch(base,{method:"POST",headers:{Prefer:"resolution=merge-duplicates"},
- body:JSON.stringify({id:"rishabh",data:db,updated_at:new Date().toISOString()})});
+ body:JSON.stringify({id:rowId,data:db,updated_at:new Date().toISOString()})});
+ if(gen!==sessionGen) return; /* logout ke baad baseline/toast wapas nahi */
  setSyncState(res.ok,res.ok?"sync ho gaya":"sync fail "+res.status);
  if(res.ok) setBaseline(localAt,localAt);
- toast(res.ok?"Sync ho gaya — sirf channel data gaya hai, queue/AI/flags is device par hi hain"
+ toast(res.ok?"Sync ho gaya — latest kaam cloud par hai, dusre device par khulte hi dikhega"
   :res.status===401
   ?"Sync fail (401) — login expire ho gaya hai, Settings mein dobara Cloud login karo. Data device par surakshit hai, kuch nahi uda"
   :res.status===403
@@ -654,6 +896,10 @@ async function syncOnce(){
  }catch{ setSyncState(false,"net nahi hai"); toast("Net nahi hai — kaam offline jaari hai, sync baad mein hoga"); }
 }
 document.getElementById("syncBtn").addEventListener("click",syncNow);
+/* App khulte hi latest laao — laptop par kaam, phone kholo toh wahi dikhe */
+try{ if(authCfg()&&authCfg().access_token) setTimeout(()=>syncNow(),800);
+ document.addEventListener("visibilitychange",()=>{ if(!document.hidden&&authCfg()&&authCfg().access_token) syncNow(); });
+}catch{}
 
 document.getElementById("exportBtn").addEventListener("click",()=>{
  const a=document.createElement("a");
@@ -680,26 +926,41 @@ const SEO={
  editing:{tags:"#videoediting #weddingreel #beforeafter #reels #shorts #editing",desc:"Raw photo/video se aisi reel. Editing booking ke liye comment karo EDIT."}};
 document.getElementById("seoForm").addEventListener("submit",async e=>{ e.preventDefault(); const f=new FormData(e.target);
  const ch=f.get("channel"), topic=f.get("topic").trim(), c=CHANNELS[ch], pack=SEO[ch];
- const title=topic+" | "+c.name;
- const desc=topic+"\n\n"+pack.desc+"\n\n"+pack.tags;
- const caption=topic+" \n"+pack.tags;
- document.getElementById("seoOut").innerHTML=`<div class="card"><h3>SEO Pack — ${c.name}</h3>
+ /* Nightly pack mein is channel ka asal dynamic title/desc/caption ho toh wahi,
+    warna neeche wala hardcoded template — aur label mein saaf draft likha hai. */
+ const nightlyDyn=(db.nightlyPrompts||[]).find(x=>x.channel===ch&&(x.title||x.description||x.caption));
+ const title=(nightlyDyn&&nightlyDyn.title)||(topic+" | "+c.name);
+ const desc=(nightlyDyn&&nightlyDyn.description)||(topic+"\n\n"+pack.desc+"\n\n"+pack.tags);
+ const caption=(nightlyDyn&&nightlyDyn.caption)||(topic+"\n"+pack.tags);
+ document.getElementById("seoOut").innerHTML=`<div class="card"><h3>SEO Pack — ${c.name} ${nightlyDyn?"(nightly dynamic data)":"(template draft)"}</h3>
+ <p class="meta">${nightlyDyn?"Ye title/description/caption raat ke nightly AI pack se aaya hai — jaanch kar use karo.":"Ye hardcoded template draft hai, AI nahi — topic ke saath taiyaar line jod kar banaya hai. Asal behtar SEO nightly AI pack se aayega."}</p>
  <p class="meta"><b>YouTube Title:</b> ${esc(title)}</p>
- <p class="meta"style="white-space:pre-line"><b>Description:</b>\n${esc(desc)}</p>
- <p class="meta"style="white-space:pre-line"><b>Instagram Caption:</b>\n${esc(caption)}</p>
- <div class="actions"><button class="btn small"onclick="copySeo()">Poora pack copy</button>
- <button class="btn small"onclick="seoToPipeline('${ch}')">Pipeline mein daalo</button></div></div>`;
+ <p class="meta" style="white-space:pre-line"><b>Description:</b>\n${esc(desc)}</p>
+ <p class="meta" style="white-space:pre-line"><b>Instagram Caption:</b>\n${esc(caption)}</p>
+ <div class="actions"><button class="btn small" onclick="copySeo()">Poora pack copy</button>
+ <button class="btn small" onclick="seoToPipeline('${ch}')">Pipeline mein daalo</button></div></div>`;
  window._seo={ch,title,desc,caption};
  const nightly=(db.nightlyPrompts||[]).find(x=>x.channel===ch);
  if(nightly) document.getElementById("seoOut").innerHTML+=
- `<div class="card"><h3>Raat ke cron ka dynamic prompt</h3><p class="meta"style="white-space:pre-line">${esc(nightly.script||nightly.prompt||"")}</p></div>`;
- toast("Template SEO pack taiyaar hai — dynamic AI pack "+AI_NOTE); });
+ `<div class="card"><h3>Raat ke cron ka dynamic prompt</h3><p class="meta" style="white-space:pre-line">${esc(nightly.script||nightly.prompt||"")}</p></div>`;
+ toast(nightlyDyn?"Nightly dynamic SEO pack dikhaya — jaanch kar pipeline mein daalo":"Template draft taiyaar hai (AI nahi) — behtar SEO nightly AI pack se aayega"); });
 window.copySeo=async()=>{ const p=window._seo; if(!p)return;
  const txt="TITLE: "+p.title+"\n\nDESCRIPTION:\n"+p.desc+"\n\nCAPTION:\n"+p.caption;
  try{ await navigator.clipboard.writeText(txt); toast("SEO pack copy ho gaya"); }catch{ prompt("Copy kar lo:",txt); } };
 window.seoToPipeline=ch=>{ const p=window._seo; if(!p)return;
- db.posts.push({id:uid(),channel:ch,platform:"both",title:p.title,script:"Generation pipeline se reel banegi",description:p.desc,caption:p.caption,source:"Generation + SEO",musicSource:"Pixabay / library",rights:"green",status:"SCRIPT",scheduleDate:"",scheduleTime:"19:00",views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()});
- save(); renderAll(); toast("Pipeline mein gaya — generation shuru"); };
+ const requested_at=new Date().toISOString();
+ const added=addPipelineItem({channel:ch,platform:"both",title:p.title,
+  script:"Generation queue mein hai — nightly/backend job reel banayega, abhi bani nahi hai",
+  description:p.desc,caption:p.caption,source:"Generation + SEO (template draft)",
+  rights:"green",status:"SCRIPT",generation_status:"queued",requested_at});
+ if(!added) return; /* format guard ki wajah toast mein */
+ /* Backend isi queue ko app_state se uthayega — browser khud generation nahi karta */
+ db.generation_jobs=Array.isArray(db.generation_jobs)?db.generation_jobs:[];
+ db.generation_jobs.push({id:uid(),post_id:added.id,channel:ch,title:p.title,
+  script:added.script||"",description:p.desc,caption:p.caption,generation_kind:"reel",
+  status:"queued",generation_status:"queued",requested_at,source:"Generation + SEO"});
+ save(); renderAll();
+ toast("Queue mein gaya (generation_status: queued) — generation abhi shuru nahi hua, nightly/backend job uthayega tab banega"); };
 
 /* ---------- Tabs / Net / Boot ---------- */
 function goTab(name){
@@ -779,7 +1040,7 @@ function wireSlider(){
  const {track,dotsBox,prev,next}=_sliderEls();
  if(!track||!dotsBox) return;
  const cards=[...track.children];
- dotsBox.innerHTML=cards.map((_,i)=>`<button type="button"aria-label="Channel ${i+1} par jao"data-slide="${i}"></button>`).join("");
+ dotsBox.innerHTML=cards.map((_,i)=>`<button type="button" aria-label="Channel ${i+1} par jao" data-slide="${i}"></button>`).join("");
  [...dotsBox.children].forEach((d,i)=>d.addEventListener("click",()=>_sliderGo(i)));
  if(!sliderWired){
   sliderWired=true;
@@ -857,12 +1118,12 @@ function renderQueue(){
  fab.title = total ? `${total} cheez dhyaan maangti hai — approval ${ready}, reply ${replyP}, queue ${pending.length}` : "Chotu Sahayak — sab saaf hai";
  }
  if(!box) return;
- const row = item => `<div class="queue-item${item.status==="done"?"done":""}"><span class="q-text">${esc(item.text)}${item.plan?`<br><span class="meta">Plan: ${esc(item.plan.screen)} • Priority ${Number(item.plan.priority)||0}/100 • Test ${Array.isArray(item.plan.test)?item.plan.test.length:0} jaanch</span>`:""}<br><span class="meta">${esc(item.when||"")}</span></span>` +
- `<span class="q-status${item.status==="done"?"done":""}">${item.status==="done"?"Ho gaya":"Queue mein"}</span>` +
+ const row = item => `<div class="queue-item${item.status==="done"?" done":""}"><span class="q-text">${esc(item.text)}${item.plan?`<br><span class="meta">Plan: ${esc(item.plan.screen)} • Priority ${Number(item.plan.priority)||0}/100 • Test ${Array.isArray(item.plan.test)?item.plan.test.length:0} jaanch</span>`:""}<br><span class="meta">${esc(item.when||"")}</span></span>` +
+ `<span class="q-status${item.status==="done"?" done":""}">${item.status==="done"?"Ho gaya":"Queue mein"}</span>` +
  (item.status==="done"
- ? `<button type="button"class="q-btn"data-reopen-queue="${esc(item.id)}"title="Phir queue mein daalo">Phir daalo</button>`
- : `<button type="button"class="q-btn"data-done-queue="${esc(item.id)}"title="Ho gaya mark karo">Ho gaya</button>`) +
- `<button type="button"class="q-btn q-del"data-del-queue="${esc(item.id)}"aria-label="Queue se hatao">Hatao</button></div>`;
+ ? `<button type="button" class="q-btn" data-reopen-queue="${esc(item.id)}" title="Phir queue mein daalo">Phir daalo</button>`
+ : `<button type="button" class="q-btn" data-done-queue="${esc(item.id)}" title="Ho gaya mark karo">Ho gaya</button>`) +
+ `<button type="button" class="q-btn q-del" data-del-queue="${esc(item.id)}" aria-label="Queue se hatao">Hatao</button></div>`;
  box.innerHTML = `<h4>Kaam ki queue — ${pending.length} baaki${done.length?`, ${done.length} ho gaya`:""}</h4>` + (q.length
  ? [...pending, ...done].map(row).join("")
  : `<div class="queue-empty">Queue khaali hai. Koi kaam ya change likho — jaise “RamTech ki reel ka title badlo” — yahan lag jayega. Duplicate main khud rok dunga.</div>`);
@@ -942,42 +1203,42 @@ function adviceScored(){
  const readyPast=s.ready.filter(p=>p.scheduleDate&&p.scheduleDate<today());
  if(lastHealthProblems.length) add(96,`Gadbad jaanch mein ${lastHealthProblems.length} dikkat baaki hai — ${lastHealthProblems[0].replace(/^\s+/,"")} “Health check” bolo, surakshit wali main khud theek kar dunga.`,
  `health jaanch mein ${lastHealthProblems.length} dikkat mili, isliye score upar hai`);
- if(readyPast.length) add(100,` ${readyPast.length} reel ki tareekh nikal gayi aur approval abhi atka hai: ${readyPast.map(p=>p.title).join(", ")}. Pehle haan/na karo, phir nayi tareekh do.`,
+ if(readyPast.length) add(100,`${readyPast.length} reel ki tareekh nikal gayi aur approval abhi atka hai: ${readyPast.map(p=>p.title).join(", ")}. Pehle haan/na karo, phir nayi tareekh do.`,
  `tareekh nikal chuki hai, isliye sabse upar (100)`);
  else if(readyToday.length) add(100,`Aaj schedule wali ${readyToday.length} reel approval par atki hai: ${readyToday.map(p=>p.title).join(", ")}. Pehle inhe haan/na karo, warna aaj ka post fislega.`,
  `aaj ka post isi par atka hai, isliye sabse upar (100)`);
- else if(s.ready.length) add(90,` ${s.ready.length} reel approval ke liye ready khadi hai (${s.ready.map(p=>p.title).join(", ")}). Approval tab mein 1 minute lagega.`,
+ else if(s.ready.length) add(90,`${s.ready.length} reel approval ke liye ready khadi hai (${s.ready.map(p=>p.title).join(", ")}). Approval tab mein 1 minute lagega.`,
  `${s.ready.length} reel ready hai, sirf tumhari haan baaki hai`);
  const readyAdhura=s.ready.concat(stagePosts("APPROVED")).filter(p=>!p.description||!p.caption);
- if(readyAdhura.length) add(88,` ${readyAdhura.length} ready/approved reel ka description ya caption khaali hai (${readyAdhura.map(p=>p.title).join(", ")}). Generation + SEO tab se ek click mein bharo, warna post ke samay rukega.`,
+ if(readyAdhura.length) add(88,`${readyAdhura.length} ready/approved reel ka description ya caption khaali hai (${readyAdhura.map(p=>p.title).join(", ")}). Generation + SEO tab se ek click mein bharo, warna post ke samay rukega.`,
  `post ke paas wali reel adhuri hai, isliye score 88`);
  const approvedRisky=stagePosts("APPROVED").filter(p=>p.rights!=="green");
- if(approvedRisky.length) add(92,` ${approvedRisky.length} approved reel ke rights saaf nahi hain (${approvedRisky.map(p=>`${p.title} — ${p.rights}`).join(", ")}). Post se pehle rights pakka karo, red wali post nahi hogi.`,
+ if(approvedRisky.length) add(92,`${approvedRisky.length} approved reel ke rights saaf nahi hain (${approvedRisky.map(p=>`${p.title} — ${p.rights}`).join(", ")}). Post se pehle rights pakka karo, red wali post nahi hogi.`,
  `approved hokar bhi rights atke hain, isliye score 92`);
  if(!s.dueToday.length) add(85,`Aaj ek bhi post schedule par nahi hai. Pipeline se ek reel ko aaj ki tareekh do — roz ka post hi channel badhata hai.`,
  `aaj ka schedule khaali hai, isliye score 85`);
- if(s.red.length) add(80,` ${s.red.length} content rights red hai (${s.red.map(p=>p.title).join(", ")}) — ye monetize nahi hoga, music/media badlo ya hatao.`,
+ if(s.red.length) add(80,`${s.red.length} content rights red hai (${s.red.map(p=>p.title).join(", ")}) — ye monetize nahi hoga, music/media badlo ya hatao.`,
  `${s.red.length} content monetize nahi ho sakta, isliye score 80`);
  for(const [k,c] of Object.entries(CHANNELS)){
  if(!db.paused[k]&&!db.posts.some(p=>p.channel===k&&ACTIVE(p)))
- add(84,` ${c.name} ki pipeline bilkul khaali hai — ek bhi active content nahi. Ek idea aaj daalo, warna ye channel ruk jayega.`,
+ add(84,`${c.name} ki pipeline bilkul khaali hai — ek bhi active content nahi. Ek idea aaj daalo, warna ye channel ruk jayega.`,
  `${c.name} mein active content 0 hai, isliye score 84`);
  }
  const draftReady=s.replyP.filter(r=>r.draft).length;
  if(s.replyP.length) add(draftReady?74:70,` ${s.replyP.length} comment/DM ka reply baaki hai${draftReady?`, ${draftReady} ka draft taiyaar hai — sirf jaanch kar bhejna hai`:""}. Bhejna tumhari haan se hoga, jaldi jawab se log judte hain.`,
  draftReady?`draft taiyaar pada hai, sirf haan baaki hai`:`${s.replyP.length} reply intezaar mein hai`);
- if(s.analysisDue.length) add(65,` ${s.analysisDue.length} post ka analysis baaki hai (${s.analysisDue.map(p=>p.title).join(", ")}). Number bharo, tabhi agli reel sudhregi.`,
+ if(s.analysisDue.length) add(65,`${s.analysisDue.length} post ka analysis baaki hai (${s.analysisDue.map(p=>p.title).join(", ")}). Number bharo, tabhi agli reel sudhregi.`,
  `analysis bina agli reel andhere mein banti hai, isliye score 65`);
  const puranaQueue=s.queue.filter(x=>x.ts&&Date.now()-x.ts>3*864e5);
  if(puranaQueue.length) add(66,`Queue ka ${puranaQueue.length} kaam 3 din se zyada se atka hai. Sabse purana: “${puranaQueue[puranaQueue.length-1].text}”. Ho gaya hai toh mark karo, nahi toh ye pehle niptao.`,
  `kaam 3 din se atka hai, isliye score 66`);
- if(s.flops.length) add(60,` ${s.flops.length} format 3 baar flop ho chuka (${s.flops.map(p=>p.title).join(", ")}) — niyam pakka hai, ye format band karo.`,
+ if(s.flops.length) add(60,`${s.flops.length} format 3 baar flop ho chuka (${s.flops.map(p=>p.title).join(", ")}) — niyam pakka hai, ye format band karo.`,
  `3 flop ka niyam pakka hai, isliye score 60`);
  const khaaliDin=Array.from({length:7},(_,i)=>plusDays(i)).filter(d=>!db.posts.some(p=>p.scheduleDate===d&&ACTIVE(p))).length;
  if(khaaliDin>=4) add(58,`Agle 7 din mein ${khaaliDin} din bilkul khaali hai. Pipeline wali reel ko tareekh do — khaali din channel ko peeche karta hai.`,
  `7 mein se ${khaaliDin} din khaali hai, isliye score 58`);
  const kamRetention=db.posts.filter(p=>p.views>=500&&p.retention>0&&p.retention<35);
- if(kamRetention.length) add(57,` ${kamRetention.length} post par views aaye par retention kam raha (${kamRetention.map(p=>`${p.title} — ${p.retention}%`).join(", ")}). Agli baar pehle 3 second ka hook tez karo, log wahi se rukte hain.`,
+ if(kamRetention.length) add(57,`${kamRetention.length} post par views aaye par retention kam raha (${kamRetention.map(p=>`${p.title} — ${p.retention}%`).join(", ")}). Agli baar pehle 3 second ka hook tez karo, log wahi se rukte hain.`,
  `views hain par log ruk nahi rahe, isliye score 57`);
  if(s.winners.length) add(55,`Winner mila hai: ${s.winners.map(p=>`${p.title} (${(p.views||0).toLocaleString("en-IN")} views)`).join(", ")}. Isi par 3 naye angle banao, Analysis tab mein button hai.`,
  `winner par naya angle sabse sasta growth hai, isliye score 55`);
@@ -987,17 +1248,17 @@ function adviceScored(){
  if(hot) add(45,`Garam trend pada hai: ${hot.topic} (score ${hot.score}/10, ${CHANNELS[hot.channel].name}). Trend tab se seedha pipeline idea banao.`,
  `trend score ${hot.score}/10 hai, thanda hone se pehle kaam ka hai`);
  const longKhaali=Object.keys(CHANNELS).filter(k=>!db.posts.some(p=>p.channel===k&&p.format==="long"&&ACTIVE(p)));
- if(longKhaali.length) add(44,` ${longKhaali.map(k=>CHANNELS[k].name).join(", ")} ke liye pipeline mein ek bhi long video nahi hai. Mahine ke 4 long ka lakshya hai — ek topic aaj chuno.`,
+ if(longKhaali.length) add(44,`${longKhaali.map(k=>CHANNELS[k].name).join(", ")} ke liye pipeline mein ek bhi long video nahi hai. Mahine ke 4 long ka lakshya hai — ek topic aaj chuno.`,
  `long video monetize ki jad hai aur pipeline khaali hai`);
  if(s.shayariUnused.length<3) add(40,`Shayari bank mein sirf ${s.shayariUnused.length} unused shayari bachi hai — hafte ki 3 shayari ke liye bank bharna padega.`,
  `bank mein ${s.shayariUnused.length} hi bachi hai, hafte ko 3 chahiye`);
  const approvedNoDate=stagePosts("APPROVED").filter(p=>!p.scheduleDate);
- if(approvedNoDate.length) add(38,` ${approvedNoDate.length} approved reel bina tareekh ke padi hai (${approvedNoDate.map(p=>p.title).join(", ")}). Tareekh do, post pakka karo.`,
+ if(approvedNoDate.length) add(38,`${approvedNoDate.length} approved reel bina tareekh ke padi hai (${approvedNoDate.map(p=>p.title).join(", ")}). Tareekh do, post pakka karo.`,
  `approved hokar bina tareekh padi hai`);
  const aiPending=loadAIQueue().filter(x=>x.status!=="answered").length;
  if(aiPending&&!validBackendUrl(aiBackendCfg().url)) add(36,`AI queue mein ${aiPending} mushkil sawal jawab ke intezaar mein hai. Backend abhi juda nahi, isliye jawab raat ke nightly pack se aayega — pack import karte hi main suna dunga.`,
  `backend juda nahi hai, jawab pack par atka hai — ye sach chhupaya nahi`);
- if(s.paused.length) add(35,` ${s.paused.map(k=>CHANNELS[k].name).join(", ")} ruka hua hai — jaanboojh kar roka hai toh theek, warna chalu karo.`,
+ if(s.paused.length) add(35,`${s.paused.map(k=>CHANNELS[k].name).join(", ")} ruka hua hai — jaanboojh kar roka hai toh theek, warna chalu karo.`,
  `channel ruka hai, wajah pakki kar lo`);
  if(s.queue.length&&!puranaQueue.length) add(30,`Queue mein ${s.queue.length} kaam baaki hai. Sabse purana: “${s.queue[s.queue.length-1].text}”.`,
  `queue mein ${s.queue.length} kaam pada hai`);
@@ -1015,7 +1276,7 @@ function adviceScored(){
   bk.age===null?`Backup ka koi record nahi hai — Settings se JSON export karke 3 jagah rakho, data gaya toh wapas nahi aayega.`
   :`Backup ${bk.age} din purana hai — Settings se naya export karke 3 jagah rakho.`,
   bk.age===null?`backup kabhi record nahi hua, isliye chetaavni`:`backup ${bk.age} din purana hai`);
- if(s.unscheduled.length>=4) add(25,` ${s.unscheduled.length} content bina tareekh ke pipeline mein pada hai — tareekh bina post nahi hota.`,
+ if(s.unscheduled.length>=4) add(25,`${s.unscheduled.length} content bina tareekh ke pipeline mein pada hai — tareekh bina post nahi hota.`,
  `${s.unscheduled.length} content bina tareekh ke hai`);
  return out.sort((a,b)=>b.score-a.score);
 }
@@ -1046,8 +1307,8 @@ function ansBriefing(){
  out+= next?`Agla post: ${next.title} — ${dateLabel(next.scheduleDate)} ${next.scheduleTime||""} (${CHANNELS[next.channel].name})\n`:`Agla post schedule khaali hai.\n`;
  out+=`Pipeline: ${Object.entries(CHANNELS).map(([k,c])=>`${db.posts.filter(p=>p.channel===k&&ACTIVE(p)).length}`).join(" • ")} • Kul views ${(s.totalViews).toLocaleString("en-IN")}\n`;
  if(s.trends.length) out+=`Top trend: ${s.trends[0].topic} (${s.trends[0].score}/10)\n`;
- out+= adv.length?`\n Sabse zaroori abhi: ${adv[0]}`:`\n Sab saaf hai — koi kaam atka nahi. Nayi reel ki taiyaari karo.`;
- const plus=plusPoint(); if(plus) out+=`\n ${plus}`;
+ out+= adv.length?`\nSabse zaroori abhi: ${adv[0]}`:`\nSab saaf hai — koi kaam atka nahi. Nayi reel ki taiyaari karo.`;
+ const plus=plusPoint(); if(plus) out+=`\n${plus}`;
  return out;
 }
 function ansPriority(){
@@ -1055,9 +1316,9 @@ function ansPriority(){
  if(!adv.length) return "Data saaf hai — approval, reply, analysis, queue, sab nipta hua hai. Ab kaam sirf naya content banana hai. Pipeline mein naya idea daalo.";
  const plus=plusPoint();
  return `Sabse zaroori kaam pehle (score = data se tez, 100 sabse upar):\n\n`+
- adv.slice(0,5).map((a,i)=>`${i+1}. [${a.score}]${a.text}`).join("\n\n")+
+ adv.slice(0,5).map((a,i)=>`${i+1}. [${a.score}] ${a.text}`).join("\n\n")+
  (adv.length>5?`\n\n…aur ${adv.length-5} chhoti baat aur hai, “aur batao” bolo toh woh bhi dunga.`:"")+
- (plus?`\n\n ${plus}`:"");
+ (plus?`\n\n${plus}`:"");
 }
 /* Aaj ka plan — score wale top 3 kaam, agla post, plus point. Chhota, kaam ka. */
 function ansDayPlan(){
@@ -1075,8 +1336,8 @@ function ansDayPlan(){
  if(bk.age===null||bk.age>=7) out+=`\nBackup yaad: ${bk.age===null?"record nahi hai":bk.age+" din purana hai"} — Settings se export kar lo.`;
  out+= next?`\n\nAgla post: ${next.title} — ${dateLabel(next.scheduleDate)} ${next.scheduleTime||""} (${CHANNELS[next.channel].name}, ${STAGE_HI[next.status]}).`
   :`\n\nAgla post schedule khaali hai — pehle ek reel ko tareekh do.`;
- if(adv.length) out+=`\nSabse zaroori [${adv[0].score}]:${adv[0].text}`;
- if(plus) out+=`\n ${plus}`;
+ if(adv.length) out+=`\nSabse zaroori [${adv[0].score}]: ${adv[0].text}`;
+ if(plus) out+=`\n${plus}`;
  return out;
 }
 /* "Kyun pehle?" — score ki asal wajah, data se */
@@ -1084,8 +1345,8 @@ function ansWhyFirst(){
  const adv=adviceScored();
  if(!adv.length) return `Kuch atka hi nahi hai, isliye pehle wala kaam hai hi nahi. Data saaf hai.`;
  const top=adv[0];
- return `Sabse pehle ye isliye (score ${top.score}/100):${top.text}\nWajah: ${top.why}.`+
- (adv[1]?`\nUske baad [${adv[1].score}]${adv[1].text}`:"");
+ return `Sabse pehle ye isliye (score ${top.score}/100): ${top.text}\nWajah: ${top.why}.`+
+ (adv[1]?`\nUske baad [${adv[1].score}] ${adv[1].text}`:"");
 }
 function ansToday(){
  const s=stats();
@@ -1093,7 +1354,7 @@ function ansToday(){
  :`Aaj kuch schedule nahi hai. Roz ka post rukna nahi chahiye — pipeline se ek reel ko aaj ki tareekh do.`;
  out+= s.dueTomorrow.length?`\n\nKal ${s.dueTomorrow.length} post hai:\n`+s.dueTomorrow.sort(bySchedule).map(plainLine).join("\n")
  :`\n\nKal bhi kuch schedule nahi hai — aaj hi kal ki taiyaari kar lo.`;
- if(s.ready.length) out+=`\n\n Approval ke liye ${s.ready.length} ready hai: ${s.ready.map(p=>p.title).join(", ")}.`;
+ if(s.ready.length) out+=`\n\nApproval ke liye ${s.ready.length} ready hai: ${s.ready.map(p=>p.title).join(", ")}.`;
  return out;
 }
 function ansTomorrow(){
@@ -1102,22 +1363,22 @@ function ansTomorrow(){
  :`Kal (${dateLabel(plusDays(1))}) kuch schedule nahi hai — aaj hi kal ki taiyaari kar lo, roz ka post rukna nahi chahiye.`;
  out+= s.dueToday.length?`\n\nAaj ${s.dueToday.length} post hai:\n`+s.dueToday.sort(bySchedule).map(plainLine).join("\n")
  :`\n\nAaj bhi kuch schedule nahi hai.`;
- if(s.ready.length) out+=`\n\n Approval ke liye ${s.ready.length} ready hai: ${s.ready.map(p=>p.title).join(", ")}.`;
+ if(s.ready.length) out+=`\n\nApproval ke liye ${s.ready.length} ready hai: ${s.ready.map(p=>p.title).join(", ")}.`;
  return out;
 }
 function ansNext(k){
  const p=nextPost(k);
- if(!p) return ` ${k?CHANNELS[k].name+"ka ":""}agla post schedule khaali hai. Pipeline mein content ko tareekh do, tab main pakka samay bata paunga — andaze se jhooth nahi bolta.`;
+ if(!p) return `${k?CHANNELS[k].name+" ka agla post":"Agla post"} schedule khaali hai. Pipeline mein content ko tareekh do, tab main pakka samay bata paunga — andaze se jhooth nahi bolta.`;
  const when=new Date(p.scheduleDate+"T"+(p.scheduleTime||"19:00")+":00");
  const hrs=Math.round((when-new Date())/36e5);
  const bacha=hrs<0?`samay nikal chuka hai, post/approval jaancho`:hrs<1?`1 ghante se kam bacha hai`:hrs<48?`lagbhag ${hrs} ghante bache hain`:`lagbhag ${Math.round(hrs/24)} din bache hain`;
  return `Agla post: ${p.title} (${CHANNELS[p.channel].name})\n${dateLabel(p.scheduleDate)} ${p.scheduleTime||""} • ${STAGE_HI[p.status]} • ${bacha}.`+
- (p.status!=="APPROVED"&&p.status!=="READY"?`\n Ye abhi ${STAGE_HI[p.status]} stage par hai — samay par ready karna padega.`:"");
+ (p.status!=="APPROVED"&&p.status!=="READY"?`\nYe abhi ${STAGE_HI[p.status]} stage par hai — samay par ready karna padega.`:"");
 }
 function ansApproval(){
  const ready=stagePosts("READY");
  if(!ready.length) return "Approval inbox khaali hai. Pipeline mein jo content READY stage tak pahunchega, woh yahan naam ke saath dikhega.";
- return ` ${ready.length} reel approval ke liye ready hai:\n`+ready.map(plainLine).join("\n")+
+ return `${ready.length} reel approval ke liye ready hai:\n`+ready.map(plainLine).join("\n")+
  `\n\nApproval tab kholo — Approve / Badlo / Roko wahi hai. Rights red wali main khud rok dunga, woh post nahi hogi.`;
 }
 function ansStageList(st){
@@ -1133,7 +1394,7 @@ function ansSchedule(k){
  });
  const khaali=days.filter(d=>!db.posts.some(p=>p.scheduleDate===d&&(!k||p.channel===k))).length;
  return `Agle 7 din${k?" — "+CHANNELS[k].name:""}:\n`+lines.join("\n")+
- (khaali?`\n\n ${khaali} din bilkul khaali hai. Har Instagram par daily reel ka lakshya hai, khaali din bharna padega.`:"\n\n Saaton din bhare hue hain.");
+ (khaali?`\n\n${khaali} din bilkul khaali hai. Har Instagram par daily reel ka lakshya hai, khaali din bharna padega.`:"\n\nSaaton din bhare hue hain.");
 }
 function ansChannelDeep(k){
  const c=CHANNELS[k], mine=db.posts.filter(p=>p.channel===k);
@@ -1150,7 +1411,7 @@ function ansChannelDeep(k){
  (best?`Sabse zyada views: ${best.title} (${best.views.toLocaleString("en-IN")})\n`:"")+
  `Long video pipeline mein: ${long.length} (lakshya mahine mein ${c.longTarget})\n`+
  (trends.length?`Is channel ka top trend: ${trends[0].topic} (${trends[0].score}/10)\n`:"")+
- `YouTube: ${c.ytCadence}\n Instagram: ${c.instaCadence}\nFormat niyam: ${FORMAT_RULES[k].rule}`;
+ `YouTube: ${c.ytCadence}\nInstagram: ${c.instaCadence}\nFormat niyam: ${FORMAT_RULES[k].rule}`;
 }
 function ansChannels(){
  return Object.entries(CHANNELS).map(([k,c])=>{
@@ -1182,9 +1443,9 @@ function ansAnalysis(){
  let out=`Analysis ka hisaab:\nPosted/analysed: ${s.posted.length} • Analysis baaki: ${s.analysisDue.length} • Winner (1000+ views): ${s.winners.length} • 3-flop format: ${s.flops.length}\n`+
  `Kul views ${tot("views").toLocaleString("en-IN")} • Like ${tot("likes").toLocaleString("en-IN")} • Comment ${tot("comments")} • Share ${tot("shares")} • Save ${tot("saves")}`+
  (ret.length?` • Ausat retention ${Math.round(ret.reduce((a,p)=>a+p.retention,0)/ret.length)}%`:" • Retention ka number abhi bhara nahi");
- if(withViews.length) out+=`\n\n Sabse upar: ${withViews[0].title} — ${withViews[0].views.toLocaleString("en-IN")} views (${CHANNELS[withViews[0].channel].name})\n${verdict(withViews[0])}`;
+ if(withViews.length) out+=`\n\nSabse upar: ${withViews[0].title} — ${withViews[0].views.toLocaleString("en-IN")} views (${CHANNELS[withViews[0].channel].name})\n${verdict(withViews[0])}`;
  if(withViews.length>1){ const last=withViews[withViews.length-1];
- out+=`\n Sabse neeche: ${last.title} — ${last.views.toLocaleString("en-IN")} views\n${verdict(last)}`; }
+ out+=`\nSabse neeche: ${last.title} — ${last.views.toLocaleString("en-IN")} views\n${verdict(last)}`; }
  if(!s.posted.length) out+=`\n\nSaaf baat: abhi posted content ka analysis data nahi hai${withViews.length?" (upar wala number purane content ka hai)":""}. Post hote hi Analysis tab mein number bharna, main yahi se salah dunga.`;
  return out;
 }
@@ -1202,9 +1463,10 @@ function ansShayari(moodQ){
 }
 function ansGaana(){
  const songs=db.posts.filter(p=>/gaana|song/i.test(p.title+" "+(p.source||"")));
- return `Gaana hafte mein 1 — tum lyrics apni awaaz mein do, system poora song video + title/description/tags taiyaar karega. Tumhara kaam sirf gaakar voice dena.\n`+
- (songs.length?`\nPipeline mein gaane se juda ${songs.length}:\n`+songs.map(plainLine).join("\n"):`\nAbhi pipeline mein gaana nahi hai.`)+
- `\n Suno free wala gaana rights red hai — monetize nahi hoga, isliye app use approve nahi karta.`;
+ return `Gaana hafte mein 1 — ACE-Step se system khud gaya gaana banayega (Tab wala raasta, pipeline mein juda hai): lyrics do, ACE-Step 1.5 Turbo (Hindi, bpm 84) Hugging Face par gaana generate karega, phir system poora song video + title/description/tags taiyaar karega.\n`+
+ `Sach ye hai: ACE code pipeline + GitHub workflow mein juda hai, HF token GitHub Secrets mein hai (browser mein nahi), par asal gaya gaana abhi ek bhi nahi bana — anonymous try quota par fail hua tha. Pehla gaana GitHub Actions ke ace-song workflow se banega, phir main yahi bataunga.\n`+
+ (songs.length?`Pipeline mein gaane se juda ${songs.length}:\n`+songs.map(plainLine).join("\n"):`Abhi pipeline mein gaana nahi hai.`)+
+ `\nSuno free wala gaana rights red hai — monetize nahi hoga, isliye app use approve nahi karta. ACE-Step open-source hai, isliye wahi pakka raasta hai.`;
 }
 function ansReply(){
  const pending=db.replies.filter(r=>r.status==="PENDING");
@@ -1214,7 +1476,7 @@ function ansReply(){
 }
 function ansTrend(k){
  const list=stats().trends.filter(t=>!k||t.channel===k);
- if(!list.length) return ` ${k?CHANNELS[k].name+"ki ":""}trend list khaali hai. Hafte mein ek baar aas-paas ki reel dekho, Trend tab mein score ke saath note karo. Bot se reel scroll/scrape BAN hai — ban risk hai, official raasta hi chalega.`;
+ if(!list.length) return `${k?CHANNELS[k].name+" ki trend list":"Trend list"} khaali hai. Hafte mein ek baar aas-paas ki reel dekho, Trend tab mein score ke saath note karo. Bot se reel scroll/scrape BAN hai — ban risk hai, official raasta hi chalega.`;
  return `Garam trend pehle${k?" — "+CHANNELS[k].name:""}:\n`+list.slice(0,6).map(t=>`• ${t.topic} — ${t.score}/10 ${t.score>=8?"garam":t.score>=5?"theek":"thanda"} (${CHANNELS[t.channel].name}${t.source?", "+t.source:""})`).join("\n")+
  `\n\nTrend tab se ek click mein pipeline idea ban jata hai.`;
 }
@@ -1228,8 +1490,8 @@ function ansLong(k){
 function ansRights(){
  const s=stats(), green=db.posts.filter(p=>p.rights==="green"&&ACTIVE(p)).length;
  return `Rights hisaab (pipeline mein): saaf ${green} • jaanch baaki ${s.yellow.length} • red ${s.red.length}`+
- (s.red.length?`\n\n Red wali (post nahi hogi):\n`+s.red.map(plainLine).join("\n"):"")+
- (s.yellow.length?`\n\n Jaanch baaki:\n`+s.yellow.map(plainLine).join("\n"):"")+
+ (s.red.length?`\n\nRed wali (post nahi hogi):\n`+s.red.map(plainLine).join("\n"):"")+
+ (s.yellow.length?`\n\nJaanch baaki:\n`+s.yellow.map(plainLine).join("\n"):"")+
  `\n\nNiyam pakka: red approve nahi hota, chahe kitna bhi achha content ho.`;
 }
 function ansMissing(){
@@ -1251,7 +1513,7 @@ function ansAI(){
  const usage=db.usage||{};
  return `AI routing — kisi ek AI par dependency nahi, ek band ho toh agla raasta:\n`+
  AI_ROUTING.map(r=>`• ${r[0]}: ${r[1]} ${r[2]} ${r[3]}`).join("\n")+
- `\n\nAsal API ginati: ${["Groq","Gemini","Cloudflare","Pollinations"].map(n=>`${n} ${(usage[n]||{}).calls||0} call`).join(" • ")}`+
+ `\n\nAsal API ginati: ${["Groq","Gemini","NVIDIA","Cloudflare","Pollinations"].map(n=>`${n} ${(usage[n]||{}).calls||0} call`).join(" • ")}`+
  `\nNightly pack: ${(db.nightlyPrompts||[]).length} prompt import hai. Key GitHub Secrets mein hai, browser mein kabhi nahi — link kholne wala key nahi le sakta.\n\n`+ansAIRouter();
 }
 function ansSync(){
@@ -1305,7 +1567,7 @@ function ansPowers(){
  `Nahi kar sakta, aur kyun:\n`+
  `• Khud code nahi badalta — naya feature Muse banayega, main plan+queue pakka karta hoon.\n`+
  `• Bina tumhari haan post/upload/reply/delete nahi karta. Key nahi maangta, nahi deta.\n`+
- `• Bada AI (Groq Gemini GLM/OpenRouter) backend se chalega. Backend ${backendOn?"juda hai":"abhi juda nahi — mushkil sawal nightly queue mein jata hai, jawab raat ke pack se aata hai"}. Key GitHub Secrets/backend mein, browser/chat mein kabhi nahi.`;
+ `• Bada AI (Groq → Gemini → GLM/OpenRouter) backend se chalega. Backend ${backendOn?"juda hai":"abhi juda nahi — mushkil sawal nightly queue mein jata hai, jawab raat ke pack se aata hai"}. Key GitHub Secrets/backend mein, browser/chat mein kabhi nahi.`;
 }
 function ansSearchPost(t){
  const words=normText(t).split(" ").filter(w=>w.length>2&&!["reel","video","wali","wala","kahan","hai","kya","stage","post","batao","kaunsi","meri"].includes(w));
@@ -1388,6 +1650,7 @@ const AI_ROUTER_CHAIN=[
  {name:"Groq",role:"sabse tez, roz ke mushkil sawal",where:"GitHub Secrets / backend"},
  {name:"Gemini",role:"gehra jawab, script/writing",where:"GitHub Secrets / backend"},
  {name:"GLM / OpenRouter",role:"backup free raasta, pehle do band hon toh",where:"GitHub Secrets / backend"},
+ {name:"ACE-Step 1.5 Turbo",role:"gaana generation — lyrics se gaya gaana, Hindi, HF Space par",where:"HF token GitHub Secrets mein, ace-song workflow"},
 ];
 const AI_QUEUE_KEY="mgmtAIQueue";
 function sanitizeAIQueue(q){
@@ -1411,7 +1674,7 @@ function ansAIRouter(){
  return `AI router ka sach, kuch chhupa nahi:\n`+
  `Pehle main (local brain) app ke data se turant jawab deta hoon. Mushkil sawal smart AI ko jata hai is kram mein:\n`+
  AI_ROUTER_CHAIN.map((r,i)=>`${i+1}. ${r.name} — ${r.role} (key: ${r.where})`).join("\n")+
- `\n\n API key browser mein NAHI hai — pakka suraksha faisla hai, link kholne wala key le sakta tha. Isliye main jhootha daava nahi karta ki browser se seedha AI chal raha hai.\n`+
+ `\n\nAPI key browser mein NAHI hai — pakka suraksha faisla hai, link kholne wala key le sakta tha. Isliye main jhootha daava nahi karta ki browser se seedha AI chal raha hai.\n`+
  `• Backend endpoint: ${validBackendUrl(cfg.url)?"juda hai ("+cfg.url+") — mushkil sawal wahi se AI jawab layega":"abhi nahi juda — Settings mein backend URL daalo (key wahan bhi nahi, sirf URL)"}\n`+
  `• AI queue: ${pending.length} sawal jawab ke intezaar mein, ${answered.length} ka jawab aa chuka\n`+
  `• Nightly pack: ${(db.nightlyPrompts||[]).length} prompt import hai — raat ka cron (key GitHub Secrets mein) AI jawab pack mein dega, Settings se import karte hi main woh jawab yahi suna dunga.\n`+
@@ -1444,11 +1707,11 @@ function aiRouterAsk(question){
  chatAdd(`Backend AI se jawab nahi aaya (${err.message}). Sawal AI queue mein surakshit hai — raat ke nightly pack se jawab aayega, jhootha jawab main nahi bana raha.`,"bot");
  });
  return `Ye sawal mere local data se pakka nahi banta, isliye smart AI router ko bhej diya hai:\n“${question}”\n\n`+
- `Kram: Groq Gemini GLM/OpenRouter (sab free, key backend/GitHub Secrets mein, browser mein nahi). Jawab aate hi yahi suna dunga.`;
+ `Kram: Groq → Gemini → GLM/OpenRouter (sab free, key backend/GitHub Secrets mein, browser mein nahi). Jawab aate hi yahi suna dunga.`;
  }
  return `Ye baat app ke data mein nahi hai, isliye andaze se jawab nahi dunga.\n\n`+
  `Mushkil sawal AI queue mein laga diya hai (${loadAIQueue().filter(x=>x.status!=="answered").length} intezaar mein):\n“${question}”\n\n`+
- `Router kram: Groq Gemini GLM/OpenRouter. Key browser mein nahi hai (suraksha pakki), isliye jawab raat ke nightly pack se aayega — pack import karte hi main suna dunga. `+
+ `Router kram: Groq → Gemini → GLM/OpenRouter. Key browser mein nahi hai (suraksha pakki), isliye jawab raat ke nightly pack se aayega — pack import karte hi main suna dunga. `+
  `Backend endpoint Settings mein jod do toh jawab turant wahi se aayega.\n\n`+
  `Tab tak app ki baat puchho — “briefing do”, “sabse zaroori kaam”, “approval kitne”.`;
 }
@@ -1468,7 +1731,7 @@ function renderAIBackendState(){
  const el=document.getElementById("aiBackendState"); if(!el) return;
  const cfg=aiBackendCfg();
  el.textContent=validBackendUrl(cfg.url)
- ?`Backend juda hai: ${cfg.url} — mushkil sawal Groq Gemini backup kram se wahi jayega. Key backend mein hai, yahan sirf URL hai.`
+ ?`Backend juda hai: ${cfg.url} — mushkil sawal Groq → Gemini backup kram se wahi jayega. Key backend mein hai, yahan sirf URL hai.`
  :"Backend abhi nahi juda — mushkil sawal nightly-pack AI queue mein jata hai. Backend bane toh uska HTTPS URL yahan daalo, API key yahan kabhi mat daalo.";
 }
 (function wireAIBackendForm(){
@@ -1554,15 +1817,15 @@ function renderFeatures(){
  const box=document.getElementById("featureBox"); if(!box) return;
  const d=loadFlags();
  box.innerHTML=
- `<div class="meta"> <b>Kill switch:</b> ${d.kill?"CHALU — saare optional feature band":"band (sab normal)"} `+
- `<button class="btn ${d.kill?"":"danger"} small"type="button"data-kill-toggle>${d.kill?"Kill switch band karo":"Kill switch chalu karo"}</button></div>`+
+ `<div class="meta"><b>Kill switch:</b> ${d.kill?"CHALU — saare optional feature band":"band (sab normal)"} `+
+ `<button class="btn ${d.kill?"":"danger"} small" type="button" data-kill-toggle>${d.kill?"Kill switch band karo":"Kill switch chalu karo"}</button></div>`+
  Object.entries(FEATURES).map(([k,f])=>
- `<div class="meta"style="margin-top:8px">${isFeatureOn(k)?"":""} <b>${esc(f.name)}</b> — ${esc(f.desc)} `+
- `<button class="btn ghost small"type="button"data-feature-toggle="${k}">${isFeatureOn(k)?"Band karo":"Chalu karo"}</button></div>`).join("")+
- (d.log.length?`<div class="meta"style="margin-top:10px"><b>Badlaav record:</b><br>`+
- d.log.slice(0,5).map(l=>`• ${esc(l.when)} — ${esc(l.feature==="__kill"?"kill switch":FEATURES[l.feature]?.name||l.feature)}: ${l.from?"chalu":"band"} ${l.to?"chalu":"band"} (${esc(l.by)})`).join("<br>")+
- `<br><button class="btn ghost small"type="button"data-feature-rollback style="margin-top:6px">Pichhla badlaav wapas lo (rollback)</button></div>`
- :`<div class="meta"style="margin-top:10px">Abhi tak koi feature badlaav nahi hua.</div>`);
+ `<div class="meta" style="margin-top:8px"><b>${esc(f.name)}</b> — ${esc(f.desc)} `+
+ `<button class="btn ghost small" type="button" data-feature-toggle="${k}">${isFeatureOn(k)?"Band karo":"Chalu karo"}</button></div>`).join("")+
+ (d.log.length?`<div class="meta" style="margin-top:10px"><b>Badlaav record:</b><br>`+
+ d.log.slice(0,5).map(l=>`• ${esc(l.when)} — ${esc(l.feature==="__kill"?"kill switch":FEATURES[l.feature]?.name||l.feature)}: ${l.from?"chalu":"band"} → ${l.to?"chalu":"band"} (${esc(l.by)})`).join("<br>")+
+ `<br><button class="btn ghost small" type="button" data-feature-rollback style="margin-top:6px">Pichhla badlaav wapas lo (rollback)</button></div>`
+ :`<div class="meta" style="margin-top:10px">Abhi tak koi feature badlaav nahi hua.</div>`);
 }
 document.addEventListener("click",e=>{
  const ft=e.target.closest("[data-feature-toggle]");
@@ -1969,12 +2232,12 @@ function ansHealth(){
  if(queued) renderQueue();
  let out=`Health check poora — data, duplicate, approval, schedule, sync, channel, badge, sab jaancha.\n`;
  const shownFixes=h.fixed.length?h.fixed:lastHealthFixes;
- out+= shownFixes.length?`\n ${h.fixed.length?"Khud theek kar diya":"Pichhli jaanch (briefing/boot) mein khud theek ki gayi"} (${shownFixes.length}):\n`+shownFixes.map(f=>`• ${f}`).join("\n"):"\n Khud theek karne layak kuch nahi mila.";
- out+= h.problems.length?`\n\n Baaki dikkat (${h.problems.length}) — ye main andaze se nahi badlunga:\n`+h.problems.map(p=>`• ${p}`).join("\n")+
- (queued?`\n\n ${queued} dikkat queue mein laga di hai taaki bhool na jaye.`:"\n\n Ye dikkat pehle se queue mein hai, duplicate nahi lagaya.")
- :`\n\n Koi dikkat baaki nahi — app saaf chal raha hai.`;
- if(!isFeatureOn("health_autofix")) out+=`\n\n Health auto-fix feature band hai, isliye repair nahi kiya — sirf report di hai.`;
- else if(loadHealthSnapshot()) out+=`\n\n Repair se pehle ka snapshot surakshit hai — wapas lena ho toh “health rollback” bolo, pehle pakka puchhunga.`;
+ out+= shownFixes.length?`\n${h.fixed.length?"Khud theek kar diya":"Pichhli jaanch (briefing/boot) mein khud theek ki gayi"} (${shownFixes.length}):\n`+shownFixes.map(f=>`• ${f}`).join("\n"):"\nKhud theek karne layak kuch nahi mila.";
+ out+= h.problems.length?`\n\nBaaki dikkat (${h.problems.length}) — ye main andaze se nahi badlunga:\n`+h.problems.map(p=>`• ${p}`).join("\n")+
+ (queued?`\n\n${queued} dikkat queue mein laga di hai taaki bhool na jaye.`:"\n\nYe dikkat pehle se queue mein hai, duplicate nahi lagaya.")
+ :`\n\nKoi dikkat baaki nahi — app saaf chal raha hai.`;
+ if(!isFeatureOn("health_autofix")) out+=`\n\nHealth auto-fix feature band hai, isliye repair nahi kiya — sirf report di hai.`;
+ else if(loadHealthSnapshot()) out+=`\n\nRepair se pehle ka snapshot surakshit hai — wapas lena ho toh “health rollback” bolo, pehle pakka puchhunga.`;
  return out;
 }
 
@@ -2084,11 +2347,11 @@ function findStuck(){
 }
 function ansStuck(){
  const stuck=findStuck(), plus=plusPoint();
- if(!stuck.length) return `Atka kaam dhoondha — kuch atka nahi mila. Approval, schedule, reply, queue, analysis sab saaf hai.`+(plus?`\n ${plus}`:"");
+ if(!stuck.length) return `Atka kaam dhoondha — kuch atka nahi mila. Approval, schedule, reply, queue, analysis sab saaf hai.`+(plus?`\n${plus}`:"");
  return `Atka kaam, sabse tez pehle (${stuck.length} mila):\n`+
   stuck.slice(0,7).map((x,i)=>`${i+1}. [${x.score}] ${x.text}\n   Agla kadam: ${x.next}`).join("\n")+
   (stuck.length>7?`\n…aur ${stuck.length-7} chhota atka kaam aur hai.`:"")+
-  (plus?`\n\n ${plus}`:"");
+  (plus?`\n\n${plus}`:"");
 }
 
 /* --- Schedule takraav pakadna --- */
@@ -2221,7 +2484,7 @@ function ansQuota(){
   return `${c.name}: agle 7 din schedule ${sched}/${c.target} lakshya${kami?` — ${kami} kam, roz lagbhag ${Math.ceil(kami/7)} aur chahiye`:" — lakshya poora"} • kul posted ${posted} • long video ${long}/${c.longTarget} mahina${db.paused[k]?" • channel RUKA hai":""}`;
  });
  const usage=db.usage||{};
- const aiNames=["Groq","Gemini","Cloudflare","Pollinations"];
+ const aiNames=["Groq","Gemini","NVIDIA","Cloudflare","Pollinations"];
  const aiPending=loadAIQueue().filter(x=>x.status!=="answered").length;
  const s=stats();
  return `Quota/limit hisaab, asal ginati se:\n`+lines.join("\n")+
@@ -2320,7 +2583,8 @@ function approvalItemText(){
  const p=ready[0];
  approvalWalk.currentId=p.id;
  const kami=[!p.description?"description khaali":null,!p.caption?"caption khaali":null,
-  !p.scheduleDate?"tareekh nahi":null,p.rights!=="green"?`rights ${p.rights}`:null].filter(Boolean);
+  !p.scheduleDate?"tareekh nahi":null,p.rights!=="green"?`rights ${p.rights}`:null,
+  !hasMedia(p)?"media abhi nahi aaya (bina dekhe haan hogi)":null].filter(Boolean);
  return `Approval ${approvalWalk.done+1} — ek-ek karke, jaldi nahi:\n“${p.title}” (${CHANNELS[p.channel]?.name||p.channel} • ${PLATFORM_HI[p.platform]||""}${p.scheduleDate?` • ${dateLabel(p.scheduleDate)} ${p.scheduleTime||""}`:""})\n`+
   (p.script?`Script: ${String(p.script).slice(0,120)}\n`:"")+
   (kami.length?`Dhyaan: ${kami.join(" • ")}.\n`:`Sab bhara hai — description, caption, tareekh, rights saaf.\n`)+
@@ -2329,7 +2593,7 @@ function approvalItemText(){
 }
 function startApprovalWalk(){
  pendingConfirm=null;
- approvalWalk={done:0,currentId:null};
+ approvalWalk={done:0,currentId:null,awaitingNoMediaId:null};
  return approvalItemText();
 }
 function approvalWalkReply(t){
@@ -2340,18 +2604,26 @@ function approvalWalkReply(t){
  if(!p){ approvalWalk=null; return `Approval inbox khaali ho gaya hai, walk band.`; }
  /* B6: walk ke beech reel ka status badal gaya ho toh haan/na uspar nahi lagega */
  if(p.status!=="READY"){
-  const bad=p; approvalWalk.currentId=null;
+  const bad=p; approvalWalk.currentId=null; approvalWalk.awaitingNoMediaId=null;
   return `RUKO — “${bad.title}” ab Ready nahi hai (abhi ${STAGE_HI[bad.status]||bad.status} par hai), isliye tumhari haan/na uspar nahi lagayi. Kuch approve nahi hua.\n\n`+approvalItemText(); }
  if(/^(haan|ha|approve|approve karo|haan approve|pakka)\b/.test(s)){
   if(p.rights==="red") return `RUKO — “${p.title}” rights red hai, approve nahi hoga chahe haan bolo. “Na” bolkar roko ya “agla” bolkar chhodo.\n\n`+approvalItemText();
-  p.status="APPROVED"; approvalWalk.done++; save(); try{ renderAll(); }catch{}
-  return `Approve ho gaya: “${p.title}”. Post abhi nahi hua — schedule par tumhari haan se jayega.\n\n`+approvalItemText(); }
+  /* Bina-media approve walk mein bhi warning-confirm se guzrega (approvePost jaisa):
+     pehli haan par chetaavni, dusri haan par hi approve — bina dekhe chup-chaap nahi. */
+  if(!hasMedia(p)&&approvalWalk.awaitingNoMediaId!==p.id){
+   approvalWalk.awaitingNoMediaId=p.id;
+   return `RUKO — “${p.title}” ka media abhi nahi aaya hai (video/audio/thumbnail kuch nahi). Bina dekhe approve karna hai toh ek baar phir “haan” bolo, tabhi approve hoga. “Na” = roko • “agla” = chhodo • “band” = walk band. Approve se post nahi hoga, posting backend karega.`; }
+  approvalWalk.awaitingNoMediaId=null;
+  markApproved(p); approvalWalk.done++; save(); try{ renderAll(); }catch{}
+  return `Approve ho gaya: “${p.title}” (${p.approved_at.slice(0,16).replace("T"," ")}). Post abhi nahi hua — posting backend karega, POSTED backend confirmation (posted_url/posted_at) par hi hoga.\n\n`+approvalItemText(); }
  if(/^(na|nahi|roko|rok do)\b/.test(s)){
+  approvalWalk.awaitingNoMediaId=null;
   p.status="IDEA"; approvalWalk.done++; save(); try{ renderAll(); }catch{}
   return `Rok diya: “${p.title}” Idea mein wapas gayi, delete nahi hui.\n\n`+approvalItemText(); }
  if(/^(agla|agli|chhodo|skip|baad mein)\b/.test(s)){
   if(stagePosts("READY").length<2) return `Chhodne ke liye dusri reel hai hi nahi — sirf yahi ek ready hai. “Haan”, “na” ya “band” bolo.\n\n`+approvalItemText();
   /* Chhodi hui reel ko peeche bhejo taaki agli aaye — data nahi badlega, kram badlega */
+  approvalWalk.awaitingNoMediaId=null;
   const idx=db.posts.indexOf(p); db.posts.splice(idx,1); db.posts.push(p);
   return `Chhod diya: “${p.title}” baad ke liye rakhi.\n\n`+approvalItemText(); }
  return null;
@@ -2462,7 +2734,7 @@ function botAnswer(raw){
  if(prevChannel&&has("uska","uski","uske","iske","iski","wahi"))
  return remember("channel",ansChannelDeep(prevChannel));
  if(prevIntent==="priority"){ const adv=adviceScored();
- return adv.length>5?`Baaki salah bhi suno:\n\n`+adv.slice(5).map((a,i)=>`${i+6}. [${a.score}]${a.text}`).join("\n\n"):`Salah ki poori list upar de di hai, usse zyada kuch atka nahi hai.`; }
+ return adv.length>5?`Baaki salah bhi suno:\n\n`+adv.slice(5).map((a,i)=>`${i+6}. [${a.score}] ${a.text}`).join("\n\n"):`Salah ki poori list upar de di hai, usse zyada kuch atka nahi hai.`; }
  if(prevIntent==="briefing") return remember("priority",ansPriority());
  if(prevIntent==="approval") return remember("stage",ansStageList("READY"));
  if(prevIntent==="analysis") return remember("analysis",ansAnalysis());

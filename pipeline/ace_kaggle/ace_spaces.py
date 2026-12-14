@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""ACE-Step doosre HF Spaces — fallback client (official Space ke alawa).
+
+14 Dec 2026 ko live jaancha (sirf /gradio_api/info, GPU quota nahi jala):
+- Earthaioa/openvoicelabs   /generate_song  7 params, vocal_language hai
+- Johnblick187/tk-ace-step  /compose       16 params, vocal_language+bpm,
+                                            model 'turbo'/'xl-turbo'
+- Yfc-daniel/Ace-Step-1.5-Demo /generate   10 params, vocal_language NAHI
+                                            (Hindi ke liye kamzor)
+
+Sach jo yaad rakhna hai: ZeroGPU quota Space-wise nahi, caller-wise hai
+— anonymous ~2 min GPU/roz, free account ~5 min/roz, saare Spaces mila
+kar. Doosra Space quota nahi badhata; fayda sirf itna hai ki (a) official
+Space down/queue-bhara ho toh ye chal sakte hain, (b) inka API saada hai
+(official ke 54-input wale nazuk raaste se kam toot-ta hai). Ye teesre
+paksh ke Spaces hain — kabhi bhi band/badle ja sakte hain, isliye ye
+fallback hai, mukhya raasta nahi. Lyrics in par bhejne se pehle ye samjho
+ki gaana kisi aur ke Space par banta hai (apne shabd, koi private data
+kabhi nahi).
+
+Token: HF_TOKEN env se (GitHub Secret / app settings), code mein kabhi
+nahi, print kabhi nahi. Bina token sirf ACE_ANONYMOUS=true par chalega.
+"""
+import json, os, urllib.error, urllib.request, uuid
+
+SPACES = {
+    "openvoicelabs": {
+        "base": "https://earthaioa-openvoicelabs.hf.space",
+        "endpoint": "/generate_song"},
+    "tk-ace-step": {
+        "base": "https://johnblick187-tk-ace-step.hf.space",
+        "endpoint": "/compose"},
+    "yfc-demo": {
+        "base": "https://yfc-daniel-ace-step-1-5-demo.hf.space",
+        "endpoint": "/generate"},
+}
+# Fallback kram: vocal_language wale pehle, bina-wala aakhir mein
+FALLBACK_ORDER = ["openvoicelabs", "tk-ace-step", "yfc-demo"]
+
+
+def space_data(name, payload):
+    """Har Space ke endpoint ke params usi kram mein (14 Dec jaanch)."""
+    style, lyrics = payload["style"], payload["lyrics"]
+    lang = payload.get("vocal_language", "hi")
+    dur, bpm = int(payload.get("duration", 60)), int(payload.get("bpm", 84))
+    thinking = bool(payload.get("thinking", True))
+    if name == "openvoicelabs":
+        # prompt, lyrics, audio_duration, vocal_language, instrumental,
+        # thinking, audio_format
+        return [style, lyrics, dur, lang, False, thinking, "mp3"]
+    if name == "tk-ace-step":
+        # caption, lyrics, instrumental, duration, bpm, keyscale,
+        # timesignature, vocal_language, model, steps, shift, seed,
+        # thinking, lm_temperature, lm_cfg_scale, lm_top_p
+        # model 'turbo' (2B) — xl-turbo zyada GPU-quota khata hai
+        return [style, lyrics, False, dur, bpm, "", "4", lang, "turbo",
+                8, 3.0, -1, thinking, 0.85, 2.0, 0.9]
+    if name == "yfc-demo":
+        # caption, lyrics, instrumental, duration, batch_size, seed,
+        # thinking, bpm, keyscale, timesignature (batch_size string hai)
+        return [style, lyrics, False, dur, "1", -1, thinking, bpm,
+                None, "4"]
+    raise ValueError(f"anjaan Space: {name}")
+
+
+def _headers(token):
+    h = {"Content-Type": "application/json"}
+    if token:
+        h["Authorization"] = f"Bearer {token}"
+    return h
+
+
+def _fn_index(base, endpoint, token):
+    """Endpoint ka fn_index /config se; na mile toh None (call-API raasta)."""
+    try:
+        req = urllib.request.Request(base + "/config",
+                                     headers=_headers(token))
+        with urllib.request.urlopen(req, timeout=30) as r:
+            cfg = json.loads(r.read())
+        for i, dep in enumerate(cfg.get("dependencies", [])):
+            if "/" + str(dep.get("api_name", "")) == endpoint:
+                return i
+    except Exception:
+        pass
+    return None
+
+
+def call_space(name, payload, token=None, timeout=None, env=None):
+    """Ek Space ko queue raaste se bulao; audio dicts ki list lautao.
+    Fail par RuntimeError exact wajah ke saath (quota/error chhupata nahi)."""
+    base, endpoint = SPACES[name]["base"], SPACES[name]["endpoint"]
+    data = space_data(name, payload)
+    fn = _fn_index(base, endpoint, token)
+    session = uuid.uuid4().hex
+    if fn is not None:
+        url = base + "/gradio_api/queue/join"
+        body = {"data": data, "fn_index": fn, "session_hash": session}
+    else:
+        url = base + "/gradio_api/call" + endpoint
+        body = {"data": data}
+    req = urllib.request.Request(url, data=json.dumps(body).encode(),
+                                 headers=_headers(token))
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            event_id = json.loads(r.read()).get("event_id")
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"{name} join HTTP {e.code}: "
+                           f"{e.read().decode('utf-8', 'replace')[:500]}")
+    if fn is not None:
+        data_url = base + f"/gradio_api/queue/data?session_hash={session}"
+    else:
+        data_url = base + f"/gradio_api/call{endpoint}/{event_id}"
+    timeout = timeout or float(
+        (env if env is not None else os.environ).get("ACE_TIMEOUT") or 900)
+    req = urllib.request.Request(data_url, headers=_headers(token))
+    seen = []
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            for raw in r:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                try:
+                    msg = json.loads(line[5:])
+                except ValueError:
+                    continue
+                if isinstance(msg, list):  # call-API seedha result deta hai
+                    return msg
+                kind = msg.get("msg")
+                if kind in ("estimation", "process_starts", "progress",
+                            "log", "heartbeat"):
+                    seen.append(json.dumps(msg)[:200])
+                elif kind == "process_completed":
+                    out = msg.get("output") or {}
+                    if out.get("error"):
+                        raise RuntimeError(
+                            f"{name} Space error: {str(out['error'])[:800]}"
+                            f" | queue: {' ; '.join(seen[-3:])[:400]}")
+                    return out.get("data") or []
+                elif kind == "close_stream":
+                    break
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"{name} data HTTP {e.code}: "
+                           f"{e.read().decode('utf-8', 'replace')[:500]}")
+    raise RuntimeError(f"{name}: stream bina result band | "
+                       f"{' ; '.join(seen[-3:])[:400]}")
+
+
+
+def _is_audio(data):
+    """reel_factory.is_audio_bytes ka mirror (ye file alag folder mein
+    hai, import ka jhanjhat nahi): magic + >=10KB, error page nahi."""
+    if not data or len(data) < 10000:
+        return False
+    return (data[:3] == b"ID3" or data[:2] in (b"\xff\xfb", b"\xff\xf3",
+            b"\xff\xf2") or (data[:4] == b"RIFF" and data[8:12] == b"WAVE")
+            or data[:4] == b"OggS" or data[:4] == b"fLaC")
+
+
+def submit_with_fallback(payload, out_dir, order=None, env=None):
+    """Kram se Spaces try karo; pehla audio-ready jeeta. Har fail ki wajah
+    job file mein. ACE_ENABLED=true + (HF_TOKEN ya ACE_ANONYMOUS=true)
+    bina dry-run — network bilkul nahi, quota bilkul nahi jalta."""
+    env = env if env is not None else os.environ
+    os.makedirs(out_dir, exist_ok=True)
+    job = {"route": "hf-spaces-fallback", "payload": payload,
+           "status": "dry-run", "attempts": []}
+    token = env.get("HF_TOKEN")
+    anonymous = env.get("ACE_ANONYMOUS") == "true"
+    if env.get("ACE_ENABLED") == "true" and (token or anonymous):
+        job["auth"] = "hf-token" if token else "anonymous"
+        for name in (order or FALLBACK_ORDER):
+            try:
+                returns = call_space(name, payload, token, env=env)
+                audio = next((a for a in returns
+                              if isinstance(a, dict)
+                              and (a.get("url") or a.get("path"))), None)
+                if not audio:
+                    raise RuntimeError("complete hua par audio khaali")
+                base = SPACES[name]["base"]
+                url = audio.get("url") or (base + "/gradio_api/file="
+                                           + audio["path"])
+                if url.startswith("/"):
+                    url = base + url
+                ext = os.path.splitext(
+                    (audio.get("orig_name") or audio.get("path")
+                     or "x.mp3").split("?")[0])[1] or ".mp3"
+                dest = os.path.join(out_dir, f"ace-song-{name}{ext}")
+                req = urllib.request.Request(url, headers=_headers(token))
+                with urllib.request.urlopen(req, timeout=180) as r:
+                    data = r.read()
+                if not _is_audio(data):
+                    raise RuntimeError(
+                        f"download asal audio nahi ({len(data)} bytes)")
+                with open(dest, "wb") as f:
+                    f.write(data)
+                job["attempts"].append({"space": name, "status": "ok"})
+                job.update(status="audio-ready", space=name,
+                           audio_file=dest,
+                           audio_bytes=os.path.getsize(dest))
+                break
+            except Exception as e:
+                job["attempts"].append(
+                    {"space": name, "status": "error",
+                     "error": f"{type(e).__name__}: {e}"[:900]})
+                # Quota khatm ho toh baaki Spaces bhi wahi quota hai —
+                # aur try karke waqt/quota mat jalao.
+                if "quota" in str(e).lower() or "exceeded" in str(e).lower():
+                    break
+        else:
+            job["status"] = "error"
+        if job["status"] == "dry-run":
+            job["status"] = "error"
+    with open(os.path.join(out_dir, "ace-spaces-job.json"), "w",
+              encoding="utf-8") as f:
+        json.dump(job, f, ensure_ascii=False, indent=2)
+    return job
+
+
+if __name__ == "__main__":
+    import sys
+    payload = {"style": os.environ.get("ACE_STYLE", "Hindi romantic ballad"),
+               "lyrics": os.environ.get("ACE_LYRICS", "[Verse]\ntest"),
+               "vocal_language": "hi", "bpm": 84, "duration": 60,
+               "thinking": True}
+    out = sys.argv[1] if len(sys.argv) > 1 else "ace_spaces_out"
+    print(json.dumps(submit_with_fallback(payload, out),
+                     ensure_ascii=False, indent=2))

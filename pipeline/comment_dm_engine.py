@@ -102,3 +102,80 @@ def fetch_ig_comments(media_id, opener=None):
         return opener(url)
     with urllib.request.urlopen(url, timeout=60) as r:
         return json.loads(r.read())
+
+
+CHANNEL_ENV = {"snap": "SNAP", "ramtech": "RAMTECH", "editing": "EDITING"}
+
+def _graph_get(path, token, params=None):
+    q = urllib.parse.urlencode({**(params or {}), "access_token": token})
+    with urllib.request.urlopen(f"https://graph.facebook.com/v21.0/{path}?{q}", timeout=60) as r:
+        return json.loads(r.read())
+
+def fetch_recent_comments(channel, media_limit=5, opener=None):
+    """Official Graph API se apne hi account ke taaza comment.
+    Token IG_TOKEN_<CHANNEL> (GitHub Secret), user id IG_USER_ID_<CHANNEL>
+    ya token se /me. Dusron ka scrape kabhi nahi. Token na ho toh saaf error."""
+    suffix = CHANNEL_ENV[channel]
+    token = os.environ.get(f"IG_TOKEN_{suffix}") or os.environ.get("IG_ACCESS_TOKEN")
+    if not token:
+        return {"channel": channel, "comments": [],
+                "error": f"IG_TOKEN_{suffix} env mein nahi — draft system taiyaar, fetch token ke baad"}
+    try:
+        uid = os.environ.get(f"IG_USER_ID_{suffix}") or os.environ.get("IG_USER_ID")
+        if not uid:
+            uid = _graph_get("me", token, {"fields": "id"}).get("id")
+        media = _graph_get(f"{uid}/media", token,
+                           {"fields": "id,timestamp", "limit": media_limit}).get("data", [])
+        comments = []
+        for m in media:
+            for c in _graph_get(f"{m['id']}/comments", token,
+                                {"fields": "id,text,username,timestamp", "limit": 20}).get("data", []):
+                comments.append({"id": c.get("id", ""), "text": c.get("text", ""),
+                                 "author": c.get("username", ""), "media_id": m["id"]})
+        return {"channel": channel, "comments": comments}
+    except Exception as e:
+        return {"channel": channel, "comments": [], "error": f"{type(e).__name__}: {e}"[:300]}
+
+def ai_draft_reply(comment, channel):
+    """AI draft pehle (Groq->Gemini->NVIDIA), template sirf backup.
+    Spam/abuse par AI bhi nahi — flag hi hoga. Bhejna haan ke baad."""
+    base = draft_reply(comment, channel)
+    if base["action"] == "flag_hide":
+        base["draft_source"] = "flag (AI nahi chalaya)"
+        return base
+    try:
+        from dynamic_prompt_engine import _llm
+        src, text = _llm(
+            f"Channel: {channel}. Comment: {comment.get('text','')!r}. "
+            "Ek chhota Hinglish jawab do (1-2 line), nakli rate/number bilkul nahi, "
+            "spam jaisa nahi. Sirf jawab likho, kuch aur nahi.")
+        text = text.strip().strip('"')[:400]
+        if text:
+            base["draft"] = text
+            base["draft_source"] = f"ai:{src}"
+            return base
+        raise RuntimeError("AI jawab khaali")
+    except Exception as e:
+        base["draft_source"] = f"template-backup (AI fail: {e})"[:200]
+        return base
+
+def nightly_reply_drafts(channels=("snap", "ramtech", "editing")):
+    """Nightly pack ke liye: asal comment -> AI draft queue + haalat."""
+    drafts, status = [], {}
+    for ch in channels:
+        got = fetch_recent_comments(ch)
+        if got.get("error"):
+            status[ch] = got["error"]
+            continue
+        status[ch] = f"{len(got['comments'])} comment mile"
+        seen = set()
+        for c in got["comments"]:
+            d = ai_draft_reply(c, ch)
+            if d["dedup_key"] in seen:
+                continue
+            seen.add(d["dedup_key"])
+            drafts.append({"id": c["id"], "text": c["text"], "channel": ch,
+                           "draft": d["draft"], "kind": d["kind"],
+                           "action": d["action"], "needs_approval": d["needs_approval"],
+                           "draft_source": d["draft_source"]})
+    return drafts, status

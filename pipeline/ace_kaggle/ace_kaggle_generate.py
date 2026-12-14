@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""ACE-Step 1.5 asal gaana — Kaggle / Colab free GPU par (bina card).
+
+Ye script Channel Manager ke HF-Space raaste ka batch/backup raasta hai:
+HF ZeroGPU free quota sirf ~5 min GPU/roz (token ke saath), anonymous
+~2 min — ek gaana fail ho toh quota khatm. Kaggle par phone-verified
+free account ko GPU T4 x2 (16GB har card), ~30 GPU-ghante/hafte milte
+hain, card nahi lagta. Ek session mein hafte ke saare take ban jaate hain.
+
+Chalana (Kaggle notebook ace_kaggle.ipynb yehi karta hai):
+  python ace_kaggle_generate.py --jobs jobs.json --out /kaggle/working/ace_out
+  python ace_kaggle_generate.py --dry-run     # bina GPU/network, sirf jaanch
+  python ace_kaggle_generate.py --check       # GPU + environment jaanch
+
+Recipe wahi pakki wali (docs/ACE-STEP-PLAN.md): acestep-v15-turbo,
+thinking=true, vocal_language=hi, bpm 84, steps 8 (turbo default).
+T4 16GB par 1.7B LM aaram se aata hai; backend 'pt' (PyTorch) rakha hai
+kyunki vLLM/flash-attn Kaggle par install mein phansta hai aur T4
+(Turing) par flash-attn chalta bhi nahi.
+
+Koi secret nahi chahiye: model public hai, HF token bina download hota
+hai. Token kabhi is file/jobs mein mat likho.
+"""
+import argparse, json, os, shutil, subprocess, sys, time
+
+DEFAULT_STYLE = ("Emotional Indian Punjabi-Hindi romantic sad acoustic "
+                 "ballad, soulful male vocal, soft acoustic guitar, warm "
+                 "piano, subtle tabla, mellow strings, intimate studio mix")
+ACE_REPO = "https://github.com/ACE-Step/ACE-Step-1.5.git"
+
+# Rishabh ke diye hue lyrics (reel_factory.LYRICS wale hi shabd, badle nahi)
+DEFAULT_JOBS = [
+    {"id": "take1-roman", "vocal_language": "hi", "bpm": 84,
+     "duration": 60, "seed": -1, "style": DEFAULT_STYLE,
+     "lyrics": "[Verse]\nAbhi shok ke liye likhta hu\n"
+               "Kabhi jarurat ban jayegi\n"
+               "Aaj lafzon mein bayaan karta hoon,\n"
+               "Kal yehi mohabbat ban jayegi\n"
+               "[Chorus]\nAbhi shok ke liye likhta hu\n"
+               "Kabhi jarurat ban jayegi\n"
+               "Aaj lafzon mein bayaan karta hoon,\n"
+               "Kal yehi mohabbat ban jayegi"},
+]
+
+
+def load_jobs(path):
+    """Jobs JSON: list, ya {'jobs': [...]}. Har job mein id+lyrics pakke."""
+    if not path:
+        return [dict(j) for j in DEFAULT_JOBS]
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    jobs = data["jobs"] if isinstance(data, dict) else data
+    if not isinstance(jobs, list) or not jobs:
+        raise ValueError("jobs file mein kam se kam 1 job chahiye")
+    seen = set()
+    for j in jobs:
+        if not j.get("id") or not str(j.get("lyrics", "")).strip():
+            raise ValueError(f"har job mein id aur lyrics pakke: {j!r:.120}")
+        if j["id"] in seen:
+            raise ValueError(f"duplicate job id: {j['id']}")
+        seen.add(j["id"])
+        j.setdefault("style", DEFAULT_STYLE)
+        j.setdefault("vocal_language", "hi")
+        j.setdefault("bpm", 84)
+        j.setdefault("duration", 60)
+        j.setdefault("seed", -1)
+        j.setdefault("thinking", True)
+        j.setdefault("instrumental", False)
+        if not (10 <= int(j["duration"]) <= 600):
+            raise ValueError(f"{j['id']}: duration 10-600 sec ke beech ho")
+        if not (30 <= int(j["bpm"]) <= 300):
+            raise ValueError(f"{j['id']}: bpm 30-300 ke beech ho")
+    return jobs
+
+
+def default_out():
+    if os.path.isdir("/kaggle/working"):
+        return "/kaggle/working/ace_out"
+    if os.path.isdir("/content"):
+        return "/content/ace_out"
+    return os.path.join(os.getcwd(), "ace_out")
+
+
+def default_repo_dir():
+    if os.path.isdir("/kaggle/working"):
+        return "/kaggle/working/ACE-Step-1.5"
+    if os.path.isdir("/content"):
+        return "/content/ACE-Step-1.5"
+    return os.path.join(os.getcwd(), "ACE-Step-1.5")
+
+
+def check_env():
+    """GPU/environment ki imaandar jaanch — kuch install nahi karta."""
+    info = {"python": sys.version.split()[0],
+            "platform": "kaggle" if os.path.isdir("/kaggle/working")
+                        else "colab" if os.path.isdir("/content") else "local",
+            "ffmpeg": bool(shutil.which("ffmpeg")), "gpu": None,
+            "torch": None, "acestep_importable": False}
+    try:
+        import torch
+        info["torch"] = torch.__version__
+        if torch.cuda.is_available():
+            info["gpu"] = {"name": torch.cuda.get_device_name(0),
+                           "vram_gb": round(
+                               torch.cuda.get_device_properties(0)
+                               .total_memory / 2**30, 1),
+                           "count": torch.cuda.device_count()}
+    except Exception as e:
+        info["torch_error"] = f"{type(e).__name__}: {e}"[:200]
+    try:
+        import acestep  # noqa: F401
+        info["acestep_importable"] = True
+    except Exception:
+        pass
+    info["ready_for_generation"] = bool(info["gpu"])
+    if not info["gpu"]:
+        info["note"] = ("GPU nahi mila — Kaggle mein Settings > Accelerator "
+                        "> GPU T4 x2 chuno (phone verify pakka), Colab mein "
+                        "Runtime > Change runtime type > T4 GPU.")
+    return info
+
+
+def ensure_repo(repo_dir):
+    """ACE-Step 1.5 clone + deps (flash-attn hata kar: T4 par nahi chalta,
+    pt backend ko chahiye bhi nahi). Pehle se ho toh dobara nahi."""
+    if not os.path.isdir(os.path.join(repo_dir, "acestep")):
+        subprocess.run(["git", "clone", "--depth", "1", ACE_REPO, repo_dir],
+                       check=True)
+    marker = os.path.join(repo_dir, ".ace_deps_installed")
+    if not os.path.exists(marker):
+        req = os.path.join(repo_dir, "requirements.txt")
+        lines = [l for l in open(req, encoding="utf-8")
+                 if "flash" not in l.lower()] if os.path.exists(req) else []
+        clean = os.path.join(repo_dir, "req_noflash.txt")
+        open(clean, "w", encoding="utf-8").writelines(lines)
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q",
+                        "-r", clean], check=True)
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q",
+                        "-e", repo_dir, "--no-deps"], check=True)
+        open(marker, "w").write("ok\n")
+    return repo_dir
+
+
+def generate(jobs, out_dir, repo_dir, audio_format="wav"):
+    """Asal generation. Model pehli baar ~9-10GB download hoga (public,
+    bina token). Har take alag folder + manifest.json mein sach status."""
+    ensure_repo(repo_dir)
+    sys.path.insert(0, repo_dir)
+    os.chdir(repo_dir)
+    from acestep.handler import AceStepHandler
+    from acestep.llm_inference import LLMHandler
+    from acestep.inference import (GenerationParams, GenerationConfig,
+                                   generate_music)
+    dit = AceStepHandler()
+    ok = dit.initialize_service(
+        project_root=repo_dir, config_path="acestep-v15-turbo",
+        device="cuda", offload_to_cpu=True, offload_dit_to_cpu=True,
+        quantization=os.environ.get("ACE_QUANTIZATION") or None)
+    if ok is False:
+        raise RuntimeError("DiT initialize fail — upar ka log dekho")
+    llm = LLMHandler()
+    lm = os.environ.get("ACE_LM_MODEL", "acestep-5Hz-lm-1.7B")
+    ok = llm.initialize(checkpoint_dir=os.path.join(repo_dir, "checkpoints"),
+                        lm_model_path=lm, backend="pt", device="cuda",
+                        offload_to_cpu=True)
+    if ok is False:
+        # LM na chale toh thinking band karke DiT-only chalao, jhooth nahi:
+        # manifest mein saaf likhega ki thinking asal mein band raha.
+        print("WARNING: LM initialize fail — thinking band, DiT-only chalega")
+        llm = None
+    os.makedirs(out_dir, exist_ok=True)
+    manifest = {"route": "kaggle/colab ACE-Step-1.5 local GPU",
+                "model": "acestep-v15-turbo", "lm_model": lm if llm else None,
+                "thinking_actual": bool(llm), "jobs": []}
+    for job in jobs:
+        t0 = time.time()
+        entry = {"id": job["id"], "status": "error"}
+        try:
+            seed = int(job["seed"])
+            params = GenerationParams(
+                caption=job["style"], lyrics=job["lyrics"],
+                instrumental=bool(job["instrumental"]),
+                vocal_language=job["vocal_language"], bpm=int(job["bpm"]),
+                duration=int(job["duration"]),
+                thinking=bool(job["thinking"]) and bool(llm),
+                inference_steps=8, seed=seed)
+            cfg = GenerationConfig(batch_size=1, audio_format=audio_format,
+                                   use_random_seed=(seed < 0))
+            save_dir = os.path.join(out_dir, job["id"])
+            result = generate_music(dit, llm, params, cfg, save_dir=save_dir)
+            files = []
+            for root, _d, names in os.walk(save_dir):
+                for n in names:
+                    if n.lower().endswith((".wav", ".mp3", ".flac")):
+                        p = os.path.join(root, n)
+                        files.append({"file": p, "bytes": os.path.getsize(p)})
+            if not getattr(result, "success", bool(files)) or not files:
+                raise RuntimeError(
+                    f"generate_music success={getattr(result, 'success', '?')} "
+                    f"files={len(files)} error="
+                    f"{getattr(result, 'error', '')!r:.300}")
+            entry.update(status="audio-ready", files=files,
+                         seconds=round(time.time() - t0, 1))
+        except Exception as e:
+            entry.update(error=f"{type(e).__name__}: {e}"[:800],
+                         seconds=round(time.time() - t0, 1))
+        manifest["jobs"].append(entry)
+        print(json.dumps(entry, ensure_ascii=False))
+        with open(os.path.join(out_dir, "manifest.json"), "w",
+                  encoding="utf-8") as f:
+            json.dump(manifest, f, ensure_ascii=False, indent=2)
+    return manifest
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--jobs", help="jobs JSON file (na ho toh default take)")
+    ap.add_argument("--out", default=None, help="output folder")
+    ap.add_argument("--repo-dir", default=None, help="ACE-Step-1.5 clone jagah")
+    ap.add_argument("--format", default="wav", choices=["wav", "mp3", "flac"])
+    ap.add_argument("--dry-run", action="store_true",
+                    help="sirf jobs jaancho, GPU/network bilkul nahi")
+    ap.add_argument("--check", action="store_true",
+                    help="GPU/environment jaanch, generation nahi")
+    a = ap.parse_args(argv)
+    jobs = load_jobs(a.jobs)
+    if a.dry_run:
+        print(json.dumps({"status": "dry-run", "jobs": jobs},
+                         ensure_ascii=False, indent=2))
+        return 0
+    if a.check:
+        print(json.dumps(check_env(), ensure_ascii=False, indent=2))
+        return 0
+    info = check_env()
+    print(json.dumps(info, ensure_ascii=False, indent=2))
+    if not info["gpu"]:
+        print("GPU bina generation nahi hoga. Upar wala note padho.",
+              file=sys.stderr)
+        return 2
+    manifest = generate(jobs, a.out or default_out(),
+                        a.repo_dir or default_repo_dir(), a.format)
+    ready = [j for j in manifest["jobs"] if j["status"] == "audio-ready"]
+    print(f"audio-ready: {len(ready)}/{len(jobs)}")
+    return 0 if len(ready) == len(jobs) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

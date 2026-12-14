@@ -14,6 +14,17 @@ class T(unittest.TestCase):
         p = rf.ace_payload(rf.LYRICS)
         self.assertEqual((p["bpm"], p["steps"], p["vocal_language"]), (84, 8, "hi"))
         self.assertTrue(p["thinking"])
+    def test_ace_gradio_data_shape(self):
+        # Space generation_wrapper: 54 inputs (49 API + 5 gr.State),
+        # recipe sahi jagah par, state jagah None
+        d = rf.ace_gradio_data(rf.ace_payload(rf.LYRICS))
+        self.assertEqual(len(d), 54)
+        self.assertIsNone(d[40])
+        self.assertEqual(d[50:], [None, None, None, None])
+        self.assertEqual(d[0], "acestep-v15-turbo")
+        self.assertEqual(d[1], "custom")
+        self.assertIn("Abhi shok ke liye likhta hu", d[5])
+        self.assertEqual((d[6], d[9], d[10], d[16], d[32]), (84, "hi", 8, 1, True))
     def test_ace_dry_run_no_network(self):
         os.environ.pop("ACE_ENABLED", None)
         import tempfile
@@ -27,3 +38,252 @@ class T(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class QualityBar(unittest.TestCase):
+    """Rishabh ka bar: blank/text-only reel reject, word-by-word asal."""
+
+    def test_channel_names_pure(self):
+        self.assertEqual(rf.CHANNEL_NAMES,
+                         {"snap": "SnapBakchod", "editing": "FrameWala",
+                          "ramtech": "RamTech Labs"})
+
+    def test_word_timings_cumulative_pace(self):
+        line = "Warna saanson mein bas tu hi thi bas tu hi thi"
+        dur = rf.line_duration(line)
+        t = rf.word_timings(line, dur)
+        self.assertEqual([x["word"] for x in t], line.split())
+        starts = [x["start"] for x in t]
+        self.assertEqual(starts, sorted(starts))          # ek-ek karke
+        self.assertTrue(all(x["start"] < x["end"] for x in t))
+        self.assertEqual(t[-1]["end"], dur)               # hold mile
+        # pace: lambi line ko zyada samay (sar-sar nahi)
+        self.assertGreater(rf.line_duration(line),
+                           rf.line_duration("Galtiya toh humse hui thi"))
+
+    def test_gate_rejects_blank_gradient(self):
+        from PIL import Image, ImageDraw
+        img = Image.new("RGB", (1080, 1920), (58, 16, 48))
+        d = ImageDraw.Draw(img)
+        for y in range(1920):                              # v1 jaisa gradient
+            d.line([(0, y), (1080, y)],
+                   fill=tuple(min(255, c + y // 14) for c in (58, 16, 48)))
+        gate = rf.quality_gate([img] * 4, rf.SHAYARI, "shayari")
+        self.assertFalse(gate["ok"])
+        self.assertTrue(any("blank" in r for r in gate["reasons"]))
+
+    def test_gate_accepts_drawn_scenes_and_they_differ(self):
+        for kind, fn in (("ramtech", rf.ramtech_scene),
+                         ("editing", rf.editing_scene)):
+            scenes = [fn(i, 4) for i in range(4)]
+            lines, _ = rf.script_lines(
+                [j for j in rf.QUEUE if j["kind"] == kind][0])
+            gate = rf.quality_gate(scenes, lines, kind)
+            self.assertTrue(gate["ok"], gate["reasons"])
+            # har line ka visual alag (static poster nahi)
+            self.assertNotEqual(scenes[0].tobytes(), scenes[2].tobytes())
+
+    def test_text_safe_zone_all_queue(self):
+        for job in rf.QUEUE:
+            lines, _ = rf.script_lines(job)
+            for line in lines:
+                self.assertTrue(
+                    rf.boxes_in_safe_zone(rf.layout_boxes(line, job["kind"])),
+                    (job["id"], line))
+
+    def test_hero_prompt_no_anime_ramtech_no_painting(self):
+        for kind in ("song", "shayari", "bakchodi"):
+            p = rf.hero_prompt(kind)
+            self.assertNotIn("anime", p.lower())
+            self.assertIn("no text", p)
+            self.assertIn("fully clothed in modest", p)
+        # RamTech painting BAN: backgrounds drawn scene hi de
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            job = [j for j in rf.QUEUE if j["kind"] == "ramtech"][0]
+            _, src = rf.backgrounds(job, 4, d)
+            self.assertIn("painting BAN", src)
+
+    def test_music_bed_chord_progression_not_sine_drone(self):
+        import tempfile, wave
+        import numpy as np
+        for kind in rf.CHORDS:
+            self.assertGreaterEqual(len(set(rf.CHORDS[kind])), 3, kind)
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "bed.wav")
+            meta = rf.make_music_bed("song", [2.0, 2.0, 2.0, 2.0], path)
+            self.assertGreaterEqual(meta["chords"], 3)
+            with wave.open(path) as wf:
+                frames = wf.readframes(wf.getnframes())
+                sr = wf.getframerate()
+            x = np.frombuffer(frames, dtype="<i2").reshape(-1, 2)[:, 0]
+            self.assertGreater(np.abs(x).max(), 3000)      # awaaz hai
+            # spectrum: ek hi sine hota toh 1 peak; chord pad mein kai
+            spec = np.abs(np.fft.rfft(x * np.hanning(len(x))))
+            freqs = np.fft.rfftfreq(len(x), 1 / sr)
+            peaks = [f for f, m in zip(freqs, spec)
+                     if m > spec.max() * 0.18 and 80 < f < 1200]
+            self.assertGreater(len(peaks), 12)
+
+    def test_shayari_spoken_display_unchanged(self):
+        # screen spelling Rishabh ki, bolne ka roop alag (Devanagari)
+        self.assertEqual(rf.SHAYARI[0], "Mohabbat ka khy kasur tha jalim")
+        for line in rf.SHAYARI:
+            spoken = rf.spoken_text(line)
+            self.assertNotEqual(spoken, line)
+            self.assertTrue(any("\u0900" <= c <= "\u097f" for c in spoken))
+        self.assertEqual(rf.VOICE_PROFILES["shayari"]["rate"], "-8%")
+        self.assertEqual(rf.MISRA_PAUSE, 0.75)
+
+    def test_word_timings_voice_sync(self):
+        line = rf.SHAYARI[3]
+        t = rf.word_timings(line, 6.0, voice_start=0.35, voice_dur=4.0)
+        self.assertEqual([x["word"] for x in t], line.split())
+        self.assertAlmostEqual(t[0]["start"], 0.35, places=2)
+        self.assertAlmostEqual(t[-1]["end"], 4.35, places=2)
+        starts = [x["start"] for x in t]
+        self.assertEqual(starts, sorted(starts))
+
+    def test_gate_blocks_shayari_without_voice(self):
+        scenes = [rf._fallback_scene("shayari", i, 4) for i in range(4)]
+        gate = rf.quality_gate(scenes, rf.SHAYARI, "shayari",
+                               {"voice": False})
+        self.assertFalse(gate["ok"])
+        self.assertTrue(any("awaaz nahi" in r for r in gate["reasons"]))
+        gate2 = rf.quality_gate(scenes, rf.SHAYARI, "shayari",
+                                {"voice": True, "mix_peak": 0.9,
+                                 "bed_peak_dbfs": -25.9})
+        self.assertTrue(gate2["ok"], gate2["reasons"])
+
+    def test_bed_ducked_under_voice(self):
+        import tempfile, wave
+        import numpy as np
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "bed.wav")
+            meta = rf.make_music_bed("shayari", [3.0, 3.0], path,
+                                     gain=rf.BED_GAIN_WITH_VOICE)
+            self.assertLessEqual(meta["bed_peak_dbfs"], -25)
+            with wave.open(path) as wf:
+                x = np.frombuffer(wf.readframes(wf.getnframes()),
+                                  dtype="<i2")
+            self.assertLess(np.abs(x).max() / 32767, 0.06)
+
+    def test_borrowed_hero_beats_drawn_fallback(self):
+        import tempfile
+        from PIL import Image
+        os.environ["REEL_FACTORY_NO_NET"] = "1"
+        job = [j for j in rf.QUEUE if j["id"] == "snap-shayari"][0]
+        with tempfile.TemporaryDirectory() as d:
+            assets = os.path.join(d, "assets")
+            os.makedirs(assets)
+            # nakli par asal-size photo file (borrowed route jaanch)
+            img = Image.effect_noise((576, 1024), 60).convert("RGB")
+            img.save(os.path.join(assets, "snap-song-photo-hero.jpg"),
+                     quality=92)
+            _, src = rf.backgrounds(job, 4, d)
+            self.assertIn("borrowed snap-song-photo-hero.jpg", src)
+
+    def test_render_smoke_word_reveal_file(self):
+        """Asal render: file bane, duration sahi, gate pass status."""
+        import shutil, subprocess, tempfile
+        if not shutil.which("ffmpeg"):
+            self.skipTest("ffmpeg nahi")
+        os.environ["REEL_FACTORY_NO_NET"] = "1"
+        job = [j for j in rf.QUEUE if j["id"] == "ramtech-reel"][0]
+        lines, _ = rf.script_lines(job)
+        with tempfile.TemporaryDirectory() as d:
+            meta = rf.render_with_meta(job, lines[:2], d, line_seconds=1.4)
+            self.assertEqual(meta["status"], "preview-ready")
+            self.assertTrue(os.path.getsize(meta["file"]) > 50000)
+            out = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries",
+                 "format=duration", "-of", "csv=p=0", meta["file"]],
+                capture_output=True, text=True)
+            self.assertAlmostEqual(float(out.stdout.strip()),
+                                   meta["duration_sec"], delta=0.3)
+
+class AceIntegration14Dec(unittest.TestCase):
+    """ACE sach: code juda hai, asal gaana abhi nahi bana."""
+
+    def tearDown(self):
+        for k in ("ACE_LYRICS", "ACE_ENABLED", "HF_TOKEN", "ACE_ANONYMOUS"):
+            os.environ.pop(k, None)
+
+    def test_current_lyrics_default_rishabh(self):
+        os.environ.pop("ACE_LYRICS", None)
+        self.assertEqual(rf.current_lyrics(), rf.LYRICS)
+
+    def test_current_lyrics_env_new_song(self):
+        os.environ["ACE_LYRICS"] = "Pehli line|Dusri line"
+        self.assertEqual(rf.current_lyrics(), ["Pehli line", "Dusri line"])
+        p = rf.ace_payload(rf.current_lyrics())
+        self.assertIn("Pehli line", p["lyrics"])
+
+    def test_ace_enabled_bina_token_network_nahi(self):
+        # ACE_ENABLED=true par bhi token/anonymous bina call nahi jayegi
+        os.environ["ACE_ENABLED"] = "true"
+        os.environ.pop("HF_TOKEN", None)
+        os.environ.pop("ACE_ANONYMOUS", None)
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            job = rf.ace_submit(rf.ace_payload(rf.LYRICS), d)
+            self.assertEqual(job["status"], "dry-run")
+
+    def test_workflows_ace_juda_quota_guard(self):
+        root = os.path.join(os.path.dirname(__file__), "..", "..")
+        ace = open(os.path.join(root, ".github/workflows/ace-song.yml")).read()
+        nightly = open(os.path.join(root, ".github/workflows/nightly.yml")).read()
+        self.assertIn("ACE_ENABLED", ace)
+        self.assertIn("current_lyrics", ace)
+        self.assertIn("inputs.lyrics", ace)
+        # roz schedule par wahi gaana dobara nahi — quota guard
+        self.assertIn("github.event_name == 'workflow_dispatch'", nightly)
+
+    def test_app_chotu_ace_sach(self):
+        root = os.path.join(os.path.dirname(__file__), "..", "..")
+        app = open(os.path.join(root, "app.js")).read()
+        self.assertIn("ACE-Step 1.5 Turbo", app)
+        self.assertIn("asal gaya gaana abhi ek bhi nahi bana", app)
+
+
+class PerLinePhoto(unittest.TestCase):
+    """Rishabh 14 Dec: stock band, painting band, har line ki alag
+    photo-realistic photo generate."""
+
+    def test_line_prompts_alag_alag(self):
+        for kind in ("song", "shayari", "bakchodi"):
+            prompts = [rf.line_prompt(kind, i) for i in range(4)]
+            self.assertEqual(len(set(prompts)), 4, kind)
+            for p in prompts:
+                self.assertIn("no text, no watermark", p)
+                self.assertIn("real-life photograph", p)
+                self.assertIn("candid snapshot", p)
+                # 14 Dec jad: prompt mein banned style ke shabd hi
+                # painting/anime bula lete the — ab ek bhi nahi hoga
+                for banned_word in ("painting", "anime", "cartoon",
+                                    "illustration", "dusk", "diya",
+                                    "golden hour", "haveli"):
+                    self.assertNotIn(banned_word, p.lower())
+                self.assertIn("fully clothed in modest", p)
+                for banned in ("watercolor", "brushwork", "brush strokes",
+                               "storybook", "Indian painting"):
+                    self.assertNotIn(banned, p)
+
+    def test_snap_stock_band(self):
+        src = open(rf.__file__).read().lower()
+        for banned in ("pexels", "pixabay", "unsplash"):
+            self.assertNotIn(banned, src)
+
+    def test_per_line_cached_photos_use_hoti_hain(self):
+        import tempfile
+        from PIL import Image
+        os.environ["REEL_FACTORY_NO_NET"] = "1"
+        job = [j for j in rf.QUEUE if j["id"] == "snap-shayari"][0]
+        with tempfile.TemporaryDirectory() as d:
+            assets = os.path.join(d, "assets"); os.makedirs(assets)
+            for i in range(4):
+                Image.effect_noise((576, 1024), 60).convert("RGB").save(
+                    os.path.join(assets, f"snap-shayari-photo-line{i+1}.jpg"),
+                    quality=92)
+            imgs, src = rf.backgrounds(job, 4, d, rf.SHAYARI)
+            self.assertEqual(len(imgs), 4)
+            self.assertIn("cached-line-photo via route-unknown x4", src)

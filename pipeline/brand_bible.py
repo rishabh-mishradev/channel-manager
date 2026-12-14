@@ -34,6 +34,16 @@ def validate_bible(bible):
     if "painting" not in " ".join(chans.get("ramtech", {}).get("forbidden", [])).lower() \
             and "painting" not in chans.get("ramtech", {}).get("visual", "").lower():
         errors.append("ramtech painting-BAN niyam gayab")
+    # Rishabh pakka: Snap har photo ekdum real-life, painting/anime/
+    # cartoon BAN — bible se ye niyam hate toh load hi fail ho.
+    snap = chans.get("snap", {})
+    snap_text = (snap.get("visual", "") + " " +
+                 " ".join(snap.get("forbidden", []))).lower()
+    if "real-life" not in snap_text:
+        errors.append("snap real-life photo niyam gayab")
+    for banned in ("painting", "anime", "cartoon"):
+        if banned not in snap_text:
+            errors.append(f"snap {banned}-BAN niyam gayab")
     return errors
 
 def channel_brand(channel, bible=None):

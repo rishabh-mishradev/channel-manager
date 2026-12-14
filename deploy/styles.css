@@ -629,3 +629,10 @@ footer::before{content:"";display:block;width:54px;height:5px;margin:0 auto 12px
 }
 body.ff-no-anim body::before,body.ff-no-anim::before,
 body.ff-no-anim .stage-empty::before,body.ff-no-anim .card.meta::before{animation:none!important}
+
+/* --- Approval media player (Tab QA) --- */
+.media-preview{margin:10px 0}
+.media-preview video{width:100%;max-height:420px;border-radius:14px;background:#000;display:block}
+.media-preview audio{width:100%;display:block;margin-top:8px}
+.media-thumb{width:100%;max-height:320px;object-fit:cover;border-radius:14px;display:block}
+.media-empty{margin:10px 0;padding:12px;border:1px dashed var(--line,#d8c9b8);border-radius:14px;color:var(--muted,#7a6a5c);font-size:14px}

@@ -14,10 +14,15 @@ from safe_zones import check_box, ZONES_THUMB
 FONT_CANDIDATES = {
     "latin": ["/usr/share/fonts/truetype/noto/NotoSans-ExtraBold.ttf",
               "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
-              "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"],
+              "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+              r"C:\Windows\Fonts\arialbd.ttf"],
     "devanagari": ["/usr/share/fonts/truetype/noto/NotoSansDevanagari-ExtraBold.ttf",
                    "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf",
-                   "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"],
+                   "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                   r"C:\Windows\Fonts\Nirmala.ttc",
+                   
+                   
+                   r"C:\Windows\Fonts\mangal.ttf"],
 }
 
 def _font_path(text):

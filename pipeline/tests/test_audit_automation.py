@@ -5,8 +5,12 @@ from channel_formats import check_format, editing_before_after, ramtech_demo_ree
 from storage_archive import route_for
 
 class AuditAutomation(unittest.TestCase):
-    def test_painting_only_snap(self):
-        self.assertTrue(check_format("snap", "painting"))
+    def test_photo_only_snap_painting_ban(self):
+        # Rishabh 14 Dec: painting nahi, photos chahiye — painting ab
+        # Snap par bhi BAN, photo_realistic chalega
+        self.assertTrue(check_format("snap", "photo_realistic"))
+        with self.assertRaises(ValueError):
+            check_format("snap", "painting")
         with self.assertRaises(ValueError):
             check_format("ramtech", "painting")
         with self.assertRaises(ValueError):

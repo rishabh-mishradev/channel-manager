@@ -1,0 +1,32 @@
+# Checklist ops chakkar — keep-alive, token jaanch, subah alert.
+# Posting yahan kabhi nahi hota; sirf jaanch/khabar. Secrets naam hi,
+# value GitHub Secrets mein. TELEGRAM_ALERTS_ENABLED tabhi true karo
+# jab TELEGRAM_CHAT_ID secret dal jaye.
+name: checklist-ops
+on:
+  schedule:
+    - cron: "30 3 * * *"    # 09:00 IST subah approval alert + keep-alive
+    - cron: "0 18 * * 0"    # Sunday 23:30 IST self-improvement review
+  workflow_dispatch:
+jobs:
+  ops:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Checklist ops report
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          META_TOKEN_ISSUED_AT: ${{ secrets.META_TOKEN_ISSUED_AT }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_ALERTS_ENABLED: "false"
+          TG_ARCHIVE_CHAT_ID: ${{ secrets.TG_ARCHIVE_CHAT_ID }}
+          ARCHIVE_ENABLED: "false"
+          POSTING_ENABLED: "false"
+          POSTING_NOT_BEFORE: "2026-12-16"
+        run: python pipeline/checklist_ops.py

@@ -16,7 +16,7 @@ Mark: ✅ ho gaya (code/test) | 🟡 aadha/baaki Muse ka | 🔑 Rishabh ka kaam 
 #12 Brand Bible JSON — ✅ ho gaya (pipeline/brand_bible.json + brand_bible.py, 3 channel; dynamic_prompt_engine yahi padhta hai)
 #13 LLM router Groq→Gemini — ✅ code laga, keys GitHub Secrets mein 🔑
 #14 Image router Cloudflare→Zhipu→Pollinations — ✅ code laga, Cloudflare token 🔑
-#15 ACE-Step music — 🟡 recipe pakki, HF token par Hindi test baaki 🔑
+#15 ACE-Step music — 🟡 code pipeline+workflow mein juda, HF token Secret mein; asal gaana abhi nahi bana, ace-song workflow Run baaki (docs/ACE-INTEGRATION-14DEC.md)
 #16 TTS + voice polish — ✅ Edge Hindi + voice polish/phatna-repair jaanch ke saath
 #17 Whisper word captions — ✅ ek-line word caption, overlap nahi
 #18 Stock B-roll + mockup — ✅ engine poora (broll_mockup.py: query plan/dedup/variant/credit + phone/browser mockup + fallback card); 🔑 Pixabay key Rishabh ki, Pexels paused
@@ -62,3 +62,39 @@ Mark: ✅ ho gaya (code/test) | 🟡 aadha/baaki Muse ka | 🔑 Rishabh ka kaam 
 
 ## Code naksha
 pipeline modules ki list: docs/PIPELINE-MODULES.md | test: cd pipeline && python3 -m unittest discover -s tests
+
+## 14 Dec 2026 raat — Tab list match (subah report ke liye)
+Rishabh ke account/key wale kaam lagbhag sab ho gaye (docs/RISHABH-KAAM-LIST.md status):
+- ✅ #01 GitHub private repo + Secrets (Groq/Gemini/Cloudflare/HF/Telegram/YT/IG/NVIDIA)
+- ✅ #02 Supabase — phone+laptop login/sync pakka
+- ✅ #03 Netlify ki jagah Cloudflare Pages live (Netlify credits khatam, 1 Jan reset; deploy credit kharcha dobara nahi)
+- ✅ #06 Telegram bot bana; chat-id nikalne ka surakshit tool taiyaar (pipeline/telegram_chat_id.py — token env se, print kabhi nahi); ⏳ TELEGRAM_CHAT_ID secret mein daalna baaki, alerts tab on honge
+- ✅ #07 Google Cloud + YouTube API, ✅ #08 teeno YT OAuth (force-ssl), ✅ #10 teeno IG Professional + Meta app 19 permission, ✅ #11 IG token secrets mein
+- ✅ #13/#14 keys secrets mein, ✅ #15 HF token secret mein (ACE anonymous 14 Dec fail: Space error null; token route nightly.yml ACE step mein joda, push ke baad chalega)
+- ⏳ #18 Pixabay key rate-limit par atki, kal try; ✅ fallback pakka (broll_mockup.resolve_broll: clip na mile/429/key na ho toh RamTech screenshot-mockup warna brand card, wajah report mein — reel rukegi nahi)
+- ⏳ Profile photo/bio drafts taiyaar (docs/profile-drafts/), lagana Rishabh ke OK par
+- ✅ YT upload media-bytes poora (posting.py resumable: session init + chunk PUT + 308 resume + tootne par status-query; stub test pass, asal upload 16 Dec ke baad final OK par hi)
+- 🔒 Posting do taale: POSTING_ENABLED=false + POSTING_NOT_BEFORE=2026-12-16; 16 ke baad bhi final OK bina kuch post nahi
+- ❌ Galat point wahi: Vercel MUST, local PC storage, lead alert, 10-15 saal daava
+
+## 14 Dec 2026 — ek-ek point asal jaanch (naam ka vs kaam ka)
+- Pakda: kai module bane the par nightly chakkar unhe bulata nahi tha
+  (media_host, meta_token_refresh, hook_rotation, thumbnail_engine,
+  telegram_alert). Ye naam-ka kaam tha — theek kiya.
+- Naya `pipeline/checklist_ops.py`: hook+growth+human+thumbnail plan+
+  safe-zone+pacing+media-host plan+dry-run gate har channel ke liye;
+  Supabase keep-alive ping (#02), Meta refresh jaanch (#11), analytics
+  T+6h/24h/72h/7d checkpoint (#28), self-improvement niyam (#29),
+  subah approval alert (#06). nightly_pack ab ye sab pack mein deta hai.
+- Naya workflow `.github/workflows/checklist-ops.yml`: roz 09:00 IST
+  alert+keep-alive, Sunday raat review. Posting yahan kabhi nahi.
+- test_posting discover par marti thi (sys.exit import par) — main()
+  mein band kiya, 14/14 pass. Naye ops test 5/5.
+- Jaanch proof: 52 test (ops+master+brain+tab+audit+upload) OK 42s;
+  posting 14/14. Poori discover pehle 75 test/1 error thi (wahi
+  test_posting), ab woh error gaya.
+- Dry-run imaandar FAIL deta hai jab media/thumbnail na ho — nakli
+  pass nahi. Asal private upload 16 Dec ke baad final OK par hi.
+- Live seema (code se aage): TELEGRAM_CHAT_ID + SUPABASE_URL/ANON_KEY +
+  META_TOKEN_ISSUED_AT secrets dalne par hi alert/keep-alive/refresh
+  asal chalenge; Pixabay key baaki; ACE asal gaana workflow Run par.

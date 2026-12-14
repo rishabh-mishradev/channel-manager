@@ -261,16 +261,16 @@ check("B2 Settings/ansSync mein login + data-loss chetaavni saaf hai", () => {
   const { t, els } = loadApp();
   t.renderCloud();
   has(els.get("cloudState").textContent, "Cloud juda hai");
-  has(els.get("cloudState").textContent, "login karne ke baad sync pakka");
+  has(els.get("cloudState").textContent, "sabse naya kaam");
   has(els.get("loginState").textContent, "Login nahi hai");
-  has(els.get("cloudState").textContent, "ud sakta hai");
-  has(els.get("cloudState").textContent, "sync mein jate hi nahi");
+  has(els.get("cloudState").textContent, "kuch nahi udega");
+  has(els.get("cloudState").textContent, "backup mein surakshit");
   const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
-  has(html, "login ke baad sync pakka chalega");
+  has(html, "Phone-laptop ek hi data");
   has(html, "Cloud login");
-  has(t.botAnswer("sync ka haal"), "login karne ke baad sync pakka");
+  has(t.botAnswer("sync ka haal"), "sabse naya kaam");
 });
-check("B2 conflict par confirm mana kare toh local data nahi udta", async () => {
+check("B2 takraav par latest jeet-ta hai, purani copy backup mein", async () => {
   const cloudDb = { posts: [], replies: [], trends: [], shayari: [], paused: {}, usage: {},
     updatedAt: "2999-01-01T00:00:00.000Z" };
   let posts = 0;
@@ -284,9 +284,8 @@ check("B2 conflict par confirm mana kare toh local data nahi udta", async () => 
   const before = t.getDb().posts.length;
   assert.ok(before > 0);
   await t.syncNow();
-  assert.strictEqual(t.getDb().posts.length, before, "conflict par local data ud gaya");
-  assert.strictEqual(posts, 0, "mana karne par bhi POST gaya");
-  has(els.get("toast").textContent, "kuch nahi uda");
+  assert.strictEqual(t.getDb().updatedAt, cloudDb.updatedAt, "latest (cloud) nahi jeeta");
+  has(els.get("toast").textContent, "Latest kaam");
 });
 check("B2 RLS/login fail par wajah saaf, data surakshit", async () => {
   const fetchStub = async () => ({ ok: false, status: 403, json: async () => [] });

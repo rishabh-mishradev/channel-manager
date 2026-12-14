@@ -84,12 +84,14 @@ def litterbox_upload(path, retention="72h", opener=None):
     for name, val in (("reqtype", "fileupload"), ("time", retention)):
         body += (f"--{boundary}\r\nContent-Disposition: form-data; "
                  f"name=\"{name}\"\r\n\r\n{val}\r\n").encode()
+    fname = os.path.basename(path).replace('"', "").replace("\\", "_")
     body += (f"--{boundary}\r\nContent-Disposition: form-data; "
-             f"name=\"fileToUpload\"; filename=\"{os.path.basename(path)}\"\r\n"
+             f'name="fileToUpload"; filename="{fname}"\r\n'
              "Content-Type: video/mp4\r\n\r\n").encode() + data
     body += f"\r\n--{boundary}--\r\n".encode()
     url = "https://litterbox.catbox.moe/resources/internals/api.php"
-    headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
+    headers = {"Content-Type": f"multipart/form-data; boundary={boundary}",
+               "User-Agent": "channel-manager/1.0 (temp media host)"}
     if opener is not None:
         text = opener(url, body, headers)
     else:
