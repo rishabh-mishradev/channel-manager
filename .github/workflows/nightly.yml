@@ -63,7 +63,6 @@ jobs:
         env:
           POSTING_ENABLED: "false"
           POSTING_NOT_BEFORE: "2026-12-17"
-          ACE_ENABLED: "true"
           # Song job asal raasta: official Space, fail par fallback
           # Spaces; quota khatm par fallback band (code mein gate).
           # Ek raat ek gaana — ZeroGPU quota ~5 min/roz.
@@ -91,6 +90,10 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          # Kaggle gaana system khud chalata hai (kaggle_api) —
+          # ek baar Kaggle API token bana kar ye do secret dalo.
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
@@ -159,7 +162,6 @@ jobs:
         continue-on-error: true
         timeout-minutes: 18
         env:
-          ACE_ENABLED: "true"
           ACE_TIMEOUT: "1200"
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |

@@ -57,16 +57,32 @@ def youtube_analytics(start, end, metrics="views,estimatedMinutesWatched,likes,c
             "rows": [dict(zip(cols, r)) for r in d.get("rows", [])],
             "note": "data 48-72 ghante peeche rehta hai"}
 
+def _ig_env(channel="snap"):
+    """Token/uid asal secret naamo se (IG_TOKEN_SNAP aadi) — purane
+    IG_ACCESS_TOKEN/IG_USER_ID naam par manual CSV par girna band
+    (manual-dependency audit, 14 Dec). Uid posting.py ke verified
+    map se."""
+    token = (os.environ.get(f"IG_TOKEN_{channel.upper()}")
+             or os.environ.get("IG_ACCESS_TOKEN"))
+    uid = os.environ.get("IG_USER_ID")
+    if not uid:
+        try:
+            import posting
+            uid = posting.IG_USER_ID.get(channel)
+        except Exception:
+            uid = None
+    return token, uid
+
 def instagram_insights(media_id, metrics="views,reach,saved,shares,likes,comments"):
-    token = os.environ.get("IG_ACCESS_TOKEN")
+    token, _uid = _ig_env()
     if not token:
-        return {"source": "instagram-graph-api", "error": "IG_ACCESS_TOKEN nahi — CSV/manual chalega, token baaki"}
+        return {"source": "instagram-graph-api", "error": "IG_TOKEN_SNAP secret nahi — token baaki"}
     q = urllib.parse.urlencode({"metric": metrics, "access_token": token})
     return {"source": "instagram-graph-api",
             "data": _get(f"https://graph.facebook.com/v21.0/{media_id}/insights?{q}").get("data", [])}
 
 def instagram_publishing_limit():
-    token, uid = os.environ.get("IG_ACCESS_TOKEN"), os.environ.get("IG_USER_ID")
+    token, uid = _ig_env()
     if not token or not uid:
         return {"error": "IG token/user id nahi — limit endpoint se jaanch baaki, andaza nahi lagayenge"}
     q = urllib.parse.urlencode({"access_token": token})
@@ -94,10 +110,10 @@ def youtube_video_analytics(start, end, limit=25, opener=None):
 
 def instagram_media_list(limit=25, opener=None):
     """IG media list + har media ke insights ka raasta (token ho tab)."""
-    token, uid = os.environ.get("IG_ACCESS_TOKEN"), os.environ.get("IG_USER_ID")
+    token, uid = _ig_env()
     if not token or not uid:
         return {"source": "instagram-graph-api",
-                "error": "IG_ACCESS_TOKEN/IG_USER_ID nahi — Meta app/token Rishabh ka (#10/#11)"}
+                "error": "IG_TOKEN_SNAP secret nahi — GitHub Secrets jaancho"}
     q = urllib.parse.urlencode({"fields": "id,caption,media_type,timestamp,permalink",
                                 "limit": limit, "access_token": token})
     url = f"https://graph.facebook.com/v21.0/{uid}/media?{q}"

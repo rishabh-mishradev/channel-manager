@@ -225,9 +225,9 @@ def main():
                 "generation_error": "quality gate: photo draft route",
                 "media_url": "", "artifact": "p1.mp4"}})
         by_id = {j["id"]: j for j in jobs}
-        check("song blocked: ACE/HF wajah",
-              by_id["g1"]["generation_status"] == "blocked"
-              and "ACE" in by_id["g1"]["error"])
+        check("song waiting: Kaggle wajah",
+              by_id["g1"]["generation_status"] == "WAITING_FOR_FREE_GPU"
+              and "KAGGLE" in by_id["g1"]["error"])
         check("image blocked: photo key wajah, painting route nahi",
               by_id["g2"]["generation_status"] == "blocked"
               and "painting" in by_id["g2"]["error"])

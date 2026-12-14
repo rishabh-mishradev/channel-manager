@@ -26,11 +26,11 @@ IG_USER_ID = {  # Meta app Channel Manager mein verified 14 Dec 2026
 GRAPH = "https://graph.facebook.com/v21.0"
 
 
-def posting_gate(today=None):
+def posting_gate(today=None, state=None):
     """(allowed, wajah) — manifest ek source: 16 Dec tak band,
-    16 ke baad sirf final OK (POSTING_ENABLED=true) par chalu."""
+    16 ke baad sirf final OK (app toggle ya POSTING_ENABLED) par."""
     import channel_manifest
-    return channel_manifest.posting_allowed(today=today)
+    return channel_manifest.posting_allowed(today=today, state=state)
 
 
 def _check_channel(channel):

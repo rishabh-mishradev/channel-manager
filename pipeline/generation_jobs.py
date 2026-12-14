@@ -163,14 +163,15 @@ def _kaggle_jobs_file(item, payload, out_dir):
 
 
 def _run_song(item, out_dir, env):
-    if env.get("ACE_ENABLED") != "true":
-        return _blocked("ACE_ENABLED=true nahi hai — gaana nightly mein "
-                        "band hai (HF quota bachana); ace-song workflow "
-                        "haath se chalao ya ACE_ENABLED secret/env kholo")
-    if not env.get("HF_TOKEN") and env.get("ACE_ANONYMOUS") != "true":
-        return _blocked("HF_TOKEN GitHub Secret nahi mila — ACE-Step "
-                        "bina token nahi chalega (anonymous quota par "
-                        "bharosa nahi)")
+    # Manual-dependency audit (14 Dec): ACE_ENABLED haath se kholna
+    # khatm — queue mein gaana job hona hi kaafi hai (ek raat ek
+    # gaana seema run_queued_jobs mein hai). Sirf explicit
+    # ACE_ENABLED=false kill-switch hai.
+    if str(env.get("ACE_ENABLED") or "").strip().lower() == "false":
+        return _blocked("ACE_ENABLED=false kill-switch laga hai — "
+                        "gaana band")
+    hf_ok = bool(env.get("HF_TOKEN")) or \
+        env.get("ACE_ANONYMOUS") == "true"
     # Lyrics gate: job ke apne lyrics/lines, ya ACE_LYRICS env.
     # Kuch na ho toh purana pakka gaana chup-chaap dobara NAHI gayega
     # (pehle current_lyrics() fallback yahi karta tha).
@@ -192,7 +193,10 @@ def _run_song(item, out_dir, env):
         return _blocked(f"ACE_ROUTE samajh nahi aaya: {route!r} — "
                         "auto/official/fallback mein se do")
     attempts = []
-    order = (["official", "fallback"] if route == "auto" else [route])
+    order = ((["official", "fallback"] if route == "auto" else [route])
+             if hf_ok else [])
+    if not hf_ok:
+        attempts.append("HF_TOKEN nahi — seedha Kaggle")
     for name in order:
         job = ACE_SUBMITTERS[name](payload, out_dir, env)
         attempts.append(f"{name}: {job.get('status')}")
@@ -217,14 +221,34 @@ def _run_song(item, out_dir, env):
             # hai, aur try karke waqt/quota mat jalao.
             attempts.append("quota khatm — fallback nahi chalaya")
             break
+    # Kaggle ab system khud chalata hai (kaggle_api) — notebook
+    # haath se import/Run/download khatm. Secret na ho toh waiting.
+    import kaggle_api
+    kjob = {"id": str(item.get("id") or "ace-song"),
+            "lyrics": payload["lyrics"], "style": payload["style"],
+            "bpm": payload["bpm"], "duration": payload["duration"],
+            "vocal_language": payload.get("vocal_language", "hi"),
+            "seed": -1}
+    kres = kaggle_api.run_song_job(kjob, out_dir, env=env)
+    attempts.append(f"kaggle: {kres.get('status')}")
+    if kres.get("status") == "audio-ready" and \
+            rf.is_audio_file(kres.get("audio_file") or ""):
+        from media_probe import probe_audio
+        probe = probe_audio(kres["audio_file"])
+        if probe["ok"]:
+            return _done(kres["audio_file"],
+                         os.path.basename(kres["audio_file"]),
+                         {"route": "ace-step-kaggle-api",
+                          "generation_note":
+                              f"Kaggle API gaana, {len(lines)} line"})
+        attempts.append("kaggle ffprobe fail: "
+                        + "; ".join(probe["problems"])[:160])
     kaggle = _kaggle_jobs_file(item, payload, out_dir)
-    _quota_hit = any("quota khatm" in a for a in attempts)
-    _mk = (lambda w: _waiting("WAITING_FOR_FREE_GPU", w)) \
-        if _quota_hit else _blocked
-    out = _mk("ACE-Step fail: " + " | ".join(attempts)
-                   + (" — Kaggle jobs file artifact mein hai "
-                      "(ace-kaggle-jobs.json), notebook haath se chalana "
-                      "hoga" if kaggle else ""))
+    out = _waiting("WAITING_FOR_FREE_GPU",
+                   "ACE-Step fail: " + " | ".join(attempts)
+                   + " — " + str(kres.get("error") or "")[:200]
+                   + ("; jobs file artifact mein surakshit hai"
+                      if kaggle else ""))
     if kaggle:
         out["artifact"] = os.path.basename(kaggle)
         out["file"] = kaggle
@@ -957,7 +981,7 @@ def posting_plans(state, local_files=None, today=None, poster=None):
                                    "(missing/FNV band) — dobara "
                                    "approval chahiye"})
             continue
-        allowed, why = posting.posting_gate(today=today)
+        allowed, why = posting.posting_gate(today=today, state=state)
         path = local_files.get(post.get("id"))
         media_url = str(post.get("media_url") or "")
         _dl_tmp = None

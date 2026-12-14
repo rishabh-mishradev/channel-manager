@@ -239,7 +239,8 @@ class TestAceSongJob(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             r = gj._run_song({"id": "s5", "lyrics": ["la"]}, td,
                              dict(self.ENV))
-        self.assertEqual(r["generation_status"], "blocked")
+        # nakli audio done nahi; Kaggle secret na ho toh waiting
+        self.assertEqual(r["generation_status"], "WAITING_FOR_FREE_GPU")
 
     def test_ek_raat_ek_gaana_cap(self):
         state = {"generation_jobs": [

@@ -384,7 +384,8 @@ function backendStatusCard(){
   return `<div class="meta">• ${esc(j.title||j.id)} (${esc(j.generation_kind||"reel")}) — <b>${esc(lc(j)||"—")}</b>${when?" • "+esc(String(when).slice(0,16).replace("T"," ")):""}${j.generation_error?" — "+esc(j.generation_error):""}${j.media_url?` — <a href="${esc(safeMediaUrl(j.media_url))}" target="_blank" rel="noopener">media kholo</a>`:""}${j.generation_artifact?" — artifact: "+esc(j.generation_artifact):""}</div>`; }).join("");
  return `<div class="card"><h3>Backend pipeline status</h3>
  <p class="meta">Generation lifecycle: <b>${n("Queued")} Queued</b> • <b>${n("Running")} Running</b> • <b>${n("Rendered")} Rendered</b> • <b>${n("Uploaded")} Uploaded</b> • <b>${readyPosts} Ready</b> (Approval player) • ${n("Blocked")} Blocked. Har post par <b>Reel / Gaana / Thumbnail banao</b> dabao — asal job queue (generation_jobs) mein jayega, sync se Supabase, nightly/backend (GitHub Actions) banayega. Browser khud generation nahi karta, isliye Queued matlab abhi bana nahi hai.</p>${jobLines}
- <p class="meta">Posting taala: <b>16 Dec 2026 tak band</b> (POSTING_ENABLED=false) — approve se post nahi hota, POSTED sirf backend posted_url par.</p>
+ <p class="meta">Posting taala: <b>16 Dec 2026 tak band</b> — approve se post nahi hota, POSTED sirf backend posted_url par. Final OK: <b>${db.postingFinalOk===true?"ON (16 ke baad chalu)":"OFF"}</b></p>
+ <div class="actions"><button class="btn small" onclick="togglePostingFinalOk()">${db.postingFinalOk===true?"Final OK band karo":"Final OK do (16 Dec ke baad posting)"}</button></div>
  <div class="actions"><button class="btn small" onclick="document.getElementById('syncBtn').click()">Sync karo</button>
  <a class="btn ghost small" target="_blank" rel="noopener" href="https://github.com/rishabh-mishradev/channel-manager/actions/workflows/nightly.yml">GitHub par abhi chalao (Run workflow)</a></div>
  <p class="meta">GitHub token browser mein kabhi nahi rakha — isliye trigger wahi ek click hai, baaki sab khud.</p></div>`;
@@ -393,6 +394,15 @@ function backendStatusCard(){
    Duplicate active job (Queued/Running, wahi post+kind) dobara nahi
    banega. Gaane ke liye lyrics script se, na ho toh prompt — khaali
    lyrics par job queue mein jhootha nahi jayega. */
+/* Final OK toggle — Rishabh ka apna faisla app se; GitHub secret
+   haath se badalna khatm. Tareekh ka hard floor backend mein hai,
+   ye toggle 16 Dec se pehle posting nahi khol sakta. */
+function togglePostingFinalOk(){
+ const on=db.postingFinalOk!==true;
+ if(on && !confirm("Final OK dein? 16 Dec 2026 ke baad approved post khud post honge.")) return;
+ db.postingFinalOk=on; save(); renderAll();
+ toast(on?"Final OK ON — 16 Dec ke baad posting chalu":"Final OK OFF — posting band");
+}
 function queueGeneration(postId,kind,opts){ opts=opts||{};
  kind=["reel","song","song_reel","thumbnail","image"].includes(kind)?kind:"reel";
  const post=(db.posts||[]).find(p=>p.id===postId); if(!post) return null;

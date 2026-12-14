@@ -100,12 +100,14 @@ def t_song_blocked_wajah():
     # jhootha done kabhi nahi (network/quota nahi jalta).
     r = generation_jobs._run_song(
         {"id": "s1", "lyrics": "line1\nline2"}, tempfile.mkdtemp(), {})
-    assert r["generation_status"] == "blocked" and "ACE_ENABLED" in \
-        r["generation_error"], r
+    # Manual audit: ACE_ENABLED haath se kholna khatm — token na ho
+    # toh Kaggle waiting, nakli done kabhi nahi.
+    assert r["generation_status"] == "WAITING_FOR_FREE_GPU" and \
+        "KAGGLE" in r["generation_error"], r
     r2 = generation_jobs._run_song(
         {"id": "s1", "lyrics": "line1\nline2"}, tempfile.mkdtemp(),
-        {"ACE_ENABLED": "true"})
-    assert r2["generation_status"] == "blocked" and "HF_TOKEN" in \
+        {"ACE_ENABLED": "false"})
+    assert r2["generation_status"] == "blocked" and "kill-switch" in \
         r2["generation_error"], r2
 
 

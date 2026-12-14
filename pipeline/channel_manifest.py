@@ -94,10 +94,16 @@ def weekly_counts():
 def load_manifest():
     return json.loads(json.dumps(MANIFEST))
 
-def posting_allowed(today=None, env=None):
+def posting_allowed(today=None, env=None, state=None):
     env = os.environ if env is None else env
-    if str(env.get("POSTING_ENABLED", "false")).strip().lower() != "true":
-        return False, "final OK nahi (POSTING_ENABLED=false) — band"
+    # Final OK do raaste se: env POSTING_ENABLED=true, ya app mein
+    # Rishabh ka apna toggle state.postingFinalOk (manual-dependency
+    # audit: GitHub secret haath se badalna khatm). Tareekh ka hard
+    # floor dono par laagu — app toggle bhi 16 Dec se pehle nahi.
+    owner_ok = bool(state and state.get("postingFinalOk") is True)
+    if not owner_ok and str(env.get("POSTING_ENABLED", "false")) \
+            .strip().lower() != "true":
+        return False, "final OK nahi (app toggle/POSTING_ENABLED) — band"
     # HARD BLOCK: env tareekh peeche karke taala nahi khulega.
     # Manifest floor pakka; env sirf aage badha sakta hai.
     floor = datetime.date.fromisoformat(MANIFEST["posting"]["not_before"])

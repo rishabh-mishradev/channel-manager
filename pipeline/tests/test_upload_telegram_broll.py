@@ -39,7 +39,7 @@ class GateDryRun(Base):
         r = posting.yt_upload("snap", "T", "d", [], video_path="/nope.mp4",
                               opener=boom, transport=boom)
         self.assertTrue(r["dry_run"])
-        self.assertIn("POSTING_ENABLED=false", r["note"])
+        self.assertIn("final OK nahi", r["note"])
 
     def test_enabled_par_16dec_se_pehle_band(self):
         os.environ["POSTING_ENABLED"] = "true"   # NOT_BEFORE default 2026-12-16
