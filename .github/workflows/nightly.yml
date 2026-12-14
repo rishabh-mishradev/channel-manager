@@ -53,6 +53,10 @@ jobs:
           # text, RamTech/Editing brand-rang (AI bg wahan BAN).
           THUMBNAIL_NIGHTLY: "true"
           GENERATION_JOBS_LIMIT: "3"
+          # Haath se Run workflow = asal MP4 saboot: queue khaali ho
+          # toh ek test-reel job seed hoga (din mein ek). Schedule
+          # par band — roz quota nahi jalega.
+          ENSURE_REEL_JOB: ${{ github.event_name == 'workflow_dispatch' }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
@@ -92,6 +96,21 @@ jobs:
           # khaas motion-graphics local/haath se
           REMOTION_ENABLED: "false"
         run: python pipeline/nightly_run.py
+
+      # Saboot gate (sirf haath wale run par): asal MP4 artifact mein
+      # hona hi chahiye, warna run FAIL — hara tick jhootha saboot
+      # nahi banega (ChatGPT salah, 14 Dec).
+      - name: MP4 saboot jaanch (ffprobe)
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          mp4=$(find output/generation -name '*.mp4' -size +10k | head -1)
+          if [ -z "$mp4" ]; then
+            echo "::error::Koi asal MP4 nahi bana — generation fail hai, summary dekho"
+            cat nightly-summary.json || true
+            exit 1
+          fi
+          echo "MP4 mila: $mp4 ($(stat -c%s "$mp4") bytes)"
+          ffprobe -v error -show_entries stream=codec_type,codec_name,width,height -show_entries format=duration,size -of default=noprint_wrappers=1 "$mp4"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

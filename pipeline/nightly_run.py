@@ -61,6 +61,50 @@ def _nightly_thumbnails(pack, env, uploader, out_dir, runner=None):
     return results
 
 
+TEST_REEL_LINES = ["Mohabbat ka khy kasur tha jalim",
+                   "Galtiya toh humse hui thi",
+                   "Tune hi bana diya ishq ko qaatil",
+                   "Warna saanson mein bas tu hi thi bas tu hi thi"]
+
+
+def ensure_reel_job(state, env):
+    """ENSURE_REEL_JOB=true (workflow_dispatch) aur queue mein koi
+    reel job na ho toh ek asal test-reel job seed karo — warna khaali
+    queue par run 'success' hokar bhi koi MP4 nahi banta tha aur
+    saboot kabhi milta hi nahi tha (14 Dec, ChatGPT QA). Din mein ek
+    hi test reel (id tareekh se), done ho chuka ho toh dobara nahi.
+    Wapas seed summary ya None."""
+    if env.get("ENSURE_REEL_JOB") != "true":
+        return None
+    import datetime
+    today = datetime.date.today().isoformat()
+    job_id = f"test-reel-{today.replace('-', '')}"
+    queued = supabase_sync.find_queued_jobs(state)
+    if any(str(e["item"].get("generation_kind") or
+               e["item"].get("kind") or "reel").lower()
+           in ("reel", "video", "short", "") for e in queued):
+        return {"seeded": False, "wajah": "queue mein reel job pehle se hai"}
+    for container in ("generation_jobs", "posts"):
+        for item in state.get(container) or []:
+            if isinstance(item, dict) and item.get("id") == job_id and \
+                    item.get("generation_status") == "done":
+                return {"seeded": False,
+                        "wajah": "aaj ki test reel ban chuki hai"}
+    post = {"id": job_id, "channel": "snap", "platform": "both",
+            "title": "Test reel — asal MP4 saboot",
+            "script": "\n".join(TEST_REEL_LINES),
+            "lines": TEST_REEL_LINES, "description": "", "caption": "",
+            "source": "workflow_dispatch test", "rights": "green",
+            "status": "MAKING", "generation_status": "queued",
+            "generation_kind": "reel", "reel_kind": "shayari",
+            "requested_at": today}
+    state.setdefault("posts", [])
+    state["posts"] = [p for p in state["posts"]
+                      if not (isinstance(p, dict)
+                              and p.get("id") == job_id)] + [post]
+    return {"seeded": True, "id": job_id}
+
+
 def run(env=None, pack=None, client=None, runners=None,
         out_dir="output/generation", pack_path="nightly-pack.json",
         summary_path="nightly-summary.json", thumbnail_runner=None):
@@ -128,6 +172,7 @@ def run(env=None, pack=None, client=None, runners=None,
     # warna agle raat wahi prompt/hook phir banta.
     client.upsert(state)
 
+    summary["test_reel_seed"] = ensure_reel_job(state, env)
     uploader = client.upload_media
     jobs = generation_jobs.run_queued_jobs(
         state, out_dir, env=env, runners=runners, uploader=uploader)

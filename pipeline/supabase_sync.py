@@ -288,6 +288,21 @@ class SupabaseState:
             "POST", url,
             self._headers({"Content-Type": ctype, "x-upsert": "true"}),
             data)
+        if status not in (200, 201) and (
+                "bucket" in text.lower() or status == 404):
+            # Bucket schema.sql se banta tha; woh na chala ho toh
+            # service_role khud private bucket bana kar ek baar retry
+            # kare — warna har media_url yahin ruk jata tha (14 Dec).
+            bstatus, _btext = self.opener(
+                "POST", f"{self.url}/storage/v1/bucket",
+                self._headers({"Content-Type": "application/json"}),
+                json.dumps({"id": bucket, "name": bucket,
+                            "public": False}).encode())
+            if bstatus in (200, 201, 409):
+                status, text = self.opener(
+                    "POST", url,
+                    self._headers({"Content-Type": ctype,
+                                   "x-upsert": "true"}), data)
         if status not in (200, 201):
             return {"error": redact(
                 f"storage upload fail HTTP {status} (bucket '{bucket}' "
@@ -767,6 +782,15 @@ def apply_job_result(state, job_id, result, now=None):
             item["generation_error"] = result.get("generation_error") or ""
             item["generated_at"] = _now_iso(now)
             if container == "posts":
+                # Asal media ban gaya toh post Approval (READY) mein
+                # jayega — pehle done job ke baad bhi post SCRIPT par
+                # atka rehta tha, player dikhta hi nahi tha (14 Dec).
+                if status == "done" and (result.get("media_url")
+                                         or result.get("video_url")
+                                         or result.get("audio_url")) \
+                        and item.get("status") in ("IDEA", "SCRIPT",
+                                                   "MAKING", ""):
+                    item["status"] = "READY"
                 lines = [ln for ln in
                          str(item.get("analysisNote") or "").splitlines()
                          if not ln.startswith(NOTE_PREFIX)]

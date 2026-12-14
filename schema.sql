@@ -103,6 +103,13 @@ create index if not exists generation_jobs_owner_idx
 -- Generated media ke liye private bucket (nightly upload karke signed
 -- URL deta hai, 7 din). Public NAHI hai — signed link hi bahar jayega.
 -- Bucket pehle se ho toh kuch nahi hoga.
+
+-- Backend (service_role) ko bhi table permission chahiye — bina iske
+-- nightly run 403 par fail hua tha (14 Dec asal run #1). RLS bypass
+-- service_role khud karta hai, par GRANT alag se lagta hai.
+grant select, insert, update, delete on public.app_state to service_role;
+grant select, insert, update, delete on public.generation_jobs to service_role;
+
 insert into storage.buckets (id, name, public)
 values ('media-temp', 'media-temp', false)
 on conflict (id) do nothing;
