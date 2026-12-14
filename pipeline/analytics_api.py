@@ -263,6 +263,9 @@ def pull_all_channels(days=14, posts=None, opener=None, token_opener=None):
         except Exception as e: yt = {"channel": ch, "error": str(e)[:300], "rows": []}
         try: ig = instagram_channel_analytics(ch, opener=opener)
         except Exception as e: ig = {"channel": ch, "error": str(e)[:300], "rows": []}
+        import p0_amal as _p0
+        yt["rows"]=_p0.isolated_rows(yt.get("rows",[]),ch)
+        ig["rows"]=_p0.isolated_rows(ig.get("rows",[]),ch)
         channels[ch] = {"youtube": yt, "instagram": ig}
         rows += (yt.get("rows") or []) + (ig.get("rows") or [])
     rows = sorted(rows, key=lambda x: -x.get("score", 0))

@@ -698,6 +698,20 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                     "retention": post.get("retention")})
             except Exception:
                 pass
+        if result.get("generation_status") == "done":
+            try:
+                import p0_amal
+                p0_amal.novelty_record(
+                    state, item.get("channel") or "snap",
+                    script=str(item.get("title") or item.get("id")),
+                    visual=str((snap_plan or variety or {}).get(
+                        "combo_key") or item.get("kind") or ""),
+                    audio=str(item.get("kind") or ""),
+                    job_id=str(item.get("id") or ""))
+                if kind in ("song", "song_reel"):
+                    result["song_outputs"] = p0_amal.song_outputs()
+            except Exception:
+                pass
         if on_status:
             try:
                 on_status(state)
