@@ -222,7 +222,7 @@ class TestAceSongJob(unittest.TestCase):
             jobs = json.load(open(kaggle))["jobs"]
             self.assertEqual(jobs[0]["id"], "s4")
             self.assertIn("la la", jobs[0]["lyrics"])
-        self.assertEqual(r["generation_status"], "waiting_for_free_gpu")
+        self.assertEqual(r["generation_status"], "WAITING_FOR_FREE_GPU")
         self.assertIn("quota", r["generation_error"])
         self.assertEqual([c[0] for c in self.calls], ["official"])
 

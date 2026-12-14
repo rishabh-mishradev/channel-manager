@@ -31,7 +31,7 @@ def isolated_rows(rows,channel):
     return [r for r in rows if r.get("channel")==channel]
 def schedule_of(post):
     """Ek schedule source — dusri jagah ki tareekh nahi chalegi."""
-    return {"date":str(post.get("scheduleDate") or ""),"time":str(post.get("scheduleTime") or "19:00")}
+    return {"date":str(post.get("scheduleDate") or ""),"time":str(post.get("scheduleTime") or "")}
 def visual_allowed(channel,kind,mode):
     if mode in ("2d","two-character","typography"):
         return channel=="snap" and kind in ("bakchodi","comedy","reel")

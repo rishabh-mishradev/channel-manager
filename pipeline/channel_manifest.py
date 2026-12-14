@@ -74,7 +74,9 @@ def destinations(post):
     if plat in ("youtube", "instagram"):
         return {"ok": True, "destinations": [plat]}
     if plat == "both":
-        return {"ok": True, "destinations": ["youtube", "instagram"]}
+        return {"ok": False, "destinations": [],
+                "wajah": "'both' maan kar post nahi — explicit "
+                         "destinations list chahiye"}
     return {"ok": False, "destinations": [],
             "wajah": "platform saaf nahi — post band"}
 
@@ -112,7 +114,10 @@ def posting_allowed(today=None, env=None):
 # --- SHA approval fingerprint (exact file/caption/destination) ---
 _APPROVAL_FIELDS = ("title", "script", "caption", "description",
                     "media_url", "video_url", "audio_url",
-                    "channel", "platform", "scheduleDate", "scheduleTime")
+                    "channel", "platform", "scheduleDate", "scheduleTime",
+                    "asset_id", "metadata_sha256",
+                    "rights", "source", "musicSource", "thumbnail_url",
+                    "thumbnail_sha256", "audio_sha256", "format")
 
 def _media_sha_hex(post, media_bytes=None):
     if media_bytes:
@@ -134,6 +139,8 @@ def approval_sha(post, media_bytes=None):
     h = hashlib.sha256()
     for k in _APPROVAL_FIELDS:
         h.update(str(post.get(k) or "").encode()); h.update(b"\0")
+    h.update(json.dumps(post.get("destinations") or [],
+                        sort_keys=True, separators=(",", ":")).encode()); h.update(b"\0")
     h.update(media_hex.encode())
     return "sha256-" + h.hexdigest()
 
@@ -156,46 +163,17 @@ def approval_valid(post, media_bytes=None):
     return {"ok": ok, "wajah": "" if ok else
             "approve ke baad badlav — dobara approval chahiye"}
 
-# --- Novelty gate (last-60, channel alag) ---
-def _sig(*parts):
-    return hashlib.sha256("|".join(str(p) for p in parts).encode()).hexdigest()[:16]
-
+# --- Novelty gate: shared novelty_registry ---
+def _novelty():
+    try:
+        import novelty_registry
+    except ImportError:
+        from pipeline import novelty_registry
+    return novelty_registry
 def novelty_gate(state, channel, script="", visual="", audio="", hook=""):
-    if channel not in CHANNELS:
-        return {"ok": False, "wajah": f"channel galat: {channel}"}
-    filled = {k: _sig(v) for k, v in
-              (("script", script), ("visual", visual),
-               ("audio", audio), ("hook", hook)) if v}
-    if not filled:
-        return {"ok": False, "wajah": "NOVELTY_CHECK_BLOCKED — kuch jaanchne ko nahi",
-                "status": "blocked"}
-    if not isinstance(state, dict) or \
-            not isinstance(state.get("noveltyLedger"), list):
-        return {"ok": False, "status": "blocked",
-                "wajah": "NOVELTY_CHECK_BLOCKED — novelty ledger "
-                         "nahi mila / padha nahi gaya"}
-    if any(not isinstance(e, dict) for e in state["noveltyLedger"]):
-        return {"ok": False, "status": "blocked",
-                "wajah": "NOVELTY_CHECK_BLOCKED — ledger kharab hai"}
-    led = [e for e in state["noveltyLedger"]
-           if e.get("channel") == channel][-MANIFEST["novelty_cooldown"]:]
-    for e in led:
-        if any(e.get(k + "_sig") == v for k, v in filled.items()):
-            return {"ok": False, "wajah": "last-60 novelty repeat",
-                    "status": "blocked", "sig": filled}
-    return {"ok": True, "sig": filled}
-
+    return _novelty().gate(state, channel, script, visual, audio, hook)
 def novelty_record(state, channel, job_id="", **kw):
-    if isinstance(state, dict) and "noveltyLedger" not in state:
-        state["noveltyLedger"] = []  # naya state; gate akela sakht
-    r = novelty_gate(state, channel, **kw)
-    if not r["ok"]:
-        return r  # blocked jaanch ledger mein nahi ghusegi
-    led = state["noveltyLedger"]
-    led.append({"channel": channel, "job_id": job_id,
-                **{k + "_sig": v for k, v in r.get("sig", {}).items()}})
-    del led[:-2000]
-    return r
+    return _novelty().record(state, channel, job_id, **kw)
 
 # --- Quota router: free route chuno, khatm = WAIT (paid kabhi nahi) ---
 def quota_route(kind, available=None):
@@ -206,16 +184,19 @@ def quota_route(kind, available=None):
         if available.get(r) is True:  # sirf pakka khula route
             return {"status": "ready", "route": r}
     unknown = (not routes) or any(r not in available for r in routes)
-    return {"status": ("waiting_for_free_gpu" if kind == "song"
-                       else "waiting_for_free_quota"), "route": None,
+    return {"status": ("WAITING_FOR_FREE_GPU" if kind == "song"
+                       else "WAITING_FOR_FREE_QUOTA"), "route": None,
             "wajah": ("quota ka haal pata nahi — wait karo, "
                       "paid fallback nahi" if unknown else
                       "free quota khatm — wait karo, "
                       "paid fallback nahi")}
 
 # --- Quota states (schema check se milte hue) ---
+WAITING_FOR_FREE_GPU = "WAITING_FOR_FREE_GPU"
+WAITING_FOR_FREE_QUOTA = "WAITING_FOR_FREE_QUOTA"
 JOB_STATES = ("queued", "running", "rendered", "uploaded", "done",
-              "blocked", "waiting_for_free_quota", "waiting_for_free_gpu")
+              "blocked", WAITING_FOR_FREE_QUOTA, WAITING_FOR_FREE_GPU,
+              "waiting_for_free_quota", "waiting_for_free_gpu")
 
 # --- Asset registry: asal implementation asset_registry.py ---
 def _registry():

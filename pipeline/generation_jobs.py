@@ -210,7 +210,7 @@ def _run_song(item, out_dir, env):
             break
     kaggle = _kaggle_jobs_file(item, payload, out_dir)
     _quota_hit = any("quota khatm" in a for a in attempts)
-    _mk = (lambda w: _waiting("waiting_for_free_gpu", w)) \
+    _mk = (lambda w: _waiting("WAITING_FOR_FREE_GPU", w)) \
         if _quota_hit else _blocked
     out = _mk("ACE-Step fail: " + " | ".join(attempts)
                    + (" — Kaggle jobs file artifact mein hai "
@@ -1006,6 +1006,23 @@ def posting_plans(state, local_files=None, today=None, poster=None):
                             "attempted_at": datetime.datetime.now(
                                 datetime.timezone.utc).isoformat()}
                     _ledger(state).append(_led)
+        def _recheck(_plat):
+            # Har delivery se pehle exact bytes dobara hash — badlav
+            # ho toh us platform par network call zero.
+            if not allowed:
+                return True
+            try:
+                _b = open(path, "rb").read() if path and \
+                    os.path.isfile(path) else None
+            except OSError:
+                _b = None
+            _r = _cm3.approval_valid(post, _b)
+            if not _r["ok"]:
+                entry[_plat] = {"status": "blocked",
+                                "error": "per-delivery approval "
+                                         "fail: " + _r["wajah"]}
+                return False
+            return True
         yt_path, yt_tmp = path, _dl_tmp
         if allowed and "youtube" in plats and "youtube" not in entry \
                 and not path and media_url.startswith("https://"):
@@ -1021,6 +1038,8 @@ def posting_plans(state, local_files=None, today=None, poster=None):
                                     "error": f"media download fail: {e}"}
         if "youtube" in entry or "youtube" not in plats:
             pass
+        elif not _recheck("youtube"):
+            pass
         else:
             yt = (poster or {}).get("yt") or posting.yt_upload
             entry["youtube"] = yt(
@@ -1033,6 +1052,8 @@ def posting_plans(state, local_files=None, today=None, poster=None):
         caption = post.get("caption") or post.get("title") or ""
         ig_route = os.environ.get("IG_UPLOAD_ROUTE", "video_url").strip().lower()
         if "instagram" in entry or "instagram" not in plats:
+            pass
+        elif not _recheck("instagram"):
             pass
         elif allowed and ig_route == "resumable" and path:
             # Bytes seedha Meta ko — public host hi nahi (Facebook Login

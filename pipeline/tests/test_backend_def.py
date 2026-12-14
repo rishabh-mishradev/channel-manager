@@ -329,7 +329,7 @@ class TempHostWiring(Base):
         import channel_manifest as cm
         with open("/tmp/x.mp4", "wb") as fh:
             fh.write(b"video-bytes")
-        post = {"id": "p1", "channel": "snap", "platform": "both", "status": "APPROVED",
+        post = {"id": "p1", "channel": "snap", "platform": "", "destinations": ["youtube", "instagram"], "status": "APPROVED",
                 "scheduleDate": "2026-12-15", "title": "T",
                 "caption": "cap #tag", "media_url": "",
                 "asset_sha256": cm.asset_sha(b"video-bytes")}

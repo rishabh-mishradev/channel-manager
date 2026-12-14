@@ -90,7 +90,7 @@ def main():
     import generation_jobs as _gj
     from media_probe import probe_audio as _pa
     import channel_manifest as _cm
-    _post0 = {"id": "p1", "channel": "snap", "platform": "both", "status": "APPROVED",
+    _post0 = {"id": "p1", "channel": "snap", "platform": "", "destinations": ["youtube", "instagram"], "status": "APPROVED",
               "title": "T", "caption": "cap #x",
               "media_url": "https://cdn.example/reel.mp4",
               "scheduleDate": "2026-01-01",

@@ -22,7 +22,7 @@ jobs:
       - name: Render deps (ffmpeg + fonts)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core fonts-noto-devanagari
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core fonts-noto-core
           python -m pip install -q pillow numpy
       - name: Pipeline tests (offline)
         run: |
@@ -33,6 +33,7 @@ jobs:
           done
           exit $fail
       - name: JS tests (offline)
+        if: always()
         run: |
           fail=0
           for f in tests/*.test.js; do

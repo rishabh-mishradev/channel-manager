@@ -12,7 +12,7 @@ ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 
 def test_ci_numpy_hindi_font():
     y = open(os.path.join(ROOT, ".github/workflows/tests.yml"), encoding="utf-8").read()
-    assert "numpy" in y and "fonts-noto-devanagari" in y
+    assert "numpy" in y and "fonts-noto-core" in y
 
 def test_snap_weekly_8():
     assert snap_engine.WEEKLY_REELS == 8
@@ -29,7 +29,7 @@ def test_pending_unconditional():
             r = cm.destinations(post)
             assert not r["ok"] and \
                 r["status"] == "PENDING_OWNER_DECISION", post
-    assert cm.destinations({"channel": "snap",
+    assert not cm.destinations({"channel": "snap",
                             "platform": "both"})["ok"]
 
 def test_novelty_shared_registry():
@@ -64,15 +64,15 @@ def test_asset_registry_module():
 def test_quota_lifecycle():
     import generation_jobs as gj
     assert gj._quota_error("HTTP 402 Payment Required")
-    assert supabase_sync.lifecycle_of("waiting_for_free_gpu") == \
-        "waiting_for_free_gpu"
+    assert supabase_sync.lifecycle_of("WAITING_FOR_FREE_GPU") == \
+        "WAITING_FOR_FREE_GPU"
     st = {"posts": [], "generation_jobs": [
         {"id": "j1", "channel": "snap", "generation_kind": "song",
-         "generation_status": "waiting_for_free_gpu"}]}
+         "generation_status": "WAITING_FOR_FREE_GPU"}]}
     jobs = supabase_sync.find_queued_jobs(st)
     assert [j["item"]["id"] for j in jobs] == ["j1"]  # retry uthega
     src = open(os.path.join(ROOT, "pipeline/generation_jobs.py"), encoding="utf-8").read()
-    assert 'waiting_for_free_gpu' in src and "_nov_cand" in src
+    assert 'WAITING_FOR_FREE_GPU' in src and "_nov_cand" in src
     app = open(os.path.join(ROOT, "app.js"), encoding="utf-8").read()
     assert "WaitingFreeGPU" in app and "WaitingFreeQuota" in app
 

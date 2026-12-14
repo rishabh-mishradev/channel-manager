@@ -48,15 +48,15 @@ def test_asset_registry_sha_cross_channel():
     assert cm.asset_register(st, cm.asset_sha(b"alag"), "ramtech", "job2")["ok"]
 
 def test_quota_states_schema_milan():
-    assert "waiting_for_free_quota" in cm.JOB_STATES
-    assert "waiting_for_free_gpu" in cm.JOB_STATES
+    assert "WAITING_FOR_FREE_QUOTA" in cm.JOB_STATES
+    assert "WAITING_FOR_FREE_GPU" in cm.JOB_STATES
     assert cm.quota_route("song", {"kaggle":False,"hf_zerogpu":False})["status"] \
-        == "waiting_for_free_gpu"
+        == "WAITING_FOR_FREE_GPU"
     assert cm.quota_route("image", {"cloudflare_flux":False,"zhipu":False})["status"] \
-        == "waiting_for_free_quota"
+        == "WAITING_FOR_FREE_QUOTA"
     schema = open(os.path.join(os.path.dirname(__file__),"..","..","schema.sql")).read()
-    assert schema.count("waiting_for_free_quota") >= 2
-    assert schema.count("waiting_for_free_gpu") >= 2
+    assert schema.count("WAITING_FOR_FREE_QUOTA") >= 2
+    assert schema.count("WAITING_FOR_FREE_GPU") >= 2
 
 if __name__ == "__main__":
     for n, f in sorted(globals().items()):

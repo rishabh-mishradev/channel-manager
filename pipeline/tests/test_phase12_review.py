@@ -30,8 +30,10 @@ def test_pending_decision_fail_closed():
                                 "destinations": ["youtube"]})["ok"]
         assert not cm.destinations({"channel": ch,
                                 "platform": "instagram"})["ok"]
-    assert cm.destinations({"channel": "snap",
-                            "platform": "both"})["destinations"] == \
+    assert not cm.destinations({"channel": "snap",
+                            "platform": "both"})["ok"]
+    assert cm.destinations({"channel": "snap", "destinations":
+        ["youtube", "instagram"]})["destinations"] == \
         ["youtube", "instagram"]
     assert not cm.destinations({"channel": "galat",
                                 "platform": "both"})["ok"]
@@ -97,9 +99,9 @@ def test_asset_registry_schema():
 
 def test_quota_unknown_wait():
     # haal pata nahi = wait, ready kabhi nahi
-    assert cm.quota_route("song", {})["status"] == "waiting_for_free_gpu"
+    assert cm.quota_route("song", {})["status"] == "WAITING_FOR_FREE_GPU"
     assert cm.quota_route("song", {"kaggle": False})["status"] == \
-        "waiting_for_free_gpu"
+        "WAITING_FOR_FREE_GPU"
     assert cm.quota_route("image", {"cloudflare_flux": True})["route"] \
         == "cloudflare_flux"
     assert cm.quota_route("ajnabee", {})["route"] is None

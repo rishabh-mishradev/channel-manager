@@ -91,7 +91,7 @@ def ensure_song_reel_job(state, env):
                 if st in ("done", "queued", "running"):
                     return {"seeded": False, "id": job_id,
                             "wajah": f"aaj ki song reel {st} hai"}
-    post = {"id": job_id, "channel": "snap", "platform": "both",
+    post = {"id": job_id, "channel": "snap", "platform": "", "destinations": ["youtube", "instagram"],
             "title": "Gaana reel — Rishabh ke shabd",
             "script": "\n".join(SONG_LYRICS), "lines": SONG_LYRICS,
             "lyrics": "\n".join(SONG_LYRICS),
@@ -136,7 +136,7 @@ def ensure_reel_job(state, env, force=False):
                     item.get("generation_status") == "done":
                 return {"seeded": False,
                         "wajah": "aaj ki test reel ban chuki hai"}
-    post = {"id": job_id, "channel": "snap", "platform": "both",
+    post = {"id": job_id, "channel": "snap", "platform": "", "destinations": ["youtube", "instagram"],
             "title": "Test reel — asal MP4 saboot",
             "script": "\n".join(TEST_REEL_LINES),
             "lines": TEST_REEL_LINES, "description": "", "caption": "",

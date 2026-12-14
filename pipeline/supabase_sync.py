@@ -611,13 +611,13 @@ def merge_pack_into_state(state, pack, now=None):
                     + (f" — {note}" if note else ""))
         posts.append({
             "id": post_id, "channel": ch,
-            "platform": "both", "title": title,
+            "platform": "", "title": title,
             "script": pr.get("script") or pr.get("prompt") or "",
             "description": pr.get("description") or "",
             "caption": pr.get("caption") or "",
             "source": f"Nightly cron ({pr.get('source') or 'local'})",
             "musicSource": "Pixabay / library", "rights": "green",
-            "status": "IDEA", "scheduleDate": "", "scheduleTime": "19:00",
+            "status": "IDEA", "scheduleDate": "", "scheduleTime": "",
             "views": 0, "likes": 0, "comments": 0, "shares": 0,
             "saves": 0, "retention": 0, "flops": 0,
             "analysisNote": note,
@@ -734,9 +734,10 @@ def normalize_generation_jobs(state):
 
 def lifecycle_of(status, item=None):
     """Queued/Running/Generated/Ready/Blocked — app ke saath ek naam."""
-    st = str(status or "").lower()
-    if st in ("waiting_for_free_quota", "waiting_for_free_gpu"):
-        return st  # quota wait lifecycle mein saaf dikhega
+    raw = str(status or "")
+    if raw.upper() in ("WAITING_FOR_FREE_QUOTA", "WAITING_FOR_FREE_GPU"):
+        return raw.upper()  # quota wait lifecycle mein saaf dikhega
+    st = raw.lower()
     if st == "blocked":
         return "blocked"
     if st == "running":
@@ -809,6 +810,7 @@ def find_queued_jobs(state):
             job["generation_status"] = "queued"   # upload retry: dobara render+upload
             job["generation_lifecycle"] = "queued"
         if job.get("generation_status") in (
+                "WAITING_FOR_FREE_QUOTA", "WAITING_FOR_FREE_GPU",
                 "waiting_for_free_quota", "waiting_for_free_gpu"):
             job["generation_status"] = "queued"  # quota wait retry
             job["generation_lifecycle"] = "queued"
@@ -835,6 +837,7 @@ def find_queued_jobs(state):
             post["generation_status"] = "queued"
             post["generation_lifecycle"] = "queued"
         if post.get("generation_status") in (
+                "WAITING_FOR_FREE_QUOTA", "WAITING_FOR_FREE_GPU",
                 "waiting_for_free_quota", "waiting_for_free_gpu"):
             post["generation_status"] = "queued"
             post["generation_lifecycle"] = "queued"

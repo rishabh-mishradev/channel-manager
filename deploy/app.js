@@ -95,13 +95,13 @@ function safeSet(key,value){ try{ localStorage.setItem(key,value); return true; 
 function seed(){
  return {
  posts:[
- {id:uid(),channel:"snap",platform:"both",title:"Shayari reel — intezaar",script:"Hook: 'Tum aaye nahi…'",description:"",caption:"",source:"Apni shayari",musicSource:"Pixabay beat + apni awaaz",rights:"green",status:"READY",scheduleDate:today(),scheduleTime:"19:00",views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()},
- {id:uid(),channel:"snap",platform:"youtube",title:"Tirchi Tirchi (purana gaana)",script:"Lyrics apne, gaana Suno free",description:"",caption:"",source:"Apna gaana",musicSource:"Suno free",rights:"red",status:"IDEA",scheduleDate:"",scheduleTime:"19:00",views:57,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()},
- {id:uid(),channel:"ramtech",platform:"both",title:"Website demo — pehli jhalak",script:"Screen recording + awaaz",description:"",caption:"",source:"Apna kaam",musicSource:"Pixabay",rights:"green",status:"SCRIPT",scheduleDate:plusDays(1),scheduleTime:"19:00",views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()},
- {id:uid(),channel:"editing",platform:"both",title:"Wedding reel sample (naya cut)",script:"Purane kaam ka portfolio cut, library music",description:"",caption:"",source:"Purana kaam",musicSource:"Pixabay",rights:"green",status:"MAKING",scheduleDate:plusDays(1),scheduleTime:"20:00",views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()},
- {id:uid(),channel:"snap",platform:"youtube",format:"long",title:"LONG: Student life ki asal kahani",script:"8-12 min, comedy + sach, face presence",description:"",caption:"",source:"Apni kahani",musicSource:"Pixabay / library",rights:"green",status:"IDEA",scheduleDate:"",scheduleTime:"19:00",views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()},
- {id:uid(),channel:"ramtech",platform:"youtube",format:"long",title:"LONG: Website banane ka poora demo",script:"10-15 min screen-record + awaaz, chapter ke saath",description:"",caption:"",source:"Apna kaam",musicSource:"Pixabay",rights:"green",status:"IDEA",scheduleDate:"",scheduleTime:"19:00",views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()},
- {id:uid(),channel:"editing",platform:"youtube",format:"long",title:"LONG: Wedding film poora sample",script:"5-10 min asal kaam, pehle-baad",description:"",caption:"",source:"Purana kaam",musicSource:"Library music",rights:"green",status:"IDEA",scheduleDate:"",scheduleTime:"19:00",views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()},
+ {id:uid(),channel:"snap",platform:"",title:"Shayari reel — intezaar",script:"Hook: 'Tum aaye nahi…'",description:"",caption:"",source:"Apni shayari",musicSource:"Pixabay beat + apni awaaz",rights:"green",status:"READY",scheduleDate:today(),scheduleTime:"",views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()},
+ {id:uid(),channel:"snap",platform:"youtube",title:"Tirchi Tirchi (purana gaana)",script:"Lyrics apne, gaana Suno free",description:"",caption:"",source:"Apna gaana",musicSource:"Suno free",rights:"red",status:"IDEA",scheduleDate:"",scheduleTime:"",views:57,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()},
+ {id:uid(),channel:"ramtech",platform:"",title:"Website demo — pehli jhalak",script:"Screen recording + awaaz",description:"",caption:"",source:"Apna kaam",musicSource:"Pixabay",rights:"green",status:"SCRIPT",scheduleDate:plusDays(1),scheduleTime:"",views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()},
+ {id:uid(),channel:"editing",platform:"",title:"Wedding reel sample (naya cut)",script:"Purane kaam ka portfolio cut, library music",description:"",caption:"",source:"Purana kaam",musicSource:"Pixabay",rights:"green",status:"MAKING",scheduleDate:plusDays(1),scheduleTime:"20:00",views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()},
+ {id:uid(),channel:"snap",platform:"youtube",format:"long",title:"LONG: Student life ki asal kahani",script:"8-12 min, comedy + sach, face presence",description:"",caption:"",source:"Apni kahani",musicSource:"Pixabay / library",rights:"green",status:"IDEA",scheduleDate:"",scheduleTime:"",views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()},
+ {id:uid(),channel:"ramtech",platform:"youtube",format:"long",title:"LONG: Website banane ka poora demo",script:"10-15 min screen-record + awaaz, chapter ke saath",description:"",caption:"",source:"Apna kaam",musicSource:"Pixabay",rights:"green",status:"IDEA",scheduleDate:"",scheduleTime:"",views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()},
+ {id:uid(),channel:"editing",platform:"youtube",format:"long",title:"LONG: Wedding film poora sample",script:"5-10 min asal kaam, pehle-baad",description:"",caption:"",source:"Purana kaam",musicSource:"Library music",rights:"green",status:"IDEA",scheduleDate:"",scheduleTime:"",views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()},
  ],
  replies:[], trends:[], generation_jobs:[], noveltyLedger:[], assetRegistry:[],
  nightlyPrompts:[], nightlyReplyDrafts:[], replyLedger:[], nightlyAnalytics:null,
@@ -115,10 +115,10 @@ function seed(){
 function _cleanPost(x){
  if(!x||typeof x!=="object") return null;
  const _ch=String(x.channel||"").toLowerCase(); const ch=CHANNELS[_ch]?_ch:"snap";
- return {id:cleanId(x.id),channel:ch,platform:["youtube","instagram","both"].includes(x.platform)?x.platform:"both",
+ return {id:cleanId(x.id),channel:ch,platform:["youtube","instagram"].includes(x.platform)?x.platform:"",
  title:String(x.title||"Bina title"),script:String(x.script||""),description:String(x.description||""),caption:String(x.caption||""),
  source:String(x.source||""),musicSource:String(x.musicSource||""),rights:["green","yellow","red"].includes(String(x.rights||"").toLowerCase())?String(x.rights).toLowerCase():"yellow",
- status:STAGES.includes(String(x.status||"").toUpperCase())?String(x.status).toUpperCase():"IDEA",scheduleDate:String(x.scheduleDate||""),scheduleTime:String(x.scheduleTime||"19:00"),
+ status:STAGES.includes(String(x.status||"").toUpperCase())?String(x.status).toUpperCase():"IDEA",scheduleDate:String(x.scheduleDate||""),scheduleTime:String(x.scheduleTime||""),
  views:+x.views||0,likes:+x.likes||0,comments:+x.comments||0,shares:+x.shares||0,saves:+x.saves||0,retention:+x.retention||0,
  flops:+x.flops||0,analysisNote:String(x.analysisNote||""),created:String(x.created||today()),format:x.format==="long"?"long":"short",
  /* Backend se aaye field migrate mein udne nahi chahiye — media player, generation
@@ -165,8 +165,8 @@ function hasMedia(p){ const m=postMedia(p); return !!(m.video||m.audio||m.thumb|
 function genLifecycle(x,post){
  const st=String((x&&x.generation_status)||(x&&x.status)||"").toLowerCase();
  const lc=String((x&&x.generation_lifecycle)||"").toLowerCase();
- if(st==="waiting_for_free_gpu"||lc==="waiting_for_free_gpu") return "WaitingFreeGPU";
- if(st==="waiting_for_free_quota"||lc==="waiting_for_free_quota") return "WaitingFreeQuota";
+ if(st==="WAITING_FOR_FREE_GPU"||lc==="WAITING_FOR_FREE_GPU"||st==="waiting_for_free_gpu") return "WaitingFreeGPU";
+ if(st==="WAITING_FOR_FREE_QUOTA"||lc==="WAITING_FOR_FREE_QUOTA"||st==="waiting_for_free_quota") return "WaitingFreeQuota";
  if(st==="blocked"||lc==="blocked") return "Blocked";
  if(st==="rendered"||lc==="rendered") return "Rendered";
  if(st==="uploaded"||lc==="uploaded") return "Uploaded";
@@ -206,8 +206,8 @@ function formatViolation(channel,item){
 function addPipelineItem(item,opts){ opts=opts||{};
  const reason=formatViolation(item&&item.channel,item||{});
  if(reason){ if(opts.toast!==false) toast("Roka gaya: "+reason); return null; }
- const post={id:uid(),platform:"both",description:"",caption:"",source:"",musicSource:"Pixabay / library",
-  rights:"green",status:"IDEA",scheduleDate:"",scheduleTime:"19:00",views:0,likes:0,comments:0,shares:0,
+ const post={id:uid(),platform:"",description:"",caption:"",source:"",musicSource:"Pixabay / library",
+  rights:"green",status:"IDEA",scheduleDate:"",scheduleTime:"",views:0,likes:0,comments:0,shares:0,
   saves:0,retention:0,flops:0,analysisNote:"",created:today(),...item};
  post.id=cleanId(post.id);
  db.posts.push(post); return post; }
@@ -216,7 +216,7 @@ const _objs=a=>Array.isArray(a)?a.filter(x=>x&&typeof x==="object"):[];
 function migrate(d){
  if(!d || typeof d!=="object") return seed();
  const raw = Array.isArray(d.posts) ? d.posts
- : Array.isArray(d.reels) ? d.reels.map(r=>({platform:"both",description:"",source:"",scheduleDate:"",scheduleTime:"19:00",
+ : Array.isArray(d.reels) ? d.reels.map(r=>({platform:"",description:"",source:"",scheduleDate:"",scheduleTime:"",
  likes:0,comments:0,shares:0,saves:0,retention:0,analysisNote:"",...r})) : [];
  return { posts:raw.map(_cleanPost).filter(Boolean),
  replies:_objs(d.replies).map(r=>({id:cleanId(r.id),comment_id:String(r.comment_id||r.id||""),
@@ -473,7 +473,7 @@ document.getElementById("postForm").addEventListener("submit",e=>{
  e.preventDefault(); const f=new FormData(e.target);
  const added=addPipelineItem({channel:f.get("channel"),platform:f.get("platform"),title:f.get("title"),script:f.get("script"),
  description:f.get("description"),caption:f.get("caption"),source:f.get("source"),musicSource:f.get("musicSource"),
- rights:f.get("rights"),status:"IDEA",scheduleDate:f.get("scheduleDate")||"",scheduleTime:f.get("scheduleTime")||"19:00"});
+ rights:f.get("rights"),status:"IDEA",scheduleDate:f.get("scheduleDate")||"",scheduleTime:f.get("scheduleTime")||""});
  if(!added) return; /* wajah toast mein aa gayi */
  save(); renderAll(); e.target.reset(); toast("Content pipeline mein aa gaya");
 });
@@ -533,8 +533,8 @@ function mediaShaHex(p){
  const s=String((hit&&hit.sha)||"").toLowerCase().replace(/^sha256-/,"");
  return /^[0-9a-f]{64}$/.test(s)?s:""; }
 function approvalFingerprint(p){ const media=mediaShaHex(p); if(!media)return "";
- const fields=[p.title,p.script,p.caption,p.description,p.media_url,p.video_url,p.audio_url,p.channel,p.platform,p.scheduleDate,p.scheduleTime];
- return "sha256-"+sha256Hex(fields.map(v=>String(v||"")+"\0").join("")+media); }
+ const fields=[p.title,p.script,p.caption,p.description,p.media_url,p.video_url,p.audio_url,p.channel,p.platform,p.scheduleDate,p.scheduleTime,p.asset_id,p.metadata_sha256,p.rights,p.source,p.musicSource,p.thumbnail_url,p.thumbnail_sha256,p.audio_sha256,p.format];
+ return "sha256-"+sha256Hex(fields.map(v=>String(v||"")+"\0").join("")+JSON.stringify(p.destinations||[])+"\0"+media); }
 function markApproved(p){ const fp=approvalFingerprint(p);
  if(!hasMedia(p)||!fp)return false;
  p.status="APPROVED"; p.approval_status="approved"; p.approval_fingerprint=fp;
@@ -767,7 +767,7 @@ function renderTrends(){
  : `<div class="card meta">Trend khaali hai. Hafte mein ek baar teenon channel ke aas-paas ki reel dekho aur yahan note karo.</div>`;
 }
 window.trendToPipeline=id=>{ const t=db.trends.find(x=>x.id===id); if(!t)return;
- const added=addPipelineItem({channel:t.channel,platform:"both",title:t.topic,script:"Trend par apna andaaz — hook pehle 3 second mein",
+ const added=addPipelineItem({channel:t.channel,platform:"",title:t.topic,script:"Trend par apna andaaz — hook pehle 3 second mein",
  source:"Trend: "+(t.source||""),rights:"green",status:"IDEA"});
  if(!added) return; /* format guard ki wajah toast mein */
  save(); renderAll(); toast("Trend pipeline mein idea ban gaya"); };
@@ -792,7 +792,7 @@ function renderShayari(){
  :`<div class="card meta">Is mood ki shayari nahi mili.</div>`;
 }
 window.useShayari=id=>{ const s=db.shayari.find(x=>x.id===id); if(!s)return;
- const added=addPipelineItem({channel:"snap",platform:"both",title:"Shayari reel — "+(s.mood||"nayi"),script:(s.hing||s.dev||"").slice(0,120),
+ const added=addPipelineItem({channel:"snap",platform:"",title:"Shayari reel — "+(s.mood||"nayi"),script:(s.hing||s.dev||"").slice(0,120),
  source:"Apni shayari",musicSource:"Pixabay beat + apni awaaz",rights:"green",status:"SCRIPT"});
  if(!added) return;
  s.used=true;
@@ -924,7 +924,7 @@ document.getElementById("nightlyPackFile").addEventListener("change",async e=>{
  if(pack.usage){ db.usage=db.usage||{}; for(const [n,u] of Object.entries(pack.usage)){ const cur=db.usage[n]||{calls:0,last:""}; cur.calls=(cur.calls||0)+(u.calls||0); if(u.last&&u.last>cur.last)cur.last=u.last; db.usage[n]=cur; } }
  let nightlyAdded=0,nightlyBlocked=0; const blockedWhy=[];
  for(const pr of db.nightlyPrompts) if(CHANNELS[pr.channel]&&!db.posts.some(x=>x.title===(pr.topic||"Nightly idea")+" | "+CHANNELS[pr.channel].name)){
-  const item={channel:pr.channel,platform:"both",title:(pr.topic||"Nightly idea")+" | "+CHANNELS[pr.channel].name,
+  const item={channel:pr.channel,platform:"",title:(pr.topic||"Nightly idea")+" | "+CHANNELS[pr.channel].name,
   script:pr.script||pr.prompt||"",description:pr.description||"",caption:pr.caption||"",
   source:"Nightly cron ("+(pr.source||"local")+")",rights:"green",status:"IDEA",
   analysisNote:pr.analytics_note||"",
@@ -1114,7 +1114,7 @@ window.copySeo=async()=>{ const p=window._seo; if(!p)return;
  try{ await navigator.clipboard.writeText(txt); toast("SEO pack copy ho gaya"); }catch{ prompt("Copy kar lo:",txt); } };
 window.seoToPipeline=ch=>{ const p=window._seo; if(!p)return;
  const requested_at=new Date().toISOString();
- const added=addPipelineItem({channel:ch,platform:"both",title:p.title,
+ const added=addPipelineItem({channel:ch,platform:"",title:p.title,
   script:"Generation queue mein hai — nightly/backend job reel banayega, abhi bani nahi hai",
   description:p.desc,caption:p.caption,source:"Generation + SEO (template draft)",
   rights:"green",status:"SCRIPT",generation_status:"queued",requested_at});
@@ -1529,7 +1529,7 @@ function ansTomorrow(){
 function ansNext(k){
  const p=nextPost(k);
  if(!p) return `${k?CHANNELS[k].name+" ka agla post":"Agla post"} schedule khaali hai. Pipeline mein content ko tareekh do, tab main pakka samay bata paunga — andaze se jhooth nahi bolta.`;
- const when=new Date(p.scheduleDate+"T"+(p.scheduleTime||"19:00")+":00");
+ const when=new Date(p.scheduleDate+"T"+(p.scheduleTime||"")+":00");
  const hrs=Math.round((when-new Date())/36e5);
  const bacha=hrs<0?`samay nikal chuka hai, post/approval jaancho`:hrs<1?`1 ghante se kam bacha hai`:hrs<48?`lagbhag ${hrs} ghante bache hain`:`lagbhag ${Math.round(hrs/24)} din bache hain`;
  return `Agla post: ${p.title} (${CHANNELS[p.channel].name})\n${dateLabel(p.scheduleDate)} ${p.scheduleTime||""} • ${STAGE_HI[p.status]} • ${bacha}.`+
@@ -2234,7 +2234,7 @@ function healthCheck(autoFix){
  }
  if(!["green","yellow","red"].includes(p.rights)){ if(fix){ p.rights="yellow"; dbChanged=true; fixed.push(`“${p.title}” ke rights jaanch-baaki (yellow) par rakhe`); }
  else problems.push(` “${p.title}” ke rights galat hain (${p.rights})`); }
- if(p.platform&&!PLATFORM_HI[p.platform]&&fix){ p.platform="both"; dbChanged=true; fixed.push(`“${p.title}” ka platform dono (YouTube+Instagram) par repair kiya`); }
+ if(p.platform&&!PLATFORM_HI[p.platform]&&fix){ p.platform=""; dbChanged=true; fixed.push(`“${p.title}” ka platform dono (YouTube+Instagram) par repair kiya`); }
  for(const n of ["views","likes","comments","shares","saves","retention","flops"]){
  /* Number string mein pada ho ("1200") toh number bana do — data wahi, roop sahi */
  if(typeof p[n]==="string"&&p[n].trim()!==""&&Number.isFinite(Number(p[n]))&&fix){
@@ -2255,9 +2255,8 @@ function healthCheck(autoFix){
  else problems.push(` “${p.title}” ki tareekh asal mein hai hi nahi (${p.scheduleDate})`); }
  }
  if(p.scheduleTime&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(p.scheduleTime)){
- if(fix){ p.scheduleTime=p.scheduleDate?"19:00":""; dbChanged=true; fixed.push(`“${p.title}” ka kharab post samay ${p.scheduleTime||"saaf"} kiya`); }
+ if(fix){ p.scheduleTime=""; dbChanged=true; fixed.push(`“${p.title}” ka kharab post samay ${p.scheduleTime||"saaf"} kiya`); }
  else problems.push(` “${p.title}” ka post samay kharab hai (${p.scheduleTime})`); }
- if(p.scheduleDate&&!p.scheduleTime&&fix){ p.scheduleTime="19:00"; dbChanged=true; fixed.push(`“${p.title}” ka post samay 19:00 set kiya`); }
  if(["READY","APPROVED"].includes(p.status)&&p.rights==="red")
  problems.push(`Rights red wali reel ${STAGE_HI[p.status]} par hai: “${p.title}” — ye post nahi hogi, music/media badlo`);
  }
@@ -2518,7 +2517,7 @@ function ansStuck(){
 function findConflicts(){
  const out=[], act=(db.posts||[]).filter(p=>ACTIVE(p)&&p.scheduleDate);
  const slot={};
- for(const p of act){ const k=p.channel+"|"+p.scheduleDate+"|"+(p.scheduleTime||"19:00");
+ for(const p of act){ const k=p.channel+"|"+p.scheduleDate+"|"+(p.scheduleTime||"");
   (slot[k]=slot[k]||[]).push(p); }
  for(const [k,list] of Object.entries(slot)) if(list.length>1){
   const [ch,date,time]=k.split("|");
@@ -2539,7 +2538,7 @@ function findConflicts(){
     next:"music/media badlo, main khud approve nahi karunga"});
  }
  const sameTime={};
- for(const p of act.filter(p=>p.scheduleDate>=today())){ const k=p.scheduleDate+"|"+(p.scheduleTime||"19:00");
+ for(const p of act.filter(p=>p.scheduleDate>=today())){ const k=p.scheduleDate+"|"+(p.scheduleTime||"");
   (sameTime[k]=sameTime[k]||[]).push(p); }
  for(const [k,list] of Object.entries(sameTime)){
   const chans=new Set(list.map(p=>p.channel));
@@ -2681,7 +2680,7 @@ function emptyDayPlan(){
   .sort((a,b)=>(stageRank[a.status]-stageRank[b.status])||String(a.created||"").localeCompare(String(b.created||"")));
  const assignments=khaali.slice(0,ummeedvaar.length).map((date,i)=>({
   id:ummeedvaar[i].id,title:ummeedvaar[i].title,channel:ummeedvaar[i].channel,
-  date,time:"19:00",prevDate:ummeedvaar[i].scheduleDate||"",prevTime:ummeedvaar[i].scheduleTime||""}));
+  date,time:"",prevDate:ummeedvaar[i].scheduleDate||"",prevTime:ummeedvaar[i].scheduleTime||""}));
  return {khaali,assignments,ummeedvaar};
 }
 function ansEmptyDays(wantFill){
@@ -2698,7 +2697,7 @@ function ansEmptyDays(wantFill){
   return out;
  }
  out+=`Bharne ka plan (bina-tareekh wali reel, ready pehle, rights red bahar):\n`+
-  assignments.map(a=>`• ${dateLabel(a.date)} 19:00 — “${a.title}” (${CHANNELS[a.channel]?.name||a.channel})`).join("\n");
+  assignments.map(a=>`• ${dateLabel(a.date)} — “${a.title}” (${CHANNELS[a.channel]?.name||a.channel})`).join("\n");
  if(khaali.length>assignments.length)
   out+=`\n${khaali.length-assignments.length} din phir bhi khaali rahega — utna content pipeline mein hai hi nahi, naya idea chahiye.`;
  if(wantFill){
@@ -2715,7 +2714,7 @@ function applyFillDays(assignments){
   try{ localStorage.setItem("mgmtScheduleUndo",JSON.stringify({when:new Date().toISOString(),changes:done})); }catch{}
   try{ renderAll(); }catch{} }
  return done.length
-  ?`Ho gaya — ${done.length} khaali din bhar diya:\n`+done.map(a=>`• ${dateLabel(a.date)} 19:00 — “${a.title}”`).join("\n")+
+  ?`Ho gaya — ${done.length} khaali din bhar diya:\n`+done.map(a=>`• ${dateLabel(a.date)} — “${a.title}”`).join("\n")+
    `\nPost nahi hua hai, sirf schedule laga hai. Wapas lena ho toh “schedule wapas lo” bolo.`
   :`Kuch nahi laga — woh reel ab pipeline mein us haal mein nahi hai. “Khaali din” bolkar naya plan banao.`;
 }
@@ -2728,7 +2727,7 @@ function doScheduleUndo(){
  const u=loadScheduleUndo(); if(!u) return `Wapas lene ke liye koi schedule badlaav record mein hai hi nahi.`;
  let n=0;
  for(const a of u.changes){ const p=db.posts.find(x=>x.id===a.id);
-  if(p&&p.scheduleDate===a.date){ p.scheduleDate=a.prevDate||""; p.scheduleTime=a.prevTime||"19:00"; n++; } }
+  if(p&&p.scheduleDate===a.date){ p.scheduleDate=a.prevDate||""; p.scheduleTime=a.prevTime||""; n++; } }
  save(); try{ localStorage.removeItem("mgmtScheduleUndo"); }catch{}
  try{ renderAll(); }catch{}
  return `Schedule wapas le liya — ${n} reel ki tareekh pehle wali ho gayi. Kuch delete nahi hua.`;

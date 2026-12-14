@@ -39,7 +39,7 @@ def test_quota_router_wait_no_paid():
     assert cm.quota_route("song", {"kaggle": False, "hf_zerogpu": True})["route"] == "hf_zerogpu"
     assert cm.quota_route("song", {"kaggle": False})["route"] is None  # unknown = wait
     r = cm.quota_route("song", {"kaggle": False, "hf_zerogpu": False})
-    assert r["status"] == "waiting_for_free_gpu" and r["route"] is None
+    assert r["status"] == "WAITING_FOR_FREE_GPU" and r["route"] is None
 
 if __name__ == "__main__":
     for n, f in sorted(globals().items()):
