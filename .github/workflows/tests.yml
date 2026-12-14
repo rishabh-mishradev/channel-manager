@@ -22,8 +22,8 @@ jobs:
       - name: Render deps (ffmpeg + fonts)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
-          python -m pip install -q pillow
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core fonts-noto-devanagari
+          python -m pip install -q pillow numpy
       - name: Pipeline tests (offline)
         run: |
           fail=0

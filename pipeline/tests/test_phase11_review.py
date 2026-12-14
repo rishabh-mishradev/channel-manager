@@ -22,7 +22,7 @@ def test_manifest_counts_ek_sach():
     assert q["per_channel"] == {"snap":3,"editing":2,"ramtech":2}
     assert q["total"] == 7
     import snap_engine
-    assert snap_engine.WEEKLY_REELS == 20 and snap_engine.WEEKLY_LONG == 1
+    assert snap_engine.WEEKLY_REELS == 8 and snap_engine.WEEKLY_LONG == 1
     assert snap_engine.nightly_limits({})["total"] == 7
     yml = open(os.path.join(os.path.dirname(__file__),"..","..",
         ".github","workflows","nightly.yml")).read()

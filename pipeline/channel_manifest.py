@@ -54,6 +54,15 @@ def destinations(post):
     if ch not in CHANNELS:
         return {"ok": False, "destinations": [],
                 "wajah": f"channel galat: {ch}"}
+    if MANIFEST["channels"][ch].get("distribution") == \
+            "PENDING_OWNER_DECISION":
+        # Unconditional: explicit destinations/platform bhi taala
+        # nahi kholega — faisla manifest mein likha jayega tabhi.
+        return {"ok": False, "destinations": [],
+                "status": "PENDING_OWNER_DECISION",
+                "wajah": "PENDING_OWNER_DECISION: 6 kul ya 6 har "
+                         "platform — Rishabh ka faisla baaki, "
+                         "post band"}
     ds = post.get("destinations")
     if isinstance(ds, (list, tuple)) and ds:
         ds = [str(d).strip().lower() for d in ds]
@@ -64,13 +73,6 @@ def destinations(post):
     plat = str(post.get("platform") or "").strip().lower()
     if plat in ("youtube", "instagram"):
         return {"ok": True, "destinations": [plat]}
-    if MANIFEST["channels"][ch].get("distribution") == \
-            "PENDING_OWNER_DECISION":
-        return {"ok": False, "destinations": [],
-                "status": "PENDING_OWNER_DECISION",
-                "wajah": "PENDING_OWNER_DECISION: 6 kul ya 6 har "
-                         "platform — Rishabh ka faisla baaki, "
-                         "post band"}
     if plat == "both":
         return {"ok": True, "destinations": ["youtube", "instagram"]}
     return {"ok": False, "destinations": [],
@@ -184,6 +186,8 @@ def novelty_gate(state, channel, script="", visual="", audio="", hook=""):
     return {"ok": True, "sig": filled}
 
 def novelty_record(state, channel, job_id="", **kw):
+    if isinstance(state, dict) and "noveltyLedger" not in state:
+        state["noveltyLedger"] = []  # naya state; gate akela sakht
     r = novelty_gate(state, channel, **kw)
     if not r["ok"]:
         return r  # blocked jaanch ledger mein nahi ghusegi
@@ -213,45 +217,22 @@ def quota_route(kind, available=None):
 JOB_STATES = ("queued", "running", "rendered", "uploaded", "done",
               "blocked", "waiting_for_free_quota", "waiting_for_free_gpu")
 
-# --- Asset registry: exact file SHA, cross-channel duplicate band ---
+# --- Asset registry: asal implementation asset_registry.py ---
+def _registry():
+    try:
+        import asset_registry
+    except ImportError:
+        from pipeline import asset_registry
+    return asset_registry
+
 def asset_sha(data):
-    if isinstance(data, str):
-        data = data.encode()
-    return "sha256-" + hashlib.sha256(data or b"").hexdigest()
+    return _registry().sha_of_bytes(data)
 
 def asset_check(state, sha, job_id=""):
-    """Wahi exact file dusre job/channel par = blocked."""
-    for e in state.get("assetRegistry", []):
-        if e.get("sha") == sha and e.get("job_id") != job_id:
-            return {"ok": False, "status": "blocked",
-                    "wajah": f"exact asset repeat (pehle job {e.get('job_id')}, "
-                             f"channel {e.get('channel')})"}
-    return {"ok": True}
+    return _registry().check(state, sha, job_id)
 
 def asset_register(state, sha, channel, job_id="", **meta):
-    """Append-only registry: wahi SHA dobara register = purani entry
-    hi sach, nayi entry se badlav nahi. Meta: content_type, source,
-    rights, media_ref, thumbnail_sha, audio_sha."""
-    if channel not in CHANNELS:
-        return {"ok": False, "status": "blocked",
-                "wajah": f"channel galat: {channel}"}
-    if not (isinstance(sha, str) and sha.startswith("sha256-")
-            and re_fullmatch_hex(sha[7:])):
-        return {"ok": False, "status": "blocked",
-                "wajah": "asset SHA-256 sahi nahi — register band"}
-    r = asset_check(state, sha, job_id)
-    if r["ok"]:
-        reg = state.setdefault("assetRegistry", [])
-        if not any(e.get("sha") == sha for e in reg):
-            reg.append({"sha": sha, "channel": channel,
-                        "job_id": job_id,
-                        "registered_at": datetime.datetime.now(
-                            IST).isoformat(),
-                        **{k: meta[k] for k in
-                           ("content_type", "source", "rights",
-                            "media_ref", "thumbnail_sha",
-                            "audio_sha") if meta.get(k)}})
-    return r
+    return _registry().register(state, sha, channel, job_id, **meta)
 
 def nightly_quota(env=None):
     env = env or {}

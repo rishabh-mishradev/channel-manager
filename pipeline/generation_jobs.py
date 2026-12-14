@@ -86,6 +86,13 @@ def _blocked(wajah):
             "media_url": ""}
 
 
+def _waiting(status, wajah):
+    # Quota khatm = WAIT state persist hogi, blocked/done nahi;
+    # agla nightly dobara uthayega, paid fallback kabhi nahi.
+    return {"generation_status": status, "generation_error": wajah,
+            "media_url": ""}
+
+
 def _done(path, artifact, extra=None):
     if not path or not os.path.isfile(path) or os.path.getsize(path) == 0:
         return _blocked(f"file bani hi nahi / khaali hai: {path}")
@@ -121,7 +128,8 @@ ACE_SUBMITTERS = {"official": _ace_official, "fallback": _ace_fallback}
 def _quota_error(text):
     t = str(text or "").lower()
     return "quota" in t or "exceeded" in t or "zero gpu" in t \
-        or "zerogpu" in t
+        or "zerogpu" in t or "402" in t \
+        or "payment required" in t
 
 
 def _kaggle_jobs_file(item, payload, out_dir):
@@ -201,7 +209,10 @@ def _run_song(item, out_dir, env):
             attempts.append("quota khatm — fallback nahi chalaya")
             break
     kaggle = _kaggle_jobs_file(item, payload, out_dir)
-    out = _blocked("ACE-Step fail: " + " | ".join(attempts)
+    _quota_hit = any("quota khatm" in a for a in attempts)
+    _mk = (lambda w: _waiting("waiting_for_free_gpu", w)) \
+        if _quota_hit else _blocked
+    out = _mk("ACE-Step fail: " + " | ".join(attempts)
                    + (" — Kaggle jobs file artifact mein hai "
                       "(ace-kaggle-jobs.json), notebook haath se chalana "
                       "hoga" if kaggle else ""))
@@ -645,10 +656,12 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
         _lyr = item.get("lyrics") or item.get("lines") or ""
         if isinstance(_lyr, (list, tuple)):
             _lyr = " ".join(str(x) for x in _lyr)
-        _nov = _cm.novelty_gate(
-            state, _ch,  # ajnabee channel = blocked, snap fallback nahi
-            script=str(item.get("script") or _lyr or item.get("topic") or ""),
-            hook=str(item.get("hook_line") or item.get("title") or ""))
+        _nov_cand = {
+            "script": str(item.get("script") or _lyr
+                          or item.get("topic") or ""),
+            "hook": str(item.get("hook_line")
+                        or item.get("title") or "")}
+        _nov = _cm.novelty_gate(state, _ch, **_nov_cand)
         if not _nov["ok"]:  # fail-closed: khaali jaanch bhi blocked
             summary.append({"id": item.get("id"), "container": entry["container"],
                             "kind": kind, "generation_status": "blocked",
@@ -740,36 +753,36 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 pass
         if result.get("generation_status") == "done":
             try:
-                import channel_manifest as _cm3
-                _f = result.get("file") or ""
-                _data = open(_f, "rb").read() if _f and os.path.exists(_f) \
-                    else str(result.get("media_url") or item.get("id") or "")
-                _sha = _cm3.asset_sha(_data)
-                _ar = _cm3.asset_register(
-                    state, _sha,
-                    item.get("channel") or "snap", str(item.get("id") or ""),
-                    content_type=str(kind or ""),
-                    media_ref=str(result.get("media_url") or ""))
+                import asset_registry as _reg
+                _sha = _reg.sha_of_file(result.get("file") or "")
+                if not _sha:
+                    _ar = {"ok": False, "wajah":
+                           "exact file nahi mili — URL/id hash par "
+                           "asset register band"}
+                else:
+                    _ar = _reg.register(
+                        state, _sha, _ch, str(item.get("id") or ""),
+                        content_type=str(kind or ""),
+                        media_ref=str(result.get("media_url") or ""))
                 if _ar["ok"]:
                     for _p in state.get("posts") or []:
                         if isinstance(_p, dict) and _p.get("id") in (
                                 item.get("id"), item.get("post_id")):
                             _p["asset_sha256"] = _sha
-                if not _ar["ok"]:
+                else:
                     result["generation_status"] = "blocked"
                     result["generation_error"] = _ar["wajah"]
                     supabase_sync.apply_job_result(state, item.get("id"), result)
-            except Exception:
-                pass
+            except Exception as _e:  # registry error chhupana band
+                result["generation_status"] = "blocked"
+                result["generation_error"] = f"asset registry fail: {_e}"
+                supabase_sync.apply_job_result(state, item.get("id"), result)
             try:
                 import p0_amal
-                p0_amal.novelty_record(
-                    state, item.get("channel") or "snap",
-                    script=str(item.get("title") or item.get("id")),
-                    visual=str((snap_plan or variety or {}).get(
-                        "combo_key") or item.get("kind") or ""),
-                    audio=str(item.get("kind") or ""),
-                    job_id=str(item.get("id") or ""))
+                if result.get("generation_status") == "done":
+                    p0_amal.novelty_record(
+                        state, _ch, job_id=str(item.get("id") or ""),
+                        **_nov_cand)
                 if (item.get("channel") or "") == "ramtech":
                     import ramtech_p0 as _rp2
                     _rp2.ledger_record(state, topic=str(item.get("topic") or item.get("title") or ""),

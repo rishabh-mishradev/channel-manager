@@ -3,7 +3,7 @@
 Visual modes alag-alag: real photo (shayari/song — painting BAN
 barkarar), 2D comedy, two-character dialogue, typography, shayari,
 song. Comedy engines alag. No-repeat: last 60 ka script/visual/audio
-signature dobara nahi. Capacity: 20 reel/week + 1 long video/week.
+signature dobara nahi. Capacity: Snap 8 short/week (3 shayari+4 comedy+1 teaser) + 1 long/week.
 System hi banata hai, haath se reel nahi.
 """
 import hashlib, json, time
@@ -27,10 +27,11 @@ AXES = {
 COOLDOWN = 60
 try:
     import channel_manifest as _cm
-    WEEKLY_REELS = _cm.MANIFEST["weekly"]["short_masters"]
-    WEEKLY_LONG = _cm.MANIFEST["weekly"]["long_song"]
+    _sw = _cm.MANIFEST["channels"]["snap"]["weekly"]
+    WEEKLY_REELS = sum(v for k, v in _sw.items() if k != "song_long_yt")
+    WEEKLY_LONG = _sw["song_long_yt"]
 except Exception:
-    WEEKLY_REELS, WEEKLY_LONG = 20, 1
+    WEEKLY_REELS, WEEKLY_LONG = 8, 1
 
 # Shayari/song hamesha asal photo (Rishabh niyam); 2D sirf comedy.
 MODE_FOR_KIND = {"shayari": "shayari_photo", "song": "song_video",
@@ -87,7 +88,7 @@ def append_history(state, plan):
     return entry
 
 def weekly_capacity():
-    """20 reel + 1 long/week -> roz ka hisaab (nightly limit)."""
+    """Snap 8 short + 1 long/week -> roz ka hisaab (nightly limit)."""
     per_night = -(-WEEKLY_REELS // 7)  # ceil = 3
     return {"reels_per_week": WEEKLY_REELS, "long_per_week": WEEKLY_LONG,
             "reels_per_night": per_night,
@@ -95,7 +96,7 @@ def weekly_capacity():
 
 def nightly_limits(env=None):
     """Nightly limit redesign: channel-quota based, env override.
-    Snap 3/raat (20/week), baaki channel 2-2, kul seema alag.
+    Snap manifest jobs_per_night (8 short/week), baaki channel 2-2, kul seema alag.
     Gaana cap quota ki wajah se 1 hi rahega."""
     env = env or {}
     cap = weekly_capacity()

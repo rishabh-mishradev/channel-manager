@@ -27,8 +27,8 @@ def main():
         pass
     # Capacity 20/week + 1 long, nightly limit redesign
     cap = se.weekly_capacity()
-    assert cap["reels_per_week"] == 20 and cap["long_per_week"] == 1
-    assert cap["reels_per_night"] * 7 >= 20
+    assert cap["reels_per_week"] == 8 and cap["long_per_week"] == 1
+    assert cap["reels_per_night"] * 7 >= 8
     lim = se.nightly_limits({})
     assert lim["per_channel"]["snap"] == 3 and lim["total"] == 7
     assert lim["song_cap"] == 1

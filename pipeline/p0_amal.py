@@ -12,21 +12,21 @@ def song_outputs():
             "teaser":{"platform":"instagram","w":1080,"h":1920,"aspect":"9:16","kind":"song_teaser","max_sec":30}}
 def sig(*parts):
     return hashlib.sha256("|".join(str(p) for p in parts).encode()).hexdigest()[:16]
-def novelty_check(state,channel,script="",visual="",audio=""):
-    led=[e for e in state.get("noveltyLedger",[]) if e.get("channel")==channel][-COOLDOWN:]
-    cand={"script_sig":sig(script),"visual_sig":sig(visual),"audio_sig":sig(audio)}
-    for e in led:
-        if any(e.get(k)==v for k,v in cand.items() if script or visual or audio):
-            # sirf bhare hue signature par rok
-            filled=[k for k,v in (("script_sig",script),("visual_sig",visual),("audio_sig",audio)) if v]
-            if any(e.get(k)==cand[k] for k in filled):
-                return {"ok":False,"wajah":"last-60 novelty repeat","sig":cand}
-    return {"ok":True,"sig":cand}
-def novelty_record(state,channel,script="",visual="",audio="",job_id=""):
-    r=novelty_check(state,channel,script,visual,audio)
-    led=state.setdefault("noveltyLedger",[])
-    led.append({"channel":channel,"job_id":job_id,**r["sig"]}); del led[:-2000]
-    return r
+def _cm():
+    try:
+        import channel_manifest
+    except ImportError:
+        from pipeline import channel_manifest
+    return channel_manifest
+def novelty_check(state,channel,script="",visual="",audio="",hook=""):
+    # Shared registry: ek hi gate (channel_manifest) har jagah —
+    # alag signature hisaab kabhi nahi.
+    return _cm().novelty_gate(state,channel,script=script,
+                              visual=visual,audio=audio,hook=hook)
+def novelty_record(state,channel,script="",visual="",audio="",hook="",job_id=""):
+    return _cm().novelty_record(state,channel,job_id=job_id,
+                                script=script,visual=visual,
+                                audio=audio,hook=hook)
 def isolated_rows(rows,channel):
     return [r for r in rows if r.get("channel")==channel]
 def schedule_of(post):

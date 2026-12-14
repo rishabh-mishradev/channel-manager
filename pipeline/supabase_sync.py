@@ -735,6 +735,8 @@ def normalize_generation_jobs(state):
 def lifecycle_of(status, item=None):
     """Queued/Running/Generated/Ready/Blocked — app ke saath ek naam."""
     st = str(status or "").lower()
+    if st in ("waiting_for_free_quota", "waiting_for_free_gpu"):
+        return st  # quota wait lifecycle mein saaf dikhega
     if st == "blocked":
         return "blocked"
     if st == "running":
@@ -806,6 +808,10 @@ def find_queued_jobs(state):
                 int(job.get("retry_count") or 0) < 3:
             job["generation_status"] = "queued"   # upload retry: dobara render+upload
             job["generation_lifecycle"] = "queued"
+        if job.get("generation_status") in (
+                "waiting_for_free_quota", "waiting_for_free_gpu"):
+            job["generation_status"] = "queued"  # quota wait retry
+            job["generation_lifecycle"] = "queued"
         if job.get("generation_status") != "queued":
             continue
         if job.get("id") in seen_ids:
@@ -826,6 +832,10 @@ def find_queued_jobs(state):
             continue
         if post.get("generation_status") == "running" \
                 and _stale_running(post):
+            post["generation_status"] = "queued"
+            post["generation_lifecycle"] = "queued"
+        if post.get("generation_status") in (
+                "waiting_for_free_quota", "waiting_for_free_gpu"):
             post["generation_status"] = "queued"
             post["generation_lifecycle"] = "queued"
         if post.get("generation_status") != "queued":

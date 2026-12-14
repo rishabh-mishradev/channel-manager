@@ -25,10 +25,10 @@ def test_pending_decision_fail_closed():
         assert not r["ok"] and r["status"] == "PENDING_OWNER_DECISION"
         r2 = cm.destinations({"channel": ch})
         assert not r2["ok"]
-        # saaf likha destination hi chalega
-        assert cm.destinations({"channel": ch,
+        # Phase1.3: pending unconditional — explicit bhi band
+        assert not cm.destinations({"channel": ch,
                                 "destinations": ["youtube"]})["ok"]
-        assert cm.destinations({"channel": ch,
+        assert not cm.destinations({"channel": ch,
                                 "platform": "instagram"})["ok"]
     assert cm.destinations({"channel": "snap",
                             "platform": "both"})["destinations"] == \

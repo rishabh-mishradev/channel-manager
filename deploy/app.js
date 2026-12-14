@@ -165,6 +165,8 @@ function hasMedia(p){ const m=postMedia(p); return !!(m.video||m.audio||m.thumb|
 function genLifecycle(x,post){
  const st=String((x&&x.generation_status)||(x&&x.status)||"").toLowerCase();
  const lc=String((x&&x.generation_lifecycle)||"").toLowerCase();
+ if(st==="waiting_for_free_gpu"||lc==="waiting_for_free_gpu") return "WaitingFreeGPU";
+ if(st==="waiting_for_free_quota"||lc==="waiting_for_free_quota") return "WaitingFreeQuota";
  if(st==="blocked"||lc==="blocked") return "Blocked";
  if(st==="rendered"||lc==="rendered") return "Rendered";
  if(st==="uploaded"||lc==="uploaded") return "Uploaded";
