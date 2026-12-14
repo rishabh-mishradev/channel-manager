@@ -81,6 +81,44 @@ def main():
           st["secrets_present"]["IG_TOKEN_SNAP"] is True
           and "x" not in str(st["secrets_present"].values()))
 
+
+    # ---- posting P0: result save + ledger + YT download + ACE probe ----
+    os.environ["POSTING_ENABLED"] = "true"
+    os.environ["POSTING_NOT_BEFORE"] = "2026-01-01"
+    import tempfile as _tf
+    import generation_jobs as _gj
+    from media_probe import probe_audio as _pa
+    _st = {"posts": [{"id": "p1", "channel": "snap", "status": "APPROVED",
+                      "title": "T", "caption": "cap #x",
+                      "media_url": "https://cdn.example/reel.mp4",
+                      "scheduleDate": "2026-01-01"}]}
+    _calls = {"yt": 0, "ig": 0}
+    def _yt(*a, **k):
+        _calls["yt"] += 1
+        assert k["video_path"] and os.path.isfile(k["video_path"])
+        return {"dry_run": False, "video_id": "abc",
+                "url": "https://youtu.be/abc"}
+    def _ig(*a, **k):
+        _calls["ig"] += 1
+        return {"dry_run": False, "media_id": "m1"}
+    def _dl(url):
+        fd, path = _tf.mkstemp(suffix=".mp4")
+        os.write(fd, b"x" * 20000); os.close(fd); return path
+    _plans = _gj.posting_plans(_st, poster={"yt": _yt, "ig": _ig,
+                                            "download": _dl})
+    _post = _st["posts"][0]
+    check("P0 publish POSTED+posted_url+posted_at save",
+          _plans[0]["status"] == "posted" and _post["status"] == "POSTED"
+          and bool(_post["posted_url"]) and bool(_post["posted_at"])
+          and bool(_post["posted_urls"]["instagram"]))
+    _post["status"] = "APPROVED"
+    _gj.posting_plans(_st, poster={"yt": _yt, "ig": _ig, "download": _dl})
+    check("P0 ledger duplicate rok", _calls == {"yt": 1, "ig": 1})
+    _fd, _path = _tf.mkstemp(suffix=".mp3")
+    os.write(_fd, b"not audio" * 10000); os.close(_fd)
+    check("P0 ACE nakli audio ffprobe roka", not _pa(_path)["ok"])
+    os.unlink(_path)
+
     print(f"\n{PASS} pass, {FAIL} fail")
     return 1 if FAIL else 0
 

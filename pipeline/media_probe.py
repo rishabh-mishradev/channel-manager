@@ -99,3 +99,55 @@ if __name__ == "__main__":
         print("::error::Ek bhi MP4 sakht ffprobe acceptance par pass "
               "nahi hua")
         raise SystemExit(1)
+
+
+def probe_audio(path, min_duration=5, max_duration=600):
+    """ACE gaana acceptance: asal audio stream, duration, codec.
+    File naam/size par pass nahi — ffprobe saboot chahiye."""
+    out = {"path": path, "ok": False, "problems": [], "duration": 0,
+           "audio_codec": "", "sample_rate": 0, "bytes": 0}
+    if not path or not os.path.isfile(path):
+        out["problems"].append(f"audio file nahi mili: {path}")
+        return out
+    out["bytes"] = os.path.getsize(path)
+    if out["bytes"] <= 10_000:
+        out["problems"].append(f"audio bahut chhota: {out['bytes']} bytes")
+    if not shutil.which("ffprobe"):
+        out["problems"].append("ffprobe nahi mila — saboot bina pass nahi")
+        return out
+    try:
+        raw = subprocess.check_output(
+            ["ffprobe", "-v", "error", "-show_format", "-show_streams",
+             "-of", "json", path], timeout=60)
+        data = json.loads(raw)
+    except Exception as e:  # noqa: BLE001
+        out["problems"].append(f"ffprobe fail: {e}")
+        return out
+    fmt = data.get("format") or {}
+    try:
+        out["duration"] = float(fmt.get("duration") or 0)
+    except (TypeError, ValueError):
+        out["duration"] = 0
+    audio = next((s for s in data.get("streams") or []
+                  if s.get("codec_type") == "audio"), None)
+    if not audio:
+        out["problems"].append("audio stream nahi hai — gaana nahi hai")
+    else:
+        out["audio_codec"] = str(audio.get("codec_name") or "")
+        try:
+            out["sample_rate"] = int(audio.get("sample_rate") or 0)
+        except (TypeError, ValueError):
+            out["sample_rate"] = 0
+        if out["audio_codec"] not in ("mp3", "aac", "opus", "vorbis",
+                                       "flac", "pcm_s16le"):
+            out["problems"].append(
+                f"audio codec {out['audio_codec']!r} ajeeb hai")
+        if out["sample_rate"] < 16000:
+            out["problems"].append(
+                f"sample rate {out['sample_rate']} kam hai")
+    if not (min_duration <= out["duration"] <= max_duration):
+        out["problems"].append(
+            f"duration {out['duration']}s hai, "
+            f"{min_duration}-{max_duration}s chahiye")
+    out["ok"] = not out["problems"]
+    return out

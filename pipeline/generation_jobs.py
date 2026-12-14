@@ -178,6 +178,13 @@ def _run_song(item, out_dir, env):
         attempts.append(f"{name}: {job.get('status')}")
         if job.get("status") == "audio-ready" and \
                 rf.is_audio_file(job.get("audio_file") or ""):
+            # ffprobe acceptance — naam/size par gaana pass nahi.
+            from media_probe import probe_audio
+            probe = probe_audio(job["audio_file"])
+            if not probe["ok"]:
+                attempts[-1] += " (ffprobe fail: " + \
+                    "; ".join(probe["problems"])[:160] + ")"
+                continue
             return _done(job["audio_file"],
                          os.path.basename(job["audio_file"]),
                          {"route": f"ace-step-{name}",
@@ -658,6 +665,96 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
 
 # ---------------- auto-post plan (taalon ke peeche) ----------------
 
+# ---------------- posting P0: ledger + result save ----------------
+
+def _ledger(state):
+    led = state.get("postingLedger")
+    if not isinstance(led, list):
+        led = []
+        state["postingLedger"] = led
+    return led
+
+
+def _ledger_entry(state, post_id, platform):
+    for e in _ledger(state):
+        if isinstance(e, dict) and e.get("post_id") == post_id \
+                and e.get("platform") == platform:
+            return e
+    return None
+
+
+def _download_media(url, dest_dir=None):
+    """https media_url se local MP4 (YouTube ko bytes chahiye).
+    Size jaanch ke saath; fail par saaf error, aadhi file nahi."""
+    import tempfile, urllib.request
+    if not str(url or "").startswith("https://"):
+        raise ValueError("media_url https nahi hai")
+    fd, path = tempfile.mkstemp(suffix=".mp4", dir=dest_dir)
+    os.close(fd)
+    try:
+        req = urllib.request.Request(
+            url, headers={"User-Agent": "channel-manager/1.0"})
+        with urllib.request.urlopen(req, timeout=300) as r, \
+                open(path, "wb") as f:
+            while True:
+                chunk = r.read(1024 * 1024)
+                if not chunk:
+                    break
+                f.write(chunk)
+        if os.path.getsize(path) <= 10_000:
+            raise ValueError("download hui file bahut chhoti hai")
+        return path
+    except Exception:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        raise
+
+
+def _save_publish_result(state, post, platform, result):
+    """Asal publish safal ho toh POSTED/posted_url/posted_at post
+    mein + ledger mein. Dry-run/error par kuch nahi badalta."""
+    if not isinstance(result, dict) or result.get("dry_run") \
+            or result.get("error"):
+        return False
+    url = result.get("url") or ""
+    media_id = result.get("video_id") or result.get("media_id") or ""
+    if platform == "youtube" and not (url or media_id):
+        return False
+    if platform == "instagram" and not media_id:
+        return False
+    if platform == "instagram" and not url:
+        url = f"https://www.instagram.com/reel/{media_id}/"
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    urls = post.get("posted_urls")
+    if not isinstance(urls, dict):
+        urls = {}
+        post["posted_urls"] = urls
+    urls[platform] = url
+    post["status"] = "POSTED"
+    post["posted_url"] = post.get("posted_url") or url
+    post["posted_at"] = post.get("posted_at") or now
+    post["posted_platform"] = platform
+    led = _ledger_entry(state, post.get("id"), platform)
+    if led is None:
+        led = {"post_id": post.get("id"), "platform": platform}
+        _ledger(state).append(led)
+    led.update(status="posted", posted_url=url, media_id=str(media_id),
+               posted_at=now)
+    return True
+
+
+def _already_posted(state, post, platform):
+    led = _ledger_entry(state, post.get("id"), platform)
+    if led and led.get("status") in ("posted", "attempting"):
+        return led
+    urls = post.get("posted_urls") or {}
+    if isinstance(urls, dict) and urls.get(platform):
+        return {"status": "posted", "posted_url": urls[platform]}
+    return None
+
+
 def posting_plans(state, local_files=None, today=None, poster=None):
     """APPROVED post (schedule aaj ya pehle) ke liye posting.py chalao.
     Taala band = dry-run payload, network nahi (posting.py ka niyam).
@@ -688,11 +785,39 @@ def posting_plans(state, local_files=None, today=None, poster=None):
                                "runner ke paas nahi — post nahi hua")
             plans.append(entry)
             continue
-        if allowed and not path:
-            # Sirf URL hai: IG chal sakta hai, YT ko bytes chahiye.
-            entry["youtube"] = {"status": "blocked",
-                                "error": "YouTube ko media bytes chahiye, "
-                                         "runner par file nahi hai"}
+        # Duplicate rok: ledger/post mein pehle se posted/attempting
+        # ho toh us platform par dobara publish bilkul nahi.
+        if allowed:
+            for _plat in ("youtube", "instagram"):
+                _prev = _already_posted(state, post, _plat)
+                if _prev:
+                    entry[_plat] = {
+                        "status": "already-" + str(_prev.get("status")),
+                        "posted_url": _prev.get("posted_url") or "",
+                        "note": "duplicate rok — ledger mein pehle se hai"}
+        if allowed:
+            for _plat in ("youtube", "instagram"):
+                if _plat not in entry:
+                    _led = {"post_id": post.get("id"), "platform": _plat,
+                            "status": "attempting",
+                            "attempted_at": datetime.datetime.now(
+                                datetime.timezone.utc).isoformat()}
+                    _ledger(state).append(_led)
+        yt_path, yt_tmp = path, None
+        if allowed and "youtube" not in entry and not path \
+                and media_url.startswith("https://"):
+            # Sirf URL hai: pehle local MP4 download, phir YT bytes.
+            try:
+                dl = (poster or {}).get("download") or _download_media
+                yt_tmp = dl(media_url)
+                yt_path = yt_tmp
+                entry["youtube_download"] = {
+                    "bytes": os.path.getsize(yt_path)}
+            except Exception as e:  # noqa: BLE001
+                entry["youtube"] = {"status": "blocked",
+                                    "error": f"media download fail: {e}"}
+        if "youtube" in entry:
+            pass
         else:
             yt = (poster or {}).get("yt") or posting.yt_upload
             entry["youtube"] = yt(
@@ -700,11 +825,13 @@ def posting_plans(state, local_files=None, today=None, poster=None):
                 post.get("description") or "",
                 [t for t in str(post.get("caption") or "").split()
                  if t.startswith("#")],
-                video_url=media_url or None, video_path=path,
+                video_url=media_url or None, video_path=yt_path,
                 privacy="private", today=today)
         caption = post.get("caption") or post.get("title") or ""
         ig_route = os.environ.get("IG_UPLOAD_ROUTE", "video_url").strip().lower()
-        if allowed and ig_route == "resumable" and path:
+        if "instagram" in entry:
+            pass
+        elif allowed and ig_route == "resumable" and path:
             # Bytes seedha Meta ko — public host hi nahi (Facebook Login
             # app shart; fail ho toh wajah mein video_url raasta likha hai)
             ig = (poster or {}).get("ig_resumable") or \
@@ -749,6 +876,28 @@ def posting_plans(state, local_files=None, today=None, poster=None):
             entry["instagram"] = ig(
                 channel, media_url or "https://example.invalid/reel.mp4",
                 caption, today=today)
-        entry["status"] = ("dry-run" if not allowed else "attempted")
+        # Idempotency + result save (P0): ledger mein posted/attempting
+        # ho toh dobara publish nahi; safal publish post mein save.
+        if allowed:
+            for platform in ("youtube", "instagram"):
+                res = entry.get(platform)
+                if isinstance(res, dict) and not res.get("dry_run") \
+                        and not res.get("error") \
+                        and res.get("status") != "blocked":
+                    _save_publish_result(state, post, platform, res)
+                elif isinstance(res, dict) and (res.get("error")
+                        or res.get("status") == "blocked"):
+                    _led = _ledger_entry(state, post.get("id"), platform)
+                    if _led and _led.get("status") == "attempting":
+                        _led["status"] = "failed"
+                        _led["error"] = str(res.get("error") or "")[:200]
+            if yt_tmp:
+                try:
+                    os.unlink(yt_tmp)
+                except OSError:
+                    pass
+        entry["status"] = ("dry-run" if not allowed else
+                           "posted" if post.get("status") == "POSTED"
+                           else "attempted")
         plans.append(entry)
     return plans

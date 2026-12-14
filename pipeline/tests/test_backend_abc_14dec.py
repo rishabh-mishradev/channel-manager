@@ -160,8 +160,12 @@ class TestAceSongJob(unittest.TestCase):
             os.makedirs(out_dir, exist_ok=True)
             if status == "audio-ready":
                 path = os.path.join(out_dir, f"ace-{name}.mp3")
-                with open(path, "wb") as f:
-                    f.write(b"ID3" + b"\x00" * 30000)
+                # Asal audio (ffprobe acceptance) — nakli bytes nahi.
+                import subprocess
+                subprocess.check_call(
+                    ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                     "-i", "sine=frequency=440:duration=6",
+                     "-codec:a", "libmp3lame", path])
                 return {"status": status, "audio_file": path}
             return {"status": status, "error": error or "Space down"}
         return submit
