@@ -261,6 +261,14 @@ def run(env=None, pack=None, client=None, runners=None,
         summary["generation_ledger"] = {
             "ok": sum(1 for x in ledger if x.get("ok")),
             "errors": [x["error"] for x in ledger if not x.get("ok")]}
+    # Asset registry DB mein bhi (public.asset_registry) — table na
+    # bani ho toh summary mein saaf error, jhootha ok nahi.
+    try:
+        import asset_registry as _areg
+        summary["asset_registry_db"] = _areg.sync_state_remote(state, env=env)
+    except Exception as e:  # noqa: BLE001
+        summary["asset_registry_db"] = {"ok": 0, "existing": 0,
+                                        "errors": [str(e)[:200]]}
 
     local_files = {}
     for j in jobs:

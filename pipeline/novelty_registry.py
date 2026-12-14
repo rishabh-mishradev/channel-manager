@@ -1,9 +1,12 @@
 """Shared last-60 novelty registry — check/record ek hi canonical sig."""
-import hashlib
+import hashlib, re, unicodedata
+def _canon(v):
+    v=unicodedata.normalize("NFKC",str(v)).lower()
+    return re.sub(r"[^\w]+"," ",v,flags=re.UNICODE).strip()
 CHANNELS=("snap","editing","ramtech"); COOLDOWN=60
-def _sig(v): return hashlib.sha256(str(v).encode()).hexdigest()[:16]
+def _sig(v): return hashlib.sha256(_canon(v).encode()).hexdigest()[:16]
 def candidate(script="",visual="",audio="",hook=""):
-    return {k:_sig(v) for k,v in (("script",script),("visual",visual),("audio",audio),("hook",hook)) if v}
+    return {k:_sig(v) for k,v in (("script",script),("visual",visual),("audio",audio),("hook",hook)) if _canon(v)}
 def gate(state,channel,script="",visual="",audio="",hook=""):
     if channel not in CHANNELS:
         return {"ok":False,"status":"blocked","wajah":f"channel galat: {channel}"}

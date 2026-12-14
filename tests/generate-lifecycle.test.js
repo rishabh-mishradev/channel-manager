@@ -23,7 +23,7 @@ function loadApp(){
    createElement:()=>makeEl(),addEventListener(){},querySelectorAll:()=>[],querySelector:()=>null}};
  sandbox.window=sandbox; sandbox.globalThis=sandbox;
  const code=fs.readFileSync(path.join(__dirname,"..","app.js"),"utf8");
- const hook=`\n;globalThis.__t={queueGeneration,genLifecycle,mediaPlayerHTML,hasMedia,renderPipeline,renderApproval,getDb:()=>db,setDb:d=>{db=d;}};`;
+ const hook=`\n;globalThis.__t={queueGeneration,genLifecycle,mediaPlayerHTML,hasMedia,renderPipeline,renderApproval,resumeWaitingJob,getDb:()=>db,setDb:d=>{db=d;}};`;
  vm.runInNewContext(code+hook,sandbox,{filename:"app.js"});
  return {t:sandbox.__t,els,win:sandbox};
 }
@@ -71,4 +71,18 @@ check("Pipeline card: teeno Generate button + lifecycle ginati",()=>{
  for(const b of ["Reel banao","Gaana video banao","Thumbnail banao","Queued","Running","Rendered","Uploaded","Ready","Blocked"])
   assert.ok(html.includes(b),b+" missing");
 });
-console.log(pass+"/5 generate-lifecycle pass");
+check("Waiting resume button: explicit resume, duplicate band",()=>{
+ const {t,els}=loadApp(); const post=t.getDb().posts[0];
+ t.getDb().generation_jobs=[{id:"jw",post_id:post.id,generation_kind:"song",
+  generation_status:"WAITING_FOR_FREE_GPU",generation_lifecycle:"WAITING_FOR_FREE_GPU",
+  generation_error:"quota"}];
+ t.renderPipeline();
+ assert.ok(els.get("pipelineBoard").innerHTML.includes("Resume karo"),"button missing");
+ const again=t.queueGeneration(post.id,"song",{lyrics:"a\nb"});
+ assert.strictEqual(again.id,"jw"); assert.strictEqual(t.getDb().generation_jobs.length,1);
+ const r=t.resumeWaitingJob("jw");
+ assert.strictEqual(r.generation_status,"queued");
+ assert.strictEqual(t.resumeWaitingJob("jw").generation_status,"queued");
+ assert.strictEqual(t.getDb().generation_jobs.length,1);
+});
+console.log(pass+"/6 generate-lifecycle pass");

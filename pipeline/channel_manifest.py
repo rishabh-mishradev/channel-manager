@@ -45,6 +45,29 @@ def ist_today(now=None):
         return now.astimezone(IST).date()
     return now
 
+def ist_now(now=None):
+    if now is None: return datetime.datetime.now(IST)
+    if isinstance(now, datetime.datetime):
+        if now.tzinfo is None: now=now.replace(tzinfo=IST)
+        return now.astimezone(IST)
+    # sirf tareekh di = din ka aakhir (purane date-only test/caller)
+    return datetime.datetime.combine(now, datetime.time(23,59), IST)
+
+def schedule_due(post, now=None):
+    """scheduleDate+scheduleTime IST enforce. Khaali/galat = blocked
+    (fail-closed, default time kabhi nahi); samay aaya nahi = due nahi."""
+    d=str(post.get("scheduleDate") or "").strip()
+    t=str(post.get("scheduleTime") or "").strip()
+    if not d: return {"due":False,"blocked":True,"wajah":"scheduleDate khaali — tareekh bina post band"}
+    if not t: return {"due":False,"blocked":True,"wajah":"scheduleTime khaali — samay bina post band (default time nahi)"}
+    try:
+        when=datetime.datetime.strptime(d+" "+t,"%Y-%m-%d %H:%M").replace(tzinfo=IST)
+    except ValueError:
+        return {"due":False,"blocked":True,"wajah":f"schedule galat: {d} {t} — post band"}
+    if when>ist_now(now):
+        return {"due":False,"blocked":False,"wajah":f"samay nahi aaya: {d} {t} IST"}
+    return {"due":True,"blocked":False,"wajah":""}
+
 def destinations(post):
     """Post kahan jayega — sirf saaf likha hua. FrameWala/RamTech
     6-total ya 6-per-platform Rishabh ka faisla baaki hai:

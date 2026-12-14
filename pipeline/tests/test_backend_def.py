@@ -330,7 +330,7 @@ class TempHostWiring(Base):
         with open("/tmp/x.mp4", "wb") as fh:
             fh.write(b"video-bytes")
         post = {"id": "p1", "channel": "snap", "platform": "", "destinations": ["youtube", "instagram"], "status": "APPROVED",
-                "scheduleDate": "2026-12-15", "title": "T",
+                "scheduleDate": "2026-12-15", "scheduleTime": "19:00", "title": "T",
                 "caption": "cap #tag", "media_url": "",
                 "asset_sha256": cm.asset_sha(b"video-bytes")}
         post["approval_fingerprint"] = cm.approval_sha(post)

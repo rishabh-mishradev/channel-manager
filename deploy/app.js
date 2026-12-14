@@ -381,7 +381,7 @@ function backendStatusCard(){
  const readyPosts=(db.posts||[]).filter(p=>p.status==="READY"&&hasMedia(p)).length;
  const jobLines=jobs.slice(-10).reverse().map(j=>{
   const when=j.finished_at||j.started_at||j.requested_at||"";
-  return `<div class="meta">• ${esc(j.title||j.id)} (${esc(j.generation_kind||"reel")}) — <b>${esc(lc(j)||"—")}</b>${when?" • "+esc(String(when).slice(0,16).replace("T"," ")):""}${j.generation_error?" — "+esc(j.generation_error):""}${j.media_url?` — <a href="${esc(safeMediaUrl(j.media_url))}" target="_blank" rel="noopener">media kholo</a>`:""}${j.generation_artifact?" — artifact: "+esc(j.generation_artifact):""}</div>`; }).join("");
+  return `<div class="meta">• ${esc(j.title||j.id)} (${esc(j.generation_kind||"reel")}) — <b>${esc(lc(j)||"—")}</b>${when?" • "+esc(String(when).slice(0,16).replace("T"," ")):""}${j.generation_error?" — "+esc(j.generation_error):""}${j.media_url?` — <a href="${esc(safeMediaUrl(j.media_url))}" target="_blank" rel="noopener">media kholo</a>`:""}${j.generation_artifact?" — artifact: "+esc(j.generation_artifact):""}${["WaitingFreeGPU","WaitingFreeQuota"].includes(lc(j))?` <button class="btn small" onclick="resumeWaitingJob('${esc(j.id)}')">Resume karo</button>`:""}</div>`; }).join("");
  return `<div class="card"><h3>Backend pipeline status</h3>
  <p class="meta">Generation lifecycle: <b>${n("Queued")} Queued</b> • <b>${n("Running")} Running</b> • <b>${n("Rendered")} Rendered</b> • <b>${n("Uploaded")} Uploaded</b> • <b>${readyPosts} Ready</b> (Approval player) • ${n("Blocked")} Blocked. Har post par <b>Reel / Gaana / Thumbnail banao</b> dabao — asal job queue (generation_jobs) mein jayega, sync se Supabase, nightly/backend (GitHub Actions) banayega. Browser khud generation nahi karta, isliye Queued matlab abhi bana nahi hai.</p>${jobLines}
  <p class="meta">Posting taala: <b>16 Dec 2026 tak band</b> — approve se post nahi hota, POSTED sirf backend posted_url par. Final OK: <b>${db.postingFinalOk===true?"ON (16 ke baad chalu)":"OFF"}</b></p>
@@ -403,6 +403,23 @@ function togglePostingFinalOk(){
  db.postingFinalOk=on; save(); renderAll();
  toast(on?"Final OK ON — 16 Dec ke baad posting chalu":"Final OK OFF — posting band");
 }
+/* Waiting job explicit resume — owner dabaye tabhi queue, khud nahi.
+   Dobara dabana no-op, duplicate job nahi. */
+function resumeWaitingJob(jobId){
+ const job=(db.generation_jobs||[]).find(j=>j.id===jobId);
+ if(!job){ toast("Job nahi mila"); return null; }
+ if(!["WaitingFreeGPU","WaitingFreeQuota"].includes(genLifecycle(job))){
+   toast("Ye job waiting mein nahi — duplicate resume band"); return job; }
+ job.generation_status="queued"; job.status="queued";
+ job.generation_lifecycle="queued"; job.generation_error="";
+ const post=(db.posts||[]).find(x=>x.id===job.post_id);
+ if(post){ post.generation_status="queued"; post.generation_lifecycle="queued"; }
+ save(); renderAll();
+ try{ if(typeof authCfg==="function"&&authCfg()&&authCfg().access_token
+   &&typeof syncNow==="function") syncNow(); }catch{}
+ toast("Resume ho gaya — backend agle run mein uthayega");
+ return job; }
+window.resumeWaitingJob=resumeWaitingJob;
 function queueGeneration(postId,kind,opts){ opts=opts||{};
  kind=["reel","song","song_reel","thumbnail","image"].includes(kind)?kind:"reel";
  const post=(db.posts||[]).find(p=>p.id===postId); if(!post) return null;
@@ -410,7 +427,7 @@ function queueGeneration(postId,kind,opts){ opts=opts||{};
  if(reason){ toast("Roka gaya: "+reason); return null; }
  db.generation_jobs=Array.isArray(db.generation_jobs)?db.generation_jobs:[];
  const active=db.generation_jobs.find(j=>j.post_id===post.id&&j.generation_kind===kind
-   &&["Queued","Running","Rendered"].includes(genLifecycle(j,post)));
+   &&["Queued","Running","Rendered","WaitingFreeGPU","WaitingFreeQuota"].includes(genLifecycle(j,post)));
  if(active){ toast("Ye kaam pehle se "+genLifecycle(active,post)+" hai — duplicate job nahi banaya"); return active; }
  let lyrics=String(opts.lyrics||post.lyrics||"").trim();
  if((kind==="song"||kind==="song_reel")&&!lyrics){

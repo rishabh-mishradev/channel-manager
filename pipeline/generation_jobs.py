@@ -33,6 +33,7 @@ Runners inject ho sakte hain (tests ke liye) — default asal module.
 """
 import datetime
 import hashlib
+import json
 import os
 import re
 import sys
@@ -701,9 +702,20 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
         _lyr = item.get("lyrics") or item.get("lines") or ""
         if isinstance(_lyr, (list, tuple)):
             _lyr = " ".join(str(x) for x in _lyr)
+        _vis = item.get("visual_prompt") or item.get("image_prompt") \
+            or item.get("visual_source") or item.get("style") \
+            or item.get("recipe") or item.get("thumbnail_title") or ""
+        if isinstance(_vis, (dict, list)):
+            _vis = json.dumps(_vis, sort_keys=True, ensure_ascii=False)
+        _aud = item.get("audio_prompt") or item.get("musicSource") \
+            or item.get("music_source") or item.get("voice") or ""
+        if isinstance(_aud, (dict, list)):
+            _aud = json.dumps(_aud, sort_keys=True, ensure_ascii=False)
         _nov_cand = {
             "script": str(item.get("script") or _lyr
                           or item.get("topic") or ""),
+            "visual": str(_vis),
+            "audio": str(_aud),
             "hook": str(item.get("hook_line")
                         or item.get("title") or "")}
         _nov = _cm.novelty_gate(state, _ch, **_nov_cand)
@@ -808,7 +820,17 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                     _ar = _reg.register(
                         state, _sha, _ch, str(item.get("id") or ""),
                         content_type=str(kind or ""),
-                        media_ref=str(result.get("media_url") or ""))
+                        source=str(result.get("source") or
+                                   item.get("source") or
+                                   "channel-manager-generated"),
+                        rights=str(result.get("rights") or
+                                   item.get("rights") or "own-generated"),
+                        media_ref=str(result.get("media_url") or ""),
+                        thumbnail_sha=str(
+                            result.get("thumbnail_sha256") or
+                            item.get("thumbnail_sha256") or ""),
+                        audio_sha=str(result.get("audio_sha256") or
+                                      item.get("audio_sha256") or ""))
                 if _ar["ok"]:
                     for _p in state.get("posts") or []:
                         if isinstance(_p, dict) and _p.get("id") in (
@@ -979,6 +1001,7 @@ def posting_plans(state, local_files=None, today=None, poster=None):
     import posting
     import channel_manifest as _cm0
     local_files = local_files or {}
+    _now = today  # datetime aaye toh samay bhi enforce hoga
     today = _cm0.ist_today(today)
     plans = []
     for post in (state.get("posts") or []):
@@ -1003,6 +1026,12 @@ def posting_plans(state, local_files=None, today=None, poster=None):
                           "status": "blocked", "error": _dest["wajah"]})
             continue
         plats = _dest["destinations"]
+        _due = _cm3.schedule_due(post, now=_now)
+        if not _due["due"]:
+            plans.append({"id": post.get("id"), "channel": channel,
+                          "status": "blocked" if _due["blocked"] else "scheduled",
+                          "error": _due["wajah"]})
+            continue
         # SHA approval: fingerprint missing/FNV = blocked (dry-run mein
         # bhi). Exact bytes ki jaanch taale khulne par delivery se
         # pehle hogi; taale band hon toh network bilkul nahi.
