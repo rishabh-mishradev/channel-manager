@@ -202,4 +202,22 @@ check("khaali SUPABASE_SERVICE_KEY override fix", t_khaali_service_key_override)
 check("rendered/uploaded alag + retry", t_rendered_retry)
 check("sakht ffprobe acceptance", t_ffprobe_sakht)
 check("font asal load + voice validation", t_font_voice_validation)
-print(f"{PASS}/10 generate-lifecycle+P0 backend pass")
+
+
+def t_ffmpeg_workflow_schema():
+    root = os.path.join(os.path.dirname(__file__), "..", "..")
+    wf = open(os.path.join(root, ".github/workflows/nightly.yml")).read()
+    # Run #5 jad: runner par ffmpeg nahi tha — install + jaanch pakki
+    assert "apt-get install -y -qq ffmpeg" in wf
+    assert "ffmpeg -version" in wf and "ffprobe -version" in wf
+    assert "libx264" in wf
+    schema = open(os.path.join(root, "schema.sql")).read()
+    for st in ("queued", "running", "rendered", "uploaded",
+               "done", "blocked"):
+        assert f"'{st}'" in schema, st
+    assert "drop constraint if exists" in schema
+
+
+check("ffmpeg workflow install + schema lifecycle status",
+      t_ffmpeg_workflow_schema)
+print(f"{PASS}/11 generate-lifecycle+P0 backend pass")

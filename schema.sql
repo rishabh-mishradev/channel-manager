@@ -61,7 +61,8 @@ create table if not exists public.generation_jobs (
   channel text not null default 'snap',
   kind text not null default 'reel',
   generation_status text not null default 'queued'
-    check (generation_status in ('queued','running','done','blocked')),
+    check (generation_status in
+      ('queued','running','rendered','uploaded','done','blocked')),
   media_url text not null default '',
   generation_error text not null default '',
   payload jsonb not null default '{}'::jsonb,
@@ -74,6 +75,15 @@ create table if not exists public.generation_jobs (
 -- nahi (owner-only se bhi sakht) — asal status app_state mein dikhta hai.
 alter table public.generation_jobs
   add column if not exists owner_id uuid default auth.uid();
+-- Purani table par lifecycle ke naye status (rendered/uploaded,
+-- 14 Dec P0) check constraint mein nahi the — ledger insert wahi
+-- girta. Idempotent: purana constraint hata kar naya lagao.
+alter table public.generation_jobs
+  drop constraint if exists generation_jobs_generation_status_check;
+alter table public.generation_jobs
+  add constraint generation_jobs_generation_status_check
+  check (generation_status in
+    ('queued','running','rendered','uploaded','done','blocked'));
 alter table public.generation_jobs enable row level security;
 grant select, insert, update, delete on public.generation_jobs to authenticated;
 revoke all on public.generation_jobs from anon, public;
