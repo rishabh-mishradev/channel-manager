@@ -190,7 +190,7 @@ def _yt_send_bytes(session, path, size, transport, chunk_size, max_retries,
 def yt_upload(channel, title, description, tags, video_url=None,
               video_path=None, privacy="private", opener=None, transport=None,
               chunk_size=_CHUNK, max_retries=3, sleep=time.sleep,
-              progress=None, today=None):
+              progress=None, today=None, state=None):
     """Resumable upload poora: session init -> media bytes chunk mein ->
     video id. Dry-run (koi bhi taala band) mein network BILKUL nahi —
     token bhi nahi manga jata, sirf payload + plan wapas milta hai.
@@ -211,7 +211,7 @@ def yt_upload(channel, title, description, tags, video_url=None,
                            "description": description or "",
                            "tags": list(tags or []), "categoryId": "22"},
                "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False}}
-    allowed, why = posting_gate(today=today)
+    allowed, why = posting_gate(today=today, state=state)
     size = (os.path.getsize(video_path)
             if video_path and os.path.isfile(video_path) else None)
     if not allowed:
@@ -308,7 +308,7 @@ def _ig_publish(uid, container_id, token, call):
     return {"media_id": p["id"]}
 
 
-def ig_post_reel(channel, video_url, caption, opener=None, today=None,
+def ig_post_reel(channel, video_url, caption, opener=None, today=None, state=None,
                  sleep=time.sleep, poll_interval=10, poll_timeout=600):
     """Reel (video_url raasta): container -> FINISHED intezaar -> publish.
     Dry-run (koi bhi taala band) mein payload + URL jaanch, network nahi.
@@ -327,7 +327,7 @@ def ig_post_reel(channel, video_url, caption, opener=None, today=None,
                  "caption": caption, "share_to_feed": "true"}
     from media_host import validate_public_url
     url_check = validate_public_url(video_url)
-    allowed, why = posting_gate(today=today)
+    allowed, why = posting_gate(today=today, state=state)
     if not allowed:
         return {"dry_run": True, "platform": "instagram",
                 "channel": channel, "ig_user_id": uid,
@@ -362,7 +362,7 @@ def ig_post_reel(channel, video_url, caption, opener=None, today=None,
 
 
 def ig_post_reel_resumable(channel, video_path, caption, opener=None,
-                           transport=None, today=None, sleep=time.sleep,
+                           transport=None, today=None, state=None, sleep=time.sleep,
                            poll_interval=10, poll_timeout=600):
     """Reel (resumable raasta): bytes seedha Meta rupload ko, public
     host hi nahi. Sirf Facebook Login wale Meta app mein chalta hai —
@@ -379,7 +379,7 @@ def ig_post_reel_resumable(channel, video_path, caption, opener=None,
         return _pb
     size = (os.path.getsize(video_path)
             if video_path and os.path.isfile(video_path) else None)
-    allowed, why = posting_gate(today=today)
+    allowed, why = posting_gate(today=today, state=state)
     if not allowed:
         return {"dry_run": True, "platform": "instagram",
                 "channel": channel, "ig_user_id": uid,
@@ -449,12 +449,12 @@ def ig_insights(channel, media_id=None, opener=None):
             "media": d.get("data", [])}
 
 
-def wiring_status():
+def wiring_status(state=None):
     """Kaunsi chaabi maujood hai (naam haan/naa — value kabhi nahi)."""
     names = ([f"YT_REFRESH_{c.upper()}" for c in CHANNELS]
              + ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "YOUTUBE_API_KEY"]
              + [f"IG_TOKEN_{c.upper()}" for c in CHANNELS])
-    allowed, why = posting_gate()
+    allowed, why = posting_gate(state=state)
     return {"secrets_present": {n: bool(os.environ.get(n)) for n in names},
             "posting_allowed": allowed, "gate_note": why}
 

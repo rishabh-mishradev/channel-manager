@@ -217,7 +217,7 @@ def send_reply(reply, state=None, opener=None, today=None):
     if _pb:
         return {"status": "blocked", "error": _pb["error"],
                 "dedup_key": dedup}
-    allowed, why = posting.posting_gate(today=today)
+    allowed, why = posting.posting_gate(today=today, state=state)
     if not allowed:
         return {"status": "dry-run", "dry_run": True, "dedup_key": dedup, "note": why}
     entry = prev or {"dedup_key": dedup, "comment_id": reply.get("comment_id") or reply.get("id"),

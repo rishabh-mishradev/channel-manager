@@ -785,6 +785,21 @@ def mark_job_running(state, job_id, now=None):
         "started_at": _now_iso(now), "_keep_generated_at": True}, now=now)
 
 
+def resume_waiting(state, job_id):
+    """WAITING job explicit resume — ek hi baar. Dobara resume
+    (already queued/done) duplicate nahi banayega, no-op."""
+    normalize_generation_jobs(state)
+    for job in state.get("generation_jobs") or []:
+        if isinstance(job, dict) and job.get("id") == job_id:
+            if str(job.get("generation_status") or "").upper() in (
+                    "WAITING_FOR_FREE_GPU", "WAITING_FOR_FREE_QUOTA"):
+                job["generation_status"] = "queued"
+                job["generation_lifecycle"] = "queued"
+                return {"ok": True, "resumed": True}
+            return {"ok": True, "resumed": False,
+                    "wajah": "job waiting mein nahi — duplicate resume band"}
+    return {"ok": False, "resumed": False, "wajah": "job nahi mila"}
+
 def find_queued_jobs(state):
     """Queued kaam uthao: pehle generation_jobs (canonical), phir woh
     post jiska job nahi hai. Post + uska job dono queued hon toh kaam
@@ -798,7 +813,7 @@ def find_queued_jobs(state):
     normalize_generation_jobs(state)
     posts = {p.get("id"): p for p in state.get("posts") or []
              if isinstance(p, dict)}
-    queued_post_ids, seen_ids = set(), set()
+    queued_post_ids, seen_ids, seen_post_ids = set(), set(), set()
     for job in state["generation_jobs"]:
         if job.get("generation_status") == "running" and _stale_running(job):
             job["generation_status"] = "queued"
@@ -816,7 +831,11 @@ def find_queued_jobs(state):
             continue
         if job.get("id") in seen_ids:
             continue
+        if job.get("post_id") and job.get("post_id") in seen_post_ids:
+            continue  # ek post ka dusra queued job = duplicate, band
         seen_ids.add(job.get("id"))
+        if job.get("post_id"):
+            seen_post_ids.add(job.get("post_id"))
         post = posts.get(job.get("post_id"))
         if post is not None:
             queued_post_ids.add(post.get("id"))

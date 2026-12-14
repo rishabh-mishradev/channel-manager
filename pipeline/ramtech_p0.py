@@ -69,9 +69,21 @@ def gate(item):
                          "screenshot/screen-record mile tabhi READY"}
     return {"ok": True}
 
+def _ledger(state):
+    """Ek hi ledger: noveltyLedger (channel=ramtech). Purana
+    ramtechLedger yahin mil jata hai, alag ledger nahi rehta."""
+    led = state.get("noveltyLedger")
+    if not isinstance(led, list):
+        led = []
+        state["noveltyLedger"] = led
+    for e in state.pop("ramtechLedger", []) or []:
+        if isinstance(e, dict) and e not in led:
+            led.append({"channel": "ramtech", **e})
+    return [e for e in led if isinstance(e, dict)
+            and e.get("channel") == "ramtech"][-COOLDOWN:]
+
 def ledger_check(state, topic="", hook="", demo="", cta=""):
-    led = [e for e in state.get("ramtechLedger", [])
-           if isinstance(e, dict)][-COOLDOWN:]
+    led = _ledger(state)
     cand = {"topic_sig": _sig(topic), "hook_sig": _sig(hook),
             "demo_sig": _sig(demo), "cta_sig": _sig(cta)}
     filled = [k for k, v in (("topic_sig", topic), ("hook_sig", hook),
@@ -83,8 +95,10 @@ def ledger_check(state, topic="", hook="", demo="", cta=""):
 
 def ledger_record(state, topic="", hook="", demo="", cta="", job_id=""):
     r = ledger_check(state, topic, hook, demo, cta)
-    led = state.setdefault("ramtechLedger", [])
-    led.append({"job_id": job_id, **r["sig"]})
+    led = state["noveltyLedger"]
+    if not any(e.get("job_id") == job_id and job_id for e in led
+               if isinstance(e, dict)):
+        led.append({"channel": "ramtech", "job_id": job_id, **r["sig"]})
     del led[:-2000]
     return r
 

@@ -107,6 +107,9 @@ def posting_allowed(today=None, env=None, state=None):
     # HARD BLOCK: env tareekh peeche karke taala nahi khulega.
     # Manifest floor pakka; env sirf aage badha sakta hai.
     floor = datetime.date.fromisoformat(MANIFEST["posting"]["not_before"])
+    if "POSTING_NOT_BEFORE" in env and not str(
+            env.get("POSTING_NOT_BEFORE") or "").strip():
+        return False, "POSTING_NOT_BEFORE khaali — suraksha ke liye band"
     nb = env.get("POSTING_NOT_BEFORE") or MANIFEST["posting"]["not_before"]
     try:
         gate = max(floor, datetime.date.fromisoformat(str(nb)))

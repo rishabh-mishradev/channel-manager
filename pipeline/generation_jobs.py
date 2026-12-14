@@ -956,6 +956,21 @@ def _already_posted(state, post, platform):
     return None
 
 
+def _call_poster(fn, *a, state=None, **k):
+    """Poster ko state (final OK) tabhi do jab woh leta ho —
+    purane stub bina state ke bhi chalenge, asal posting.py
+    state lekar app toggle ka final OK maanta hai."""
+    import inspect
+    try:
+        params = inspect.signature(fn).parameters
+        if "state" in params or any(
+                v.kind == inspect.Parameter.VAR_KEYWORD
+                for v in params.values()):
+            k["state"] = state
+    except (TypeError, ValueError):
+        k["state"] = state
+    return fn(*a, **k)
+
 def posting_plans(state, local_files=None, today=None, poster=None):
     """APPROVED post (schedule aaj ya pehle) ke liye posting.py chalao.
     Taala band = dry-run payload, network nahi (posting.py ka niyam).
@@ -969,10 +984,16 @@ def posting_plans(state, local_files=None, today=None, poster=None):
     for post in (state.get("posts") or []):
         if not isinstance(post, dict) or post.get("status") != "APPROVED":
             continue
-        sched = str(post.get("scheduleDate") or "")
-        if sched and sched > today.isoformat():
-            continue
         channel = post.get("channel")
+        sched = str(post.get("scheduleDate") or "").strip()
+        if not sched:
+            plans.append({"id": post.get("id"), "channel": channel,
+                          "status": "blocked",
+                          "error": "scheduleDate khaali — tareekh "
+                                   "bina post band"})
+            continue
+        if sched > today.isoformat():
+            continue
         if channel not in supabase_sync.CHANNEL_NAMES:
             continue
         import channel_manifest as _cm3
@@ -1087,13 +1108,13 @@ def posting_plans(state, local_files=None, today=None, poster=None):
             pass
         else:
             yt = (poster or {}).get("yt") or posting.yt_upload
-            entry["youtube"] = yt(
+            entry["youtube"] = _call_poster(yt,
                 channel, post.get("title") or "",
                 post.get("description") or "",
                 [t for t in str(post.get("caption") or "").split()
                  if t.startswith("#")],
                 video_url=media_url or None, video_path=yt_path,
-                privacy="private", today=today)
+                privacy="private", today=today, state=state)
         caption = post.get("caption") or post.get("title") or ""
         ig_route = os.environ.get("IG_UPLOAD_ROUTE", "video_url").strip().lower()
         if "instagram" in entry or "instagram" not in plats:
@@ -1105,7 +1126,7 @@ def posting_plans(state, local_files=None, today=None, poster=None):
             # app shart; fail ho toh wajah mein video_url raasta likha hai)
             ig = (poster or {}).get("ig_resumable") or \
                 posting.ig_post_reel_resumable
-            entry["instagram"] = ig(channel, path, caption, today=today)
+            entry["instagram"] = _call_poster(ig,channel, path, caption, today=today, state=state)
         elif allowed and not media_url.startswith("https://") and path:
             # Temp host asal wiring (backend f): local file hai, public
             # URL nahi — Litterbox 72h temp link banao, phir IG usi se
@@ -1132,8 +1153,8 @@ def posting_plans(state, local_files=None, today=None, poster=None):
                 media_url = ""
             if media_url:
                 ig = (poster or {}).get("ig") or posting.ig_post_reel
-                entry["instagram"] = ig(channel, media_url, caption,
-                                        today=today)
+                entry["instagram"] = _call_poster(ig,channel, media_url, caption,
+                                        today=today, state=state)
         elif allowed and "instagram" in plats and \
                 not media_url.startswith("https://") and not path:
             entry["instagram"] = {"status": "blocked",
@@ -1143,9 +1164,9 @@ def posting_plans(state, local_files=None, today=None, poster=None):
                                            "dono nahi, post nahi hua"}
         elif "instagram" in plats:
             ig = (poster or {}).get("ig") or posting.ig_post_reel
-            entry["instagram"] = ig(
+            entry["instagram"] = _call_poster(ig,
                 channel, media_url or "https://example.invalid/reel.mp4",
-                caption, today=today)
+                caption, today=today, state=state)
         # Idempotency + result save (P0): ledger mein posted/attempting
         # ho toh dobara publish nahi; safal publish post mein save.
         if allowed:
