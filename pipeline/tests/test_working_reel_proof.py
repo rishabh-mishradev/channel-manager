@@ -19,7 +19,31 @@ def test_seed_only_on_dispatch_and_once():
     assert post["generation_status"] == "queued"
     assert post["lines"] == nightly_run.TEST_REEL_LINES
     r2 = nightly_run.ensure_reel_job(state, {"ENSURE_REEL_JOB": "true"})
-    assert r2["seeded"] is False  # queue mein pehle se hai
+    assert r2["seeded"] is True  # dobara seed, par ek hi post (dedupe)
+    assert len([p for p in state["posts"]
+                if p["id"].startswith("test-reel-")]) == 1
+
+
+def test_test_reel_first_despite_old_queue():
+    # Run #3 jad: purane queued reel job limit kha jate the.
+    import tempfile; tmp_path = tempfile.mkdtemp()
+    state = {"posts": [{"id": f"old{i}", "channel": "snap",
+                        "status": "MAKING",
+                        "generation_status": "queued",
+                        "generation_kind": "reel"} for i in range(3)],
+             "generation_jobs": []}
+    nightly_run.ensure_reel_job(state, {"ENSURE_REEL_JOB": "true"})
+    order = []
+    def fake(item, out_dir, env):
+        order.append(item["id"])
+        os.makedirs(out_dir, exist_ok=True)
+        path = os.path.join(out_dir, "r.mp4")
+        open(path, "wb").write(b"\x00" * 50000)
+        return generation_jobs._done(path, "r.mp4", {"route": "t"})
+    generation_jobs.run_queued_jobs(
+        state, tmp_path, env={"GENERATION_JOBS_LIMIT": "1"},
+        runners={"reel": fake})
+    assert order[0].startswith("test-reel-"), order
 
 
 def test_done_job_moves_post_ready_with_media():
@@ -91,7 +115,8 @@ def test_upload_creates_missing_bucket_and_retries():
 
 if __name__ == "__main__":
     test_seed_only_on_dispatch_and_once()
+    test_test_reel_first_despite_old_queue()
     test_done_job_moves_post_ready_with_media()
     test_blocked_job_never_ready()
     test_upload_creates_missing_bucket_and_retries()
-    print("working-reel-proof 4/4 PASS")
+    print("working-reel-proof 5/5 PASS")

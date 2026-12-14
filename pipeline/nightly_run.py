@@ -79,11 +79,10 @@ def ensure_reel_job(state, env):
     import datetime
     today = datetime.date.today().isoformat()
     job_id = f"test-reel-{today.replace('-', '')}"
-    queued = supabase_sync.find_queued_jobs(state)
-    if any(str(e["item"].get("generation_kind") or
-               e["item"].get("kind") or "reel").lower()
-           in ("reel", "video", "short", "") for e in queued):
-        return {"seeded": False, "wajah": "queue mein reel job pehle se hai"}
+    # Run #3 jad (14 Dec): queue mein purane reel job hon toh seed
+    # ruk jata tha aur limit unhi par khatm — dispatch par MP4
+    # kabhi banta hi nahi tha. Ab test reel hamesha seed + sabse
+    # pehle chalegi (run_queued_jobs priority), purane job baad mein.
     for container in ("generation_jobs", "posts"):
         for item in state.get(container) or []:
             if isinstance(item, dict) and item.get("id") == job_id and \
@@ -99,9 +98,9 @@ def ensure_reel_job(state, env):
             "generation_kind": "reel", "reel_kind": "shayari",
             "requested_at": today}
     state.setdefault("posts", [])
-    state["posts"] = [p for p in state["posts"]
+    state["posts"] = [post] + [p for p in state["posts"]
                       if not (isinstance(p, dict)
-                              and p.get("id") == job_id)] + [post]
+                              and p.get("id") == job_id)]
     return {"seeded": True, "id": job_id}
 
 

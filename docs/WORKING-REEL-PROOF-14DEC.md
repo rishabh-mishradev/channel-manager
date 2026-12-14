@@ -37,3 +37,17 @@
   quota). HF_TOKEN secret se ace-song workflow chalane par hi asal
   jaanch hogi; quota ~5 min GPU/roz, pakka vaada nahi.
 - Posting dono taale band (16 Dec + final OK), kuch post nahi hua.
+
+## Run #3 jad + fix (14 Dec dopahar)
+- Run #3 fail: generation-media 4.45MB (thumbnail/photo) par MP4 zero.
+- Jad 1: queue mein purane reel job hon toh test-reel seed ruk jata
+  tha; limit (3) unhi par khatm, dispatch par MP4 kabhi nahi.
+  Fix: test reel hamesha seed, posts mein sabse pehle, aur
+  run_queued_jobs mein priority — purani queue rok nahi sakti.
+- Jad 2 (shak): runner par Noto font na ho toh render exception.
+  Fix: DejaVu/Liberation fallback + workflow mein fonts install.
+- Photo khulne par exception ho toh drawn-fallback, render nahi rukega.
+- Local saboot: bina net/awaaz bhi 1080x1920 H.264+AAC 15.75s
+  6.1MB MP4 bana; quality gate blocked wajah saaf (drawn bg +
+  awaaz nahi) — gate MP4 nahi rokta, READY rokta hai.
+- Tests: pipeline 14/14 file pass, working-reel-proof 5/5.

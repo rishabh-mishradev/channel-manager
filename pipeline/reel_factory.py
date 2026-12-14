@@ -70,12 +70,21 @@ def _pick_font(*paths):
     return paths[0]
 
 
+# Runner (ubuntu-latest) par Noto hamesha nahi hota — font na mile
+# toh render exception par girta tha aur MP4 banta hi nahi tha
+# (run #3 shak). DejaVu/Liberation fallback pakka.
 SERIF = _pick_font("/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf",
+                   "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+                   "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
                    r"C:\Windows\Fonts\georgiab.ttf",
                    r"C:\Windows\Fonts\timesbd.ttf")
 SANS = _pick_font("/usr/share/fonts/truetype/noto/NotoSans-ExtraBold.ttf",
+                  "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                  "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
                   r"C:\Windows\Fonts\arialbd.ttf")
 SANS_R = _pick_font("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+                    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
                     r"C:\Windows\Fonts\arialbd.ttf")
 ACE_STYLE = ("Emotional Indian Punjabi-Hindi romantic sad acoustic ballad, "
              "soulful male vocal, soft acoustic guitar, warm piano, subtle "
@@ -1017,7 +1026,12 @@ def backgrounds(job, n_lines, out_dir, lines=None):
         if src is None and have:
             src = "cached-line-photo via route-unknown (router fail)"
         if src is not None:
-            imgs.append(_hero_variants(line_path, 1, start=i)[0])
+            try:
+                imgs.append(_hero_variants(line_path, 1, start=i)[0])
+            except Exception as e:
+                errs.append(f"line{i + 1} photo khuli nahi: {e}")
+                imgs.append(_fallback_scene(kind, i, n_lines))
+                src = "drawn-fallback (photo fail)"
         else:
             # aakhiri sahara: hero photo cache -> borrowed photo -> drawn
             if os.path.exists(hero) and os.path.getsize(hero) > 20000:

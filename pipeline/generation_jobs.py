@@ -533,6 +533,10 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
         except ValueError:
             limit = 3
     queued = supabase_sync.find_queued_jobs(state)
+    # Dispatch test-reel sabse pehle — purani queue limit kha kar
+    # asal MP4 saboot rok nahi sakti (run #3 jad, 14 Dec).
+    queued.sort(key=lambda e: 0 if str(e["item"].get("id") or "")
+                .startswith("test-reel-") else 1)
     # Dedupe/hook history state se har job tak (reel script ke liye).
     prompt_history, hook_history = supabase_sync.extract_histories(state)
     try:

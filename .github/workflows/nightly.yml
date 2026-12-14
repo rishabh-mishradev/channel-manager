@@ -37,7 +37,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Render deps (reel_factory ke liye — ffmpeg runner par hai)
-        run: pip install --quiet pillow numpy
+        run: |
+          pip install --quiet pillow numpy
+          sudo apt-get install -y -qq fonts-noto-core fonts-dejavu-core >/dev/null 2>&1 || true
       - name: Nightly chakkar (pack + queued job + Supabase sync)
         env:
           POSTING_ENABLED: "false"
