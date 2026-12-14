@@ -21,7 +21,7 @@ kyunki vLLM/flash-attn Kaggle par install mein phansta hai aur T4
 Koi secret nahi chahiye: model public hai, HF token bina download hota
 hai. Token kabhi is file/jobs mein mat likho.
 """
-import argparse, json, os, re, shutil, subprocess, sys, threading, time
+import argparse, json, os, re, shutil, subprocess, sys, tempfile, threading, time, types
 
 # HF Xet download Kaggle par atak jata hai (~1.6 MB/s); band karne par
 # aam HTTP download ~11 MB/s chalta hai. Ye kisi bhi HF import se
@@ -151,18 +151,143 @@ def _progress_watch(path, stop):
              f"({int(time.time()-t0)}s se chal raha hai)")
 
 
+# Kaggle Python 3.13 + torch 2.11 (cu130) deta hai, par ACE-Step
+# requirements Linux par torch/torchaudio==2.10.0+cu128 pin karta hai
+# (pyproject requires-python <3.13). Woh pin pip se thopne par Kaggle
+# ka torch downgrade ho jata hai aur torchaudio load fail hota hai
+# (extension/torchcodec mismatch). Isliye torch-parivaar ke pin kabhi
+# install nahi karte — Kaggle/Colab ka pehle se laga torch hi chalega,
+# aur torchaudio toote toh neeche wala soundfile stub sambhal lega.
+_DROP_PKGS = {"torch", "torchvision", "torchaudio", "torchcodec",
+              "torchao", "flash-attn", "flash_attn"}
+
+
+def clean_requirements(lines):
+    """ACE requirements se flash-attn + torch-parivaar pin hatao."""
+    out = []
+    for line in lines:
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if "download.pytorch.org" in s:
+            continue  # pin wale index ki zaroorat hi nahi bachi
+        name = re.split(r"[<>=!~;\[@ ]", s, 1)[0].strip().lower()
+        if name in _DROP_PKGS or "flash" in name:
+            continue
+        out.append(line if line.endswith("\n") else line + "\n")
+    return out
+
+
+def _stub_resample(waveform, orig_freq, new_freq):
+    """torchaudio.functional.resample ka stub — scipy resample_poly
+    (achhi quality), na ho toh torch linear interpolate."""
+    orig_freq, new_freq = int(orig_freq), int(new_freq)
+    if orig_freq == new_freq:
+        return waveform
+    try:
+        from math import gcd
+        import numpy as np
+        from scipy.signal import resample_poly
+        g = gcd(orig_freq, new_freq)
+        x = waveform.detach().cpu().numpy()
+        y = resample_poly(x, new_freq // g, orig_freq // g, axis=-1)
+        import torch
+        return torch.from_numpy(np.ascontiguousarray(y)).to(
+            waveform.dtype).to(waveform.device)
+    except Exception:
+        import torch.nn.functional as F
+        n = max(1, round(waveform.shape[-1] * new_freq / orig_freq))
+        return F.interpolate(waveform.float().unsqueeze(0), size=n,
+                             mode="linear", align_corners=False)[0].to(
+                                 waveform.dtype)
+
+
+def _make_torchaudio_stub():
+    """Asli torchaudio load na ho toh soundfile par chalne wala stub:
+    load/save/functional.resample/transforms.Resample — ACE-Step ke
+    audio_utils/io_audio ko yehi chaar chahiye. Gaana soundfile se
+    wav/flac banta hai, quality mein koi katauti nahi."""
+    stub = types.ModuleType("torchaudio")
+    stub.__version__ = "stub-soundfile"
+
+    def load(path, *a, **kw):
+        import soundfile as sf
+        import torch
+        data, sr = sf.read(str(path), always_2d=True, dtype="float32")
+        return torch.from_numpy(data.T.copy()), int(sr)
+
+    def save(path, tensor, sample_rate, channels_first=True, **kw):
+        import soundfile as sf
+        x = tensor.detach().cpu()
+        if x.dim() == 2 and channels_first:
+            x = x.transpose(0, 1)
+        ext = os.path.splitext(str(path))[1].lower()
+        fmt = {".wav": "WAV", ".flac": "FLAC", ".ogg": "OGG"}.get(ext)
+        if fmt is None:
+            raise RuntimeError(f"stub torchaudio {ext} nahi likh sakta "
+                               "(wav/flac rakho)")
+        sf.write(str(path), x.contiguous().numpy(), int(sample_rate),
+                 format=fmt)
+
+    functional = types.ModuleType("torchaudio.functional")
+    functional.resample = _stub_resample
+    transforms = types.ModuleType("torchaudio.transforms")
+
+    class Resample:
+        def __init__(self, orig_freq, new_freq, **kw):
+            self.orig_freq, self.new_freq = orig_freq, new_freq
+
+        def __call__(self, waveform):
+            return _stub_resample(waveform, self.orig_freq, self.new_freq)
+
+    transforms.Resample = Resample
+    stub.load, stub.save = load, save
+    stub.functional, stub.transforms = functional, transforms
+    return stub
+
+
+def ensure_torchaudio_stub(force=False):
+    """torchaudio import + asal load jaancho; toota ho toh stub lagao.
+    Lautata hai True agar stub laga. ACE import se PEHLE chalana hai,
+    warna audio_utils ka `import torchaudio` wahi gir jayega."""
+    if not force:
+        try:
+            import torchaudio
+            # Sirf import kaafi nahi: torchcodec/ffmpeg mismatch par
+            # import chal jata hai, load girta hai. Chhoti wav se jaancho.
+            import soundfile as sf
+            with tempfile.TemporaryDirectory() as d:
+                p = os.path.join(d, "probe.wav")
+                sf.write(p, [0.0] * 480, 48000, format="WAV")
+                torchaudio.load(p)
+            return False
+        except Exception as e:
+            _log(f"torchaudio toota mila ({type(e).__name__}: "
+                 f"{str(e)[:160]}) — soundfile stub laga raha hoon")
+    stub = _make_torchaudio_stub()
+    for name in [m for m in sys.modules
+                 if m == "torchaudio" or m.startswith("torchaudio.")]:
+        del sys.modules[name]
+    sys.modules["torchaudio"] = stub
+    sys.modules["torchaudio.functional"] = stub.functional
+    sys.modules["torchaudio.transforms"] = stub.transforms
+    return True
+
+
 def ensure_repo(repo_dir):
-    """ACE-Step 1.5 clone + deps (flash-attn hata kar: T4 par nahi chalta,
-    pt backend ko chahiye bhi nahi). Pehle se ho toh dobara nahi."""
+    """ACE-Step 1.5 clone + deps (flash-attn aur torch-parivaar pin
+    hata kar — wajah upar _DROP_PKGS par). Pehle se ho toh dobara nahi."""
     if not os.path.isdir(os.path.join(repo_dir, "acestep")):
         subprocess.run(["git", "clone", "--depth", "1", ACE_REPO, repo_dir],
                        check=True)
-    marker = os.path.join(repo_dir, ".ace_deps_installed")
+    # v2 marker: purane marker wale session mein bhi naye saaf deps
+    # ek baar phir lagein (purana run torch downgrade kar chuka tha).
+    marker = os.path.join(repo_dir, ".ace_deps_installed_v2")
     if not os.path.exists(marker):
         req = os.path.join(repo_dir, "requirements.txt")
-        lines = [l for l in open(req, encoding="utf-8")
-                 if "flash" not in l.lower()] if os.path.exists(req) else []
-        clean = os.path.join(repo_dir, "req_noflash.txt")
+        lines = clean_requirements(open(req, encoding="utf-8")) \
+            if os.path.exists(req) else []
+        clean = os.path.join(repo_dir, "req_kaggle.txt")
         open(clean, "w", encoding="utf-8").writelines(lines)
         subprocess.run([sys.executable, "-m", "pip", "install", "-q",
                         "-r", clean], check=True)
@@ -211,6 +336,7 @@ def generate(jobs, out_dir, repo_dir, audio_format="wav"):
          "(HF_HUB_DISABLE_XET=1, pehli baar ~9-10GB)")
     sys.path.insert(0, repo_dir)
     os.chdir(repo_dir)
+    ensure_torchaudio_stub()  # ACE import se pehle, warna wahi girega
     from acestep.handler import AceStepHandler
     from acestep.llm_inference import LLMHandler
     from acestep.inference import (GenerationParams, GenerationConfig,

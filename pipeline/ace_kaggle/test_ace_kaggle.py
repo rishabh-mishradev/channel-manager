@@ -108,6 +108,46 @@ def test_xet_disabled_progress_log():
     assert os.environ.get("HF_HUB_DISABLE_XET") == "1"
 
 
+def test_torchaudio_pin_drop_stub():
+    # Kaggle Python 3.13 + torch 2.11 par ACE ka torchaudio==2.10
+    # pin load fail karta hai — pin hate, stub soundfile se chale.
+    lines = ["torch==2.10.0+cu128; sys_platform == 'linux'\n",
+             "torchaudio==2.10.0+cu128; sys_platform == 'linux'\n",
+             "torchvision==0.25.0+cu128\n", "torchcodec>=0.9.1\n",
+             "torchao>=0.16.0,<0.17.0\n",
+             "--extra-index-url https://download.pytorch.org/whl/cu128\n",
+             "flash-attn; sys_platform == 'linux'\n",
+             "soundfile>=0.13.1\n", "transformers>=4.51.0,<4.58.0\n"]
+    kept = "".join(kg.clean_requirements(lines))
+    for gone in ("torch==", "torchaudio", "torchvision", "torchcodec",
+                 "torchao", "flash", "download.pytorch.org"):
+        assert gone not in kept, gone
+    assert "soundfile" in kept and "transformers" in kept
+    assert kg.ensure_torchaudio_stub(force=True) is True
+    import torchaudio
+    assert torchaudio.__version__ == "stub-soundfile"
+    assert callable(torchaudio.load) and callable(torchaudio.save)
+    assert callable(torchaudio.functional.resample)
+    assert callable(torchaudio.transforms.Resample)
+    try:
+        import soundfile, torch  # noqa: F401
+    except Exception:
+        return  # VM par torch/soundfile nahi — roundtrip Kaggle par
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "t.wav")
+        torchaudio.save(p, torch.zeros(2, 4800), 48000)
+        wav, sr = torchaudio.load(p)
+        assert sr == 48000 and wav.shape == (2, 4800)
+        assert torchaudio.transforms.Resample(48000, 24000)(wav).shape[-1] \
+            == 2400
+    here = os.path.dirname(os.path.abspath(__file__))
+    nb = json.load(open(os.path.join(here, "ace_kaggle.ipynb"),
+                        encoding="utf-8"))
+    nb_src = "\n".join("".join(c.get("source", [])) for c in nb["cells"])
+    assert "ensure_torchaudio_stub" in nb_src
+    assert "clean_requirements" in nb_src
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:
