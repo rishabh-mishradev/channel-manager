@@ -14,7 +14,9 @@ _REAL_BAN = ["painting", "painterly", "anime", "cartoon",
              "illustration", "cgi", "digital_art", "stock_photo"]
 FORMAT_RULES = {
     "snap": {"allowed": ["photo_realistic", "real_life_photo", "comedy",
-                         "shayari", "song", "ken_burns"],
+                         "shayari", "song", "ken_burns", "real_photo",
+                         "animation_2d", "two_character", "typography",
+                         "shayari_photo", "song_video"],
              "banned": _REAL_BAN},
     "ramtech": {"allowed": ["screen_record", "ui_demo", "dashboard", "face",
                             "motion_graphics", "motion_graphics_explainer",

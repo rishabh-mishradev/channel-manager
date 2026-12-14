@@ -471,6 +471,18 @@ def script_lines(job, history=None, hook=None):
     """history/hook milein toh dynamic engine dedupe + rotation ke
     saath script banata hai (generation queue se aata hai); na milein
     toh purana raasta. Hook line script ki pehli line pakki."""
+    if job.get("channel") == "snap":
+        # SnapBakchod plan: visual mode/comedy engine alag,
+        # last-60 script/visual/audio no-repeat.
+        import snap_engine
+        plan = snap_engine.pick_plan(
+            job.get("snap_history"), seed=job.get("id", ""),
+            kind=job.get("kind"), topic=job.get("topic", ""))
+        job["snap_plan"] = plan
+        if not job.get("topic"):
+            job["topic"] = (f"SnapBakchod {plan['comedy_engine']} "
+                            f"comedy, visual {plan['visual_mode']}, "
+                            f"hook {plan['hook']}")
     if job["lines"]:
         return job["lines"], "rishabh-ke-shabd"
     if job["kind"] == "editing":

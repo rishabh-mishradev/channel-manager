@@ -572,11 +572,15 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
     """State ke saare queued job chalao, nateeja state mein likho.
     Wapas summary list (secret kabhi nahi, file path sirf naam)."""
     env = env if env is not None else os.environ
+    # Nightly limit redesign (14 Dec): channel-quota based —
+    # Snap 3/raat (20 reel/week), Editing/RamTech 2-2, kul seema
+    # env se badli ja sakti hai. Purana flat 3 khatm.
+    import snap_engine
+    _limits = snap_engine.nightly_limits(env)
     if limit is None:
-        try:
-            limit = int(env.get("GENERATION_JOBS_LIMIT") or 3)
-        except ValueError:
-            limit = 3
+        limit = _limits["total"]
+    _per_channel = _limits["per_channel"]
+    _channel_run = {}
     queued = supabase_sync.find_queued_jobs(state)
     # Dispatch test-reel sabse pehle — purani queue limit kha kar
     # asal MP4 saboot rok nahi sakti (run #3 jad, 14 Dec).
@@ -604,13 +608,16 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 str(item.get("reel_kind") or "").lower() == "song"
                 or str(item.get("generation_kind") or "").lower() in
                 ("song_reel", "song_video", "gaana_video")))
-        if idx >= max(0, limit):
+        _ch = item.get("channel") or "snap"
+        if idx >= max(0, limit) or _channel_run.get(_ch, 0) >= \
+                _per_channel.get(_ch, 2):
             summary.append({
                 "id": item.get("id"), "container": entry["container"],
                 "kind": kind, "generation_status": "queued",
                 "media_url": "", "artifact": "", "route": "",
-                "error": f"ek raat mein {limit} job ki seema — agle "
-                         "nightly mein chalega (GENERATION_JOBS_LIMIT)",
+                "error": f"raat ki seema (kul {limit}, "
+                         f"{_ch} {_per_channel.get(_ch, 2)}) — agle "
+                         "nightly mein chalega",
                 "media_note": ""})
             continue
         if is_song and songs_run >= max(0, song_cap):
@@ -633,6 +640,8 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
         # FrameWala persistent history: last-50 cooldown state se.
         run_item["variety_history"] = list(
             state.get("framewalaHistory") or [])
+        run_item["snap_history"] = list(state.get("snapHistory") or [])
+        _channel_run[_ch] = _channel_run.get(_ch, 0) + 1
         ch = item.get("channel") or "snap"
         suffix = f" | {supabase_sync.CHANNEL_NAMES.get(ch, '')}"
         title = str(item.get("title") or "")
@@ -664,6 +673,15 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
         result = run_job(run_item, job_dir, env=env, runners=runners,
                          uploader=uploader)
         supabase_sync.apply_job_result(state, item.get("id"), result)
+        snap_plan = (result.get("snap_plan")
+                     or run_item.get("snap_plan") or {})
+        if snap_plan.get("combo_key") and result.get(
+                "generation_status") == "done":
+            try:
+                import snap_engine as _se
+                _se.append_history(state, snap_plan)
+            except Exception:
+                pass
         variety = (result.get("variety") or run_item.get("variety")
                    or {})
         if variety.get("recipe") and result.get(
