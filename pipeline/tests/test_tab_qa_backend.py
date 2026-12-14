@@ -53,6 +53,7 @@ PACK = {
 }
 
 STATE = {
+    "noveltyLedger": [],
     "posts": [
         {"id": "p1", "channel": "snap", "title": "Meri reel",
          "status": "IDEA", "analysisNote": "purana note",
@@ -151,7 +152,7 @@ def main():
                    "baar-baar.", "source": "local-dynamic-engine"},
     ]}
     g_state, g_summ = supabase_sync.merge_pack_into_state(
-        {"posts": []}, guard_pack, now="2026-12-14T20:31:00Z")
+        {"noveltyLedger": [], "posts": []}, guard_pack, now="2026-12-14T20:31:00Z")
     g_titles = [p["title"] for p in g_state["posts"]]
     check("format guard: banned post state mein nahi gaye",
           not any(t in g_titles for t in (
@@ -195,7 +196,7 @@ def main():
                                       ("ramtech", "cafe QR demo"),
                                       ("editing", "wedding before after"))]
     _, asal_summ = supabase_sync.merge_pack_into_state(
-        {"posts": []}, {"prompts": asal_prompts},
+        {"noveltyLedger": [], "posts": []}, {"prompts": asal_prompts},
         now="2026-12-14T20:31:00Z")
     check("format guard: asal nightly prompt teeno channel pass",
           asal_summ["posts_added"] == 3
@@ -250,7 +251,7 @@ def main():
                 f.write(b"\x00" * 2048)
             return generation_jobs._done(path, "reel.mp4")
 
-        state2 = {"posts": [{"id": "p9", "channel": "snap",
+        state2 = {"noveltyLedger": [], "posts": [{"id": "p9", "channel": "snap",
                              "title": "Done wali", "status": "IDEA",
                              "generation_status": "queued",
                              "generation_kind": "reel"}],
@@ -268,7 +269,7 @@ def main():
               and state2["posts"][0]["media_url"].endswith("reel.mp4"))
 
         # uploader fail = done par URL khaali, wajah saaf
-        state3 = {"posts": [{"id": "p10", "channel": "snap",
+        state3 = {"noveltyLedger": [], "posts": [{"id": "p10", "channel": "snap",
                              "title": "Artifact wali", "status": "IDEA",
                              "generation_status": "queued",
                              "generation_kind": "reel"}]}

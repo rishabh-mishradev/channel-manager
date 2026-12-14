@@ -5,7 +5,7 @@ def test_all():
     o=p0_amal.song_outputs()
     assert o['long']['aspect']=='16:9' and o['teaser']['aspect']=='9:16'
     assert o['long']['platform']!=o['teaser']['platform']
-    st={}
+    st={'noveltyLedger':[]}
     assert p0_amal.novelty_record(st,'snap',script='a')['ok']
     assert not p0_amal.novelty_check(st,'snap',script='a')['ok']
     assert p0_amal.novelty_check(st,'ramtech',script='a')['ok']  # channel alag

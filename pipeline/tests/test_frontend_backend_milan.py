@@ -37,7 +37,7 @@ ENV = {"SUPABASE_URL": "https://example.supabase.co",
        "SUPABASE_SERVICE_ROLE_KEY": "sb_secret_TEST_do_not_print"}
 USER_ROW = "11111111-2222-3333-4444-555555555555"
 NEWER_ROW = "22222222-2222-3333-4444-555555555555"
-STATE = {"posts": [{"id": "p1", "channel": "snap", "title": "Meri reel"}],
+STATE = {"noveltyLedger": [], "posts": [{"id": "p1", "channel": "snap", "title": "Meri reel"}],
          "updatedAt": "2026-12-14T10:00:00Z"}
 
 
@@ -57,13 +57,13 @@ def main():
     # ---- 1. row chunav ----
     # user row data wali + legacy nayi: user row hi, legacy nahi chhui
     op, seen = rows_opener([
-        {"id": "rishabh", "data": {"posts": [{"id": "purana"}]},
+        {"id": "rishabh", "data": {"noveltyLedger": [], "posts": [{"id": "purana"}]},
          "updated_at": "2026-12-14T23:00:00Z"},
         {"id": USER_ROW, "data": STATE,
          "updated_at": "2026-12-14T10:00:00Z"}])
     c = supabase_sync.SupabaseState(env=dict(ENV), opener=op)
     fetched = c.fetch()
-    c.upsert({"posts": [], "generation_jobs": [{"id": "j1"}]})
+    c.upsert({"noveltyLedger": [], "posts": [], "generation_jobs": [{"id": "j1"}]})
     check("data wali user-id row chuni, legacy nayi hone par bhi nahi",
           fetched["updatedAt"] == STATE["updatedAt"]
           and c.state_id == USER_ROW and c.row_source == "user-id")
@@ -77,7 +77,7 @@ def main():
     c = supabase_sync.SupabaseState(
         env=dict(ENV, SUPABASE_STATE_ROW_ID="pakki-row"), opener=op)
     c.fetch()
-    c.upsert({"posts": []})
+    c.upsert({"noveltyLedger": [], "posts": []})
     check("SUPABASE_STATE_ROW_ID env wali row hi padhi/likhi",
           "id=eq.pakki-row" in seen[0][1]
           and json.loads(seen[1][2])["id"] == "pakki-row"
@@ -107,11 +107,11 @@ def main():
 
     # do data wali user row: sabse nayi; ajnabi row kabhi nahi
     op, _ = rows_opener([
-        {"id": "ajnabi-row", "data": {"posts": [1]},
+        {"id": "ajnabi-row", "data": {"noveltyLedger": [], "posts": [1]},
          "updated_at": "2026-12-15T00:00:00Z"},
-        {"id": USER_ROW, "data": {"posts": [], "updatedAt": "purani"},
+        {"id": USER_ROW, "data": {"noveltyLedger": [], "posts": [], "updatedAt": "purani"},
          "updated_at": "2026-12-13T00:00:00Z"},
-        {"id": NEWER_ROW, "data": {"posts": [], "updatedAt": "nayi"},
+        {"id": NEWER_ROW, "data": {"noveltyLedger": [], "posts": [], "updatedAt": "nayi"},
          "updated_at": "2026-12-14T00:00:00Z"}])
     c = supabase_sync.SupabaseState(env=dict(ENV), opener=op)
     check("data wali user rows mein sabse nayi, ajnabi nahi chuni",
@@ -121,17 +121,17 @@ def main():
     op, seen = rows_opener([
         {"id": USER_ROW, "data": STATE,
          "updated_at": "2026-12-14T10:00:00Z"},
-        {"id": "rishabh", "data": {"posts": []},
+        {"id": "rishabh", "data": {"noveltyLedger": [], "posts": []},
          "updated_at": "2026-12-14T23:00:00Z"}])
     c = supabase_sync.SupabaseState(env=dict(ENV), opener=op)
-    c.upsert({"posts": []})
+    c.upsert({"noveltyLedger": [], "posts": []})
     check("upsert bina fetch ke legacy (galat) row par nahi gaya",
           seen[0][0] == "GET"
           and json.loads(seen[1][2])["id"] == USER_ROW)
 
     # ---- 2. generation_jobs canonical naam ----
     merged, _ = supabase_sync.merge_pack_into_state(
-        {"posts": [], "generationQueue": [
+        {"noveltyLedger": [], "posts": [], "generationQueue": [
             {"id": "g1", "channel": "snap", "generation_kind": "image",
              "status": "queued", "title": "hostel photo"}],
          "generation_jobs": [
@@ -145,7 +145,7 @@ def main():
     check("nightlyAnalytics merge se state mein gaya",
           merged["nightlyAnalytics"]["range"][1] == "2026-12-14")
 
-    linked = {"posts": [{"id": "p7", "channel": "snap",
+    linked = {"noveltyLedger": [], "posts": [{"id": "p7", "channel": "snap",
                          "title": "Judi reel", "status": "SCRIPT",
                          "script": "pehli\ndusri",
                          "generation_status": "queued",
@@ -185,7 +185,7 @@ def main():
           supabase_sync.find_queued_jobs(linked) == [])
 
     # blocked nateeja bhi dono jagah wajah ke saath
-    linked2 = {"posts": [{"id": "p8", "channel": "snap", "title": "Ruki",
+    linked2 = {"noveltyLedger": [], "posts": [{"id": "p8", "channel": "snap", "title": "Ruki",
                           "generation_status": "queued",
                           "analysisNote": ""}],
                "generation_jobs": [{"id": "j8", "post_id": "p8",

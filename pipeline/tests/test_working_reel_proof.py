@@ -11,7 +11,7 @@ import supabase_sync
 
 
 def test_seed_only_on_dispatch_and_once():
-    state = {"posts": [], "generation_jobs": []}
+    state = {"noveltyLedger": [], "posts": [], "generation_jobs": []}
     assert nightly_run.ensure_reel_job(state, {}) is None
     r = nightly_run.ensure_reel_job(state, {"ENSURE_REEL_JOB": "true"})
     assert r["seeded"] is True
@@ -27,7 +27,7 @@ def test_seed_only_on_dispatch_and_once():
 def test_test_reel_first_despite_old_queue():
     # Run #3 jad: purane queued reel job limit kha jate the.
     import tempfile; tmp_path = tempfile.mkdtemp()
-    state = {"posts": [{"id": f"old{i}", "channel": "snap",
+    state = {"noveltyLedger": [], "posts": [{"id": f"old{i}", "channel": "snap",
                         "status": "MAKING",
                         "generation_status": "queued",
                         "generation_kind": "reel"} for i in range(3)],
@@ -48,7 +48,7 @@ def test_test_reel_first_despite_old_queue():
 
 def test_done_job_moves_post_ready_with_media():
     import tempfile; tmp_path=tempfile.mkdtemp()
-    state = {"posts": [], "generation_jobs": []}
+    state = {"noveltyLedger": [], "posts": [], "generation_jobs": []}
     nightly_run.ensure_reel_job(state, {"ENSURE_REEL_JOB": "true"})
 
     def fake_reel(item, out_dir, env):
@@ -75,7 +75,7 @@ def test_done_job_moves_post_ready_with_media():
 
 def test_blocked_job_never_ready():
     import tempfile; tmp_path=tempfile.mkdtemp()
-    state = {"posts": [{"id": "p1", "channel": "snap", "status": "MAKING",
+    state = {"noveltyLedger": [], "posts": [{"id": "p1", "channel": "snap", "status": "MAKING",
                         "generation_status": "queued",
                         "generation_kind": "reel"}],
              "generation_jobs": []}

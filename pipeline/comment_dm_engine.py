@@ -211,6 +211,12 @@ def send_reply(reply, state=None, opener=None, today=None):
     if prev and prev.get("status") in ("sent", "attempting"):
         return {"status": "already-" + prev["status"], "dedup_key": dedup,
                 "note": "duplicate rok — ledger mein pehle se hai"}
+    _pb = posting._pending_block(
+        reply.get("channel"),
+        "youtube" if reply.get("platform") == "youtube" else "instagram")
+    if _pb:
+        return {"status": "blocked", "error": _pb["error"],
+                "dedup_key": dedup}
     allowed, why = posting.posting_gate(today=today)
     if not allowed:
         return {"status": "dry-run", "dry_run": True, "dedup_key": dedup, "note": why}

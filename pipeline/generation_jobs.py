@@ -193,6 +193,7 @@ def _run_song(item, out_dir, env):
         return _blocked(f"ACE_ROUTE samajh nahi aaya: {route!r} — "
                         "auto/official/fallback mein se do")
     attempts = []
+    quota_hit = False
     order = ((["official", "fallback"] if route == "auto" else [route])
              if hf_ok else [])
     if not hf_ok:
@@ -217,6 +218,7 @@ def _run_song(item, out_dir, env):
         err = job.get("error") or job.get("status") or "anjaan fail"
         attempts[-1] += f" ({str(err)[:160]})"
         if _quota_error(err):
+            quota_hit = True
             # ZeroGPU quota caller-wise hai — doosra Space wahi quota
             # hai, aur try karke waqt/quota mat jalao.
             attempts.append("quota khatm — fallback nahi chalaya")
@@ -244,7 +246,7 @@ def _run_song(item, out_dir, env):
         attempts.append("kaggle ffprobe fail: "
                         + "; ".join(probe["problems"])[:160])
     kaggle = _kaggle_jobs_file(item, payload, out_dir)
-    out = _waiting("WAITING_FOR_FREE_GPU",
+    out = _waiting("WAITING_FOR_FREE_QUOTA" if quota_hit else "WAITING_FOR_FREE_GPU",
                    "ACE-Step fail: " + " | ".join(attempts)
                    + " — " + str(kres.get("error") or "")[:200]
                    + ("; jobs file artifact mein surakshit hai"
@@ -339,8 +341,9 @@ def _run_thumbnail(item, out_dir, env):
     FLUX na mile toh A/B variant phir bhi banta hai par route/note
     mein saaf likhta hai ki FLUX nahi chala — jhootha FLUX daava nahi.
     item.require_flux=true ho toh FLUX bina blocked."""
-    channel = item.get("channel") if item.get("channel") in \
-        supabase_sync.CHANNEL_NAMES else "snap"
+    channel = item.get("channel")
+    if channel not in supabase_sync.CHANNEL_NAMES:
+        return _blocked(f"channel galat/khaali: {channel!r} — snap fallback band")
     title = str(item.get("thumbnail_title") or item.get("hook_line")
                 or item.get("title") or item.get("topic") or "").strip()
     # Nightly IDEA title ke peeche channel naam hota hai — thumbnail
@@ -433,8 +436,9 @@ def make_prompt_thumbnail(prompt, out_dir, env=None, uploader=None):
 
 def _run_reel(item, out_dir, env):
     import reel_factory as rf
-    channel = item.get("channel") if item.get("channel") in \
-        supabase_sync.CHANNEL_NAMES else "snap"
+    channel = item.get("channel")
+    if channel not in supabase_sync.CHANNEL_NAMES:
+        return _blocked(f"channel galat/khaali: {channel!r} — snap fallback band")
     kind = str(item.get("reel_kind") or "").strip().lower()
     if str(item.get("generation_kind") or "").lower() in (
             "song_reel", "song_video", "gaana_video"):
@@ -652,7 +656,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 str(item.get("reel_kind") or "").lower() == "song"
                 or str(item.get("generation_kind") or "").lower() in
                 ("song_reel", "song_video", "gaana_video")))
-        _ch = item.get("channel") or "snap"
+        _ch = item.get("channel")
         if idx >= max(0, limit) or _channel_run.get(_ch, 0) >= \
                 _per_channel.get(_ch, 2):
             summary.append({
@@ -683,6 +687,14 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                             "error": "ajnabee generation kind — blocked",
                             "media_note": ""})
             continue
+        if _ch not in supabase_sync.CHANNEL_NAMES:
+            summary.append({"id": item.get("id"), "container": entry["container"],
+                            "kind": kind, "generation_status": "blocked",
+                            "media_url": "", "artifact": "", "route": "",
+                            "error": f"channel galat/khaali: {_ch!r} — "
+                                     "snap fallback band, blocked",
+                            "media_note": ""})
+            continue
         # Novelty gate (Phase1): last-60 repeat script/hook = blocked,
         # generation quota barbaad nahi hoga.
         import channel_manifest as _cm
@@ -711,7 +723,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             state.get("framewalaHistory") or [])
         run_item["snap_history"] = list(state.get("snapHistory") or [])
         _channel_run[_ch] = _channel_run.get(_ch, 0) + 1
-        ch = item.get("channel") or "snap"
+        ch = _ch
         suffix = f" | {supabase_sync.CHANNEL_NAMES.get(ch, '')}"
         title = str(item.get("title") or "")
         if not run_item.get("hook_line") and title.endswith(suffix) \
@@ -833,7 +845,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 pass
         summary.append({
             "id": item.get("id"), "container": entry["container"],
-            "channel": item.get("channel") or "snap",
+            "channel": _ch,
             "kind": result.get("kind"),
             "generation_status": result["generation_status"],
             "generation_lifecycle": supabase_sync.lifecycle_of(

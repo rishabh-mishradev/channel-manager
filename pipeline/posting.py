@@ -33,6 +33,19 @@ def posting_gate(today=None, state=None):
     return channel_manifest.posting_allowed(today=today, state=state)
 
 
+def _pending_block(channel, platform):
+    """Direct entry bhi pending taala nahi todega: FrameWala/RamTech
+    distribution faisla baaki hai toh yt_upload/ig_post seedha bulane
+    par bhi network zero, status blocked."""
+    import channel_manifest
+    d = channel_manifest.destinations(
+        {"channel": channel, "destinations": [platform]})
+    if d["ok"]:
+        return None
+    return {"dry_run": True, "status": "blocked", "platform": platform,
+            "channel": channel, "error": d["wajah"], "note": d["wajah"]}
+
+
 def _check_channel(channel):
     if channel not in CHANNELS:
         raise ValueError(f"channel {channel!r} galat — {CHANNELS} mein se chuno")
@@ -185,6 +198,11 @@ def yt_upload(channel, title, description, tags, video_url=None,
     session URI sensitive hai, log/chat mein kabhi nahi.
     privacy default private; public Rishabh ki haan (gate) ke baad hi."""
     _check_channel(channel)
+    _pb = _pending_block(channel, "youtube")
+    if _pb:
+        _pb["payload"] = {"snippet": {"title": (title or "")[:100]},
+                          "status": {"privacyStatus": privacy}}
+        return _pb
     if privacy not in ("private", "unlisted", "public"):
         raise ValueError(f"privacy {privacy!r} galat")
     if chunk_size <= 0 or chunk_size % (256 * 1024):
@@ -299,6 +317,12 @@ def ig_post_reel(channel, video_url, caption, opener=None, today=None,
     generation_jobs.posting_plans jodta hai."""
     _check_channel(channel)
     uid = IG_USER_ID[channel]
+    _pb = _pending_block(channel, "instagram")
+    if _pb:
+        _pb.update(ig_user_id=uid, container_payload={
+            "media_type": "REELS", "video_url": video_url,
+            "caption": caption, "share_to_feed": "true"})
+        return _pb
     container = {"media_type": "REELS", "video_url": video_url,
                  "caption": caption, "share_to_feed": "true"}
     from media_host import validate_public_url
@@ -348,6 +372,11 @@ def ig_post_reel_resumable(channel, video_path, caption, opener=None,
     transport(method, url, headers, body)->(status, headers, body)."""
     _check_channel(channel)
     uid = IG_USER_ID[channel]
+    _pb = _pending_block(channel, "instagram")
+    if _pb:
+        _pb.update(ig_user_id=uid, route="resumable",
+                   video_path=video_path)
+        return _pb
     size = (os.path.getsize(video_path)
             if video_path and os.path.isfile(video_path) else None)
     allowed, why = posting_gate(today=today)

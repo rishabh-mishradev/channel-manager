@@ -59,7 +59,7 @@ class TestPromptDedupeHook(unittest.TestCase):
 
     def test_chaar_raat_prompt_hook_repeat_nahi(self):
         hist, hooks, seen_hash, seen_hooks = [], {}, set(), {}
-        state = {"posts": []}
+        state = {"noveltyLedger": [], "posts": []}
         for day in ("2026-12-14", "2026-12-15", "2026-12-16",
                     "2026-12-17"):
             pack = _pack(hist, hooks, day)
@@ -100,7 +100,7 @@ class TestPromptDedupeHook(unittest.TestCase):
 
             def fetch(self):
                 calls.append("fetch")
-                return {"posts": [],
+                return {"noveltyLedger": [], "posts": [],
                         "nightlyPromptHistory": ["purana-hash"],
                         "nightlyHookHistory": {"snap": ["pov"]}}
 
@@ -222,7 +222,7 @@ class TestAceSongJob(unittest.TestCase):
             jobs = json.load(open(kaggle))["jobs"]
             self.assertEqual(jobs[0]["id"], "s4")
             self.assertIn("la la", jobs[0]["lyrics"])
-        self.assertEqual(r["generation_status"], "WAITING_FOR_FREE_GPU")
+        self.assertEqual(r["generation_status"], "WAITING_FOR_FREE_QUOTA")
         self.assertIn("quota", r["generation_error"])
         self.assertEqual([c[0] for c in self.calls], ["official"])
 
@@ -243,7 +243,7 @@ class TestAceSongJob(unittest.TestCase):
         self.assertEqual(r["generation_status"], "WAITING_FOR_FREE_GPU")
 
     def test_ek_raat_ek_gaana_cap(self):
-        state = {"generation_jobs": [
+        state = {"noveltyLedger": [], "generation_jobs": [
             {"id": f"g{i}", "channel": "snap",
              "generation_kind": "song", "generation_status": "queued",
              "lyrics": ["la"]} for i in range(2)], "posts": []}
@@ -343,7 +343,7 @@ class TestFluxThumbnail(unittest.TestCase):
                          ["A", "B", "C"])
 
     def test_job_thumbnail_url_state_tak(self):
-        state = {"posts": [{"id": "p1", "channel": "snap",
+        state = {"noveltyLedger": [], "posts": [{"id": "p1", "channel": "snap",
                             "title": "Intezaar", "status": "IDEA",
                             "generation_status": "queued",
                             "generation_kind": "thumbnail"}]}

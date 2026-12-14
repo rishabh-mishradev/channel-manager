@@ -69,8 +69,10 @@ def test_quota_lifecycle():
     st = {"posts": [], "generation_jobs": [
         {"id": "j1", "channel": "snap", "generation_kind": "song",
          "generation_status": "WAITING_FOR_FREE_GPU"}]}
+    assert supabase_sync.find_queued_jobs(st) == []  # auto-requeue band
+    st["generation_jobs"][0]["generation_status"] = "queued"  # explicit resume
     jobs = supabase_sync.find_queued_jobs(st)
-    assert [j["item"]["id"] for j in jobs] == ["j1"]  # retry uthega
+    assert [j["item"]["id"] for j in jobs] == ["j1"]
     src = open(os.path.join(ROOT, "pipeline/generation_jobs.py"), encoding="utf-8").read()
     assert 'WAITING_FOR_FREE_GPU' in src and "_nov_cand" in src
     app = open(os.path.join(ROOT, "app.js"), encoding="utf-8").read()

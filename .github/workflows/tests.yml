@@ -26,18 +26,20 @@ jobs:
           python -m pip install -q pillow numpy
       - name: Pipeline tests (offline)
         run: |
-          fail=0
+          fail=0; pass=0; total=0
           for f in pipeline/tests/test_*.py; do
-            echo "== $f"
-            python "$f" || fail=1
+            total=$((total+1)); echo "== $f"
+            if python "$f"; then pass=$((pass+1)); else fail=$((fail+1)); fi
           done
-          exit $fail
+          echo "PIPELINE TOTALS: $pass/$total file PASS, $fail FAIL" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$fail" -eq 0 ]
       - name: JS tests (offline)
         if: always()
         run: |
-          fail=0
+          fail=0; pass=0; total=0
           for f in tests/*.test.js; do
-            echo "== $f"
-            node "$f" || fail=1
+            total=$((total+1)); echo "== $f"
+            if node "$f"; then pass=$((pass+1)); else fail=$((fail+1)); fi
           done
-          exit $fail
+          echo "JS TOTALS: $pass/$total file PASS, $fail FAIL" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$fail" -eq 0 ]

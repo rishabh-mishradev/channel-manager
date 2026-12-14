@@ -24,7 +24,7 @@ def check(name, fn):
 
 
 def _state(kind="reel"):
-    return {"posts": [{"id": "p1", "channel": "snap", "title": "T",
+    return {"noveltyLedger": [], "posts": [{"id": "p1", "channel": "snap", "title": "T",
                        "script": "line1\nline2", "status": "MAKING",
                        "generation_status": "queued"}],
             "generation_jobs": [{"id": "j1", "post_id": "p1",

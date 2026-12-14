@@ -725,8 +725,8 @@ def normalize_generation_jobs(state):
     # Ledger/registry purane state mein na hon toh khaali se shuru —
     # ye load-boundary hai; novelty_gate khud missing ledger par
     # blocked hi rahega (kharab type yahan theek nahi hoga).
-    if "noveltyLedger" not in state:
-        state["noveltyLedger"] = []
+    # noveltyLedger missing = missing hi rahega (khaali bana kar
+    # novelty gate ko dhokha nahi) — gate NOVELTY_CHECK_BLOCKED dega.
     if "assetRegistry" not in state:
         state["assetRegistry"] = []
     return state
@@ -809,11 +809,9 @@ def find_queued_jobs(state):
                 int(job.get("retry_count") or 0) < 3:
             job["generation_status"] = "queued"   # upload retry: dobara render+upload
             job["generation_lifecycle"] = "queued"
-        if job.get("generation_status") in (
-                "WAITING_FOR_FREE_QUOTA", "WAITING_FOR_FREE_GPU",
-                "waiting_for_free_quota", "waiting_for_free_gpu"):
-            job["generation_status"] = "queued"  # quota wait retry
-            job["generation_lifecycle"] = "queued"
+        # WAITING_* auto-requeue BAND: quota/GPU pakka khula ho tab
+        # explicit resume (status queued) par hi chalega — har nightly
+        # uthakar quota jalana band.
         if job.get("generation_status") != "queued":
             continue
         if job.get("id") in seen_ids:
@@ -836,11 +834,7 @@ def find_queued_jobs(state):
                 and _stale_running(post):
             post["generation_status"] = "queued"
             post["generation_lifecycle"] = "queued"
-        if post.get("generation_status") in (
-                "WAITING_FOR_FREE_QUOTA", "WAITING_FOR_FREE_GPU",
-                "waiting_for_free_quota", "waiting_for_free_gpu"):
-            post["generation_status"] = "queued"
-            post["generation_lifecycle"] = "queued"
+        # WAITING_* post bhi auto-requeue nahi hoga (upar wala niyam).
         if post.get("generation_status") != "queued":
             continue
         if post.get("id") in queued_post_ids or post.get("id") in seen_ids:

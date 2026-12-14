@@ -20,7 +20,6 @@ def gate(state,channel,script="",visual="",audio="",hook=""):
             return {"ok":False,"status":"blocked","wajah":"last-60 novelty repeat","sig":filled}
     return {"ok":True,"sig":filled}
 def record(state,channel,job_id="",**kw):
-    if isinstance(state,dict) and "noveltyLedger" not in state: state["noveltyLedger"]=[]
     r=gate(state,channel,**kw)
     if not r["ok"]: return r
     led=state["noveltyLedger"]
