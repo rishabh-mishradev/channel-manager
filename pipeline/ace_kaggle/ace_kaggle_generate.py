@@ -21,7 +21,12 @@ kyunki vLLM/flash-attn Kaggle par install mein phansta hai aur T4
 Koi secret nahi chahiye: model public hai, HF token bina download hota
 hai. Token kabhi is file/jobs mein mat likho.
 """
-import argparse, json, os, re, shutil, subprocess, sys, time
+import argparse, json, os, re, shutil, subprocess, sys, threading, time
+
+# HF Xet download Kaggle par atak jata hai (~1.6 MB/s); band karne par
+# aam HTTP download ~11 MB/s chalta hai. Ye kisi bhi HF import se
+# PEHLE set hona chahiye, isliye file ke sabse upar hai.
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 
 DEFAULT_STYLE = ("Emotional Indian Punjabi-Hindi romantic sad acoustic "
                  "ballad, soulful male vocal, soft acoustic guitar, warm "
@@ -122,6 +127,30 @@ def check_env():
     return info
 
 
+def _log(msg):
+    print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+def _dir_mb(path):
+    total = 0
+    for root, _d, names in os.walk(path):
+        for n in names:
+            try:
+                total += os.path.getsize(os.path.join(root, n))
+            except OSError:
+                pass
+    return total / 2**20
+
+
+def _progress_watch(path, stop):
+    """Download ke dauraan har 30 sec mein size log — screen khaali
+    dekh kar 'atka hai kya' wala andaza khatm."""
+    t0 = time.time()
+    while not stop.wait(30):
+        _log(f"download progress: {_dir_mb(path):.0f} MB "
+             f"({int(time.time()-t0)}s se chal raha hai)")
+
+
 def ensure_repo(repo_dir):
     """ACE-Step 1.5 clone + deps (flash-attn hata kar: T4 par nahi chalta,
     pt backend ko chahiye bhi nahi). Pehle se ho toh dobara nahi."""
@@ -176,7 +205,10 @@ def generate(jobs, out_dir, repo_dir, audio_format="wav"):
     if not info["gpu"]:
         raise RuntimeError("GPU nahi mila — generation shuru hi nahi "
                            "kiya (fail-fast). " + info.get("note", ""))
+    _log("repo/deps jaanch shuru")
     ensure_repo(repo_dir)
+    _log("repo/deps taiyaar, model download/load shuru "
+         "(HF_HUB_DISABLE_XET=1, pehli baar ~9-10GB)")
     sys.path.insert(0, repo_dir)
     os.chdir(repo_dir)
     from acestep.handler import AceStepHandler
@@ -184,13 +216,22 @@ def generate(jobs, out_dir, repo_dir, audio_format="wav"):
     from acestep.inference import (GenerationParams, GenerationConfig,
                                    generate_music)
     dit = AceStepHandler()
-    ok = dit.initialize_service(
-        project_root=repo_dir, config_path="acestep-v15-turbo",
-        device="cuda", offload_to_cpu=True, offload_dit_to_cpu=True,
-        quantization=os.environ.get("ACE_QUANTIZATION") or None)
+    _stop = threading.Event()
+    threading.Thread(target=_progress_watch,
+                     args=(os.path.join(repo_dir, "checkpoints"), _stop),
+                     daemon=True).start()
+    try:
+        ok = dit.initialize_service(
+            project_root=repo_dir, config_path="acestep-v15-turbo",
+            device="cuda", offload_to_cpu=True, offload_dit_to_cpu=True,
+            quantization=os.environ.get("ACE_QUANTIZATION") or None)
+    finally:
+        _stop.set()
+    _log("DiT model taiyaar")
     if not _init_ok(ok):
         raise RuntimeError(f"DiT initialize fail (fail-fast, koi job "
                            f"nahi chala): {str(ok)[:300]}")
+    _log("LM download/load shuru")
     llm = LLMHandler()
     lm = os.environ.get("ACE_LM_MODEL", "acestep-5Hz-lm-1.7B")
     ok = llm.initialize(checkpoint_dir=os.path.join(repo_dir, "checkpoints"),

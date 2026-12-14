@@ -92,6 +92,22 @@ def test_no_editable_install_cloned_path():
     assert "sys.path.insert(0, repo_dir)" in nb_src
 
 
+def test_xet_disabled_progress_log():
+    # Kaggle par HF Xet download atak jata hai; script+notebook dono
+    # mein HF_HUB_DISABLE_XET=1 aur progress log pakka rahe.
+    here = os.path.dirname(os.path.abspath(__file__))
+    src = open(os.path.join(here, "ace_kaggle_generate.py"),
+               encoding="utf-8").read()
+    assert 'os.environ.setdefault("HF_HUB_DISABLE_XET", "1")' in src
+    assert src.index("HF_HUB_DISABLE_XET") < src.index("def generate")
+    assert "download progress" in src and "_progress_watch" in src
+    nb = json.load(open(os.path.join(here, "ace_kaggle.ipynb"),
+                        encoding="utf-8"))
+    nb_src = "\n".join("".join(c.get("source", [])) for c in nb["cells"])
+    assert "HF_HUB_DISABLE_XET" in nb_src and "download progress" in nb_src
+    assert os.environ.get("HF_HUB_DISABLE_XET") == "1"
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:
