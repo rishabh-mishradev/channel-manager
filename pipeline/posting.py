@@ -4,7 +4,7 @@ Rishabh ka aadesh (14 Dec 2026): system sab khud kare, par 16 Dec tak
 kuch post nahi; auto-posting bana ke rakho, chalu uske final OK ke baad.
 Isliye do taale:
   1. POSTING_ENABLED env — default "false". Sirf "true" par asal post.
-  2. POSTING_NOT_BEFORE env — default "2026-12-16". Us tareekh se pehle
+  2. POSTING_NOT_BEFORE env — default "2026-12-17" (16 tak band, 16 ke baad final OK). Us tareekh se pehle
      POSTING_ENABLED=true ho tab bhi post nahi.
 Dry-run mein network call bilkul nahi — payload wapas milta hai jaanch ke liye.
 
@@ -27,18 +27,10 @@ GRAPH = "https://graph.facebook.com/v21.0"
 
 
 def posting_gate(today=None):
-    """(allowed, wajah) — dono taale khule tabhi True."""
-    if os.environ.get("POSTING_ENABLED", "false").strip().lower() != "true":
-        return False, "POSTING_ENABLED=false — dry-run, kuch post nahi hoga"
-    not_before = os.environ.get("POSTING_NOT_BEFORE", "2026-12-16")
-    today = today or datetime.date.today()
-    try:
-        gate_date = datetime.date.fromisoformat(not_before)
-    except ValueError:
-        return False, f"POSTING_NOT_BEFORE galat hai ({not_before}) — suraksha ke liye band"
-    if today < gate_date:
-        return False, f"{gate_date} se pehle posting band hai (Rishabh ka aadesh)"
-    return True, "posting chalu hai"
+    """(allowed, wajah) — manifest ek source: 16 Dec tak band,
+    16 ke baad sirf final OK (POSTING_ENABLED=true) par chalu."""
+    import channel_manifest
+    return channel_manifest.posting_allowed(today=today)
 
 
 def _check_channel(channel):

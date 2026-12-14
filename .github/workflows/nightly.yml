@@ -17,7 +17,7 @@
 #   Service role key SIRF yahan GitHub Secret mein — browser/app/chat
 #   mein kabhi nahi. Na ho toh sync saaf skip + artifact fallback.)
 # POSTING GATE (Rishabh, 14 Dec 2026): 16 Dec tak kuch post nahi.
-# POSTING_ENABLED=false + POSTING_NOT_BEFORE=2026-12-16 dono taale.
+# POSTING_ENABLED=false + POSTING_NOT_BEFORE=2026-12-17 (16 tak band, 16 ke baad final OK) dono taale.
 # Chalu karna ho toh Rishabh ke final OK ke baad hi POSTING_ENABLED=true.
 name: nightly-channel-loop
 on:
@@ -62,7 +62,7 @@ jobs:
       - name: Nightly chakkar (pack + queued job + Supabase sync)
         env:
           POSTING_ENABLED: "false"
-          POSTING_NOT_BEFORE: "2026-12-16"
+          POSTING_NOT_BEFORE: "2026-12-17"
           ACE_ENABLED: "true"
           # Song job asal raasta: official Space, fail par fallback
           # Spaces; quota khatm par fallback band (code mein gate).

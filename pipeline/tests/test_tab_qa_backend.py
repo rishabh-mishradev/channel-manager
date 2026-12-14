@@ -392,7 +392,7 @@ def main():
         root, ".github/workflows/nightly.yml")).read()
     check("nightly mein dono taale band",
           'POSTING_ENABLED: "false"' in nightly_yml
-          and 'POSTING_NOT_BEFORE: "2026-12-16"' in nightly_yml)
+          and 'POSTING_NOT_BEFORE: "2026-12-17"' in nightly_yml)
     check("nightly supabase secret env se (value code mein nahi)",
           "secrets.SUPABASE_SERVICE_ROLE_KEY" in nightly_yml
           and "secrets.SUPABASE_URL" in nightly_yml

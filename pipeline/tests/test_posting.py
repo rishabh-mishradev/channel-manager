@@ -30,11 +30,13 @@ def main():
     # enabled par 16 Dec se pehle = phir bhi band
     os.environ["POSTING_ENABLED"] = "true"
     allowed, why = posting.posting_gate(today=datetime.date(2026, 12, 15))
-    check("16 Dec se pehle band", not allowed and "2026-12-16" in why)
+    check("16 Dec se pehle band", not allowed and "2026-12-17" in why)
     r = posting.ig_post_reel("snap", "https://x/v.mp4", "cap", opener=boom)
     check("gate band toh ig dry-run hi", r["dry_run"] in (True, False) and r.get("dry_run") is not None)
     allowed, _ = posting.posting_gate(today=datetime.date(2026, 12, 16))
-    check("16 Dec ko gate khul sakta hai", allowed)
+    check("16 Dec tak band (asal niyam)", not allowed)
+    allowed, _ = posting.posting_gate(today=datetime.date(2026, 12, 17))
+    check("16 ke baad final OK par gate khul sakta hai", allowed)
 
     # gate khula + secret nahi = saaf error, nakli post nahi
     os.environ["POSTING_NOT_BEFORE"] = "2026-01-01"

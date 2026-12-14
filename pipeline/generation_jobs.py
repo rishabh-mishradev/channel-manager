@@ -632,6 +632,18 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                          "agle nightly mein chalega",
                 "media_note": ""})
             continue
+        # Novelty gate (Phase1): last-60 repeat script/hook = blocked,
+        # generation quota barbaad nahi hoga.
+        import channel_manifest as _cm
+        _nov = _cm.novelty_gate(state, _ch if _ch in _cm.CHANNELS else "snap",
+                                script=str(item.get("script") or ""),
+                                hook=str(item.get("hook_line") or item.get("title") or ""))
+        if not _nov["ok"] and "repeat" in _nov["wajah"]:
+            summary.append({"id": item.get("id"), "container": entry["container"],
+                            "kind": kind, "generation_status": "blocked",
+                            "media_url": "", "artifact": "", "route": "",
+                            "error": _nov["wajah"], "media_note": ""})
+            continue
         if is_song:
             songs_run += 1
         job_dir = os.path.join(out_dir, str(item.get("id") or "job"))
@@ -871,8 +883,8 @@ def posting_plans(state, local_files=None, today=None, poster=None):
         channel = post.get("channel")
         if channel not in supabase_sync.CHANNEL_NAMES:
             continue
-        import ramtech_p0 as _rp3
-        _av = _rp3.approval_valid(post)
+        import channel_manifest as _cm3
+        _av = _cm3.approval_valid(post)
         if post.get("approval_fingerprint") and not _av["ok"]:
             plans.append({"id": post.get("id"), "channel": channel,
                           "status": "blocked", "error": _av["wajah"]})

@@ -47,7 +47,7 @@ class GateDryRun(Base):
                               transport=boom,
                               today=datetime.date(2026, 12, 15))
         self.assertTrue(r["dry_run"])
-        self.assertIn("2026-12-16", r["note"])
+        self.assertIn("2026-12-17", r["note"])
 
     def test_galat_not_before_band(self):
         os.environ.update(POSTING_ENABLED="true", POSTING_NOT_BEFORE="kal")
