@@ -1413,16 +1413,17 @@ def quality_gate(bg_images, lines, kind, audio_meta=None,
 
 # ----------------------------------------------------------------- render
 def _overlay_pill(img, job, idx, total):
-    """Upar-left sirf channel logo/naam — Rishabh 14 Dec: progress
-    bindu/dots bilkul nahi, kind label (Shayari/Gaana) bhi nahi."""
+    """Pehle jaisa logo pill (channel + kind), sirf progress
+    bindu/dots nahi — Rishabh 14 Dec sudhaar."""
     from PIL import ImageDraw, ImageFont
     d = ImageDraw.Draw(img, "RGBA")
-    label = CHANNEL_NAMES[job['channel']]
+    label = f"{CHANNEL_NAMES[job['channel']]}  ·  {KIND_LABELS.get(job['kind'], job['kind'])}"
     font = ImageFont.truetype(SANS, 40)
     tw = d.textlength(label, font=font)
-    _rr(d, [48, 110, 48 + tw + 56, 182], 36, fill=(8, 10, 24, 165),
+    _rr(d, [48, 110, 48 + tw + 96, 182], 36, fill=(8, 10, 24, 165),
         outline=(255, 196, 96, 200), width=2)
-    d.text((76, 146), label, font=font, fill=(255, 244, 224), anchor="lm")
+    d.ellipse([72, 132, 100, 160], fill=(255, 140, 40, 255))
+    d.text((116, 146), label, font=font, fill=(255, 244, 224), anchor="lm")
     return img
 
 
@@ -1539,8 +1540,7 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
               f":x='iw/2-(iw/zoom/2)+{pan}*(on/{frames}-0.5)'"
               f":y='ih/2-(ih/zoom/2)-30*(on/{frames}-0.5)'"
               f":d={frames}:s=1080x1920:fps=30"
-              + ("" if job["kind"] == "shayari" else
-                 "," + _drawtext_chain(job, line, dur, tmp, timings))
+              + "," + _drawtext_chain(job, line, dur, tmp, timings)
               + ",unsharp=5:5:0.55:5:5:0.0,eq=saturation=1.06:contrast=1.02,format=yuv420p")
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", bg_png,
                         "-vf", vf, "-t", str(dur), "-c:v", "libx264",

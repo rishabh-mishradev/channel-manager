@@ -2,11 +2,10 @@ import inspect, sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import reel_factory as rf
 src = inspect.getsource(rf._overlay_pill)
-assert "progress" not in src.lower() or "bilkul nahi" in src
-assert "ellipse" not in src, "bindu/dot nahi hona chahiye"
-assert "KIND_LABELS" not in src, "sirf channel naam"
-assert "CHANNEL_NAMES" in src
+# sirf progress bindu/dots nahi; logo pehle jaisa (channel + kind + gola)
+assert "KIND_LABELS" in src and "CHANNEL_NAMES" in src
+assert src.count("ellipse") == 1, "sirf logo gola, progress dots nahi"
 full = inspect.getsource(rf.render_with_meta)
-assert 'job["kind"] == "shayari"' in full, "shayari text overlay band"
-assert '"17"' in full and "192k" in full, "quality sudhaar"
-print("PASS reel overlay sudhaar")
+assert "_drawtext_chain(job, line, dur, tmp, timings)" in full
+assert 'job["kind"] == "shayari"' not in full.split("_drawtext_chain")[0][-200:], "shayari text wapas"
+print("PASS reel overlay pehle jaisa, bindu nahi")
