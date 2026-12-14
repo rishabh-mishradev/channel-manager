@@ -461,6 +461,33 @@ def _run_reel(item, out_dir, env):
         audio_path = song["file"]
         if not lines:
             lines = _lines(item, limit=6)
+        # Gaana = DO alag MP4 (Gate 6): full 16:9 YouTube +
+        # teaser 9:16 <=30s Instagram, dono ffprobe jaanch ke saath.
+        # Ek 9:16 poora-gaana render purana raasta tha — woh na
+        # teaser tha na long, isliye band.
+        import song_video
+        job["lines"] = lines
+        meta = song_video.render_song_outputs(
+            job, lines, out_dir, audio_path)
+        outs = meta["outputs"]
+        if meta.get("status") != "preview-ready":
+            out = _blocked("gaana video quality/ffprobe gate par "
+                           "ruka: " + "; ".join(meta.get("reasons")
+                                                 or ["gate fail"]))
+            out["file"] = outs["teaser"]["file"]
+            out["artifact"] = outs["teaser"]["artifact"]
+            out["song_outputs"] = outs
+            return out
+        # Primary file teaser (app player 9:16); long alag upload
+        # hoga run_job mein, dono asset registry mein alag jayenge.
+        return _done(outs["teaser"]["file"], outs["teaser"]["artifact"],
+                     {"route": meta.get("background_source") or "",
+                      "duration_sec": meta.get("duration_sec"),
+                      "probe": outs["teaser"]["probe"],
+                      "song_outputs": outs,
+                      "audio_sha256": meta.get("audio_sha256") or "",
+                      "source": "channel-manager-generated",
+                      "rights": "own-generated"})
     if not lines:
         # Dedupe + hook rotation queue tak: history/hook item mein
         # run_queued_jobs state se bhar kar deta hai (_prompt_history).
@@ -613,6 +640,41 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
             result["media_note"] = ("public URL nahi bana "
                                     f"({up.get('error')}) — file "
                                     "nightly artifact mein hai")
+    # Gaana do MP4: teaser primary upload ho gaya, long (16:9) bhi
+    # alag upload — ek ka URL dusre ka saboot nahi. Long fail toh
+    # poora job rendered (retry), done jhooth nahi.
+    _outs = result.get("song_outputs") or {}
+    if (result.get("generation_status") == "done" and uploader
+            and isinstance(_outs, dict) and _outs.get("long")):
+        _raw_id = str(item.get('id') or 'job')
+        _seg = _raw_id if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", _raw_id) \
+            else "job-" + hashlib.sha1(_raw_id.encode()).hexdigest()[:12]
+        for _key in ("teaser", "long"):
+            _o = _outs.get(_key) or {}
+            if _key == "teaser" and result.get("media_url"):
+                _o["media_url"] = result["media_url"]
+                _o["media_path"] = result.get("media_path") or ""
+                _o["upload_status"] = "uploaded"
+                continue
+            if not _o.get("file"):
+                continue
+            _path = f"generation/{_seg}/{os.path.basename(_o['file'])}"
+            try:
+                _up = uploader(_o["file"], _path)
+            except Exception as e:  # noqa: BLE001
+                _up = {"error": supabase_sync.redact(str(e), env)}
+            if _up.get("url"):
+                _o["media_url"] = _up["url"]
+                _o["media_bucket"] = _up.get("bucket") or ""
+                _o["media_path"] = _up.get("object_path") or _path
+                _o["upload_status"] = "uploaded"
+            else:
+                _o["upload_status"] = "failed"
+                result["generation_status"] = "rendered"
+                result["upload_status"] = "failed"
+                result["generation_error"] = (
+                    f"gaana {_key} MP4 bana par upload fail: "
+                    f"{_up.get('error')} — agla nightly retry karega")
     return result
 
 
@@ -819,7 +881,10 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 else:
                     _ar = _reg.register(
                         state, _sha, _ch, str(item.get("id") or ""),
-                        content_type=str(kind or ""),
+                        content_type=str(
+                            "song_teaser" if (result.get("song_outputs")
+                                              or {}).get("long")
+                            else kind or ""),
                         source=str(result.get("source") or
                                    item.get("source") or
                                    "channel-manager-generated"),
@@ -831,11 +896,55 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                             item.get("thumbnail_sha256") or ""),
                         audio_sha=str(result.get("audio_sha256") or
                                       item.get("audio_sha256") or ""))
+                # Gaana do MP4: long bhi alag asset (alag SHA,
+                # content_type song_long, wahi audio_sha) — primary
+                # teaser register hone se long ka saboot nahi banta.
+                _outs2 = result.get("song_outputs") or {}
+                if _ar["ok"] and isinstance(_outs2, dict) \
+                        and (_outs2.get("long") or {}).get("file"):
+                    _lsha = _reg.sha_of_file(_outs2["long"]["file"])
+                    _lar = (_reg.register(
+                        state, _lsha, _ch, str(item.get("id") or ""),
+                        content_type="song_long",
+                        source=str(result.get("source") or
+                                   "channel-manager-generated"),
+                        rights=str(result.get("rights") or
+                                   "own-generated"),
+                        media_ref=str(_outs2["long"].get(
+                            "media_url") or ""),
+                        audio_sha=str(result.get("audio_sha256")
+                                      or ""))
+                        if _lsha else {"ok": False, "wajah":
+                                       "long MP4 exact file nahi "
+                                       "mili — asset register band"})
+                    if _lar["ok"]:
+                        _outs2["long"]["asset_id"] = (
+                            _lar.get("entry") or {}).get("asset_id", "")
+                        _outs2["teaser"]["asset_id"] = (
+                            _ar.get("entry") or {}).get("asset_id", "")
+                    else:
+                        _ar = _lar
                 if _ar["ok"]:
                     for _p in state.get("posts") or []:
                         if isinstance(_p, dict) and _p.get("id") in (
                                 item.get("id"), item.get("post_id")):
                             _p["asset_sha256"] = _sha
+                    # asset_id state wale song_outputs mein bhi —
+                    # apply_job_result registry se pehle chala tha.
+                    _so = result.get("song_outputs") or {}
+                    if _so.get("long"):
+                        for _c in ("posts", "generation_jobs"):
+                            for _it in state.get(_c) or []:
+                                if isinstance(_it, dict) and _it.get(
+                                        "id") in (item.get("id"),
+                                                  item.get("post_id")) \
+                                        and isinstance(
+                                            _it.get("song_outputs"), dict):
+                                    for _k in ("long", "teaser"):
+                                        if _k in _it["song_outputs"]:
+                                            _it["song_outputs"][_k][
+                                                "asset_id"] = _so[_k].get(
+                                                    "asset_id", "")
                 else:
                     result["generation_status"] = "blocked"
                     result["generation_error"] = _ar["wajah"]
@@ -856,7 +965,10 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                         hook=str(item.get("hook_line") or item.get("title") or ""),
                         demo=str(item.get("visual_source") or "real"),
                         cta=str(item.get("cta") or ""), job_id=str(item.get("id") or ""))
-                if kind in ("song", "song_reel"):
+                if kind in ("song", "song_reel") and not result.get(
+                        "song_outputs"):
+                    # Descriptor sirf tab jab asal MP4 nahi bane —
+                    # bane hue outputs ko descriptor se mitana band.
                     result["song_outputs"] = p0_amal.song_outputs()
             except Exception:
                 pass
@@ -882,6 +994,13 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             "route": result.get("route") or "",
             "error": result.get("generation_error") or "",
             "media_note": result.get("media_note") or "",
+            "song_outputs": {
+                k: {kk: v.get(kk) for kk in
+                    ("platform", "kind", "aspect", "width", "height",
+                     "artifact", "bytes", "duration_sec", "sha256",
+                     "asset_id", "media_url", "upload_status", "ok")}
+                for k, v in (result.get("song_outputs") or {}).items()
+                if isinstance(v, dict) and v.get("artifact")},
             "note": result.get("generation_note") or ""})
     return summary
 
@@ -1015,7 +1134,17 @@ def posting_plans(state, local_files=None, today=None, poster=None):
                           "error": "scheduleDate khaali — tareekh "
                                    "bina post band"})
             continue
-        if sched > today.isoformat():
+        import datetime as _dtv
+        try:
+            _sched_d = _dtv.date.fromisoformat(sched[:10])
+            if len(sched) > 10 and sched[10] not in "T ":
+                raise ValueError
+        except ValueError:
+            plans.append({"id": post.get("id"), "channel": channel,
+                          "status": "blocked",
+                          "error": f"scheduleDate galat: {sched} — post band"})
+            continue
+        if _sched_d > today:
             continue
         if channel not in supabase_sync.CHANNEL_NAMES:
             continue

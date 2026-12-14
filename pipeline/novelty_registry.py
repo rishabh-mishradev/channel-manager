@@ -26,6 +26,8 @@ def record(state,channel,job_id="",**kw):
     r=gate(state,channel,**kw)
     if not r["ok"]: return r
     led=state["noveltyLedger"]
+    if job_id and any(e.get("job_id")==job_id and e.get("channel")==channel for e in led):
+        return {**r,"duplicate":True}  # ramtech double-ledger band: ek job ek entry
     led.append({"channel":channel,"job_id":job_id,**{k+"_sig":v for k,v in r["sig"].items()}})
     del led[:-2000]
     return r

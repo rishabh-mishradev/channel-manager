@@ -38,8 +38,8 @@ def test_waiting_resume_duplicate_band():
     st = {"posts": [], "generation_jobs": [
         {"id": "j1", "post_id": "p1", "generation_status": "WAITING_FOR_FREE_GPU"},
         {"id": "j2", "post_id": "p1", "generation_status": "queued"}]}
-    assert ss.resume_waiting(st, "j1")["resumed"]
-    assert not ss.resume_waiting(st, "j1")["resumed"]  # dobara = no-op
+    assert ss.resume_waiting(st, "j1", env={"GROQ_API_KEY":"x"})["resumed"]
+    assert not ss.resume_waiting(st, "j1", env={"GROQ_API_KEY":"x"})["resumed"]  # dobara = no-op
     q = ss.find_queued_jobs(st)
     assert len(q) == 1, q  # ek post, ek hi kaam
 

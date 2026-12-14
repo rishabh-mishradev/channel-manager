@@ -785,7 +785,18 @@ def mark_job_running(state, job_id, now=None):
         "started_at": _now_iso(now), "_keep_generated_at": True}, now=now)
 
 
-def resume_waiting(state, job_id):
+def _free_provider_ready(job, env=None):
+    """Resume se pehle free provider pakka: gaana=Kaggle/HF chaabi,
+    baaki=koi free chaabi. Na ho toh WAITING hi rahe, queue nahi."""
+    import os
+    env = os.environ if env is None else env
+    kind = str(job.get("generation_kind") or "")
+    if kind in ("song", "song_reel"):
+        return bool(env.get("KAGGLE_KEY") or env.get("HF_TOKEN"))
+    return any(env.get(k) for k in ("GROQ_API_KEY","GEMINI_API_KEY",
+               "CLOUDFLARE_API_TOKEN","NVIDIA_API_KEY","HF_TOKEN"))
+
+def resume_waiting(state, job_id, env=None):
     """WAITING job explicit resume — ek hi baar. Dobara resume
     (already queued/done) duplicate nahi banayega, no-op."""
     normalize_generation_jobs(state)
@@ -793,6 +804,9 @@ def resume_waiting(state, job_id):
         if isinstance(job, dict) and job.get("id") == job_id:
             if str(job.get("generation_status") or "").upper() in (
                     "WAITING_FOR_FREE_GPU", "WAITING_FOR_FREE_QUOTA"):
+                if not _free_provider_ready(job, env):
+                    return {"ok": False, "resumed": False,
+                            "wajah": "free provider chaabi nahi — WAITING hi rahega"}
                 job["generation_status"] = "queued"
                 job["generation_lifecycle"] = "queued"
                 return {"ok": True, "resumed": True}
@@ -934,6 +948,20 @@ def apply_job_result(state, job_id, result, now=None):
                     item[field] = result[field]
             if result.get("artifact"):
                 item["generation_artifact"] = result["artifact"]
+            if isinstance(result.get("song_outputs"), dict) and any(
+                    isinstance(v, dict) and v.get("artifact")
+                    for v in result["song_outputs"].values()):
+                # Do MP4 ka hisaab state mein — runner-local file
+                # path nahi, artifact/SHA/probe/URL hi jayega.
+                item["song_outputs"] = {
+                    k: {kk: v.get(kk) for kk in
+                        ("platform", "kind", "aspect", "width",
+                         "height", "artifact", "bytes",
+                         "duration_sec", "sha256", "asset_id",
+                         "media_url", "media_path", "upload_status",
+                         "ok", "probe")}
+                    for k, v in result["song_outputs"].items()
+                    if isinstance(v, dict) and v.get("artifact")}
             item["generation_error"] = result.get("generation_error") or ""
             if not result.get("_keep_generated_at"):
                 item["generated_at"] = _now_iso(now)
