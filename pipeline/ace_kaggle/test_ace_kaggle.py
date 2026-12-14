@@ -195,6 +195,38 @@ def test_pre_ampere_float32_patch():
     assert "patch_pre_ampere" in nb_src and "pre-Ampere" in nb_src
 
 
+def test_auto_stop_timeout_contract():
+    """Kaggle band insaan par nahi: hard timeout + akhiri cell auto-band."""
+    import time as _t
+    assert kg.MAX_SECONDS_DEFAULT == 2700
+    old = kg.arm_timeout(1)
+    if old is None:
+        pass  # Windows par SIGALRM nahi — Kaggle Linux par hai
+    else:
+     try:
+        try:
+            _t.sleep(2)
+            raise AssertionError("timeout nahi laga")
+        except kg.GenerationTimeout:
+            pass
+     finally:
+        kg.disarm_timeout(old)
+    assert kg.arm_timeout(0) is None
+    here = os.path.dirname(os.path.abspath(__file__))
+    nb = json.load(open(os.path.join(here, "ace_kaggle.ipynb"),
+                        encoding="utf-8"))
+    cells = ["".join(c.get("source", [])) for c in nb["cells"]]
+    gen = [c for c in cells if "--format wav" in c]
+    assert gen and "timeout 3000" in gen[0] and \
+        "--max-seconds 2700" in gen[0], gen
+    last = cells[-1]
+    assert "AUTO-BAND" in last and "do_shutdown" in last and \
+        "os._exit(0)" in last, last[:200]
+    # zip cell auto-band se pehle hai — band hone par file surakshit
+    zi = next(i for i, c in enumerate(cells) if "make_archive" in c)
+    assert zi < len(cells) - 1
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

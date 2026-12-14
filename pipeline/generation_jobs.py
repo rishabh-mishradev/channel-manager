@@ -147,7 +147,16 @@ def _kaggle_jobs_file(item, payload, out_dir):
     try:
         os.makedirs(out_dir, exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
-            _json.dump({"jobs": [job]}, f, ensure_ascii=False, indent=2)
+            _json.dump({"jobs": [job],
+                        # Auto-band ka pakka bandobast notebook mein
+                        # hai; ye usi ka likha hua contract hai taaki
+                        # koi raasta insaan ke band karne par na tike.
+                        "kaggle_auto_stop": {
+                            "generation_timeout_seconds": 2700,
+                            "final_cell_stops_session": True,
+                            "zip_before_stop": "ace_out.zip",
+                            "quota_hours_per_week": 30}},
+                       f, ensure_ascii=False, indent=2)
         return path
     except OSError:
         return ""

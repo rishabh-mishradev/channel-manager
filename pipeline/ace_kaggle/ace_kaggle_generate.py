@@ -21,7 +21,7 @@ kyunki vLLM/flash-attn Kaggle par install mein phansta hai aur T4
 Koi secret nahi chahiye: model public hai, HF token bina download hota
 hai. Token kabhi is file/jobs mein mat likho.
 """
-import argparse, json, os, re, shutil, subprocess, sys, tempfile, threading, time, types
+import argparse, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, types
 
 # HF Xet download Kaggle par atak jata hai (~1.6 MB/s); band karne par
 # aam HTTP download ~11 MB/s chalta hai. Ye kisi bhi HF import se
@@ -32,6 +32,31 @@ DEFAULT_STYLE = ("Emotional Indian Punjabi-Hindi romantic sad acoustic "
                  "ballad, soulful male vocal, soft acoustic guitar, warm "
                  "piano, subtle tabla, mellow strings, intimate studio mix")
 ACE_REPO = "https://github.com/ACE-Step/ACE-Step-1.5.git"
+# Kaggle quota session khula rehne par bhi kat-ta hai — generation ki
+# hard seema. Notebook ka akhiri cell iske baad session khud band
+# karta hai; koi insaan band karne aaye, is par bharosa nahi.
+MAX_SECONDS_DEFAULT = 2700  # 45 minute: download+generation ke liye kaafi
+
+class GenerationTimeout(RuntimeError):
+    pass
+
+def arm_timeout(seconds):
+    """SIGALRM se hard timeout. seconds<=0 ya signal na mile toh None."""
+    if not seconds or int(seconds) <= 0 or not hasattr(signal, "SIGALRM"):
+        return None
+    def _boom(signum, frame):
+        raise GenerationTimeout(
+            f"generation {int(seconds)}s seema paar — quota bachane "
+            "ke liye khud band kiya gaya")
+    old = signal.signal(signal.SIGALRM, _boom)
+    signal.alarm(int(seconds))
+    return old
+
+def disarm_timeout(old):
+    if old is None:
+        return
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, old)
 
 # Rishabh ke diye hue lyrics (reel_factory.LYRICS wale hi shabd, badle nahi)
 DEFAULT_JOBS = [
@@ -506,6 +531,9 @@ def main(argv=None):
                     help="sirf jobs jaancho, GPU/network bilkul nahi")
     ap.add_argument("--check", action="store_true",
                     help="GPU/environment jaanch, generation nahi")
+    ap.add_argument("--max-seconds", type=int,
+                    default=MAX_SECONDS_DEFAULT,
+                    help="hard timeout (quota raksha); 0 = band nahi")
     a = ap.parse_args(argv)
     jobs = load_jobs(a.jobs)
     if a.dry_run:
@@ -521,8 +549,15 @@ def main(argv=None):
         print("GPU bina generation nahi hoga. Upar wala note padho.",
               file=sys.stderr)
         return 2
-    manifest = generate(jobs, a.out or default_out(),
-                        a.repo_dir or default_repo_dir(), a.format)
+    old = arm_timeout(a.max_seconds)
+    try:
+        manifest = generate(jobs, a.out or default_out(),
+                            a.repo_dir or default_repo_dir(), a.format)
+    except GenerationTimeout as e:
+        print(str(e), file=sys.stderr)
+        return 3
+    finally:
+        disarm_timeout(old)
     ready = [j for j in manifest["jobs"] if j["status"] == "audio-ready"]
     print(f"audio-ready: {len(ready)}/{len(jobs)}")
     return 0 if len(ready) == len(jobs) else 1

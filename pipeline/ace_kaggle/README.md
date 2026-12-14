@@ -27,7 +27,12 @@ error ke saath rukna, route choice (official/fallback), step summary.
 - Wahi notebook **Colab free** par bhi chalega (T4 kabhi-kabhi milta
   hai, limit published nahi, session band ho sakta hai — backup hi rakho).
 - Kaggle 24×7 API nahi hai: notebook haath se chalana padta hai.
-  Quota session khula rehne par bhi kat-ta hai — kaam ke baad band karo.
+  **Band khud hota hai, insaan par nahi:** generation par 45-min
+  hard timeout (`--max-seconds 2700` + cell `timeout 3000`, fail
+  ho tab bhi Run All aage badhta hai), zip ke baad akhiri
+  AUTO-BAND cell 60s mein kernel shutdown + `os._exit(0)` se
+  session band kar deta hai. `ace_out.zip` Output mein rehta hai,
+  band ke baad bhi download hota hai.
 - T4 par flash-attn/vLLM nahi chalta; script PyTorch (`pt`) backend +
   1.7B LM use karta hai, jo 16 GB mein aaram se aata hai.
 
