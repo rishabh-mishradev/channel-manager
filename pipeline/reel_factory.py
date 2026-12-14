@@ -50,7 +50,7 @@ QUEUE = [
     {"id": "snap-bakchodi", "channel": "snap", "kind": "bakchodi", "lines": None,
      "topic": "student life bakchodi, exam ke pehle raat"},
     {"id": "framewala-editing", "channel": "editing", "kind": "editing", "lines": None,
-     "topic": "before after editing, ek click mein farak"},
+     "topic": "FrameWala variety editing, har reel unique style"},
     {"id": "ramtech-reel", "channel": "ramtech", "kind": "ramtech", "lines": None,
      "topic": "chhote business ke liye website, 72 ghante mein live"},
 ]
@@ -473,6 +473,16 @@ def script_lines(job, history=None, hook=None):
     toh purana raasta. Hook line script ki pehli line pakki."""
     if job["lines"]:
         return job["lines"], "rishabh-ke-shabd"
+    if job["kind"] == "editing":
+        # FrameWala variety: har reel unique style/effect/thumbnail/
+        # song/reference, history se repeat band (dedupe).
+        import framewala_variety
+        hist = list(job.get("variety_history") or []) + list(history or [])
+        pick = framewala_variety.pick_next(hist, seed=job.get("id", ""))
+        job["variety"] = pick
+        job["topic"] = (f"FrameWala {pick['label']} editing, "
+                        f"effect {pick['effect']}, reference "
+                        f"{pick['reference']}, song {pick['song_mood']}")
     try:
         from dynamic_prompt_engine import generate
         g = generate(job["channel"], job["topic"], history=history,
@@ -485,6 +495,12 @@ def script_lines(job, history=None, hook=None):
             return lines, g.get("source", "dynamic-engine")
     except Exception:
         pass
+    if job["kind"] == "editing":
+        import framewala_variety
+        pick = framewala_variety.pick_next(
+            job.get("variety_history"), seed=job.get("id", ""))
+        job["variety"] = pick
+        return list(pick["lines"]), f"framewala-variety:{pick['style']}"
     fall = {
         "song": list(LYRICS),
         "shayari": list(SHAYARI),

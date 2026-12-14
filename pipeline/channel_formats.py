@@ -3,7 +3,8 @@
 SnapBakchod = har line ki ekdum real-life photo — asal ladka/ladki,
 janwar, ped-paudhe, car/bus, subject kuch bhi ho (painting/anime/
 cartoon BAN, Rishabh 14 Dec pakka). RamTech = asal software demo.
-Editing = asal before/after split-screen. Fake demo dono par BAN.
+FrameWala = variety styles (2D/lyric/pencil/portrait/wedding/
+haldi/grade/VN/before-after), har reel unique. Fake demo BAN.
 """
 import os, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -20,8 +21,14 @@ FORMAT_RULES = {
                             "broll_real", "real_broll", "live_demo",
                             "mockup_clip", "mini_mockup"],
                 "banned": _REAL_BAN + ["ai_visual", "generic_slideshow"]},
-    "editing": {"allowed": ["before_after", "real_work", "settings_overlay", "flash_cut", "raw_edited"],
-                "banned": _REAL_BAN + ["fake_ai_demo", "ai_visual"]},
+    # FrameWala: sirf before-after bandish khatm (Rishabh brief) —
+    # variety styles allowed, fake demo ab bhi BAN.
+    "editing": {"allowed": ["before_after", "real_work", "settings_overlay",
+                            "flash_cut", "raw_edited", "animation_2d",
+                            "lyric_typography", "pencil_art", "portrait_edit",
+                            "wedding_cinematic", "haldi_edit", "color_grade",
+                            "vn_template"],
+                "banned": ["fake_ai_demo", "ai_visual"]},
 }
 
 def check_format(channel, fmt):
