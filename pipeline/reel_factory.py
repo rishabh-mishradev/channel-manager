@@ -214,18 +214,42 @@ def current_lyrics(env=None):
     return lines or list(LYRICS)
 
 
+_PRONUNCIATION = {
+    "abhi shok ke liye likhta hu": "अभी शौक के लिए लिखता हूँ",
+    "kabhi jarurat ban jayegi": "कभी ज़रूरत बन जाएगी",
+    "aaj lafzon mein bayaan karta hoon": "आज लफ़्ज़ों में बयान करता हूँ",
+    "aaj lafzon mein bayaan karta hoon,": "आज लफ़्ज़ों में बयान करता हूँ",
+    "kal yehi mohabbat ban jayegi": "कल यही मोहब्बत बन जाएगी",
+}
+_WORD_PRONUNCIATION = {"shok": "शौक", "jarurat": "ज़रूरत",
+    "lafzon": "लफ़्ज़ों", "bayaan": "बयान", "mohabbat": "मोहब्बत"}
+
+def ace_lyrics_pronunciation(lines):
+    """ACE ko Devanagari do taaki shok ko shook na bole; screen par
+    Rishabh ke asal Roman shabd hi rahenge."""
+    out=[]
+    for line in lines:
+        key=str(line).strip().lower().rstrip(",")
+        if key in _PRONUNCIATION:
+            out.append(_PRONUNCIATION[key]); continue
+        out.append(" ".join(_WORD_PRONUNCIATION.get(w.lower().strip(",."), w)
+                            for w in str(line).split()))
+    return out
+
 def ace_payload(lyrics_lines, bpm=None, duration=None, style=None,
                 env=None):
     env = env if env is not None else os.environ
+    sung = ace_lyrics_pronunciation(lyrics_lines)
+    base_style = style or env.get("ACE_STYLE") or ACE_STYLE
     return {"model": "acestep-v15-turbo", "thinking": True,
             "vocal_language": "hi",
             "bpm": int(bpm or env.get("ACE_BPM") or 84),
             "steps": 8,
             "duration": int(duration or env.get("ACE_DURATION") or 60),
             "batch_size": 1,
-            "style": style or env.get("ACE_STYLE") or ACE_STYLE,
-            "lyrics": "[Verse]\n" + "\n".join(lyrics_lines) + "\n[Chorus]\n"
-                      + "\n".join(lyrics_lines)}
+            "style": base_style + ", clear Hindi pronunciation, every word clearly sung",
+            "lyrics": "[Verse]\n" + "\n".join(sung) + "\n[Chorus]\n"
+                      + "\n".join(sung)}
 
 
 def ace_gradio_data(payload):
@@ -1475,7 +1499,21 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
                 lines, job["kind"], os.path.join(out_dir, "assets"))
         except Exception as e:
             voice_err = str(e)
-    if voice_parts:
+    audio_dur = None
+    if audio_path and os.path.exists(audio_path):
+        try:
+            from media_probe import probe_audio
+            _pr = probe_audio(audio_path)
+            if _pr.get("ok") and _pr.get("duration"):
+                audio_dur = float(_pr["duration"])
+        except Exception:
+            audio_dur = None
+    if audio_dur and lines:
+        # Poora gaana video mein — 60s gaana 15s par kaatna nahi.
+        each = audio_dur / len(lines)
+        durations = [round(each + (0.30 if i else 0), 3)
+                     for i in range(len(lines))]
+    elif voice_parts:
         durations = [round(max(2.8, VOICE_LEAD + p["duration"]
                                + (MISRA_PAUSE if i < len(lines) - 1
                                   else LAST_HOLD)), 3)

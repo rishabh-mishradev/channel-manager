@@ -23,7 +23,7 @@ class T(unittest.TestCase):
         self.assertEqual(d[50:], [None, None, None, None])
         self.assertEqual(d[0], "acestep-v15-turbo")
         self.assertEqual(d[1], "custom")
-        self.assertIn("Abhi shok ke liye likhta hu", d[5])
+        self.assertIn("अभी शौक के लिए लिखता हूँ", d[5])
         self.assertEqual((d[6], d[9], d[10], d[16], d[32]), (84, "hi", 8, 1, True))
     def test_ace_dry_run_no_network(self):
         os.environ.pop("ACE_ENABLED", None)

@@ -45,6 +45,7 @@ _KIND_ALIASES = {
     "image": "image", "photo": "image", "tasveer": "image",
     "thumbnail": "thumbnail", "thumb": "thumbnail",
     "reel": "reel", "video": "reel", "short": "reel",
+    "song_reel": "reel", "song_video": "reel", "gaana_video": "reel",
     # backend d: FFmpeg/Whisper/Remotion template asal queue se
     "template": "template", "before_after": "template",
     "caption": "template", "word_caption": "template",
@@ -391,6 +392,9 @@ def _run_reel(item, out_dir, env):
     channel = item.get("channel") if item.get("channel") in \
         supabase_sync.CHANNEL_NAMES else "snap"
     kind = str(item.get("reel_kind") or "").strip().lower()
+    if str(item.get("generation_kind") or "").lower() in (
+            "song_reel", "song_video", "gaana_video"):
+        kind = "song"
     if kind not in _REEL_KINDS:
         kind = _CHANNEL_KIND[channel]
     lines = _lines(item)
@@ -589,8 +593,10 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
         item = entry["item"]
         kind = job_kind(item)
         is_song = kind == "song" or (
-            kind == "reel"
-            and str(item.get("reel_kind") or "").lower() == "song")
+            kind == "reel" and (
+                str(item.get("reel_kind") or "").lower() == "song"
+                or str(item.get("generation_kind") or "").lower() in
+                ("song_reel", "song_video", "gaana_video")))
         if idx >= max(0, limit):
             summary.append({
                 "id": item.get("id"), "container": entry["container"],

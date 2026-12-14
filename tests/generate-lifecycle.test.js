@@ -68,7 +68,7 @@ check("Approval player: post par media na ho, job par ho toh video chalta hai",(
 check("Pipeline card: teeno Generate button + lifecycle ginati",()=>{
  const {t,els}=loadApp(); t.renderPipeline();
  const html=els.get("pipelineBoard").innerHTML;
- for(const b of ["Reel banao","Gaana banao","Thumbnail banao","Queued","Running","Rendered","Uploaded","Ready","Blocked"])
+ for(const b of ["Reel banao","Gaana video banao","Thumbnail banao","Queued","Running","Rendered","Uploaded","Ready","Blocked"])
   assert.ok(html.includes(b),b+" missing");
 });
 console.log(pass+"/5 generate-lifecycle pass");

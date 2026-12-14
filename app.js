@@ -389,7 +389,7 @@ function backendStatusCard(){
    banega. Gaane ke liye lyrics script se, na ho toh prompt — khaali
    lyrics par job queue mein jhootha nahi jayega. */
 function queueGeneration(postId,kind,opts){ opts=opts||{};
- kind=["reel","song","thumbnail","image"].includes(kind)?kind:"reel";
+ kind=["reel","song","song_reel","thumbnail","image"].includes(kind)?kind:"reel";
  const post=(db.posts||[]).find(p=>p.id===postId); if(!post) return null;
  const reason=formatViolation(post.channel,post);
  if(reason){ toast("Roka gaya: "+reason); return null; }
@@ -398,7 +398,7 @@ function queueGeneration(postId,kind,opts){ opts=opts||{};
    &&["Queued","Running","Rendered"].includes(genLifecycle(j,post)));
  if(active){ toast("Ye kaam pehle se "+genLifecycle(active,post)+" hai — duplicate job nahi banaya"); return active; }
  let lyrics=String(opts.lyrics||post.lyrics||"").trim();
- if(kind==="song"&&!lyrics){
+ if((kind==="song"||kind==="song_reel")&&!lyrics){
    const script=String(post.script||"").trim();
    if(script.split(/\n/).filter(Boolean).length>=2) lyrics=script;
    else if(opts.prompt!==false&&typeof prompt==="function"){
@@ -412,7 +412,7 @@ function queueGeneration(postId,kind,opts){ opts=opts||{};
   generation_lifecycle:"queued",requested_at,started_at:"",finished_at:"",
   source:opts.source||"Generate button",lyrics,
   lines:lyrics?lyrics.split(/\n/).map(x=>x.trim()).filter(Boolean):[],
-  reel_kind:kind==="song"?"song":(post.reel_kind||""),
+  reel_kind:(kind==="song"||kind==="song_reel")?"song":(post.reel_kind||""),
   thumbnail_title:post.title,image_prompt:post.script||post.title,topic:post.title,
   media_url:"",video_url:"",audio_url:"",thumbnail_url:"",
   generation_error:"",generation_artifact:"",generated_at:""};
@@ -427,7 +427,7 @@ function queueGeneration(postId,kind,opts){ opts=opts||{};
  let syncNote="sync hote hi backend uthayega";
  try{ if(typeof authCfg==="function"&&authCfg()&&authCfg().access_token
    &&typeof syncNow==="function"){ syncNow(); syncNote="cloud sync bhej diya, backend uthayega"; } }catch{}
- toast({reel:"Reel",song:"Gaana",thumbnail:"Thumbnail",image:"Photo"}[kind]
+ toast({reel:"Reel",song:"Gaana",song_reel:"Gaana video",thumbnail:"Thumbnail",image:"Photo"}[kind]
   +" queue mein gaya (generation_status: queued) — generation abhi shuru nahi hua, abhi bana nahi hai, "+syncNote+" (nightly/backend 02:00 IST ya GitHub Run workflow)");
  return job; }
 window.queueGeneration=queueGeneration;
@@ -445,7 +445,7 @@ function renderPipeline(){
  ${STAGES.indexOf(st)>0?`<button class="btn ghost small" onclick="stepPost('${p.id}',-1)">Peeche</button>`:""}
  ${STAGES.indexOf(st)<STAGES.length-1?`<button class="btn small" onclick="stepPost('${p.id}',1)">Aage</button>`:""}
  <button class="btn small" onclick="generateForPost('${p.id}','reel')">Reel banao</button>
- <button class="btn small" onclick="generateForPost('${p.id}','song')">Gaana banao</button>
+ <button class="btn small" onclick="generateForPost('${p.id}','song_reel')">Gaana video banao</button>
  <button class="btn ghost small" onclick="generateForPost('${p.id}','thumbnail')">Thumbnail banao</button>
  <button class="btn ghost small" onclick="copyPostPack('${p.id}')">Title+Desc+Caption copy</button>
  <button class="btn danger small" onclick="delPost('${p.id}')" aria-label="Delete karo">Delete</button>
