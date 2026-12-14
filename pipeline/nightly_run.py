@@ -16,7 +16,7 @@ GitHub Actions nightly.yml yahi chalata hai (02:00 IST):
      (reel_factory / gen_images photo-route / ACE-Step), nateeja
      state mein wapas. Jo na chale woh 'blocked' + wajah.
   5. APPROVED post ke auto-post plan — posting.py ke dono taale
-     (POSTING_ENABLED=false + POSTING_NOT_BEFORE=2026-12-16) band
+     (POSTING_ENABLED=false + POSTING_NOT_BEFORE=2026-12-17) band
      hon toh dry-run, network bilkul nahi.
   6. State Supabase mein upsert. App khulte hi sync se sab dikhega —
      nightly-pack.json haath se import karna khatm (Bug 2).

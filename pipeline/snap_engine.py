@@ -25,8 +25,12 @@ AXES = {
     "pacing": ["fast_beat", "slow_hold", "word_by_word", "drop_sync"],
 }
 COOLDOWN = 60
-WEEKLY_REELS = 20
-WEEKLY_LONG = 1
+try:
+    import channel_manifest as _cm
+    WEEKLY_REELS = _cm.MANIFEST["weekly"]["short_masters"]
+    WEEKLY_LONG = _cm.MANIFEST["weekly"]["long_song"]
+except Exception:
+    WEEKLY_REELS, WEEKLY_LONG = 20, 1
 
 # Shayari/song hamesha asal photo (Rishabh niyam); 2D sirf comedy.
 MODE_FOR_KIND = {"shayari": "shayari_photo", "song": "song_video",
@@ -100,10 +104,16 @@ def nightly_limits(env=None):
             return max(0, int(env.get(name) or default))
         except ValueError:
             return default
+    _mq = {}
+    try:
+        import channel_manifest as _cm2
+        _mq = _cm2.nightly_quota(env)["per_channel"]
+    except Exception:
+        pass
     per_channel = {
-        "snap": _int("SNAP_JOBS_PER_NIGHT", cap["reels_per_night"]),
-        "editing": _int("EDITING_JOBS_PER_NIGHT", 2),
-        "ramtech": _int("RAMTECH_JOBS_PER_NIGHT", 2),
+        "snap": _int("SNAP_JOBS_PER_NIGHT", _mq.get("snap", cap["reels_per_night"])),
+        "editing": _int("EDITING_JOBS_PER_NIGHT", _mq.get("editing", 2)),
+        "ramtech": _int("RAMTECH_JOBS_PER_NIGHT", _mq.get("ramtech", 2)),
     }
     total = _int("GENERATION_JOBS_LIMIT", sum(per_channel.values()))
     if env.get("GENERATION_JOBS_LIMIT"):

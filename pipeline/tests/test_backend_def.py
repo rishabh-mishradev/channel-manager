@@ -241,9 +241,9 @@ class IgPosting(Base):
     def setUp(self):
         super().setUp()
         os.environ.update(POSTING_ENABLED="true",
-                          POSTING_NOT_BEFORE="2026-12-16",
+                          POSTING_NOT_BEFORE="2026-12-17",
                           IG_TOKEN_SNAP="tok")
-        self.today = datetime.date(2026, 12, 16)
+        self.today = datetime.date(2026, 12, 17)
 
     def _stub(self, statuses):
         calls = []
@@ -341,7 +341,7 @@ class TempHostWiring(Base):
 
     def test_gate_khula_temp_host_se_ig(self):
         os.environ.update(POSTING_ENABLED="true",
-                          POSTING_NOT_BEFORE="2026-12-16")
+                          POSTING_NOT_BEFORE="2026-12-17")
         seen = {}
 
         def host(path):
@@ -354,7 +354,7 @@ class TempHostWiring(Base):
             return {"dry_run": False, "media_id": "m1"}
         plans = gj.posting_plans(
             self._state(), local_files={"p1": "/tmp/x.mp4"},
-            today=datetime.date(2026, 12, 16),
+            today=datetime.date(2026, 12, 17),
             poster={"host": host, "ig": ig,
                     "yt": lambda *a, **k: {"dry_run": False,
                                            "video_id": "v1"}})
@@ -365,13 +365,13 @@ class TempHostWiring(Base):
 
     def test_temp_host_fail_ig_blocked_yt_chalta(self):
         os.environ.update(POSTING_ENABLED="true",
-                          POSTING_NOT_BEFORE="2026-12-16")
+                          POSTING_NOT_BEFORE="2026-12-17")
 
         def host(path):
             raise RuntimeError("litterbox down")
         plans = gj.posting_plans(
             self._state(), local_files={"p1": "/tmp/x.mp4"},
-            today=datetime.date(2026, 12, 16),
+            today=datetime.date(2026, 12, 17),
             poster={"host": host, "ig": boom,
                     "yt": lambda *a, **k: {"dry_run": False,
                                            "video_id": "v1"}})

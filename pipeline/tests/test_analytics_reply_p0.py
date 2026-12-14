@@ -33,13 +33,14 @@ r={"id":"c1","comment_id":"c1","channel":"snap","platform":"instagram",
 assert C.send_reply(dict(r), state={})["status"]=="blocked"
 r["status"]="APPROVED"; state={"replies":[r],"replyLedger":[]}
 assert C.send_reply(r,state=state)["status"]=="dry-run"  # taala band
-os.environ.update({"POSTING_ENABLED":"true","POSTING_NOT_BEFORE":"2020-01-01"})
+os.environ.update({"POSTING_ENABLED":"true"})
+import datetime as _dt
 calls=[]
 def send_opener(url,data=None,headers=None,method=None):
     calls.append(url); return {"id":"rep1"}
-assert C.send_reply(r,state=state,opener=send_opener)["status"]=="sent"
+assert C.send_reply(r,state=state,opener=send_opener,today=_dt.date(2026,12,17))["status"]=="sent"
 assert r["status"]=="SENT" and len(calls)==1
-r2=dict(r,status="APPROVED"); assert C.send_reply(r2,state=state,opener=send_opener)["status"]=="already-sent"
+r2=dict(r,status="APPROVED"); assert C.send_reply(r2,state=state,opener=send_opener,today=_dt.date(2026,12,17))["status"]=="already-sent"
 assert len(calls)==1
 os.environ.pop("POSTING_ENABLED")
 

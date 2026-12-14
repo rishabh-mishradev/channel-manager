@@ -1,7 +1,7 @@
 # Raat ka official chakkar — bot scroll/scrape kabhi nahi.
 # Repo Rishabh ke GitHub par PRIVATE. Private free limit 2,000 Linux
 # minute/mahina — pack halka hai; queued generation job ho tabhi render
-# hota hai (ek raat mein GENERATION_JOBS_LIMIT=3 tak).
+# hota hai (ek raat mein manifest quota 7 tak: Snap 3, FrameWala 2, RamTech 2).
 # SECRETS (GitHub repo Settings > Secrets, code/browser mein kabhi nahi):
 # GROQ_API_KEY, GEMINI_API_KEY, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN,
 # ZHIPU_API_KEY (gen_images CogView portrait route — secret abhi banana hai,
@@ -73,7 +73,7 @@ jobs:
           # Har nightly prompt ka thumbnail: Snap FLUX bg + Pillow
           # text, RamTech/Editing brand-rang (AI bg wahan BAN).
           THUMBNAIL_NIGHTLY: "true"
-          GENERATION_JOBS_LIMIT: "3"
+          GENERATION_JOBS_LIMIT: "7"  # manifest: Snap3+FrameWala2+RamTech2
           # Haath se Run workflow = asal MP4 saboot: queue khaali ho
           # toh ek test-reel job seed hoga (din mein ek). Schedule
           # par band — roz quota nahi jalega.

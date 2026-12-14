@@ -39,10 +39,9 @@ def main():
     check("16 ke baad final OK par gate khul sakta hai", allowed)
 
     # gate khula + secret nahi = saaf error, nakli post nahi
-    os.environ["POSTING_NOT_BEFORE"] = "2026-01-01"
-    r = posting.ig_post_reel("editing", "https://x/v.mp4", "cap", opener=boom)
+    r = posting.ig_post_reel("editing", "https://x/v.mp4", "cap", opener=boom, today=datetime.date(2026,12,17))
     check("ig token nahi = error", "error" in r)
-    r = posting.yt_upload("snap", "t", "d", [], opener=boom)
+    r = posting.yt_upload("snap", "t", "d", [], opener=boom, today=datetime.date(2026,12,17))
     check("yt secret nahi = error", "error" in r)
 
     # gate khula + nakli opener = asal raasta (network ki jagah stub)
@@ -60,13 +59,13 @@ def main():
                     "rows": [["v1", 10]]}
         if "/insights" in url: return {"data": [{"name": "views", "values": [{"value": 5}]}]}
         return {"session": "ok"}
-    r = posting.ig_post_reel("snap", "https://x/v.mp4", "cap", opener=stub)
+    r = posting.ig_post_reel("snap", "https://x/v.mp4", "cap", opener=stub, today=datetime.date(2026,12,17))
     check("ig asal raasta container+publish", r["media_id"] == "media1" and not r["dry_run"])
     def stub_transport(method, url, headers, body):
         calls.append((method, url, headers))
         return 200, {"location": "https://upload.example/session"}, b""
     r = posting.yt_upload("snap", "t", "d", ["tag"], opener=stub,
-                          transport=stub_transport)
+                          transport=stub_transport, today=datetime.date(2026,12,17))
     check("yt asal raasta session", not r["dry_run"] and "upload_session" in r)
     r = posting.yt_analytics("snap", "2026-12-01", "2026-12-14", opener=stub)
     check("yt analytics rows", r["rows"] == [{"video": "v1", "views": 10}])
@@ -86,7 +85,7 @@ def main():
 
     # ---- posting P0: result save + ledger + YT download + ACE probe ----
     os.environ["POSTING_ENABLED"] = "true"
-    os.environ["POSTING_NOT_BEFORE"] = "2026-01-01"
+    pass  # hard block: env override band
     import tempfile as _tf
     import generation_jobs as _gj
     from media_probe import probe_audio as _pa
@@ -106,7 +105,7 @@ def main():
     def _dl(url):
         fd, path = _tf.mkstemp(suffix=".mp4")
         os.write(fd, b"x" * 20000); os.close(fd); return path
-    _plans = _gj.posting_plans(_st, poster={"yt": _yt, "ig": _ig,
+    _plans = _gj.posting_plans(_st, today=datetime.date(2026,12,17), poster={"yt": _yt, "ig": _ig,
                                             "download": _dl})
     _post = _st["posts"][0]
     check("P0 publish POSTED+posted_url+posted_at save",
@@ -114,7 +113,7 @@ def main():
           and bool(_post["posted_url"]) and bool(_post["posted_at"])
           and bool(_post["posted_urls"]["instagram"]))
     _post["status"] = "APPROVED"
-    _gj.posting_plans(_st, poster={"yt": _yt, "ig": _ig, "download": _dl})
+    _gj.posting_plans(_st, today=datetime.date(2026,12,17), poster={"yt": _yt, "ig": _ig, "download": _dl})
     check("P0 ledger duplicate rok", _calls == {"yt": 1, "ig": 1})
     _fd, _path = _tf.mkstemp(suffix=".mp3")
     os.write(_fd, b"not audio" * 10000); os.close(_fd)

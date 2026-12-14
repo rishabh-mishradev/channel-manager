@@ -59,10 +59,10 @@ class ResumableUpload(Base):
     def setUp(self):
         super().setUp()
         os.environ.update(POSTING_ENABLED="true",
-                          POSTING_NOT_BEFORE="2026-12-16",
+                          POSTING_NOT_BEFORE="2026-12-17",
                           YT_REFRESH_SNAP="r", GOOGLE_CLIENT_ID="c",
                           GOOGLE_CLIENT_SECRET="s")
-        self.today = datetime.date(2026, 12, 16)
+        self.today = datetime.date(2026, 12, 17)
         self.td = tempfile.TemporaryDirectory()
         self.path = os.path.join(self.td.name, "reel.mp4")
         with open(self.path, "wb") as f:

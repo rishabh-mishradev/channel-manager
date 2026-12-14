@@ -632,13 +632,24 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                          "agle nightly mein chalega",
                 "media_note": ""})
             continue
+        if kind is None:
+            summary.append({"id": item.get("id"), "container": entry["container"],
+                            "kind": kind, "generation_status": "blocked",
+                            "media_url": "", "artifact": "", "route": "",
+                            "error": "ajnabee generation kind — blocked",
+                            "media_note": ""})
+            continue
         # Novelty gate (Phase1): last-60 repeat script/hook = blocked,
         # generation quota barbaad nahi hoga.
         import channel_manifest as _cm
-        _nov = _cm.novelty_gate(state, _ch if _ch in _cm.CHANNELS else "snap",
-                                script=str(item.get("script") or ""),
-                                hook=str(item.get("hook_line") or item.get("title") or ""))
-        if not _nov["ok"] and "repeat" in _nov["wajah"]:
+        _lyr = item.get("lyrics") or item.get("lines") or ""
+        if isinstance(_lyr, (list, tuple)):
+            _lyr = " ".join(str(x) for x in _lyr)
+        _nov = _cm.novelty_gate(
+            state, _ch if _ch in _cm.CHANNELS else "snap",
+            script=str(item.get("script") or _lyr or item.get("topic") or ""),
+            hook=str(item.get("hook_line") or item.get("title") or ""))
+        if not _nov["ok"]:  # fail-closed: khaali jaanch bhi blocked
             summary.append({"id": item.get("id"), "container": entry["container"],
                             "kind": kind, "generation_status": "blocked",
                             "media_url": "", "artifact": "", "route": "",
@@ -728,6 +739,20 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             except Exception:
                 pass
         if result.get("generation_status") == "done":
+            try:
+                import channel_manifest as _cm3
+                _f = result.get("file") or ""
+                _data = open(_f, "rb").read() if _f and os.path.exists(_f) \
+                    else str(result.get("media_url") or item.get("id") or "")
+                _ar = _cm3.asset_register(
+                    state, _cm3.asset_sha(_data),
+                    item.get("channel") or "snap", str(item.get("id") or ""))
+                if not _ar["ok"]:
+                    result["generation_status"] = "blocked"
+                    result["generation_error"] = _ar["wajah"]
+                    supabase_sync.apply_job_result(state, item.get("id"), result)
+            except Exception:
+                pass
             try:
                 import p0_amal
                 p0_amal.novelty_record(

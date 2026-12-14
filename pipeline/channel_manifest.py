@@ -30,6 +30,17 @@ MANIFEST = {
 }
 CHANNELS = tuple(MANIFEST["channels"])
 
+def weekly_counts():
+    """Manifest ek sach: channel weekly jod = kul short + long."""
+    short = long_ = 0
+    for ch in MANIFEST["channels"].values():
+        for k, v in ch["weekly"].items():
+            if k == "song_long_yt":
+                long_ += v
+            else:
+                short += v
+    return {"short_masters": short, "long_song": long_}
+
 def load_manifest():
     return json.loads(json.dumps(MANIFEST))
 
@@ -37,9 +48,12 @@ def posting_allowed(today=None, env=None):
     env = os.environ if env is None else env
     if str(env.get("POSTING_ENABLED", "false")).strip().lower() != "true":
         return False, "final OK nahi (POSTING_ENABLED=false) — band"
-    nb = env.get("POSTING_NOT_BEFORE", MANIFEST["posting"]["not_before"])
+    # HARD BLOCK: env tareekh peeche karke taala nahi khulega.
+    # Manifest floor pakka; env sirf aage badha sakta hai.
+    floor = datetime.date.fromisoformat(MANIFEST["posting"]["not_before"])
+    nb = env.get("POSTING_NOT_BEFORE") or MANIFEST["posting"]["not_before"]
     try:
-        gate = datetime.date.fromisoformat(str(nb))
+        gate = max(floor, datetime.date.fromisoformat(str(nb)))
     except ValueError:
         return False, "POSTING_NOT_BEFORE galat — suraksha ke liye band"
     today = today or datetime.date.today()
@@ -109,8 +123,37 @@ def quota_route(kind, available=None):
     for r in routes:
         if available.get(r, True):
             return {"status": "ready", "route": r}
-    return {"status": "waiting_for_free_quota", "route": None,
+    return {"status": ("waiting_for_free_gpu" if kind == "song"
+                       else "waiting_for_free_quota"), "route": None,
             "wajah": "free quota khatm — wait karo, paid fallback nahi"}
+
+# --- Quota states (schema check se milte hue) ---
+JOB_STATES = ("queued", "running", "rendered", "uploaded", "done",
+              "blocked", "waiting_for_free_quota", "waiting_for_free_gpu")
+
+# --- Asset registry: exact file SHA, cross-channel duplicate band ---
+def asset_sha(data):
+    if isinstance(data, str):
+        data = data.encode()
+    return "sha256-" + hashlib.sha256(data or b"").hexdigest()
+
+def asset_check(state, sha, job_id=""):
+    """Wahi exact file dusre job/channel par = blocked."""
+    for e in state.get("assetRegistry", []):
+        if e.get("sha") == sha and e.get("job_id") != job_id:
+            return {"ok": False, "status": "blocked",
+                    "wajah": f"exact asset repeat (pehle job {e.get('job_id')}, "
+                             f"channel {e.get('channel')})"}
+    return {"ok": True}
+
+def asset_register(state, sha, channel, job_id=""):
+    r = asset_check(state, sha, job_id)
+    if r["ok"]:
+        reg = state.setdefault("assetRegistry", [])
+        if not any(e.get("sha") == sha for e in reg):
+            reg.append({"sha": sha, "channel": channel, "job_id": job_id})
+            del reg[:-5000]
+    return r
 
 def nightly_quota(env=None):
     env = env or {}

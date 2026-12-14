@@ -62,7 +62,8 @@ create table if not exists public.generation_jobs (
   kind text not null default 'reel',
   generation_status text not null default 'queued'
     check (generation_status in
-      ('queued','running','rendered','uploaded','done','blocked')),
+      ('queued','running','rendered','uploaded','done','blocked',
+      'waiting_for_free_quota','waiting_for_free_gpu')),
   media_url text not null default '',
   generation_error text not null default '',
   payload jsonb not null default '{}'::jsonb,
@@ -83,7 +84,8 @@ alter table public.generation_jobs
 alter table public.generation_jobs
   add constraint generation_jobs_generation_status_check
   check (generation_status in
-    ('queued','running','rendered','uploaded','done','blocked'));
+    ('queued','running','rendered','uploaded','done','blocked',
+      'waiting_for_free_quota','waiting_for_free_gpu'));
 alter table public.generation_jobs enable row level security;
 grant select, insert, update, delete on public.generation_jobs to authenticated;
 revoke all on public.generation_jobs from anon, public;
