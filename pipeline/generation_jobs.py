@@ -32,7 +32,9 @@ na hon toh post nahi, 'blocked' wajah milegi.
 Runners inject ho sakte hain (tests ke liye) — default asal module.
 """
 import datetime
+import hashlib
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -517,14 +519,23 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
             result["archive"] = {"status": f"archive jaanch fail: {e}"[:200]}
     if (result.get("generation_status") == "done" and uploader
             and result.get("file")):
-        object_path = (f"generation/{item.get('id') or 'job'}/"
-                       f"{os.path.basename(result['file'])}")
+        _raw_id = str(item.get('id') or 'job')
+        _seg = _raw_id if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", _raw_id) \
+            else "job-" + hashlib.sha1(_raw_id.encode()).hexdigest()[:12]
+        object_path = f"generation/{_seg}/{os.path.basename(result['file'])}"
+        result["media_bucket"] = ""
+        result["media_path"] = object_path
         try:
             up = uploader(result["file"], object_path)
         except Exception as e:  # noqa: BLE001
             up = {"error": supabase_sync.redact(str(e), env)}
         if up.get("url"):
             result["media_url"] = up["url"]
+            result["media_bucket"] = up.get("bucket") or ""
+            result["media_path"] = up.get("object_path") or object_path
+            result["media_expires_at"] = (
+                datetime.datetime.now(datetime.timezone.utc)
+                + datetime.timedelta(days=7)).isoformat()
             result["upload_status"] = "uploaded"
             # App player field kind ke hisaab se (thumbnail poster,
             # gaana audio, reel video) — apply_job_result inhe state

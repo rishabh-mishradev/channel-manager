@@ -172,6 +172,10 @@ def run(env=None, pack=None, client=None, runners=None,
     # warna agle raat wahi prompt/hook phir banta.
     client.upsert(state)
 
+    _renew = getattr(client, "renew_signed_url", None)
+    summary["signed_url_renewal"] = (
+        supabase_sync.renew_signed_urls(state, _renew) if _renew
+        else {"renewed": 0, "failed": [], "skipped_no_path": 0})
     summary["test_reel_seed"] = ensure_reel_job(state, env)
     uploader = client.upload_media
     jobs = generation_jobs.run_queued_jobs(

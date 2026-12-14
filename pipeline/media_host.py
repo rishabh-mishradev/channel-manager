@@ -112,11 +112,19 @@ def supabase_signed_url(object_path, expires_in=7200, env=None, opener=None):
     key = ((env.get("SUPABASE_SERVICE_KEY") or "").strip()
            or (env.get("SUPABASE_SERVICE_ROLE_KEY") or "").strip())
     bucket = env.get("SUPABASE_MEDIA_BUCKET", "media-temp")
+    import re as _re
+    if not _re.fullmatch(r"[A-Za-z0-9_-]{1,64}", str(bucket or "")) \
+            or not _re.fullmatch(r"[A-Za-z0-9_/-]{1,240}\.[A-Za-z0-9]{2,5}",
+                                 str(object_path or "")) \
+            or ".." in str(object_path):
+        return {"error": "bucket/object_path surakshit nahi hai"}
     if not base or not key:
         return {"error": "SUPABASE_URL/SUPABASE_SERVICE_KEY env mein nahi — "
                          "tab tak Litterbox raasta chalega"}
     import json as _json
-    url = f"{base.rstrip('/')}/storage/v1/object/sign/{bucket}/{object_path}"
+    import urllib.parse as _up
+    url = (f"{base.rstrip('/')}/storage/v1/object/sign/{bucket}/"
+           f"{_up.quote(object_path)}")
     payload = _json.dumps({"expiresIn": expires_in}).encode()
     headers = {"Authorization": f"Bearer {key}", "apikey": key,
                "Content-Type": "application/json"}

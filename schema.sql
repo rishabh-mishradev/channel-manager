@@ -110,6 +110,25 @@ create index if not exists generation_jobs_status_idx
 create index if not exists generation_jobs_owner_idx
   on public.generation_jobs (owner_id, created_at);
 
+-- Signed-URL renewal ke liye bucket/path ledger mein bhi (asal sach
+-- app_state ke media_bucket/media_path mein hai; ye sirf hisaab hai).
+alter table public.generation_jobs
+  add column if not exists media_bucket text not null default '';
+alter table public.generation_jobs
+  add column if not exists media_path text not null default '';
+alter table public.generation_jobs
+  add column if not exists media_expires_at timestamptz;
+
+-- RLS LEGACY MIGRATION TAIYAARI (backup ke bina live par kuch NAHI):
+-- 1. Pehle backup: Supabase dashboard > Database > Backups pakka karo,
+--    ya SQL editor mein ye chalakar nateeja surakshit rakho:
+--      create table if not exists public.app_state_backup_legacy as
+--        select * from public.app_state where id = 'rishabh';
+--    (ye line comment mein hai — jaan-bujh kar khud chalani hai)
+-- 2. App se Sync karke user-id row par poora data dikhe, ek nightly
+--    bhi usi row par likhe — tabhi neeche wala legacy-read hatao.
+-- 3. Backup table tab tak rakho jab tak kuch din sab theek na chale.
+
 -- Generated media ke liye private bucket (nightly upload karke signed
 -- URL deta hai, 7 din). Public NAHI hai — signed link hi bahar jayega.
 -- Bucket pehle se ho toh kuch nahi hoga.

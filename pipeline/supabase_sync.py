@@ -269,6 +269,17 @@ class SupabaseState:
                 f"(schema.sql chalaya?): {text[:160]}", self.env)}
         return {"ok": True, "status": status}
 
+    def renew_signed_url(self, bucket, object_path, expires_in=604800):
+        """Bucket/path se naya signed URL (renewal) — upload nahi."""
+        from media_host import supabase_signed_url
+        env2 = dict(self.env)
+        if not (env2.get("SUPABASE_SERVICE_KEY") or "").strip():
+            env2["SUPABASE_SERVICE_KEY"] = self._key
+        env2["SUPABASE_URL"] = self.url
+        env2["SUPABASE_MEDIA_BUCKET"] = bucket or "media-temp"
+        return supabase_signed_url(object_path, expires_in=expires_in,
+                                   env=env2)
+
     def upload_media(self, local_path, object_path, bucket=None):
         """Generated file Supabase Storage (private bucket) mein daalo,
         signed URL wapas. Bucket na ho / fail ho toh {'error': wajah} —
@@ -879,6 +890,9 @@ def apply_job_result(state, job_id, result, now=None):
                 item["status"] = status     # app ka dusra naam bhi wahi haal
             if result.get("media_url"):
                 item["media_url"] = result["media_url"]
+            for _f in ("media_bucket", "media_path", "media_expires_at"):
+                if result.get(_f):
+                    item[_f] = result[_f]
             # App player ke field: thumbnail/audio/video alag se bhi
             # (_cleanPost inhe rakhta hai; sirf media_url se thumbnail
             # poster nahi banta tha).
@@ -923,3 +937,60 @@ def apply_job_result(state, job_id, result, now=None):
                     job["generation_lifecycle"] = "ready"
     st["updatedAt"] = _now_iso(now)
     return touched
+
+
+def renew_signed_urls(state, signer, now=None, within_hours=48):
+    """Signed URL expiry se pehle bucket/path se renew karo.
+
+    signer(bucket, object_path) -> {url} ya {error}. Bucket/path na ho
+    toh item chhua nahi jata (purana URL hi sach hai, naya jhooth nahi).
+    Ek hi path ke saare post/job ek saath naye URL par jate hain."""
+    import datetime as _dt
+    now = now or _dt.datetime.now(_dt.timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=_dt.timezone.utc)
+    horizon = now + _dt.timedelta(hours=within_hours)
+    renewed, failed, skipped = 0, [], 0
+    cache = {}
+    for container in JOB_CONTAINERS:
+        for item in state.get(container) or []:
+            if not isinstance(item, dict):
+                continue
+            bucket = str(item.get("media_bucket") or "")
+            path = str(item.get("media_path") or "")
+            if not path or ".." in path or path.startswith("/"):
+                if item.get("media_url"):
+                    skipped += 1
+                continue
+            exp_raw = str(item.get("media_expires_at") or "")
+            try:
+                exp = _dt.datetime.fromisoformat(
+                    exp_raw.replace("Z", "+00:00"))
+                if exp.tzinfo is None:
+                    exp = exp.replace(tzinfo=_dt.timezone.utc)
+            except ValueError:
+                exp = None      # expiry anjaan = renew karke pakka karo
+            if exp is not None and exp > horizon and item.get("media_url"):
+                continue
+            key = (bucket, path)
+            if key not in cache:
+                try:
+                    cache[key] = signer(bucket, path) or {}
+                except Exception as e:  # noqa: BLE001
+                    cache[key] = {"error": str(e)[:200]}
+            got = cache[key]
+            if got.get("url"):
+                item["media_url"] = got["url"]
+                # Kind wala player field bhi wahi purana signed URL
+                # rakhta tha — use bhi badlo warna player expire hoga.
+                for _f in ("video_url", "audio_url", "thumbnail_url"):
+                    if item.get(_f) and "token=" in str(item[_f]):
+                        item[_f] = got["url"]
+                item["media_expires_at"] = (
+                    now + _dt.timedelta(days=7)).isoformat()
+                renewed += 1
+            else:
+                failed.append({"id": item.get("id"),
+                               "error": str(got.get("error") or
+                                            "signed URL nahi bana")[:200]})
+    return {"renewed": renewed, "failed": failed, "skipped_no_path": skipped}

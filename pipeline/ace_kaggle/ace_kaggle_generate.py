@@ -21,7 +21,7 @@ kyunki vLLM/flash-attn Kaggle par install mein phansta hai aur T4
 Koi secret nahi chahiye: model public hai, HF token bina download hota
 hai. Token kabhi is file/jobs mein mat likho.
 """
-import argparse, json, os, shutil, subprocess, sys, time
+import argparse, json, os, re, shutil, subprocess, sys, time
 
 DEFAULT_STYLE = ("Emotional Indian Punjabi-Hindi romantic sad acoustic "
                  "ballad, soulful male vocal, soft acoustic guitar, warm "
@@ -56,6 +56,8 @@ def load_jobs(path):
     for j in jobs:
         if not j.get("id") or not str(j.get("lyrics", "")).strip():
             raise ValueError(f"har job mein id aur lyrics pakke: {j!r:.120}")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", str(j["id"])):
+            raise ValueError(f"job id surakshit nahi hai: {j['id']!r}")
         if j["id"] in seen:
             raise ValueError(f"duplicate job id: {j['id']}")
         seen.add(j["id"])
@@ -141,9 +143,34 @@ def ensure_repo(repo_dir):
     return repo_dir
 
 
+def _init_ok(result):
+    """initialize_* ka nateeja sakhti se padho: False, (False, wajah),
+    {'success': False} ya error-wali string = fail. None/True = theek
+    (kuch version kuch lautate hi nahi)."""
+    if result is None or result is True:
+        return True
+    if result is False:
+        return False
+    if isinstance(result, (tuple, list)):
+        return bool(result) and _init_ok(result[0])
+    if isinstance(result, dict):
+        if "success" in result:
+            return bool(result["success"])
+        return not result.get("error")
+    if isinstance(result, str):
+        low = result.lower()
+        return not any(w in low for w in
+                       ("fail", "error", "not initialized", "missing"))
+    return bool(result)
+
+
 def generate(jobs, out_dir, repo_dir, audio_format="wav"):
     """Asal generation. Model pehli baar ~9-10GB download hoga (public,
     bina token). Har take alag folder + manifest.json mein sach status."""
+    info = check_env()
+    if not info["gpu"]:
+        raise RuntimeError("GPU nahi mila — generation shuru hi nahi "
+                           "kiya (fail-fast). " + info.get("note", ""))
     ensure_repo(repo_dir)
     sys.path.insert(0, repo_dir)
     os.chdir(repo_dir)
@@ -156,17 +183,22 @@ def generate(jobs, out_dir, repo_dir, audio_format="wav"):
         project_root=repo_dir, config_path="acestep-v15-turbo",
         device="cuda", offload_to_cpu=True, offload_dit_to_cpu=True,
         quantization=os.environ.get("ACE_QUANTIZATION") or None)
-    if ok is False:
-        raise RuntimeError("DiT initialize fail — upar ka log dekho")
+    if not _init_ok(ok):
+        raise RuntimeError(f"DiT initialize fail (fail-fast, koi job "
+                           f"nahi chala): {str(ok)[:300]}")
     llm = LLMHandler()
     lm = os.environ.get("ACE_LM_MODEL", "acestep-5Hz-lm-1.7B")
     ok = llm.initialize(checkpoint_dir=os.path.join(repo_dir, "checkpoints"),
                         lm_model_path=lm, backend="pt", device="cuda",
                         offload_to_cpu=True)
-    if ok is False:
-        # LM na chale toh thinking band karke DiT-only chalao, jhooth nahi:
-        # manifest mein saaf likhega ki thinking asal mein band raha.
-        print("WARNING: LM initialize fail — thinking band, DiT-only chalega")
+    if not _init_ok(ok):
+        if os.environ.get("ACE_ALLOW_DIT_ONLY") != "true":
+            raise RuntimeError(
+                f"LM initialize fail (fail-fast): {str(ok)[:300]} — "
+                "thinking bina gaana chahiye toh ACE_ALLOW_DIT_ONLY=true "
+                "saaf taur par do")
+        print("WARNING: LM initialize fail — ACE_ALLOW_DIT_ONLY=true, "
+              "thinking band, DiT-only chalega")
         llm = None
     os.makedirs(out_dir, exist_ok=True)
     manifest = {"route": "kaggle/colab ACE-Step-1.5 local GPU",

@@ -27,11 +27,11 @@ on:
         required: false
         default: ""
       route:
-        description: "official = ACE-Music Space; fallback = doosre Spaces (ace_spaces.py)"
+        description: "auto = official fail ho toh fallback khud; official/fallback = sirf wahi"
         required: false
-        default: "official"
+        default: "auto"
         type: choice
-        options: ["official", "fallback"]
+        options: ["auto", "official", "fallback"]
 # Ek samay par ek hi run — do run saath chale toh quota dugna jalta hai.
 concurrency:
   group: ace-song
@@ -79,12 +79,25 @@ jobs:
               if not os.environ.get(k, "").strip():
                   os.environ.pop(k, None)
           payload = rf.ace_payload(rf.current_lyrics())
-          if os.environ.get("ACE_ROUTE") == "fallback":
+          route = os.environ.get("ACE_ROUTE") or "auto"
+          if route == "fallback":
               import ace_spaces
               job = ace_spaces.submit_with_fallback(
                   payload, "output/ace_step_test")
           else:
               job = rf.ace_submit(payload, "output/ace_step_test")
+              err = str(job.get("error") or job.get("generation_status") or "")
+              # Auto fallback: official Space model-init/down ho toh
+              # doosre Spaces khud try. Quota khatm ho toh nahi —
+              # quota caller-wise ek hi hai, jalana bekaar hai.
+              if route == "auto" and job.get("status") != "audio-ready" \
+                      and "quota" not in err.lower() \
+                      and "exceeded" not in err.lower():
+                  import ace_spaces
+                  fb = ace_spaces.submit_with_fallback(
+                      payload, "output/ace_step_test")
+                  fb["official_error"] = err[:500]
+                  job = fb
           summary = {k: job.get(k) for k in
                      ("status", "auth", "space", "audio_file",
                       "audio_bytes", "generation_status", "seed", "error")}

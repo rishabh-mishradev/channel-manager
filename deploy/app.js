@@ -82,7 +82,10 @@ const today = () => _dstr(new Date());
 const plusDays = n => { const d=new Date(); d.setDate(d.getDate()+n); return _dstr(d); };
 const esc = s =>String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 /* B3: bahar se aayi har id isi jaanch se guzregi — onclick/data- mein injection nahi */
-const cleanId = id =>/^[A-Za-z0-9_-]{1,64}$/.test(String(id||""))?String(id):uid();
+const isCleanId = id =>/^[A-Za-z0-9_-]{1,64}$/.test(String(id||""));
+const cleanId = id =>isCleanId(id)?String(id):uid();
+const cleanBucket = b =>/^[A-Za-z0-9_-]{1,64}$/.test(String(b||""))?String(b):"";
+const cleanObjectPath = s =>{ const v=String(s||""); return (/^[A-Za-z0-9_\/-]{1,240}\.[A-Za-z0-9]{2,5}$/.test(v)&&!v.includes("..")&&!v.startsWith("/"))?v:""; };
 /* B17: "false"/"0"/0 used nahi hai */
 const truthyUsed = v =>v===true||v===1||(typeof v==="string"&&["true","1","yes"].includes(v.trim().toLowerCase()));
 /* B9: quota bhara ho toh throw nahi, toast + UI chalta rahe */
@@ -121,6 +124,7 @@ function _cleanPost(x){
  /* Backend se aaye field migrate mein udne nahi chahiye — media player, generation
     queue, approval aur asal posting ka saboot yahi hai. */
  media_url:safeMediaUrl(x.media_url),video_url:safeMediaUrl(x.video_url),audio_url:safeMediaUrl(x.audio_url),
+ media_bucket:cleanBucket(x.media_bucket),media_path:cleanObjectPath(x.media_path),media_expires_at:String(x.media_expires_at||""),
  thumbnail_url:safeMediaUrl(x.thumbnail_url),generation_status:String(x.generation_status||""),
  generation_error:String(x.generation_error||""),generation_artifact:String(x.generation_artifact||""),
  generation_kind:String(x.generation_kind||""),generation_lifecycle:String(x.generation_lifecycle||""),
@@ -135,7 +139,8 @@ function _cleanPost(x){
 }
 /* Media URL sirf http(s)/relative/blob — javascript: jaisi cheez player mein nahi jayegi */
 function safeMediaUrl(u){ const v=String(u||"").trim();
- return (/^https?:\/\//i.test(v)||/^blob:/i.test(v)||/^\/(?!\/)/.test(v)||/^[\w.-]+\//.test(v))?v:""; }
+ if(/[\s\u0000-\u001f"'<>\\]/.test(v)) return "";
+ return (/^https:\/\//i.test(v)||/^blob:/i.test(v)||/^\/(?!\/)/.test(v)||/^[\w.-]+\/[\w./-]*$/.test(v))?v:""; }
 function postMedia(p){ if(!p) return {};
  /* Post par media_url na aaya ho par jude job par ho (sync aadha) toh
     player wahi chalaye — Approval khaali dikhana jhooth hoga. */
@@ -200,7 +205,7 @@ function addPipelineItem(item,opts){ opts=opts||{};
  const post={id:uid(),platform:"both",description:"",caption:"",source:"",musicSource:"Pixabay / library",
   rights:"green",status:"IDEA",scheduleDate:"",scheduleTime:"19:00",views:0,likes:0,comments:0,shares:0,
   saves:0,retention:0,flops:0,analysisNote:"",created:today(),...item};
- if(!post.id) post.id=uid();
+ post.id=cleanId(post.id);
  db.posts.push(post); return post; }
 const guardedPush=addPipelineItem;
 const _objs=a=>Array.isArray(a)?a.filter(x=>x&&typeof x==="object"):[];
@@ -244,6 +249,7 @@ function migrate(d){
     caption:String(j.caption||""),generation_kind:String(j.generation_kind||j.kind||""),
     status:st,generation_status:st,requested_at:String(j.requested_at||""),
     source:String(j.source||""),media_url:safeMediaUrl(j.media_url),
+    media_bucket:cleanBucket(j.media_bucket),media_path:cleanObjectPath(j.media_path),media_expires_at:String(j.media_expires_at||""),
     video_url:safeMediaUrl(j.video_url),audio_url:safeMediaUrl(j.audio_url),
     thumbnail_url:safeMediaUrl(j.thumbnail_url),lyrics:String(j.lyrics||""),
     lines:Array.isArray(j.lines)?j.lines.map(String):[],
