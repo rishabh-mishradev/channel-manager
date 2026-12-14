@@ -14,3 +14,25 @@ assert gj.job_kind({"generation_kind": "song_reel"}) == "reel"
 app = open(os.path.join(os.path.dirname(__file__), "..", "..", "app.js"), encoding="utf-8").read()
 assert "Gaana video banao" in app and "song_reel" in app
 print("song-video PASS")
+
+# Run #10: song_reel seed system se + MP4 fallback
+import nightly_run as nr
+st={"posts":[],"generation_jobs":[]}
+r=nr.ensure_song_reel_job(st,{"ENSURE_REEL_JOB":"true"})
+assert r["seeded"] and st["posts"][0]["generation_kind"]=="song_reel"
+assert st["posts"][0]["lyrics"].splitlines()[0]=="Abhi shok ke liye likhta hu"
+assert nr.ensure_song_reel_job(st,{"ENSURE_REEL_JOB":"true"})["seeded"] is False
+st["posts"][0]["generation_status"]="blocked"
+assert nr.ensure_song_reel_job(st,{"ENSURE_REEL_JOB":"true"})["seeded"] is True
+assert nr.ensure_song_reel_job({"posts":[]},{}) is None
+# test reel done ho toh force seed dobara queue
+st2={"posts":[{"id":"x","generation_status":"done"}],"generation_jobs":[]}
+import datetime
+tid="test-reel-"+datetime.date.today().strftime("%Y%m%d")
+st2["posts"]=[{"id":tid,"generation_status":"done"}]
+assert nr.ensure_reel_job(st2,{"ENSURE_REEL_JOB":"true"})["seeded"] is False
+assert nr.ensure_reel_job(st2,{"ENSURE_REEL_JOB":"true"},force=True)["seeded"] is True
+# workflow ACE skip sirf done/quota par
+wf=open(os.path.join(os.path.dirname(__file__),"..","..",".github","workflows","nightly.yml"),encoding="utf-8").read()
+assert '"quota" in str(j.get("error")' in wf and 'ACE_ROUTE="auto"' in wf
+print("run10-fix PASS")

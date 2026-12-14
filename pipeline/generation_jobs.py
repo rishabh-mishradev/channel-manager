@@ -579,8 +579,14 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
     queued = supabase_sync.find_queued_jobs(state)
     # Dispatch test-reel sabse pehle — purani queue limit kha kar
     # asal MP4 saboot rok nahi sakti (run #3 jad, 14 Dec).
-    queued.sort(key=lambda e: 0 if str(e["item"].get("id") or "")
-                .startswith("test-reel-") else 1)
+    def _prio(e):
+        i = str(e["item"].get("id") or "")
+        if i.startswith("song-reel-"):
+            return 0            # gaana video sabse pehle (ACE quota)
+        if i.startswith("test-reel-"):
+            return 1
+        return 2
+    queued.sort(key=_prio)
     # Dedupe/hook history state se har job tak (reel script ke liye).
     prompt_history, hook_history = supabase_sync.extract_histories(state)
     try:

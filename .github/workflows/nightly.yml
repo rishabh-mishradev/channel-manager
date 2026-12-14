@@ -169,22 +169,31 @@ jobs:
               summ = json.load(open("nightly-summary.json"))
           except Exception:
               summ = {}
+          # Run #10 jad: blocked song job par bhi ACE step skip ho
+          # gaya, gaana bana hi nahi. Skip sirf tab jab gaana asal
+          # mein ban gaya ho ya quota khatm ho (dobara try bekaar).
           ran = [j for j in summ.get("generation_jobs") or []
-                 if j.get("generation_status") != "queued"
-                 and (j.get("kind") == "song"
-                      or str(j.get("route") or "").startswith("ace-"))]
+                 if (j.get("kind") == "song"
+                     or str(j.get("route") or "").startswith("ace-"))
+                 and (j.get("generation_status") == "done"
+                      or "quota" in str(j.get("error") or "").lower())]
           if ran:
-              print("ACE skip: queued song job is run mein chal chuka "
-                    f"hai ({ran[0].get('id')}, "
+              print("ACE skip: gaana ban gaya / quota khatm "
+                    f"({ran[0].get('id')}, "
                     f"{ran[0].get('generation_status')}) — quota dugna "
-                    "nahi jalega. Alag gaana chahiye toh ace-song "
-                    "workflow chalao.")
+                    "nahi jalega.")
               raise SystemExit(0)
           sys.path.insert(0, "pipeline")
+          # Official Space band ho toh fallback bhi — auto route,
+          # sirf ace_submit (official) nahi.
+          import generation_jobs as gj
           import reel_factory as rf
-          job = rf.ace_submit(rf.ace_payload(rf.current_lyrics()),
-                              "ace-out")
-          print("ace status:", job["status"])
+          env = dict(os.environ, ACE_ROUTE="auto")
+          job = gj._run_song(
+              {"id": "ace-nightly", "lyrics": rf.current_lyrics()},
+              "ace-out", env)
+          print("ace status:", job["generation_status"],
+                job.get("generation_error") or job.get("route"))
           PY
       - uses: actions/upload-artifact@v4
         if: always()

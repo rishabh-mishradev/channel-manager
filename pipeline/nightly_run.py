@@ -67,7 +67,53 @@ TEST_REEL_LINES = ["Mohabbat ka khy kasur tha jalim",
                    "Warna saanson mein bas tu hi thi bas tu hi thi"]
 
 
-def ensure_reel_job(state, env):
+SONG_LYRICS = ["Abhi shok ke liye likhta hu",
+               "Kabhi jarurat ban jayegi",
+               "Aaj lafzon mein bayaan karta hoon,",
+               "Kal yehi mohabbat ban jayegi"]
+
+
+def ensure_song_reel_job(state, env):
+    """Dispatch par song_reel queue seed system se (run #10 jad):
+    app mein haath se queue na ho toh gaana video kabhi banta hi
+    nahi tha, aur ACE step bhi skip ho jata tha. Din mein ek
+    song-reel post; done ho toh dobara nahi, blocked ho toh
+    dobara queue (retry), queued/running ho toh wahi chalega."""
+    if env.get("ENSURE_REEL_JOB") != "true":
+        return None
+    import datetime
+    today = datetime.date.today().isoformat()
+    job_id = f"song-reel-{today.replace('-', '')}"
+    for container in ("generation_jobs", "posts"):
+        for item in state.get(container) or []:
+            if isinstance(item, dict) and item.get("id") == job_id:
+                st = item.get("generation_status")
+                if st in ("done", "queued", "running"):
+                    return {"seeded": False, "id": job_id,
+                            "wajah": f"aaj ki song reel {st} hai"}
+    post = {"id": job_id, "channel": "snap", "platform": "both",
+            "title": "Gaana reel — Rishabh ke shabd",
+            "script": "\n".join(SONG_LYRICS), "lines": SONG_LYRICS,
+            "lyrics": "\n".join(SONG_LYRICS),
+            "description": "", "caption": "",
+            "source": "workflow_dispatch song seed", "rights": "green",
+            "status": "MAKING", "generation_status": "queued",
+            "generation_kind": "song_reel", "reel_kind": "song",
+            "requested_at": today}
+    state.setdefault("posts", [])
+    state["posts"] = [post] + [x for x in state["posts"]
+                      if not (isinstance(x, dict)
+                              and x.get("id") == job_id)]
+    # Purana blocked job record bhi hatao, warna find_queued_jobs
+    # post ko job ke peeche chhupa dega.
+    if isinstance(state.get("generation_jobs"), list):
+        state["generation_jobs"] = [
+            x for x in state["generation_jobs"]
+            if not (isinstance(x, dict) and x.get("id") == job_id)]
+    return {"seeded": True, "id": job_id}
+
+
+def ensure_reel_job(state, env, force=False):
     """ENSURE_REEL_JOB=true (workflow_dispatch) aur queue mein koi
     reel job na ho toh ek asal test-reel job seed karo — warna khaali
     queue par run 'success' hokar bhi koi MP4 nahi banta tha aur
@@ -85,7 +131,8 @@ def ensure_reel_job(state, env):
     # pehle chalegi (run_queued_jobs priority), purane job baad mein.
     for container in ("generation_jobs", "posts"):
         for item in state.get(container) or []:
-            if isinstance(item, dict) and item.get("id") == job_id and \
+            if not force and isinstance(item, dict) \
+                    and item.get("id") == job_id and \
                     item.get("generation_status") == "done":
                 return {"seeded": False,
                         "wajah": "aaj ki test reel ban chuki hai"}
@@ -176,12 +223,32 @@ def run(env=None, pack=None, client=None, runners=None,
     summary["signed_url_renewal"] = (
         supabase_sync.renew_signed_urls(state, _renew) if _renew
         else {"renewed": 0, "failed": [], "skipped_no_path": 0})
-    summary["test_reel_seed"] = ensure_reel_job(state, env)
+    summary["song_reel_seed"] = ensure_song_reel_job(state, env)
+    # Test reel pehle se seed nahi: song reel MP4 de de toh dohra
+    # render/quota bekaar. Neeche MP4 na bane tabhi fallback seed.
     uploader = client.upload_media
     jobs = generation_jobs.run_queued_jobs(
         state, out_dir, env=env, runners=runners, uploader=uploader,
         on_status=lambda st: client.upsert(st))
     summary["generation_jobs"] = jobs
+    # Run #10 jad: aaj ki test reel done thi, song job blocked hua,
+    # dispatch run mein MP4 ek bhi nahi bana aur ffprobe gate fail.
+    # Ab dispatch par MP4 na bane toh test reel force-seed karke
+    # ek aur chakkar — asal MP4 saboot har dispatch par milega,
+    # song blocked ki wajah summary mein saaf rahegi.
+    if env.get("ENSURE_REEL_JOB") == "true" and not any(
+            j["generation_status"] == "done"
+            and str(j.get("artifact") or "").endswith(".mp4")
+            for j in jobs):
+        summary["test_reel_seed"] = ensure_reel_job(state, env,
+                                                    force=True)
+        extra = generation_jobs.run_queued_jobs(
+            state, out_dir, env=env, runners=runners,
+            uploader=uploader, limit=1,
+            on_status=lambda st: client.upsert(st))
+        jobs = jobs + [j for j in extra
+                       if str(j.get("id") or "").startswith("test-reel-")]
+        summary["generation_jobs"] = jobs
     # Ledger table mein bhi hisaab (table na bani ho toh wajah, rukna nahi)
     ledger = [client.upsert_generation_job(j) for j in jobs
               if j["generation_status"] != "queued"]
