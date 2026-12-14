@@ -76,6 +76,22 @@ def test_notebook_valid_json():
     assert "ace_kaggle_generate" in src and "HF_TOKEN" not in src
 
 
+def test_no_editable_install_cloned_path():
+    # Kaggle Python 3.13 par pip editable install fail hota hai —
+    # script aur notebook dono mein "-e" install kabhi wapas na aaye,
+    # cloned repo path sys.path se chale.
+    here = os.path.dirname(os.path.abspath(__file__))
+    src = open(os.path.join(here, "ace_kaggle_generate.py"),
+               encoding="utf-8").read()
+    assert '"-e", repo_dir' not in src and "'-e'" not in src
+    assert "sys.path.insert(0, repo_dir)" in src
+    nb = json.load(open(os.path.join(here, "ace_kaggle.ipynb"),
+                        encoding="utf-8"))
+    nb_src = "\n".join("".join(c.get("source", [])) for c in nb["cells"])
+    assert '"-e", repo_dir' not in nb_src
+    assert "sys.path.insert(0, repo_dir)" in nb_src
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

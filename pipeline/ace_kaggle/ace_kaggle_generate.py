@@ -137,9 +137,14 @@ def ensure_repo(repo_dir):
         open(clean, "w", encoding="utf-8").writelines(lines)
         subprocess.run([sys.executable, "-m", "pip", "install", "-q",
                         "-r", clean], check=True)
-        subprocess.run([sys.executable, "-m", "pip", "install", "-q",
-                        "-e", repo_dir, "--no-deps"], check=True)
+        # pip editable install ("-e") BILKUL nahi: Kaggle Python 3.13 par
+        # ACE-Step ka build/editable install fail hota hai. Package ko
+        # install karne ki zaroorat hi nahi — cloned repo ka path
+        # sys.path mein daal kar seedha wahi se import hota hai
+        # (generate() bhi yehi karta hai).
         open(marker, "w").write("ok\n")
+    if repo_dir not in sys.path:
+        sys.path.insert(0, repo_dir)
     return repo_dir
 
 
