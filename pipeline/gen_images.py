@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from real_photo_rules import (
     REAL_LIFE_STYLE,
     ensure_real_photo_prompt,
+    validate_real_photo_image,
     validate_real_photo_prompt,
 )
 
@@ -77,6 +78,9 @@ def _validate_common(prompt, w, h, seed):
         raise ValueError("prompt must not be blank")
     if len(prompt) > MAX_PROMPT_LEN:
         raise ValueError(f"prompt too long ({len(prompt)} > {MAX_PROMPT_LEN})")
+    # Photo-only router: direct route caller bhi banned style
+    # (painting/cartoon/anime...) model tak nahi bhej sakta.
+    validate_real_photo_prompt(prompt)
     if isinstance(w, bool) or not isinstance(w, int):
         raise TypeError("w must be int")
     if isinstance(h, bool) or not isinstance(h, int):
@@ -457,6 +461,55 @@ def _check_geometry(data, w, h):
     return iw, ih
 
 
+_SUBJECT_LOCK_MARKER = "main subject exactly as described:"
+
+
+def _subject_lock_prompt(prompt):
+    """Ensure + validate + subject-lock (15 Dec relevance draft).
+
+    Scene ka pehla hissa lock clause mein dohrata hai taaki model
+    subject/place/activity badal na de. Ye prompt-side reinforcement
+    hai, semantic verification NAHI (uska koi verified route code
+    mein nahi hai). Idempotent: marker pehle se ho to dobara nahi
+    lagta (scene_prompt -> generate double-call safe). Final prompt
+    MAX_PROMPT_LEN se bada ho jaye to lock chhod kar ensured prompt
+    hi jata hai — pehle chalne wala prompt lock ki wajah se fail
+    nahi hoga.
+    """
+    ensured = ensure_real_photo_prompt(prompt)
+    validate_real_photo_prompt(ensured)
+    if _SUBJECT_LOCK_MARKER in ensured.lower():
+        return ensured
+    scene = ensured.replace(REAL_LIFE_STYLE, "").strip(" ,")
+    if not scene:
+        return ensured
+    excerpt = scene[:180]
+    if len(scene) > 180 and " " in excerpt:
+        excerpt = excerpt.rsplit(" ", 1)[0]
+    locked_scene = (
+        f"{scene}, {_SUBJECT_LOCK_MARKER} {excerpt}, "
+        "do not substitute a different subject, place or activity"
+    )
+    try:
+        candidate = ensure_real_photo_prompt(locked_scene)
+    except ValueError:
+        return ensured
+    if len(candidate) > MAX_PROMPT_LEN:
+        return ensured
+    validate_real_photo_prompt(candidate)
+    _reject_control(candidate)
+    return candidate
+
+
+def _check_real_photo_image(data, prompt):
+    """Output-side gate, fail-closed. Result dict sidecar ke liye."""
+    result = validate_real_photo_image(data, prompt)
+    if not result["is_real_photo"]:
+        raise ValueError(
+            "real-photo image gate fail: " + result["reason"])
+    return result
+
+
 def cloudflare(prompt, w=768, h=1344, seed=42):
     """Asal photo route: FLUX.2 klein-4b with safe multipart + fallback."""
     global _last_cf_model
@@ -493,6 +546,7 @@ def cloudflare(prompt, w=768, h=1344, seed=42):
         img = _b64_strict(img_b64)
         _check_image(img)
         _check_geometry(img, w, h)
+        _check_real_photo_image(img, prompt)
         _last_cf_model = "flux-2-klein-4b"
         return img
     except Exception:
@@ -509,6 +563,7 @@ def cloudflare(prompt, w=768, h=1344, seed=42):
             img = _b64_strict(obj["result"]["image"])
             _check_image(img)
             _check_geometry(img, w, h)
+            _check_real_photo_image(img, prompt)
             return img
         except Exception as exc:
             raise RuntimeError("cloudflare: primary and fallback failed") from exc
@@ -535,6 +590,7 @@ def zhipu(prompt, w=768, h=1344, seed=42):
     img = _urlopen(url, timeout=120, max_bytes=MAX_IMAGE_BYTES)
     _check_image(img)
     _check_geometry(img, w, h)
+    _check_real_photo_image(img, prompt)
     return img
 
 
@@ -557,6 +613,7 @@ def ovh(prompt, w=1024, h=1536, seed=42):
         img = _b64_strict(item["b64_json"])
         _check_image(img)
         _check_geometry(img, 1024, 1536)
+        _check_real_photo_image(img, prompt)
         return img
     url = item.get("url")
     if not isinstance(url, str):
@@ -565,6 +622,7 @@ def ovh(prompt, w=1024, h=1536, seed=42):
     img = _urlopen(url, timeout=120, max_bytes=MAX_IMAGE_BYTES)
     _check_image(img)
     _check_geometry(img, 1024, 1536)
+    _check_real_photo_image(img, prompt)
     return img
 
 
@@ -590,6 +648,7 @@ def pollinations(prompt, w=768, h=1344, seed=42):
             )
             _check_image(data)
             _check_geometry(data, w, h)
+            _check_real_photo_image(data, prompt)
             _last_pollinations = time.time()
             return data
         except urllib.error.HTTPError as exc:
@@ -665,7 +724,7 @@ def generate(prompt, out_path, seed=42):
     _check_safe_path(out_path + ".route")
     _check_safe_path(out_path + ".json")
 
-    prompt = ensure_real_photo_prompt(prompt)
+    prompt = _subject_lock_prompt(prompt)
     _reject_control(prompt)
 
     errors = []
@@ -712,6 +771,10 @@ def generate(prompt, out_path, seed=42):
             _check_image(data)
             dw, dh = _ROUTE_DEFAULTS.get(name, (768, 1344))
             _check_geometry(data, dw, dh)
+            # Route ke andar bhi gate hai; yahan dobara isliye ki
+            # koi route function gate bhool jaye to bhi flat
+            # cartoon/solid save na ho, agla route try ho.
+            image_gate = _check_real_photo_image(data, prompt)
 
             try:
                 from PIL import Image
@@ -738,6 +801,7 @@ def generate(prompt, out_path, seed=42):
                 "prompt_sha256": _hl.sha256(
                     prompt.encode("utf-8")).hexdigest(),
                 "seed": seed,
+                "image_gate": image_gate,
                 "created_at": _dt.now(_tz.utc).isoformat(
                     timespec="seconds"),
                 "source": "generated",
@@ -778,7 +842,7 @@ def scene_prompt(line_scene):
     if not line_scene.strip():
         raise ValueError("scene_prompt must not be blank")
     _reject_control(line_scene)
-    return ensure_real_photo_prompt(line_scene)
+    return _subject_lock_prompt(line_scene)
 
 
 if __name__ == "__main__":

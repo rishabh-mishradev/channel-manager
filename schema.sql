@@ -133,7 +133,9 @@ alter table public.generation_jobs
 
 -- Generated media ke liye private bucket (nightly upload karke signed
 -- URL deta hai, 7 din). Public NAHI hai — signed link hi bahar jayega.
--- Bucket pehle se ho toh kuch nahi hoga.
+-- Bucket pehle se public ho toh bhi neeche wala upsert use private
+-- kar dega (Batch24: pehle "do nothing" tha, public bucket public
+-- hi reh jata).
 
 -- Backend (service_role) ko bhi table permission chahiye — bina iske
 -- nightly run 403 par fail hua tha (14 Dec asal run #1). RLS bypass
@@ -143,7 +145,7 @@ grant select, insert, update, delete on public.generation_jobs to service_role;
 
 insert into storage.buckets (id, name, public)
 values ('media-temp', 'media-temp', false)
-on conflict (id) do nothing;
+on conflict (id) do update set public = false;
 
 -- MIGRATION KE BAAD (upar kadam 3 pakka ho tabhi, pehle NAHI):
 -- legacy-read hatana aur purani row saaf karna ho toh ye chalao:
@@ -215,3 +217,75 @@ create index if not exists asset_registry_channel_idx
 --    policy dikhe toh use drop karo (naam dekh kar, andaze se nahi).
 -- 3. Ye SQL chalana Rishabh ka kadam hai; chalaye bina live haal
 --    NOT VERIFIED hai.
+
+-- ============================================================
+-- BATCH24 SCHEMA HARDENING (15 Dec 2026) — Mercury draft
+-- (docs/MERCURY-SCHEMA-SQL-15DEC.md) asal code se verify karke joda.
+-- REJECT hue hisse (wajah ke saath, taaki dobara na judein):
+-- - Gap1 "add column default auth.uid() error dega": galat —
+--   auth.uid() function hai, subquery nahi; ADD COLUMN par volatile
+--   default PostgreSQL mein chalta hai. Line jaisi hai waisi sahi.
+-- - Gap3 session "SET search_path": sirf usi session par lagta hai,
+--   kuch persist nahi hota; saare naam yahan public./storage./auth.
+--   se qualified hain. Asal sudhaar neeche function-level
+--   search_path = '' hai.
+-- - Gap4 legacy 'rishabh' select turant hatana: jaan-bujh kar rakha
+--   hai, migration pakka hone par hatane ka SQL upar comment mein
+--   hai; abhi hataya toh sync tootega.
+-- - Gap6 storage.objects ki saari anon/authenticated policy andha
+--   drop: upar wala niyam hi sahi hai — naam dekh kar drop karo,
+--   andaze se nahi (dusri policy bhi ud sakti hai).
+-- ============================================================
+
+-- updated_at trigger: UPDATE par samay aage badhe, par CAS token
+-- suraksha ke saath. app.js / pipeline/supabase_sync.py updated_at ko
+-- CAS token maante hain aur khud aage ka token likhte hain — client
+-- ne token aage badhaya ho toh wahi rakho, nahi badhaya (purana ya
+-- barabar) toh server samay se aage badhao, kabhi peeche nahi.
+-- Draft ka seedha "new.updated_at = now()" client token ko kuchal
+-- deta, isliye ye roop joda.
+create or replace function public.set_updated_at()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if new.updated_at <= old.updated_at then
+    new.updated_at := greatest(now(), old.updated_at + interval '1 microsecond');
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists trg_app_state_updated_at on public.app_state;
+create trigger trg_app_state_updated_at
+  before update on public.app_state
+  for each row execute function public.set_updated_at();
+drop trigger if exists trg_generation_jobs_updated_at on public.generation_jobs;
+create trigger trg_generation_jobs_updated_at
+  before update on public.generation_jobs
+  for each row execute function public.set_updated_at();
+
+-- generation_jobs.channel check (asset_registry par pehle se hai;
+-- channel ke asal naam har jagah snap/editing/ramtech hi hain).
+-- NOT VALID: purani galat row ho toh poora schema beech mein nahi
+-- girega; nayi insert/update par bandish turant lagegi. Purani rows
+-- saaf pakki hon tab khud chalao:
+--   alter table public.generation_jobs
+--     validate constraint generation_jobs_channel_check;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'generation_jobs_channel_check'
+      and conrelid = 'public.generation_jobs'::regclass
+  ) then
+    alter table public.generation_jobs
+      add constraint generation_jobs_channel_check
+      check (channel in ('snap', 'editing', 'ramtech')) not valid;
+  end if;
+end $$;
+
+-- asset_registry RLS owner_id = auth.uid() par chalta hai; usi par
+-- index (generation_jobs_owner_idx jaisa roop).
+create index if not exists asset_registry_owner_idx
+  on public.asset_registry (owner_id, created_at);

@@ -19,11 +19,28 @@
 # POSTING GATE (Rishabh, 14 Dec 2026): 16 Dec tak kuch post nahi.
 # POSTING_ENABLED=false + POSTING_NOT_BEFORE=2026-12-17 (16 tak band, 16 ke baad final OK) dono taale.
 # Chalu karna ho toh Rishabh ke final OK ke baad hi POSTING_ENABLED=true.
+#
+# HARDENING (15 Dec 2026):
+# - workflow_dispatch sirf main branch se (ref guard).
+# - Artifact allowlist: sirf media ext (mp4/mp3/wav/jpg/png/json;
+#   ace-out mein mp4/mp3/wav/json) — poori directory nahi.
+# - nightly-pack if-no-files-found=error (schedule bina pack green nahi).
+# - MP4 ffprobe saboot ab har run par (schedule par bhi).
+# - Lazmi secret preflight (SUPABASE_URL/SERVICE_ROLE missing = fail).
+# - Step-level timeout budget (main 25m, ACE 18m, probe 5m, job 60m).
+# - numpy pin preflight (requirements-render.txt).
+# - ACE step continue-on-error hataya + error/route scrub.
 name: nightly-channel-loop
 on:
   schedule:
     - cron: "30 20 * * *"   # 02:00 IST
   workflow_dispatch:
+    inputs:
+      ensure_reel_channel:
+        description: "Manual test-reel seed channel"
+        type: choice
+        default: snap
+        options: [snap, editing, ramtech]
 permissions:
   contents: read
 concurrency:
@@ -32,15 +49,50 @@ concurrency:
 jobs:
   trends-and-prompts:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+
+      - name: Guard — dispatch sirf main branch se
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::workflow_dispatch sirf main branch se chalta hai (current: ${{ github.ref }})"
+          exit 1
+
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+
+      # Repo mein pade purane pack/summary stale saboot na banein —
+      # MP4 probe aur artifact is run ke hi hone chahiye.
+      - name: Purana pack/summary hatao (stale saboot band)
+        run: rm -f nightly-pack.json nightly-summary.json
+
+      - name: Preflight — lazmi secrets (SUPABASE)
+        timeout-minutes: 2
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            echo "::error::SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY missing — sync skip nahi hoga"
+            exit 1
+          fi
+          echo "SUPABASE secrets present"
+
+      - name: Preflight — numpy pin (requirements-render.txt)
+        timeout-minutes: 2
+        run: |
+          if ! grep -Eq '^numpy==[0-9]+\.[0-9]+\.[0-9]+' requirements-render.txt; then
+            echo "::error::numpy unpinned in requirements-render.txt (baaki pin hain)"
+            exit 1
+          fi
+          echo "numpy pinned ok"
+
       - name: Render deps (ffmpeg + fonts — runner par bharosa nahi)
+        timeout-minutes: 8
         run: |
           pip install --quiet -r requirements-render.txt
           sudo apt-get update -qq
@@ -63,7 +115,9 @@ jobs:
           import edge_tts, websockets
           print("edge-tts/websockets import ok")
           PYEOF
+
       - name: Nightly chakkar (pack + queued job + Supabase sync)
+        timeout-minutes: 25
         env:
           POSTING_ENABLED: "false"
           POSTING_NOT_BEFORE: "2026-12-17"
@@ -81,6 +135,7 @@ jobs:
           # toh ek test-reel job seed hoga (din mein ek). Schedule
           # par band — roz quota nahi jalega.
           ENSURE_REEL_JOB: ${{ github.event_name == 'workflow_dispatch' }}
+          ENSURE_REEL_CHANNEL: ${{ inputs.ensure_reel_channel || 'snap' }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           # Optional: app ki user-id row pakki karni ho toh ye secret
@@ -124,46 +179,78 @@ jobs:
           REMOTION_ENABLED: "false"
         run: python pipeline/nightly_run.py
 
-      # Saboot gate (sirf haath wale run par): asal MP4 artifact mein
-      # hona hi chahiye, warna run FAIL — hara tick jhootha saboot
-      # nahi banega (ChatGPT salah, 14 Dec).
+      # Saboot gate — ab HAR run par (schedule bhi): agar generation
+      # jobs hue hain toh asal MP4 hona hi chahiye. Agar koi job nahi
+      # hui (quota khatm / kuch queue nahi) toh probe skip hota hai.
+      # ChatGPT salah, 14 Dec; schedule coverage 15 Dec.
       - name: MP4 saboot jaanch (ffprobe)
-        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 5
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          # Sakht acceptance: 1080x1920 h264/aac yuv420p fps duration
-          # — sirf MP4 milna saboot nahi (ChatGPT P0)
-          if ! python3 pipeline/media_probe.py; then
-            cat nightly-summary.json || true
-            exit 1
-          fi
-      - uses: actions/upload-artifact@v4
+          python3 - <<'PY'
+          import subprocess, sys, json
+          r = subprocess.run(["python3", "pipeline/media_probe.py"])
+          if r.returncode == 0:
+              print("MP4 probe OK")
+              sys.exit(0)
+          # Dispatch (haath wala run) par sakht: saboot bina pass nahi,
+          # purana vyavhaar barkarar (ENSURE_REEL_JOB test-reel seed karta hai).
+          import os
+          if os.environ.get("EVENT_NAME") == "workflow_dispatch":
+              print("::error::dispatch run par MP4 probe fail — saboot nahi")
+              sys.exit(1)
+          # Schedule par tolerate sirf tab jab koi job done/rendered nahi
+          # hui (quota-blocked raat laal nahi hogi); MP4 bana tha toh
+          # probe fail asal fail hai.
+          try:
+              s = json.load(open("nightly-summary.json"))
+          except Exception:
+              print("::error::no nightly-summary.json — probe fail")
+              sys.exit(1)
+          jobs = s.get("generation_jobs") or []
+          done = [j for j in jobs
+                  if j.get("generation_status") in ("done", "rendered")]
+          if not done:
+              print("Koi done/rendered job nahi — schedule probe skipped")
+              sys.exit(0)
+          print("::error::probe failed with done generation jobs present")
+          sys.exit(1)
+          PY
+
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: nightly-pack
           path: |
             nightly-pack.json
             nightly-summary.json
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14
-      - uses: actions/upload-artifact@v4
+
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: generation-media
-          path: output/generation/
+          path: |
+            output/generation/**/*.mp4
+            output/generation/**/*.mp3
+            output/generation/**/*.wav
+            output/generation/**/*.jpg
+            output/generation/**/*.png
+            output/generation/**/*.json
           if-no-files-found: ignore
           retention-days: 14
+
       # ACE-Step gaya gaana — token yahi hai (GitHub Secret), local nahi.
-      # Anonymous route 14 Dec fail hua (Space error null). Ek attempt,
-      # fail ho toh nightly nahi rukega, error job file mein rahega.
-      # Quota guard (14 Dec): upar wale chakkar mein queued song job
-      # chal chuka ho (done/blocked, route ace-*) toh ye alag ACE step
-      # KHUD skip hoga — pehle ye sirf note mein tha aur dispatch par
-      # quota dugna jal sakta tha.
+      # Anonymous route 14 Dec fail hua (Space error null). Ek attempt.
+      # Hardening 15 Dec: continue-on-error hataya — fail ho toh run
+      # FAIL (silent skip nahi). Print mein error/route scrub — sirf
+      # status dikhta hai.
       - name: ACE-Step song (SnapBakchod lyrics)
         # Sirf haath se Run workflow par — roz schedule par wahi gaana
         # dobara bana kar HF quota jalana band (14 Dec sudhaar).
         if: github.event_name == 'workflow_dispatch'
-        continue-on-error: true
         timeout-minutes: 18
         env:
           ACE_TIMEOUT: "1200"
@@ -184,10 +271,10 @@ jobs:
                  and (j.get("generation_status") == "done"
                       or "quota" in str(j.get("error") or "").lower())]
           if ran:
+              # Scrub: sirf safe fields — raw error/route kabhi nahi
               print("ACE skip: gaana ban gaya / quota khatm "
                     f"({ran[0].get('id')}, "
-                    f"{ran[0].get('generation_status')}) — quota dugna "
-                    "nahi jalega.")
+                    f"{ran[0].get('generation_status')})")
               raise SystemExit(0)
           sys.path.insert(0, "pipeline")
           # Official Space band ho toh fallback bhi — auto route,
@@ -198,12 +285,21 @@ jobs:
           job = gj._run_song(
               {"id": "ace-nightly", "lyrics": rf.current_lyrics()},
               "ace-out", env)
-          print("ace status:", job["generation_status"],
-                job.get("generation_error") or job.get("route"))
+          # Scrub: status hi print, raw error/route nahi
+          status = job["generation_status"]
+          print("ace status:", status)
+          if status != "done":
+              raise SystemExit(1)
           PY
-      - uses: actions/upload-artifact@v4
+
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: ace-song
-          path: ace-out/
+          path: |
+            ace-out/**/*.mp4
+            ace-out/**/*.mp3
+            ace-out/**/*.wav
+            ace-out/**/*.json
+          if-no-files-found: ignore
           retention-days: 14

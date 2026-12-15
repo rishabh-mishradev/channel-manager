@@ -11,6 +11,12 @@ Contract (Bulk 2 + Bulk 3 + hardening):
     canonical targets are private and immutable.
   - Song derivatives metadata ["song_teaser_ig","song_long_yt"] are attached to
     song_master jobs, NOT separate jobs.
+  - Har seed job mein non-empty script/title hota hai, par woh saaf
+    SEED PENDING placeholder hai (seed_placeholder=True) — asal
+    shayari/comedy/lyrics hone ka daava nahi. Title/script channel +
+    kind + week_key + slot se deterministic aur repeat-free hain;
+    "editing" ka display naam final FrameWala hai. Purane (pehle se
+    maujood) posts backfill/overwrite NAHI hote.
   - Deterministic job ids. compute_weekly_plan / apply_weekly_plan are pure;
     apply_weekly_plan is idempotent (no duplicate ids).
   - Malformed state []/0 -> empty plan. No I/O, no network.
@@ -422,6 +428,51 @@ def _collect_existing(state, ist_now):
     return buckets
 
 
+# Display naam (brand_bible/channel_manifest se verified, 15 Dec):
+# "editing" internal key hai, final display naam FrameWala hai.
+_SEED_DISPLAY = {
+    ("snap", "shayari"): ("SnapBakchod", "shayari"),
+    ("snap", "comedy"): ("SnapBakchod", "comedy"),
+    ("snap", "song_master"): ("SnapBakchod", "gaana"),
+    ("editing", "reels"): ("FrameWala", "reels"),
+    ("ramtech", "reels"): ("RamTech Labs", "reels"),
+}
+
+
+def _seed_script_title(channel, kind, week_key, slot):
+    """Seed ke liye (script, title) placeholder — asal content NAHI.
+
+    Draft ka `_clean_str(script)` reject: woh spaces wala script None
+    kar deta aur display naam lowercase kar deta. Yahan inputs sirf
+    internal constants + validated week_key/slot hain; koi nakli
+    shayari/comedy/lyrics nahi banti, script saaf kehta hai ki asal
+    script abhi pending hai. week_key + slot har title/script ko
+    hafte ke andar aur hafton ke beech repeat-free rakhte hain.
+    """
+    display = _SEED_DISPLAY.get((channel, kind))
+    if display is None:
+        raise ValueError(f"Unknown job kind: {channel}/{kind}")
+    if isinstance(slot, bool) or not isinstance(slot, int) or slot < 0:
+        raise ValueError("slot must be a non-negative int (not bool)")
+    if (not isinstance(week_key, str) or len(week_key) != 8
+            or not week_key[:4].isdigit() or week_key[4:6] != "-W"
+            or not week_key[6:].isdigit()
+            or _has_bidi_or_control(week_key)):
+        raise ValueError(f"invalid week_key: {week_key!r}")
+    channel_name, kind_label = display
+    title = f"[Seed] {channel_name} {kind_label} {week_key} #{slot + 1}"
+    if kind == "song_master":
+        pending = ("Rishabh ke asal lyrics ka intezaar hai "
+                   "(WAITING_FOR_LYRICS); ye placeholder lyrics nahi hai")
+    else:
+        pending = (f"asal {kind_label} script abhi bana nahi hai; "
+                   "ye placeholder asal content nahi hai")
+    script = (f"SEED PENDING — {pending} "
+              f"({channel_name}, {week_key}, slot {slot + 1}). "
+              "Generation/posting se pehle asal script yahan aayegi.")
+    return script, title
+
+
 def _generate_job(channel, kind, week_key, date_str, slot):
     """
     Create a job dict in real (bulk3) shape.
@@ -453,8 +504,12 @@ def _generate_job(channel, kind, week_key, date_str, slot):
     else:
         raise ValueError(f"Unknown job kind: {channel}/{kind}")
 
+    script, title = _seed_script_title(channel, kind, week_key, slot)
     return {
         "id": base_id,
+        "title": title,
+        "script": script,
+        "seed_placeholder": True,
         "channel": channel,
         "generation_kind": generation_kind,
         "reel_kind": reel_kind,

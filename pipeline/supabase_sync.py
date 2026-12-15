@@ -166,66 +166,146 @@ def _is_public_ip(ip):
     return not any(addr in net for net in _RESERVED_IPV6_NETWORKS)
 
 
+def _normalize_ip_literal(host):
+    """Hex/decimal/octal IPv4 roop ko ipaddress object mein badlo.
+
+    Nahi ban paya -> None. Dotted roop sirf 4 hisse wala; leading-zero
+    wala hissa octal hi mana jata hai (08/09 wala nakli roop None,
+    caller use numeric samajh kar band karta hai).
+    """
+    try:
+        return ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    if "." in host and re.fullmatch(r"[0-9a-fA-F.xX]+", host):
+        parts = host.split(".")
+        if len(parts) == 4:
+            nums = []
+            for p in parts:
+                if re.fullmatch(r"0[xX][0-9a-fA-F]+", p):
+                    nums.append(int(p, 16))
+                elif len(p) > 1 and p.startswith("0"):
+                    if not re.fullmatch(r"0[0-7]+", p):
+                        return None
+                    nums.append(int(p, 8))
+                elif re.fullmatch(r"[0-9]+", p):
+                    nums.append(int(p, 10))
+                else:
+                    return None
+            if all(0 <= n <= 255 for n in nums):
+                return ipaddress.ip_address(
+                    ".".join(str(n) for n in nums))
+            return None
+    for pattern, base in ((r"0[xX][0-9a-fA-F]+", 16),
+                          (r"0[0-7]+", 8),
+                          (r"[0-9]+", 10)):
+        if re.fullmatch(pattern, host):
+            val = int(host, base)
+            if 0 <= val <= 0xFFFFFFFF:
+                return ipaddress.ip_address(val)
+            return None
+    return None
+
+
+def _looks_numeric_ip(host):
+    """Saare hisse number/hex hon toh ye DNS naam nahi, IP roop hai
+    (127.1, 999.1.1.1 jaisi shorthand DNS bankar na nikle)."""
+    return all(re.fullmatch(r"0[xX][0-9a-fA-F]+|[0-9]+", part)
+               for part in host.split("."))
+
+
 def _validate_url_host(url, env=None):
     """https + saaf host jaanch, DNS nahi (offline/TOCTOU se bacho).
 
     IP-literal host private/reserved ho toh band; naam wala host
     syntax se jaancha jata hai, asal connection urllib karega.
+    Hex/decimal/octal IPv4 roop, IPv6-mapped loopback, galat port
+    sab yahin band hote hain.
     """
     try:
         parsed = urllib.parse.urlparse(url)
+        scheme, username, password = (parsed.scheme, parsed.username,
+                                      parsed.password)
+        port = parsed.port
+        host = (parsed.hostname or "").lower().rstrip(".")
     except Exception:
         return False
-    if parsed.scheme != "https" or parsed.username or parsed.password:
+    if scheme != "https" or username or password:
         return False
-    host = (parsed.hostname or "").lower().rstrip(".")
+    if port is not None and not 1 <= port <= 65535:
+        return False
     if not host or host in ("localhost", "localhost.localdomain") \
             or host.endswith(".localhost") or host.endswith(".local"):
         return False
     if any(c in host for c in " \t\r\n\x00_"):
         return False
-    try:
-        ipaddress.ip_address(host)
-    except ValueError:
-        return bool(re.fullmatch(r"[a-z0-9.-]+", host)) and ".." not in host
-    return _is_public_ip(host)
+    addr = _normalize_ip_literal(host)
+    if addr is None:
+        if _looks_numeric_ip(host):
+            return False
+        # DNS naam: label-level jaanch
+        return all(
+            1 <= len(label) <= 63
+            and re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?", label)
+            for label in host.split("."))
+    if addr.version == 6 and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return _is_public_ip(addr)
+
+
+_BIDI_FORMAT_CONTROLS = frozenset(map(ord,
+    "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+    "\u200b\u200e\u200f\u061c\ufeff"))
+# Devanagari ZWJ (U+200D) / ZWNJ (U+200C) jaan-boojh kar ismein nahi.
 
 
 def _safe_path_component(path):
-    """Object path: slash wale segment chalenge, traversal nahi."""
+    """Object path: slash wale segment chalenge, traversal nahi.
+    Percent-encoding, query/fragment, bidi/format control band."""
     if not isinstance(path, str) or not path or len(path) > 1024:
         return False
     if "\\" in path or path.startswith("/") or path.endswith("/"):
         return False
-    if any(c in path for c in ("\n", "\r", "\x00")):
+    if any(c in path for c in "%?#"):
+        return False
+    if any(ord(c) < 32 or ord(c) == 127
+           or ord(c) in _BIDI_FORMAT_CONTROLS for c in path):
         return False
     return all(seg not in ("", ".", "..") for seg in path.split("/"))
 
 
 def _safe_filename_component(name):
-    """Reject CRLF, null, path separators, and length cap."""
+    """CRLF/null/separator/length cap ke saath hidden file (.env,
+    .., .) aur bidi/format control bhi band. ZWJ chalega."""
     if not isinstance(name, str) or not name:
         return False
     if any(c in name for c in ("\n", "\r", "\x00", "/", "\\")):
         return False
     if len(name) > 255:
         return False
+    if name.startswith("."):
+        return False
+    if any(ord(c) < 32 or ord(c) == 127
+           or ord(c) in _BIDI_FORMAT_CONTROLS for c in name):
+        return False
     return True
 
 
 def _safe_json_string(value, max_len=200000):
-    """Coerce to string, ensure no control characters beyond tab/newline."""
+    """String banao, control + bidi/format control hatao.
+    Devanagari ZWJ aur aam Hindi/English barkarar."""
     if not isinstance(value, str):
         value = str(value)
     if len(value) > max_len:
         value = value[:max_len]
-    # Remove C0 and C1 control chars except tab/newline/return
     out = []
     for ch in value:
         code = ord(ch)
         if code < 32 and ch not in ("\t", "\n", "\r"):
             continue
         if 127 <= code <= 159:
+            continue
+        if code in _BIDI_FORMAT_CONTROLS:
             continue
         out.append(ch)
     return "".join(out)
@@ -268,24 +348,29 @@ def _cas_now_iso(after=None):
 
 
 def _merge_usage(base, local, fresh):
-    """usage calls delta merge: fresh + (local - base), last max."""
+    """usage calls delta merge: fresh + (local - base), last max.
+    calls kabhi negative nahi; bool/garbage calls 0 mana jata hai."""
     base = base if isinstance(base, dict) else {}
     local = local if isinstance(local, dict) else {}
     fresh = fresh if isinstance(fresh, dict) else {}
     result = copy.deepcopy(fresh)
+
+    def _int_calls(value):
+        if isinstance(value, bool):
+            return 0
+        try:
+            return max(0, int(value))
+        except (TypeError, ValueError, OverflowError):
+            return 0
+
     for name, info in local.items():
         if not isinstance(info, dict):
             continue
         base_info = base.get(name) if isinstance(base.get(name), dict) else {}
-        try:
-            delta = int(info.get("calls") or 0) - int(base_info.get("calls") or 0)
-        except (TypeError, ValueError):
-            delta = 0
+        delta = _int_calls(info.get("calls")) \
+            - _int_calls(base_info.get("calls"))
         cur = result.get(name) if isinstance(result.get(name), dict) else {}
-        try:
-            calls = int(cur.get("calls") or 0) + delta
-        except (TypeError, ValueError):
-            calls = delta
+        calls = max(0, _int_calls(cur.get("calls")) + delta)
         last = max(str(cur.get("last") or ""), str(info.get("last") or ""))
         result[name] = {**cur, "calls": calls, "last": last or cur.get("last")}
     return result
@@ -363,22 +448,41 @@ _LEDGER_RANK = {"blocked": 0, "failed": 1, "attempting": 2,
 def merge_posting_ledger(*lists):
     """postingLedger union-merge: rank posted > outcome_unknown >
     attempting > failed > blocked — attempting/outcome_unknown
-    kabhi ghate nahi, duplicate post ka darwaza band rahe."""
+    kabhi ghate nahi, duplicate post ka darwaza band rahe.
+
+    post_id sirf non-empty string. Nakli posted_url (javascript:,
+    non-https, private host) saaf karke "" kar diya jata hai, par
+    entry khud bachi rehti hai — entry drop karne se duplicate-post
+    guard kamzor padta. Khaali/missing posted_url (attempting
+    entry) bilkul chalega.
+    """
     m = {}
     for lst in lists:
         for e in lst if isinstance(lst, list) else []:
             if not isinstance(e, dict):
                 continue
             pid, plat, st = e.get("post_id"), e.get("platform"), e.get("status")
-            if not pid or plat not in ("youtube", "instagram") \
+            if not isinstance(pid, str) or not pid.strip() \
+                    or plat not in ("youtube", "instagram") \
                     or st not in _LEDGER_RANK:
                 continue
-            k = (str(pid), plat)
+            entry = copy.deepcopy(e)
+            entry["post_id"] = pid.strip()
+            url = entry.get("posted_url")
+            if url is None or (isinstance(url, str) and not url.strip()):
+                pass  # khaali/missing URL: entry jaisi hai waisi
+            elif not isinstance(url, str) \
+                    or not url.strip().startswith("https://") \
+                    or not _validate_url_host(url.strip()):
+                entry["posted_url"] = ""
+            else:
+                entry["posted_url"] = url.strip()
+            k = (entry["post_id"], plat)
             cur = m.get(k)
             if cur is None or _LEDGER_RANK[st] > _LEDGER_RANK[cur["status"]] or (
                     _LEDGER_RANK[st] == _LEDGER_RANK[cur["status"]]
-                    and not cur.get("posted_url") and e.get("posted_url")):
-                m[k] = copy.deepcopy(e)
+                    and not cur.get("posted_url") and entry.get("posted_url")):
+                m[k] = entry
     return list(m.values())
 
 
@@ -503,8 +607,17 @@ def pick_state_row(rows):
     Niyam upar docstring mein; galat/ajnabi row kabhi nahi chunti."""
     rows = [r for r in (rows or [])
             if isinstance(r, dict) and str(r.get("id") or "").strip()]
-    by_newest = sorted(rows, key=lambda r: str(r.get("updated_at") or ""),
-                       reverse=True)
+
+    def _ts_key(r):
+        # Timezone-aware tulna (+05:30 wali purani row Z wali nayi
+        # row se upar na chune); malformed updated_at sabse purana.
+        ts = _parse_ts(r.get("updated_at"))
+        if ts is None:
+            return datetime.datetime.min.replace(
+                tzinfo=datetime.timezone.utc)
+        return ts
+
+    by_newest = sorted(rows, key=_ts_key, reverse=True)
     user_rows = [r for r in by_newest
                  if _UUID_RE.match(str(r["id"]).strip())]
     for row in user_rows:                    # data wali user row pehle
@@ -521,11 +634,18 @@ def pick_state_row(rows):
     return LEGACY_STATE_ID, "legacy-fallback-new", {}
 
 
+_SENSITIVE_ENV_SUBSTRINGS = (
+    "KEY", "SECRET", "TOKEN", "PASSWORD", "AUTH", "COOKIE",
+    "PRIVATE", "CREDENTIAL", "DATABASE_URL", "DSN", "SESSION",
+    "BEARER",
+)
+
+
 def _secret_values(env=None):
     env = env if env is not None else os.environ
     vals = set()
     for k, v in env.items():
-        if any(t in k.upper() for t in ("KEY", "SECRET", "TOKEN", "PASSWORD")):
+        if any(t in k.upper() for t in _SENSITIVE_ENV_SUBSTRINGS):
             if v:
                 vals.add(str(v))
     return vals
@@ -546,6 +666,19 @@ def redact(text, env=None):
     # Bearer/ApiKey headers in text
     out = re.sub(r"(?i)(bearer|apikey)\s+[A-Za-z0-9._~+/-]+",
                  r"\1 <redacted>", out)
+    # api_key: <value> / password=... style
+    out = re.sub(
+        r"(?i)(api[_-]?key|apikey|access[_-]?token|auth[_-]?token"
+        r"|secret|password)\s*[:=]\s*\S+",
+        r"\1=<redacted>", out)
+    # gsk_ / ghp_ pehchaan wale token
+    out = re.sub(r"(?:gsk_|ghp_)[A-Za-z0-9._-]+", "<redacted>", out)
+    # URL userinfo: scheme://user:pass@host
+    out = re.sub(r"(?i)([a-z][a-z0-9+.-]*://)[^/\s@]+@",
+                 r"\1<redacted>@", out)
+    # JWT
+    out = re.sub(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+",
+                 "<redacted>", out)
     return out
 
 
@@ -1105,6 +1238,51 @@ def format_violation(channel, prompt):
 
 
 
+# History growth cap (Batch26 lane E, 15 Dec 2026). Cap pehle se tha
+# (500 hash / 60 hook per channel, nightly_pack HISTORY_CAP /
+# HOOK_HISTORY_CAP ke barabar) — draft ka "cap hai hi nahi" galat tha.
+# Asal kamzori teen thi: (1) dedupe pehli occurrence rakhta tha, toh
+# haal mein dohraaya hash purani jagah atka reh kar cap mein gir
+# sakta tha aur novelty kamzor padti; (2) entry ki lambai par koi
+# seema nahi thi — ek vishaal string poori history phula deti;
+# (3) hook history mein ajnabi channel key bhi barkarar rehti thi.
+# 90-din time rotation yahan NAHI hai: hash ke saath timestamp rakha
+# hi nahi jata, toh umar se saaf karna invented hoga. Count cap hi
+# asal seema hai — 500 hash, roz 3 prompt par ~166 raat, 90-din
+# anti-repeat window se kahin aage, isliye cap novelty nahi kaat-ta.
+HISTORY_CAP = 500
+HOOK_HISTORY_CAP = 60
+_HISTORY_ENTRY_MAX = 128   # nightly_pack _valid_hash ki seema
+_HOOK_ENTRY_MAX = 200      # dynamic_prompt_engine hook_id seema
+
+
+def _history_entry_ok(value, max_len):
+    """Asal hash/hook_id chhota bina-space slug hota hai; usse alag
+    entry kabhi kisi asal hash se match nahi hogi, sirf jagah legi."""
+    return (isinstance(value, str) and 1 <= len(value) <= max_len
+            and all(ord(c) > 32 and ord(c) != 127 for c in value))
+
+
+def _cap_history(items, cap, max_len):
+    """Aakhri `cap` unique entry, haal wali occurrence ki jagah par.
+
+    Ulta chal kar pehli baar dikhi (yani sabse haal ki) occurrence
+    rakhi jati hai — dohraaya gaya purana hash aakhir mein aa jata
+    hai aur cap use nahi girata. Novelty suraksha haal ke hash par
+    hai, isliye yahi kram sahi hai."""
+    if not isinstance(items, (list, tuple)):
+        return []
+    seen, out_rev = set(), []
+    for value in reversed(items):
+        if _history_entry_ok(value, max_len) and value not in seen:
+            seen.add(value)
+            out_rev.append(value)
+            if len(out_rev) >= cap:
+                break
+    out_rev.reverse()
+    return out_rev
+
+
 def extract_histories(state):
     """State se prompt-hash + hook history nikalo (dedupe/rotation ka
     asal bhandar). Jagah kram se: top-level nightlyPromptHistory /
@@ -1112,43 +1290,51 @@ def extract_histories(state):
     (app ka migrate() top-level naye field uda deta hai, par
     nightlyPrompts ke object jaise-ke-taise rakhta hai — isliye merge
     history prompt ke andar bhi rakhta hai), warna prompts ke apne
-    hash/hook_id. Kuch na ho toh khaali — nakli history nahi."""
+    hash/hook_id. Kuch na ho toh khaali — nakli history nahi.
+    Lauti history hamesha cap ke andar hai (HISTORY_CAP hash,
+    HOOK_HISTORY_CAP hook per asal channel), haal ke hash barkarar."""
     st = state if isinstance(state, dict) else {}
-    hashes = [h for h in st.get("nightlyPromptHistory") or []
-              if isinstance(h, str) and h]
+    hashes = _cap_history(st.get("nightlyPromptHistory"),
+                          HISTORY_CAP, _HISTORY_ENTRY_MAX)
     hooks = {}
     raw_hooks = st.get("nightlyHookHistory")
     if isinstance(raw_hooks, dict):
-        hooks = {ch: [h for h in v or [] if isinstance(h, str) and h]
-                 for ch, v in raw_hooks.items() if isinstance(v, list)}
+        hooks = {ch: _cap_history(v, HOOK_HISTORY_CAP, _HOOK_ENTRY_MAX)
+                 for ch, v in raw_hooks.items()
+                 if ch in CHANNEL_NAMES and isinstance(v, list)}
     prompts = [p for p in st.get("nightlyPrompts") or []
                if isinstance(p, dict)]
     if not hashes:
         for p in prompts:
-            carried = [h for h in p.get("prompt_history") or []
-                       if isinstance(h, str) and h]
-            if len(carried) > len(hashes):
+            carried = _cap_history(p.get("prompt_history"),
+                                   HISTORY_CAP, _HISTORY_ENTRY_MAX)
+            # Barabar lambai par baad wala prompt jeete — wohi haal
+            # ki copy hai; chhoti (kharab) copy purani ko nahi kaategi.
+            if carried and len(carried) >= len(hashes):
                 hashes = carried
     if not any(hooks.values()):
         for p in prompts:
             carried = p.get("hook_history")
             if isinstance(carried, dict) and any(
-                    isinstance(v, list) and v for v in carried.values()):
-                hooks = {ch: [h for h in v or []
-                              if isinstance(h, str) and h]
+                    ch in CHANNEL_NAMES and isinstance(v, list) and v
+                    for ch, v in carried.items()):
+                # Break nahi: aakhri prompt ki copy sabse haal ki hai.
+                hooks = {ch: _cap_history(v, HOOK_HISTORY_CAP,
+                                          _HOOK_ENTRY_MAX)
                          for ch, v in carried.items()
-                         if isinstance(v, list)}
-                break
+                         if ch in CHANNEL_NAMES and isinstance(v, list)}
     for p in prompts:      # aakhri raat ke prompt bhi history mein pakke
-        if p.get("hash") and p["hash"] not in hashes:
+        # Bina shart jodo: hash pehle se ho tab bhi uski haal ki
+        # occurrence aakhir mein aayegi (keep-last dedupe), warna
+        # woh purani jagah se cap mein gir kar repeat khol deta.
+        if p.get("hash"):
             hashes.append(p["hash"])
         ch, hid = p.get("channel"), p.get("hook_id")
         if ch in CHANNEL_NAMES and hid:
-            lst = hooks.setdefault(ch, [])
-            if not lst or lst[-1] != hid:
-                lst.append(hid)
-    return list(dict.fromkeys(hashes))[-500:], {
-        ch: h[-60:] for ch, h in hooks.items()}
+            hooks.setdefault(ch, []).append(hid)
+    return (_cap_history(hashes, HISTORY_CAP, _HISTORY_ENTRY_MAX),
+            {ch: _cap_history(h, HOOK_HISTORY_CAP, _HOOK_ENTRY_MAX)
+             for ch, h in hooks.items() if ch in CHANNEL_NAMES})
 
 
 def merge_pack_into_state(state, pack, now=None):

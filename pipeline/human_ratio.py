@@ -140,7 +140,9 @@ def _dedup_entries(entries):
 def _compute_need(human_count, post_count, target):
     """Return minimal non-negative integer need or None if impossible."""
     if post_count == 0:
-        return 0
+        # Khaali window: pehla post human ho tabhi ratio banta hai —
+        # next_slot_must_be_human ke saath needed=0 virodh tha.
+        return 1
     target_frac = Fraction(str(target))
     if target_frac == 1:
         if human_count >= post_count:

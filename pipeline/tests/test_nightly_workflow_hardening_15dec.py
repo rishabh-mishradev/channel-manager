@@ -1,0 +1,168 @@
+"""Hardening tests for .github/workflows/nightly.yml (15 Dec 2026).
+
+Reads the actual workflow file and asserts the hardening contracts:
+- posting gate locked (POSTING_ENABLED=false, POSTING_NOT_BEFORE=2026-12-17)
+- dispatch ref guard (main only)
+- artifact allowlists (media ext only, poori directory nahi)
+- nightly-pack requires files (error, not warn)
+- required secret preflight (SUPABASE_URL / SERVICE_ROLE)
+- step-level timeout budget
+- ACE step: no continue-on-error, scrubbed output
+- numpy pin preflight
+"""
+
+import unittest
+from pathlib import Path
+
+try:
+    import yaml
+except ImportError:  # laptop par PyYAML na ho toh skip, CI mein install hota hai
+    yaml = None
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "nightly.yml"
+
+
+@unittest.skipIf(yaml is None, "PyYAML nahi hai")
+class TestNightlyWorkflowHardening(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.wf = yaml.safe_load(WORKFLOW_PATH.read_text())
+        cls.job = cls.wf["jobs"]["trends-and-prompts"]
+        cls.steps = cls.job["steps"]
+
+    def _step_by_name(self, prefix):
+        for s in self.steps:
+            if s.get("name", "").startswith(prefix):
+                return s
+        self.fail(f"no step starts with {prefix!r}")
+
+    # --- posting gate ---
+
+    def test_posting_gate_locked(self):
+        nightly = self._step_by_name("Nightly chakkar")
+        env = nightly["env"]
+        self.assertEqual(env["POSTING_ENABLED"], "false")
+        self.assertEqual(env["POSTING_NOT_BEFORE"], "2026-12-17")
+
+    def test_schedule_cron_preserved(self):
+        on = self.wf.get("on", self.wf.get(True))  # yaml 1.1: on -> True
+        crons = [s["cron"] for s in on["schedule"]]
+        self.assertIn("30 20 * * *", crons)
+
+    def test_ensure_reel_job_only_dispatch(self):
+        nightly = self._step_by_name("Nightly chakkar")
+        self.assertEqual(
+            nightly["env"]["ENSURE_REEL_JOB"],
+            "${{ github.event_name == 'workflow_dispatch' }}",
+        )
+
+    # --- ref guard ---
+
+    def test_dispatch_ref_guard(self):
+        guard = self._step_by_name("Guard")
+        cond = guard.get("if", "")
+        self.assertIn("github.event_name == 'workflow_dispatch'", cond)
+        self.assertIn("github.ref != 'refs/heads/main'", cond)
+        self.assertIn("exit 1", guard.get("run", ""))
+
+    # --- preflight ---
+
+    def test_secret_preflight(self):
+        pre = self._step_by_name("Preflight — lazmi secrets")
+        env = pre.get("env", {})
+        self.assertIn("SUPABASE_URL", env)
+        self.assertIn("SUPABASE_SERVICE_ROLE_KEY", env)
+        self.assertIn("exit 1", pre.get("run", ""))
+
+    def test_numpy_preflight(self):
+        pre = self._step_by_name("Preflight — numpy")
+        run = pre.get("run", "")
+        self.assertIn("grep", run)
+        self.assertIn("numpy==", run)
+
+    def test_numpy_actually_pinned(self):
+        # Gate tabhi sahi jab pin asal file mein ho — warna nightly band
+        # (15 Dec apply shart). Version asal local env se liya gaya hai.
+        req = (REPO_ROOT / "requirements-render.txt").read_text()
+        self.assertRegex(req, r"(?m)^numpy==[0-9]+\.[0-9]+\.[0-9]+")
+
+    def test_probe_dispatch_strict_schedule_tolerant(self):
+        probe = self._step_by_name("MP4 saboot")
+        self.assertNotIn("if", probe)  # schedule par bhi chalta hai
+        run = probe.get("run", "")
+        self.assertIn("workflow_dispatch", run)
+        self.assertIn("done", run)
+        self.assertIn("rendered", run)
+
+    def test_secret_names_preserved(self):
+        import re
+        text = WORKFLOW_PATH.read_text()
+        found = set(re.findall(r"secrets\.([A-Z0-9_]+)", text))
+        expected = {
+            "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY",
+            "SUPABASE_STATE_ROW_ID", "GROQ_API_KEY", "GEMINI_API_KEY",
+            "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN",
+            "ZHIPU_API_KEY", "HF_TOKEN", "KAGGLE_USERNAME", "KAGGLE_KEY",
+            "PIXABAY_API_KEY", "TELEGRAM_BOT_TOKEN", "YOUTUBE_API_KEY",
+            "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "YT_REFRESH_SNAP",
+            "YT_REFRESH_RAMTECH", "YT_REFRESH_EDITING", "IG_TOKEN_SNAP",
+            "IG_TOKEN_RAMTECH", "IG_TOKEN_EDITING", "NVIDIA_API_KEY",
+            "TELEGRAM_CHAT_ID", "TG_ARCHIVE_CHAT_ID",
+        }
+        self.assertEqual(found, expected)
+
+    # --- artifacts ---
+
+    def test_generation_media_allowlist(self):
+        gen = next(s for s in self.steps
+                   if s.get("with", {}).get("name") == "generation-media")
+        path = gen["with"]["path"]
+        self.assertIn("output/generation/**/*.mp4", path)
+        self.assertIn("output/generation/**/*.mp3", path)
+        self.assertNotIn("output/generation/\n", path + "\n")
+
+    def test_ace_song_allowlist(self):
+        ace = next(s for s in self.steps
+                   if s.get("with", {}).get("name") == "ace-song")
+        path = ace["with"]["path"]
+        self.assertIn("ace-out/**/*.mp3", path)
+        self.assertIn("ace-out/**/*.wav", path)
+
+    def test_nightly_pack_requires_files(self):
+        pack = next(s for s in self.steps
+                    if s.get("with", {}).get("name") == "nightly-pack")
+        self.assertEqual(pack["with"].get("if-no-files-found"), "error")
+
+    # --- timeout budget ---
+
+    def test_job_timeout_at_least_60(self):
+        self.assertGreaterEqual(self.job.get("timeout-minutes", 0), 60)
+
+    def test_step_timeouts_explicit(self):
+        nightly = self._step_by_name("Nightly chakkar")
+        self.assertIn("timeout-minutes", nightly)
+        self.assertLessEqual(nightly["timeout-minutes"], 30)
+        ace = self._step_by_name("ACE-Step")
+        self.assertIn("timeout-minutes", ace)
+        probe = self._step_by_name("MP4 saboot")
+        self.assertIn("timeout-minutes", probe)
+
+    # --- ACE hardening ---
+
+    def test_ace_no_continue_on_error(self):
+        ace = self._step_by_name("ACE-Step")
+        self.assertNotIn("continue-on-error", ace)
+
+    def test_ace_output_scrubbed(self):
+        ace = self._step_by_name("ACE-Step")
+        run = ace.get("run", "")
+        self.assertNotIn("generation_error", run)
+        for line in run.splitlines():
+            if line.strip().startswith("print"):
+                self.assertNotIn("error", line)
+                self.assertNotIn("route", line)
+
+
+if __name__ == "__main__":
+    unittest.main()

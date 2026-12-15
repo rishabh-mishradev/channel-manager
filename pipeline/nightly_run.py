@@ -388,10 +388,18 @@ def ensure_reel_job(state, env, force=False):
         return None
     if not isinstance(state, dict):
         return {"seeded": False, "id": "", "wajah": "invalid state"}
+    # Batch27: manual seed channel chuna ja sakta hai (FrameWala/
+    # RamTech saboot bhi); default snap = purana vyavhaar. Galat
+    # channel fail-closed, snap fallback kabhi nahi.
+    _ch = str(_env_get(env, "ENSURE_REEL_CHANNEL") or "snap").strip().lower()
+    if _ch not in ("snap", "editing", "ramtech"):
+        return {"seeded": False, "id": "",
+                "wajah": f"ENSURE_REEL_CHANNEL galat: {_ch!r}"}
     import datetime
     IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
     today = datetime.datetime.now(IST).date().isoformat()
-    job_id = f"test-reel-{today.replace('-', '')}"
+    job_id = (f"test-reel-{today.replace('-', '')}" if _ch == "snap"
+              else f"test-reel-{_ch}-{today.replace('-', '')}")
     for container in ("generation_jobs", "posts"):
         items = state.get(container)
         if not isinstance(items, list):
@@ -409,14 +417,19 @@ def ensure_reel_job(state, env, force=False):
             # same-id duplicate seed kabhi nahi (batch22).
             return {"seeded": False,
                     "wajah": "aaj ki test reel pehle se hai"}
-    post = {"id": job_id, "channel": "snap", "platform": "",
+    _kind = {"snap": "shayari", "editing": "editing",
+             "ramtech": "ramtech"}[_ch]
+    _lines = TEST_REEL_LINES if _ch == "snap" else None
+    post = {"id": job_id, "channel": _ch, "platform": "",
             "destinations": ["youtube", "instagram"],
             "title": "Test reel — asal MP4 saboot",
-            "script": "\n".join(TEST_REEL_LINES),
-            "lines": TEST_REEL_LINES, "description": "", "caption": "",
+            "topic": ("before after editing demo" if _ch == "editing"
+                      else "software demo" if _ch == "ramtech" else ""),
+            "script": "\n".join(_lines) if _lines else "",
+            "lines": _lines, "description": "", "caption": "",
             "source": "workflow_dispatch test", "rights": "yellow",
             "status": "MAKING", "generation_status": "queued",
-            "generation_kind": "reel", "reel_kind": "shayari",
+            "generation_kind": "reel", "reel_kind": _kind,
             "requested_at": today}
     posts = state.get("posts")
     if not isinstance(posts, list):
@@ -424,6 +437,57 @@ def ensure_reel_job(state, env, force=False):
     state["posts"] = [post] + [p for p in posts
                       if not (isinstance(p, dict) and p.get("id") == job_id)]
     return {"seeded": True, "id": job_id}
+
+
+def _provider_quota_gate(state, env):
+    """Batch26 lane A: quota-aware dispatch gate (sirf image kind).
+
+    Asal code jaanch: song pehle se WAITING_FOR_FREE_GPU par rukta hai
+    aur thumbnail ka brand-rang Pillow raasta bina FLUX ke bhi chalta
+    hai — wahan gate todta. Image ka koi bina-key raasta nahi hai
+    (photo-quality sirf Cloudflare/Zhipu, Pollinations/OVH band);
+    pehle woh 'blocked' hota tha, ab quota/key na ho toh
+    WAITING_FOR_FREE_QUOTA intezaar (quota khatm = intezaar, bill
+    nahi, paid fallback kabhi nahi). WAITING_* auto-requeue band hai
+    (supabase_sync) — resume explicit queued se hoga, har raat quota
+    nahi jalega. Reel/template/song/thumbnail dispatch untouched.
+    Wapas gate faislo ki list (summary ke liye, secret kabhi nahi)."""
+    decisions = []
+    if not isinstance(state, dict):
+        return decisions
+    try:
+        import provider_quota as _pq
+    except Exception:
+        return decisions
+    for container in ("generation_jobs", "posts"):
+        items = state.get(container)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            if item.get("generation_status") != "queued":
+                continue
+            try:
+                kind = generation_jobs.job_kind(item)
+            except Exception:
+                continue
+            if kind != "image":
+                continue
+            decision = _pq.quota_gate(kind, env)
+            entry = {"id": str(item.get("id") or ""),
+                     "container": container, "kind": kind,
+                     "status": decision.get("status"),
+                     "route": decision.get("route")}
+            if decision.get("status") not in (
+                    _pq.READY_STATUS, "not_applicable"):
+                item["generation_status"] = decision["status"]
+                item["generation_error"] = (
+                    "free photo quota/key nahi — "
+                    f"{decision['status']} intezaar, paid route band")
+                entry["wajah"] = decision.get("wajah")
+            decisions.append(entry)
+    return decisions
 
 
 def run(env=None, pack=None, client=None, runners=None,
@@ -603,6 +667,7 @@ def run(env=None, pack=None, client=None, runners=None,
     except Exception as e:  # noqa: BLE001
         summary["ramtech_weekly_seed"] = {"error": type(e).__name__}
     uploader = client.upload_media
+    summary["provider_quota_gate"] = _provider_quota_gate(state, env)
     try:
         jobs = generation_jobs.run_queued_jobs(
             state, out_dir, env=env, runners=runners, uploader=uploader,
@@ -846,12 +911,32 @@ def _write(path, data):
     if os.path.islink(directory):
         return
     data = _scrub_recursive(data)
+    # NaN/inf ek field mein ho toh poori summary gayab nahi hogi —
+    # sirf wahi value null hogi aur ginati data_scrubbed mein dikhegi.
+    scrubbed = [0]
+
+    def _finite(obj):
+        if isinstance(obj, float):
+            if obj != obj or obj in (float("inf"), float("-inf")):
+                scrubbed[0] += 1
+                return None
+            return obj
+        if isinstance(obj, dict):
+            return {k: _finite(v) for k, v in obj.items()}
+        if isinstance(obj, (list, tuple)):
+            return [_finite(v) for v in obj]
+        return obj
+
+    data = _finite(data)
+    if scrubbed[0] and isinstance(data, dict):
+        data = dict(data)
+        data["data_scrubbed"] = scrubbed[0]
     try:
         payload = json.dumps(data, ensure_ascii=False, indent=2,
                              allow_nan=False)
     except (ValueError, TypeError):
         payload = json.dumps(
-            {"write_error": "non-serializable data (NaN/inf)",
+            {"write_error": "non-serializable data",
              "data_scrubbed": True},
             ensure_ascii=False, indent=2)
     fd, tmp = tempfile.mkstemp(dir=directory, suffix=".tmp")

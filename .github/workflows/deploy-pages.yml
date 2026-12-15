@@ -2,7 +2,7 @@ name: deploy-channel-manager
 on:
   push:
     branches: [main]
-    paths: ["deploy/**", "app.js", "boot.js", "index.html", "styles.css", "sw.js", "_headers"]
+    paths: ["deploy/**", "app.js", "boot.js", "index.html", "styles.css", "sw.js", "_headers", "icon.svg", "manifest.webmanifest", "netlify.toml", "icons/**", ".github/workflows/deploy-pages.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,38 +14,126 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      # workflow_dispatch kisi branch se chal jaye toh us branch ka code
+      # production Pages (--branch=main) par ja sakta tha — sirf main.
+      - name: workflow_dispatch par sirf main branch
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          if [ -z "${GITHUB_REF:-}" ] || [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::workflow_dispatch sirf main branch se chalao (current: ${GITHUB_REF:-empty})"
+            exit 1
+          fi
+          echo "workflow_dispatch main branch se — OK"
       # Root file badle aur deploy copy purani reh jaye to purana code
       # deploy hota tha — parity jaanch fail-closed, sync chhupana nahi.
+      # deploy/ ki har file ka root mirror hai, sab par parity.
       - name: Root aur deploy copy parity jaanch
         run: |
           set -euo pipefail
-          for f in app.js boot.js index.html styles.css sw.js _headers; do
+          for f in app.js boot.js index.html styles.css sw.js _headers icon.svg manifest.webmanifest netlify.toml icons/apple-touch-icon.png icons/favicon-32.png icons/icon-192.png icons/icon-512.png icons/icon-maskable-512.png; do
             test -f "$f" || { echo "::error::Root file gayab: $f"; exit 1; }
             test -f "deploy/$f" || { echo "::error::Deploy copy gayab: deploy/$f"; exit 1; }
             cmp -s "$f" "deploy/$f" || { echo "::error::Parity mismatch: $f aur deploy/$f alag hain, deploy copy sudhaaro"; exit 1; }
           done
           echo "Parity sahi hai"
+      # deploy/ allowlist: sirf known files deploy hoti hain,
+      # stray/secret file (icons/ ke andar bhi) public deploy na ho.
+      - name: deploy/ allowlist jaanch
+        run: |
+          set -euo pipefail
+          for f in _headers app.js boot.js icon.svg index.html manifest.webmanifest netlify.toml styles.css sw.js icons/apple-touch-icon.png icons/favicon-32.png icons/icon-192.png icons/icon-512.png icons/icon-maskable-512.png; do
+            test -f "deploy/$f" || { echo "::error::deploy/$f gayab hai"; exit 1; }
+          done
+          if find deploy -type l | grep -q .; then
+            echo "::error::deploy/ mein symlink hai — deploy rok diya"
+            find deploy -type l
+            exit 1
+          fi
+          find deploy -type f | while read -r f; do
+            rel="${f#deploy/}"
+            case "$rel" in
+              _headers|app.js|boot.js|icon.svg|index.html|manifest.webmanifest|netlify.toml|styles.css|sw.js|icons/apple-touch-icon.png|icons/favicon-32.png|icons/icon-192.png|icons/icon-512.png|icons/icon-maskable-512.png)
+                ;;
+              *)
+                echo "::error::deploy/ mein anjaani file: $rel"
+                exit 1
+                ;;
+            esac
+          done
+          echo "deploy/ allowlist sahi hai"
+      # Toota JS live jaane se pehle pakdo (sirf syntax, vyavhaar nahi).
+      - name: JS syntax check
+        run: |
+          set -euo pipefail
+          node --check app.js
+          node --check boot.js
+          node --check sw.js
+          node --check deploy/app.js
+          node --check deploy/boot.js
+          node --check deploy/sw.js
+          echo "JS syntax sahi hai"
+      # Hardcoded secret deploy-scope scan (pattern tools/secret_scan.py
+      # ke high-confidence shape; poora repo scan yahan nahi).
+      - name: Secret scan
+        run: |
+          set -euo pipefail
+          if grep -rElI '(sk-[A-Za-z0-9_-]{20,}|gsk_[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}|xox[baprs]-[A-Za-z0-9-]{10,}|hf_[A-Za-z0-9]{20,}|nvapi-[A-Za-z0-9_-]{20,}|xai-[A-Za-z0-9_-]{20,}|pplx-[A-Za-z0-9_-]{20,}|[0-9]{8,}:[A-Za-z0-9_-]{30,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}|-----BEGIN (RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----)' app.js boot.js sw.js index.html deploy/ 2>/dev/null; then
+            echo "::error::Hardcoded secret pattern mila — deploy rok diya"
+            exit 1
+          fi
+          echo "Secret scan sahi hai"
       # Jad (14 Dec): CLOUDFLARE_API_TOKEN Workers AI wala token hai,
       # Pages permission nahi — deploy chup-chaap fail, live app purana.
-      # Pehle jaanch, saaf wajah.
+      # Pehle jaanch, saaf wajah. Empty/whitespace-only bhi pehle pakdo.
       - name: Cloudflare token Pages permission jaanch
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          code=$(curl -s -o /tmp/cf.json -w "%{http_code}" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/channel-manager-rishabh")
+          set -euo pipefail
+          token_trimmed=$(printf '%s' "${CLOUDFLARE_API_TOKEN:-}" | tr -d '[:space:]')
+          if [ -z "$token_trimmed" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN khali hai ya whitespace-only hai"
+            exit 1
+          fi
+          account_trimmed=$(printf '%s' "${CLOUDFLARE_ACCOUNT_ID:-}" | tr -d '[:space:]')
+          if [ -z "$account_trimmed" ]; then
+            echo "::error::CLOUDFLARE_ACCOUNT_ID khali hai ya whitespace-only hai"
+            exit 1
+          fi
+          if ! printf '%s' "$account_trimmed" | grep -qE '^[0-9a-fA-F]{32}$'; then
+            echo "::error::CLOUDFLARE_ACCOUNT_ID format galat hai (32 hex chars expected)"
+            exit 1
+          fi
+          code=$(curl -s --max-time 30 -o /tmp/cf.json -w "%{http_code}" -H "Authorization: Bearer $token_trimmed" "https://api.cloudflare.com/client/v4/accounts/$account_trimmed/pages/projects/channel-manager-rishabh")
           echo "Pages project jaanch HTTP $code"
-          if [ "$code" != "200" ]; then echo "::error::Cloudflare token ko Pages permission nahi hai (HTTP $code). Naya token banao: Cloudflare dashboard > My Profile > API Tokens > Create Token > Custom: Account > Cloudflare Pages > Edit (+ Workers AI Edit bhi rakho). Phir GitHub secret CLOUDFLARE_API_TOKEN badlo. Tab tak live app purana rahega."; cat /tmp/cf.json | head -c 400; echo; exit 1; fi
+          if [ "$code" != "200" ]; then
+            echo "::error::Cloudflare token ko Pages permission nahi hai (HTTP $code). Naya token banao: Cloudflare dashboard > My Profile > API Tokens > Create Token > Custom: Account > Cloudflare Pages > Edit (+ Workers AI Edit bhi rakho). Phir GitHub secret CLOUDFLARE_API_TOKEN badlo. Tab tak live app purana rahega."
+            head -c 200 /tmp/cf.json 2>/dev/null || true
+            echo
+            exit 1
+          fi
+      # wrangler@4 floating barkarar — exact pin version NOT VERIFIED,
+      # nakli pin nahi lagaya. Version log deploy se pehle.
       - name: Cloudflare Pages deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx --yes wrangler@4 pages deploy deploy --project-name=channel-manager-rishabh --branch=main
-      # Live saboot exact hash se: purana grep mediaPlayerHTML saboot
-      # hataaya (purane code mein bhi milta tha — jhootha hara tick).
+        run: |
+          set -euo pipefail
+          CLOUDFLARE_API_TOKEN=$(printf '%s' "$CLOUDFLARE_API_TOKEN" | tr -d '[:space:]')
+          CLOUDFLARE_ACCOUNT_ID=$(printf '%s' "$CLOUDFLARE_ACCOUNT_ID" | tr -d '[:space:]')
+          export CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
+          npx --yes wrangler@4 --version
+          npx --yes wrangler@4 pages deploy deploy --project-name=channel-manager-rishabh --branch=main
+      # Live saboot exact hash se: purana grep saboot hataaya (purane
+      # code mein bhi milta tha — jhootha hara tick). _headers strict
+      # hash NAHI: Pages config file serve nahi karta, live fetch 404
+      # de sakta hai — CSP response headers se jaancho. index.html
+      # warning (Cloudflare HTML modify kar sakta hai).
       - name: Live app exact hash saboot jaanch
         run: |
           set -euo pipefail
@@ -53,7 +141,7 @@ jobs:
             expected=$(sha256sum "deploy/$f" | awk '{print $1}')
             ok=0
             for attempt in 1 2 3 4 5 6; do
-              code=$(curl -s -o /tmp/live_file -w "%{http_code}" "https://channel-manager-rishabh.pages.dev/$f?cb=$GITHUB_SHA") || code=000
+              code=$(curl -s --max-time 30 -o /tmp/live_file -w "%{http_code}" "https://channel-manager-rishabh.pages.dev/$f?cb=$GITHUB_SHA") || code=000
               if [ "$code" = "200" ]; then
                 live=$(sha256sum /tmp/live_file | awk '{print $1}')
                 if [ "$live" = "$expected" ]; then echo "Live $f hash mil gaya"; ok=1; break; fi
@@ -65,4 +153,29 @@ jobs:
             done
             if [ "$ok" != "1" ]; then echo "::error::Live $f deploy copy se nahi mila"; exit 1; fi
           done
-          echo "index.html live hash NOT VERIFIED: Cloudflare HTML badal sakta hai, parity jaanch deploy se pehle ho chuki hai"
+          expected_html=$(sha256sum "deploy/index.html" | awk '{print $1}')
+          code_html=$(curl -s --max-time 30 -o /tmp/live_html -w "%{http_code}" "https://channel-manager-rishabh.pages.dev/index.html?cb=$GITHUB_SHA") || code_html=000
+          if [ "$code_html" = "200" ]; then
+            live_html=$(sha256sum /tmp/live_html | awk '{print $1}')
+            if [ "$live_html" = "$expected_html" ]; then
+              echo "Live index.html hash mil gaya"
+            else
+              echo "::warning::Live index.html hash alag hai (Cloudflare HTML modify kar sakta hai). Deploy copy parity pehle verify ho chuki hai."
+            fi
+          else
+            echo "::warning::Live index.html HTTP $code_html, verify nahi ho paya"
+          fi
+          csp_ok=0
+          for attempt in 1 2 3 4 5 6; do
+            if curl -sI --max-time 30 "https://channel-manager-rishabh.pages.dev/index.html?cb=$GITHUB_SHA" -o /tmp/live_headers; then
+              if grep -qi '^content-security-policy:' /tmp/live_headers && grep -qi '^x-content-type-options:[[:space:]]*nosniff' /tmp/live_headers; then
+                echo "Live CSP + nosniff headers mil gaye (_headers lagu hai)"
+                csp_ok=1
+                break
+              fi
+            fi
+            echo "Live security headers abhi nahi mile, koshish $attempt"
+            sleep 10
+          done
+          if [ "$csp_ok" != "1" ]; then echo "::error::Live response par CSP/nosniff header nahi mila — _headers lagu nahi hua"; exit 1; fi
+          echo "Live hash jaanch complete"

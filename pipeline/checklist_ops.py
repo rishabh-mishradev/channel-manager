@@ -303,8 +303,10 @@ def channel_plan(channel, topic, history=None, human_entries=None,
     pacing = _pacing_plan(pacing_shots, pacing_duration)
     pack["pacing"] = pacing
 
-    # guardrail
-    guard = None
+    # guardrail — ledger bina jaanch nahi hui, toh null/fail-open NAHI:
+    # ok=False saaf wajah ke saath, taaki dry-run cap_kill_approval laal kare.
+    guard = {"ok": False,
+             "reasons": ["ledger_path nahi diya — guardrail jaanch nahi hui"]}
     if ledger_path is not None:
         if not isinstance(ledger_path, str) or not ledger_path.strip():
             guard = {"error": "ledger_path blank or non-str"}
@@ -767,11 +769,17 @@ def morning_alert(plans):
         result = send_alert(
             f"{ready} channel plan taiyaar hai — approval ke liye "
             f"Channel Manager kholo", kind="approval")
+        # Parent ok/sent asal status se milega — dry-run/fail par
+        # ok=True sent=True jhooth nahi bolega.
         if isinstance(result, dict):
-            status = {"ok": result.get("ok") is True}
-        else:
-            status = {"ok": True}
-        return {"ok": True, "sent": True, "count": ready, "status": status}
+            status_ok = result.get("ok") is True
+            out = {"ok": status_ok, "sent": status_ok, "count": ready,
+                   "status": {"ok": status_ok}}
+            if result.get("dry_run") is True:
+                out["dry_run"] = True
+            return out
+        return {"ok": False, "sent": False, "count": ready,
+                "status": {"ok": False}}
     except Exception:
         return {"ok": False, "sent": False, "count": ready,
                 "wajah": "send_alert unavailable — scrub"}
@@ -854,8 +862,127 @@ def ops_report(topics, analytics_rows=None, human_entries=None,
             "morning_alert": morning}
 
 
-if __name__ == "__main__":
+def main() -> int:
+    """Checklist ops entrypoint (batch23 hardening).
+
+    Pehle __main__ ops_report(topics) default band gates se bulata tha —
+    keep-alive/subah alert chalte hi nahi the, report [:4000] kat kar
+    print, subsystem fail par bhi exit 0 (nakli hara tick). Ab gates
+    env se (default band), pura report CHECKLIST_REPORT_FILE mein,
+    safe summary stdout + GITHUB_STEP_SUMMARY mein, mandatory/chalu
+    subsystem fail par exit 1. Band subsystem SKIPPED hai, laal nahi;
+    pacing NOT_VERIFIED summary mein dikhta hai, exit wajah nahi.
+    """
+    import sys
+    from pathlib import Path
+
     topics = {"snap": "shayari intezaar", "ramtech": "cafe QR ordering demo",
               "editing": "wedding before after"}
-    print(json.dumps(ops_report(topics), ensure_ascii=False, indent=2,
-                     default=str)[:4000])
+    allow_network = os.environ.get(
+        "CHECKLIST_ALLOW_NETWORK", "").strip().lower() == "true"
+    send_morning_alert = os.environ.get(
+        "TELEGRAM_ALERTS_ENABLED", "").strip().lower() == "true"
+    report = ops_report(topics, send_morning_alert=send_morning_alert,
+                        allow_network=allow_network)
+    if not isinstance(report, dict):
+        report = {}
+    report_file = Path(os.environ.get("CHECKLIST_REPORT_FILE",
+                                      "checklist-report.json"))
+    try:
+        report_file.parent.mkdir(parents=True, exist_ok=True)
+        with open(report_file, "w", encoding="utf-8") as f:
+            json.dump(report, f, indent=2, ensure_ascii=False, default=str)
+    except OSError:
+        print("checklist_ops status: FAIL (report file nahi likhi gayi)")
+        return 1
+
+    # Summary: sirf safe fields — wajah/secret-shape kabhi nahi.
+    lines = []
+    exit_code = 0
+
+    ka = report.get("supabase_keepalive")
+    ka = ka if isinstance(ka, dict) else {}
+    if ka.get("dry_run"):
+        lines.append(f"supabase_keepalive: SKIPPED (dry_run) ok={ka.get('ok')}")
+        if allow_network and not ka.get("ok"):
+            exit_code = 1
+    elif ka.get("ok"):
+        lines.append("supabase_keepalive: OK")
+    else:
+        lines.append(f"supabase_keepalive: FAIL ok={ka.get('ok')}")
+        if allow_network:
+            exit_code = 1
+
+    # meta_refresh mandatory hai — koi env gate nahi.
+    mr = report.get("meta_refresh")
+    mr = mr if isinstance(mr, dict) else {}
+    if mr.get("ok"):
+        lines.append(f"meta_refresh: OK expired={mr.get('expired')} "
+                     f"due={mr.get('due')}")
+    else:
+        lines.append("meta_refresh: FAIL (mandatory)")
+        exit_code = 1
+
+    # morning_alert() send fail/dry-run par bhi ok/sent True bol sakta
+    # hai — asal sthiti status.ok mein hai, wahi lazmi jaancho.
+    ma = report.get("morning_alert")
+    ma = ma if isinstance(ma, dict) else {}
+    if ma.get("dry_run") and not send_morning_alert:
+        lines.append(f"morning_alert: SKIPPED (dry_run) "
+                     f"sent={ma.get('sent')} count={ma.get('count')}")
+    elif ma.get("dry_run"):
+        # Alert chalu tha par dry-run mein atka — SKIPPED nahi, FAIL hai.
+        lines.append(f"morning_alert: FAIL (dry_run) "
+                     f"sent={ma.get('sent')} count={ma.get('count')}")
+        exit_code = 1
+    elif ma.get("sent") and ma.get("ok") and \
+            (ma.get("status") or {}).get("ok") is True:
+        lines.append(f"morning_alert: OK sent=True count={ma.get('count')}")
+    else:
+        lines.append(f"morning_alert: FAIL sent={ma.get('sent')} "
+                     f"ok={ma.get('ok')}")
+        if send_morning_alert:
+            exit_code = 1
+
+    si = report.get("self_improvement")
+    si = si if isinstance(si, dict) else {}
+    winner_flop = si.get("winner_flop")
+    rules = si.get("rules")
+    lines.append(
+        f"self_improvement: sunday_review={si.get('sunday_review')} "
+        f"winner_flop={len(winner_flop) if isinstance(winner_flop, dict) else 0} "
+        f"rules={len(rules) if isinstance(rules, list) else 0}")
+
+    plans = report.get("plans")
+    plans = plans if isinstance(plans, list) else []
+    not_verified = sum(
+        1 for p in plans if isinstance(p, dict)
+        and isinstance(p.get("pacing_plan"), dict)
+        and p["pacing_plan"].get("status") == "NOT_VERIFIED")
+    lines.append(f"plans: total={len(plans)} "
+                 f"pacing_NOT_VERIFIED={not_verified}")
+
+    status = "PASS" if exit_code == 0 else "FAIL"
+    lines.insert(0, f"checklist_ops status: {status}")
+    print("\n".join(lines))
+
+    gh_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if gh_summary:
+        try:
+            with open(gh_summary, "a", encoding="utf-8") as f:
+                f.write("## Checklist Ops Report\n")
+                f.write(f"- SHA: `{os.environ.get('GITHUB_SHA', '')}`\n")
+                f.write(f"- Ref: `{os.environ.get('GITHUB_REF', '')}`\n")
+                f.write("- Event: "
+                        f"`{os.environ.get('GITHUB_EVENT_NAME', '')}`\n")
+                f.write(f"- Status: **{status}**\n")
+                for line in lines[1:]:
+                    f.write(f"- {line}\n")
+        except OSError:
+            pass  # summary na likhe toh bhi exit code asal sthiti hai
+    return exit_code
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main())

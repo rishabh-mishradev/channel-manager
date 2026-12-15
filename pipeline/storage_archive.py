@@ -32,6 +32,23 @@ Additional hardening (probe-driven):
 - channel/job_id scrubbed/validated before manifest write.
 - now bounded 1970–2100; clean RuntimeError on invalid.
 - Hardlinked manifest/files refused (nlink > 1).
+
+Batch26 lane B (Mercury ARCHIVE-ENABLE-PATH draft, asal code se verify):
+- ARCHIVE_ENABLED band hi hai (workflow mein "false"; yahan true NAHI
+  kiya). Enable se pehle jaanch ke liye ARCHIVE_DRY_RUN="true" (exact
+  string, ARCHIVE_ENABLED jaisa hi niyam — bool True nahi chalega):
+  network zero, manifest write zero, sirf sachha would-status. Dono
+  true hon toh bhi dry-run jeet-ta hai (upload nahi) — galti se enable
+  ho jaye toh bhi pehle jaanch hi hogi.
+- Draft reject: manifest dict{"archived_files":[path]} wala sketch
+  (asal manifest list hai, sha256+master_status par idempotent pehle
+  se hai); 50MB+ par early "large-file ok" return (asal send-copy +
+  ledger tod deta); env bool `is True` jaanch (env value string hoti
+  hai). Size-cap/secret/caption-scrub/corrupt-manifest pehle se the.
+- Fail sachha: har outcome mein ok/non_blocking; telegram fail par
+  telegram-failed ledger mein, READY nahi rukta (caller bhi pakadta
+  hai); manifest write fail ho toh upload ka sachha status +
+  manifest_error laut-ta hai, jhootha crash/success nahi.
 """
 import hashlib
 import json
@@ -152,6 +169,19 @@ def _creds(env):
         return None, None, None
 
 
+def _env_flag(env, name, _raise=False):
+    """Exact 'true' string hi flag kholta hai (bool/1/yes nahi).
+    Evil env mapping par fail-closed False, crash kabhi nahi
+    (_raise sirf archive_status ke fail-closed note ke liye)."""
+    try:
+        raw = env.get(name, "")
+    except Exception:
+        if _raise:
+            raise
+        return False
+    return isinstance(raw, str) and raw.strip().lower() == "true"
+
+
 def archive_status(env=None):
     if env is None:
         env = os.environ
@@ -159,13 +189,13 @@ def archive_status(env=None):
         env = {}
     try:
         token, chat, src = _creds(env)
-        enabled_raw = env.get("ARCHIVE_ENABLED", "")
-        enabled = isinstance(enabled_raw, str) and enabled_raw.strip().lower() == "true"
+        enabled = _env_flag(env, "ARCHIVE_ENABLED", _raise=True)
+        dry_run = _env_flag(env, "ARCHIVE_DRY_RUN", _raise=True)
     except Exception:
-        return {"enabled": False, "token": False, "chat_id": False,
-                "chat_source": None,
+        return {"enabled": False, "dry_run": False, "token": False,
+                "chat_id": False, "chat_source": None,
                 "note": "env read failed — fail closed"}
-    return {"enabled": enabled,
+    return {"enabled": enabled, "dry_run": dry_run,
             "token": bool(token), "chat_id": bool(chat),
             "chat_source": src,
             "note": ("archive taiyaar" if token and chat else
@@ -640,11 +670,8 @@ def archive_file(path, caption="", manifest_path=None, env=None,
     if kind == "blocked":
         raise RuntimeError(f"secret file cannot be archived: {os.path.basename(path)}")
     # Evil env mapping se kabhi crash nahi — fail-closed disabled.
-    try:
-        enabled_raw = env.get("ARCHIVE_ENABLED", "")
-        enabled = isinstance(enabled_raw, str) and enabled_raw.strip().lower() == "true"
-    except Exception:
-        enabled = False
+    enabled = _env_flag(env, "ARCHIVE_ENABLED")
+    dry_run = _env_flag(env, "ARCHIVE_DRY_RUN")
     # channel/job_id + now jaanch idempotent shortcut se PEHLE —
     # secret field purani entry ke peeche chhup kar pass na ho.
     safe_channel = _scrub_manifest_field(channel, "channel")
@@ -666,6 +693,10 @@ def archive_file(path, caption="", manifest_path=None, env=None,
                     and old.get("master_status") in _SUCCESS_MASTER):
                 out = dict(old)
                 out["status"] = "already archived (wahi sha, dobara upload nahi)"
+                out["ok"] = True
+                out["non_blocking"] = True
+                if dry_run:
+                    out["dry_run"] = True
                 return out
     entry = {"file": os.path.basename(path), "bytes": size, "kind": kind,
              "route": route, "sha256": sha,
@@ -674,7 +705,39 @@ def archive_file(path, caption="", manifest_path=None, env=None,
              "channel": safe_channel,
              "job_id": safe_job_id,
              "master_status": "route-only",
-             "status": "route-only (ARCHIVE_ENABLED band)"}
+             "status": "route-only (ARCHIVE_ENABLED band)",
+             "ok": False, "non_blocking": True}
+    if dry_run:
+        # Jaanch hi hai: network zero, manifest write zero. Enabled
+        # maan kar would-status sachha batao, upload ka daava kabhi
+        # nahi. Secret/corrupt-manifest upar pehle hi fail-closed.
+        ext = os.path.splitext(path)[1].lower()
+        problems = []
+        if kind == "video_final" or (kind == "assets" and ext in (".mp4", ".mov")):
+            token, chat, _src = _creds(env)
+            if not token or not _TOKEN_RE.match(token):
+                problems.append("Telegram bot token missing/galat format")
+            if not chat or not _CHAT_ID_RE.match(chat):
+                problems.append("archive chat_id missing/galat format")
+            would = ("telegram-send-copy-master-pending" if size > BOT_LIMIT
+                     else "telegram-master")
+        elif kind == "text":
+            would = "text-supabase"
+        else:
+            would = "manual-drive-pending"
+            problems.append("Drive/MEGA par haath se daalna padega (bot API nahi)")
+        entry["master_status"] = "dry-run"
+        entry["dry_run"] = True
+        entry["would_master_status"] = would
+        entry["dry_run_problems"] = problems
+        entry["ok"] = not problems
+        entry["status"] = (
+            "dry-run jaanch (upload NAHI hua, manifest NAHI likha; "
+            + ("ARCHIVE_ENABLED band hai" if not enabled
+               else "ARCHIVE_ENABLED true par bhi dry-run jeeta")
+            + f") — enable par: {would}"
+            + (f"; rukawat: {'; '.join(problems)}" if problems else ""))
+        return entry
     if enabled:
         ext = os.path.splitext(path)[1].lower()
         if kind == "video_final" or (kind == "assets" and ext in (".mp4", ".mov")):
@@ -686,23 +749,38 @@ def archive_file(path, caption="", manifest_path=None, env=None,
                 else:
                     entry["master_status"] = "telegram-master"
                     entry["status"] = "telegram-archive ho gaya"
+                entry["ok"] = True
                 entry["telegram_message_id"] = (res.get("result") or {}).get("message_id")
             except Exception as e:
+                # Sachha fail status, READY nahi rukta; ledger mein
+                # telegram-failed rahega taaki retry khula rahe.
                 entry["master_status"] = "telegram-failed"
                 entry["status"] = f"telegram fail: {e}"[:300]
+                entry["ok"] = False
         elif kind == "text":
             entry["master_status"] = "text-supabase"
             entry["status"] = "Supabase sync app se hota hai (text/logs)"
+            entry["ok"] = True
         else:
             entry["master_status"] = "manual-drive-pending"
             entry["status"] = "Drive/MEGA par haath se daalo (bot API nahi) — master yahi hai"
+            entry["ok"] = False
     if manifest_path:
         # route-only purani entry wahi sha par upgrade hoti hai, duplicate nahi
         entries = [e for e in entries
                    if not (isinstance(e, dict) and e.get("sha256") == sha
                            and e.get("master_status") in ("route-only", "telegram-failed", "manual-drive-pending", "text-supabase"))]
         entries.append(entry)
-        _write_manifest(mp_abs, entries)
+        try:
+            _write_manifest(mp_abs, entries)
+        except Exception as e:
+            # Upload ho chuka ho toh crash bolna jhooth hoga, aur
+            # success bolna bhi — ledger fail sachha dikhao. Agli
+            # baar wahi sha dobara ja sakta hai, isliye ok=False.
+            entry["manifest_error"] = str(e)[:200]
+            entry["status"] = (entry["status"]
+                               + f" | manifest write fail: {e}")[:300]
+            entry["ok"] = False
     return entry
 
 def manifest_verify(manifest_path, base_dir=None, now=None):

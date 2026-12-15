@@ -210,8 +210,84 @@ def _run(cmd, timeout=900):
         raise RuntimeError(f"ffmpeg fail: {msg}")
 
 
-def ken_burns_clip(image, out_mp4, seconds=4, zoom_in=True):
-    """Scene photo -> smooth zoom/pan HD clip 1080x1920 (SnapBakchod)."""
+_KEN_BURNS_EASINGS = ("ease_in_out", "ease_in", "ease_out", "linear")
+_KEN_BURNS_FPS = (24, 25, 30, 60)
+
+
+def _ken_burns_filter(seconds, zoom_in, focal_point=None,
+                      easing="ease_in_out", zoom_range=(1.0, 1.18),
+                      fps=30):
+    """Ken Burns vf string (15 Dec motion-quality draft, sudhra hua).
+
+    Draft ki galtiyaan yahan nahi: easing asal ffmpeg expression mein
+    hai (precomputed 0/1 daalne se woh linear ho jata tha), zoom 25%
+    default nahi (chehra/text katne ka risk; 18% default, cap 35%),
+    jitter/shake nahi (sin(on*0.7) ~3.3Hz par 32px shake ban jata),
+    duration-adaptive zoom nahi (draft ka hisaab 30s par 35% aur
+    60s par 25% — non-monotonic tha). t = on/(frames-1) taaki pehla
+    frame exactly shuruaat aur aakhri exactly ant ho.
+    Focal point (0..1) crop window ke center par aata hai, par window
+    hamesha frame ke andar clamped rehti hai.
+    """
+    seconds = _coerce_seconds(seconds, default=4, maxv=120.0,
+                              name="seconds")
+    if not isinstance(zoom_in, bool):
+        raise TypeError("zoom_in bool hona chahiye")
+    if easing not in _KEN_BURNS_EASINGS:
+        raise ValueError(f"easing {_KEN_BURNS_EASINGS} mein se ho")
+    if isinstance(fps, bool) or not isinstance(fps, int) \
+            or fps not in _KEN_BURNS_FPS:
+        raise ValueError(f"fps {_KEN_BURNS_FPS} mein se ho")
+    if focal_point is None:
+        fx = fy = 0.5
+    else:
+        if not isinstance(focal_point, (tuple, list)) \
+                or len(focal_point) != 2:
+            raise TypeError("focal_point (x, y) tuple/list ho")
+        fx, fy = focal_point
+        for name, v in (("focal_point x", fx), ("focal_point y", fy)):
+            if isinstance(v, bool) or not isinstance(v, (int, float)) \
+                    or not math.isfinite(v) or not (0.0 <= v <= 1.0):
+                raise ValueError(f"{name} 0..1 hona chahiye")
+        fx, fy = float(fx), float(fy)
+    if not isinstance(zoom_range, (tuple, list)) or len(zoom_range) != 2:
+        raise TypeError("zoom_range (min, max) tuple/list ho")
+    min_z, max_z = zoom_range
+    for name, v in (("zoom_range min", min_z), ("zoom_range max", max_z)):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) \
+                or not math.isfinite(v):
+            raise ValueError(f"{name} finite number ho")
+    min_z, max_z = float(min_z), float(max_z)
+    if not (1.0 <= min_z < max_z <= 1.35) or max_z - min_z > 0.35:
+        raise ValueError("zoom_range 1.0 <= min < max <= 1.35 ho")
+    frames = max(1, int(round(seconds * fps)))
+    t = f"(on/{frames - 1})" if frames > 1 else "0"
+    if easing == "ease_in_out":
+        eased = f"({t}*{t}*(3-2*{t}))"
+    elif easing == "ease_in":
+        eased = f"({t}*{t})"
+    elif easing == "ease_out":
+        eased = f"(1-(1-{t})*(1-{t}))"
+    else:
+        eased = t
+    total = max_z - min_z
+    if zoom_in:
+        z = f"min({min_z:.6f}+{total:.6f}*{eased},{max_z:.6f})"
+    else:
+        z = f"max({max_z:.6f}-{total:.6f}*{eased},{min_z:.6f})"
+    # Focal point center par, window frame ke andar clamped.
+    x = (f"min(max({fx:.6f}*iw-(iw/zoom)/2,0),iw-iw/zoom)")
+    y = (f"min(max({fy:.6f}*ih-(ih/zoom)/2,0),ih-ih/zoom)")
+    return (f"scale=1620:2880:force_original_aspect_ratio=increase,"
+            f"crop=1620:2880,"
+            f"zoompan=z='{z}':x='{x}':y='{y}'"
+            f":d={frames}:s=1080x1920:fps={fps},format=yuv420p")
+
+
+def ken_burns_clip(image, out_mp4, seconds=4, zoom_in=True,
+                   focal_point=None, easing="ease_in_out",
+                   zoom_range=(1.0, 1.18), fps=30):
+    """Scene photo -> eased zoom HD clip 1080x1920 (SnapBakchod)."""
     check_format("snap", "ken_burns")
     seconds = _coerce_seconds(seconds, default=4, maxv=120.0, name="seconds")
     if not isinstance(zoom_in, bool):
@@ -219,12 +295,8 @@ def ken_burns_clip(image, out_mp4, seconds=4, zoom_in=True):
     _validate_input_media(image, "image")
     _validate_out_path(out_mp4)
     _ensure_no_overwrite(out_mp4, image)
-    frames = int(seconds * 30)
-    z = f"min(zoom+{0.12 / frames:.6f},1.12)" if zoom_in else \
-        f"max(1.12-{0.12 / frames:.6f}*on,1.0)"
-    vf = (f"scale=1620:2880:force_original_aspect_ratio=increase,crop=1620:2880,"
-          f"zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
-          f":d={frames}:s=1080x1920:fps=30,format=yuv420p")
+    vf = _ken_burns_filter(seconds, zoom_in, focal_point=focal_point,
+                           easing=easing, zoom_range=zoom_range, fps=fps)
     _run(["ffmpeg", "-y", "-loop", "1", "-i", image, "-vf", vf,
           "-t", str(seconds), "-c:v", "libx264", "-crf", "18",
           "-movflags", "+faststart", out_mp4])
@@ -732,7 +804,7 @@ def concat_clips(clips, out_mp4, audio_path=None):
         if audio_path is not None:
             cmd += ["-i", audio_path,
                     "-map", "0:v:0", "-map", "1:a:0",
-                    "-af", "loudnorm=I=-14:LRA=11:TP=-1.5,aresample=48000",
+                    "-af", loudnorm_filter() + ",aresample=48000",
                     "-c:a", "aac", "-b:a", "160k", "-ar", "48000",
                     "-c:v", "libx264", "-crf", "18",
                     "-pix_fmt", "yuv420p", "-shortest",
@@ -980,7 +1052,11 @@ def _tpl_ken_burns(out_mp4=None, **kw):
         raise ValueError("image key chahiye")
     return ken_burns_clip(image=kw["image"], out_mp4=out_mp4,
                           seconds=kw.get("seconds", 4),
-                          zoom_in=kw.get("zoom_in", True))
+                          zoom_in=kw.get("zoom_in", True),
+                          focal_point=kw.get("focal_point"),
+                          easing=kw.get("easing", "ease_in_out"),
+                          zoom_range=kw.get("zoom_range", (1.0, 1.18)),
+                          fps=kw.get("fps", 30))
 
 
 def _tpl_before_after(out_mp4=None, **kw):

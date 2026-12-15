@@ -206,7 +206,7 @@ class TestScrub(unittest.TestCase):
         self.assertNotIn('ghp_', _scrub('error: ghp_abcdefghijklmnopqrstuvwxyz'))
 
     def test_url_userinfo_scrubbed(self):
-        scrubbed = _scrub('error: https://user:secretpass@example.com/path')
+        scrubbed = _scrub('error: https://user:FAKEsecretpass@example.com/path')
         self.assertNotIn('secretpass', scrubbed)
 
     def test_api_key_colon_scrubbed(self):

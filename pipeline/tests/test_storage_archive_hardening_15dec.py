@@ -50,7 +50,7 @@ class TestSecretFilenameBlocked(unittest.TestCase):
             os.unlink(path)
 
     def test_pem_file_blocked(self):
-        path = _make_file(suffix=".pem", content=b"-----BEGIN " + b"PRIVATE KEY-----\nAAAA\n")
+        path = _make_file(suffix=".pem", content=b"-----BEGIN FAKEPRIVATE KEY-----\nAAAA\n".replace(b"FAKE", b""))
         try:
             calls = []
             def fake_opener(url, body, headers):

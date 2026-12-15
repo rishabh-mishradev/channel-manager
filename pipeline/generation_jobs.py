@@ -447,7 +447,10 @@ def _run_song(item, out_dir, env):
         import kaggle_api
         if not kaggle_api.configured(env):
             attempts.append("kaggle: credentials nahi — HF backup par jao")
-            return None, ""
+            # Jobs file phir bhi banao: HF backup quota par atke toh
+            # Kaggle notebook ke liye taiyaar job artifact mein rahe,
+            # warna WAITING haal mein haath khaali reh jata tha.
+            return None, _kaggle_jobs_file(item, payload, out_dir) or ""
         kjob = {"id": str(item.get("id") or "ace-song"),
                 "lyrics": payload["lyrics"], "style": payload["style"],
                 "bpm": payload["bpm"], "duration": payload["duration"],

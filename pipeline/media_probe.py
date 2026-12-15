@@ -3,13 +3,25 @@
 Reel acceptance (ChatGPT P0, 14 Dec): file >10KB, duration 3-180s,
 video stream h264 1080x1920 yuv420p, fps 24-60, audio stream aac.
 Ek bhi shart fail = ok False + saaf wajah list. ffprobe na ho toh
-bhi fail (saboot bina pass nahi)."""
+bhi fail (saboot bina pass nahi).
+
+Hardening (15 Dec):
+- Secret/bidi/control chars scrub in all external strings before echo.
+- fps fallback: avg invalid -> r_frame_rate.
+- Audio container allowlist with codec-container compat.
+- Hardlink refuse (st_nlink>1).
+- Minimal env for subprocess (no secret leak).
+- Output caps: ffprobe JSON 4MB, ffmpeg stderr tail cap.
+- Streams list cap 16.
+- validate_audio_signal file size cap 100MB + param clamp.
+"""
 import json
 import math
 import os
 import re
 import shutil
 import subprocess
+import sys
 
 _FFPROBE_TIMEOUT = 60
 _FFMPEG_TIMEOUT = 120
@@ -29,9 +41,196 @@ _ALLOWED_H264_PROFILES = {"baseline", "main", "high", "constrained baseline"}
 _MAX_H264_LEVEL = 51  # 5.1
 _MIN_MEAN_VOLUME_DB = -50.0  # threshold for mean_volume, NOT VERIFIED
 
+# --- Hardening constants ---
+_MAX_FFPROBE_STDOUT_BYTES = 4 * 1024 * 1024  # 4MB
+_MAX_FFMPEG_STDERR_BYTES = 256 * 1024  # 256KB tail cap
+_MAX_STREAMS = 16
+_MAX_STR_LEN = 200
+_MAX_PROBLEMS = 50
+_MIN_MAX_VOLUME_DB_RANGE = (-80.0, 0.0)
+
+_SECRET_PATTERNS = (
+    r"gsk_[A-Za-z0-9_\-]{4,}",
+    r"ghp_[A-Za-z0-9_\-]{4,}",
+    r"AIza[A-Za-z0-9_\-]{4,}",
+    r"sk-[A-Za-z0-9_\-]{4,}",
+    r"api_key[:=][^\s,;\"']{4,}",
+    r"token[:=][^\s,;\"']{4,}",
+    r"https?://[^/\s:@]+:[^/\s@]+@",
+    r"(?:t\.me|telegram\.org)/[A-Za-z0-9_\-]{4,}",
+)
+_SECRET_RE = re.compile("|".join(_SECRET_PATTERNS), re.IGNORECASE)
+_BIDI_CONTROL_RE = re.compile(
+    r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u00ad\u061c]"
+)
+_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+_AUDIO_FORMAT_TOKENS = {
+    "mp3", "mov", "mp4", "m4a", "3gp", "3g2", "mj2",
+    "ogg", "flac", "wav", "aac",  # aac = ADTS raw AAC container
+}
+_AUDIO_CODEC_CONTAINER_OK = {
+    "mp3": {"mp3", "mov", "mp4", "m4a"},
+    "aac": {"mov", "mp4", "m4a", "3gp", "3g2", "mj2", "aac"},
+    "opus": {"ogg", "mov", "mp4", "m4a"},
+    "vorbis": {"ogg"},
+    "flac": {"flac", "mov", "mp4", "m4a"},
+    "pcm_s16le": {"wav", "mov", "mp4", "m4a"},
+}
+
 
 def _is_nonempty_str(path):
     return isinstance(path, str) and bool(path.strip())
+
+
+def _scrub(value):
+    """Scrub external string for safe echo.
+
+    Redacts secret patterns, strips bidi/zero-width/control chars,
+    collapses whitespace, caps length at _MAX_STR_LEN.
+    Devanagari/Hindi text is preserved.
+    """
+    if not isinstance(value, str):
+        return value
+    s = value
+    s = _SECRET_RE.sub("[REDACTED]", s)
+    s = _BIDI_CONTROL_RE.sub("", s)
+    s = _CTRL_RE.sub("", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    if len(s) > _MAX_STR_LEN:
+        s = s[:_MAX_STR_LEN] + "..."
+    return s
+
+
+def _safe_repr(value):
+    """Safe repr for external strings."""
+    return repr(_scrub(value))
+
+
+def _append_problem(problems, msg):
+    """Append problem with cap."""
+    if len(problems) < _MAX_PROBLEMS:
+        problems.append(msg)
+    elif len(problems) == _MAX_PROBLEMS:
+        problems.append("... aur zyada problems hain")
+
+
+def _minimal_env():
+    """Minimal env for child processes — no secret-bearing vars.
+
+    Whitelist only: PATH, Windows SystemRoot/windir, TEMP/TMP,
+    HOME/USERPROFILE. Anything with secret/token/key/password/auth
+    in the name is never copied.
+    """
+    env = {}
+    v = os.environ.get("PATH")
+    if v:
+        env["PATH"] = v
+    if sys.platform == "win32":
+        for k in ("SystemRoot", "windir", "TEMP", "TMP", "USERPROFILE"):
+            v = os.environ.get(k)
+            if v:
+                env[k] = v
+    else:
+        for k in ("HOME", "TEMP", "TMP"):
+            v = os.environ.get(k)
+            if v:
+                env[k] = v
+    return env
+
+
+def _run_capped(cmd, timeout, max_stdout, max_stderr):
+    """Run subprocess with output caps.
+
+    Returns (returncode, stdout_bytes, stderr_bytes, stdout_capped, stderr_capped).
+    returncode is None on timeout. Thread-based readers prevent pipe
+    deadlock when output exceeds caps.
+    """
+    import threading
+
+    # Popen fail (binary gayab aadi) caller ke generic-fail raaste par
+    # jayega — timeout se alag pehchan barkarar.
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=_minimal_env(),
+    )
+
+    stdout_buf = bytearray()
+    stderr_buf = bytearray()
+    stdout_capped = [False]
+    stderr_capped = [False]
+
+    def _read(pipe, buf, capped, max_bytes):
+        try:
+            while True:
+                chunk = pipe.read(65536)
+                if not chunk:
+                    break
+                if len(buf) + len(chunk) > max_bytes:
+                    capped[0] = True
+                    # Drain remaining to avoid deadlock
+                    while pipe.read(65536):
+                        pass
+                    break
+                buf.extend(chunk)
+        except Exception:
+            pass
+
+    t_out = threading.Thread(
+        target=_read, args=(proc.stdout, stdout_buf, stdout_capped, max_stdout))
+    t_err = threading.Thread(
+        target=_read, args=(proc.stderr, stderr_buf, stderr_capped, max_stderr))
+    t_out.daemon = True
+    t_err.daemon = True
+    t_out.start()
+    t_err.start()
+
+    returncode = None
+    timed_out = False
+    try:
+        returncode = proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        proc.kill()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            pass
+    except Exception:
+        timed_out = True
+        proc.kill()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            pass
+
+    t_out.join(timeout=10)
+    t_err.join(timeout=10)
+    for pipe in (proc.stdout, proc.stderr):
+        try:
+            pipe.close()
+        except Exception:
+            pass
+
+    if timed_out:
+        return None, bytes(stdout_buf), bytes(stderr_buf), True, True
+    return returncode, bytes(stdout_buf), bytes(stderr_buf), \
+        stdout_capped[0], stderr_capped[0]
+
+
+def _is_hardlink(path):
+    """Return True if path is a hardlink (st_nlink > 1).
+
+    Windows st_nlink semantics NOT VERIFIED — may not detect hardlinks.
+    """
+    try:
+        st = os.stat(path)
+    except Exception:
+        return False
+    return st.st_nlink > 1
 
 
 def _parse_finite_float(value):
@@ -80,42 +279,55 @@ def _parse_param_finite(value):
 
 
 def _parse_fps(avg, fallback):
-    token = avg or fallback or "0/1"
-    if not isinstance(token, str):
-        return None
-    try:
-        num_s, den_s = token.split("/", 1)
-        num = float(num_s)
-        den = float(den_s)
-    except (TypeError, ValueError, ArithmeticError):
-        return None
-    if den == 0 or not (math.isfinite(num) and math.isfinite(den)):
-        return None
-    fps = num / den
-    if fps <= 0:
-        return None
-    return round(fps, 2)
+    """Parse fps from avg_frame_rate, falling back to r_frame_rate.
+
+    avg="0/0" (invalid) -> try fallback. Both invalid -> None.
+    """
+    def _try(token):
+        if not isinstance(token, str) or not token:
+            return None
+        try:
+            num_s, den_s = token.split("/", 1)
+            num = float(num_s)
+            den = float(den_s)
+        except (TypeError, ValueError, ArithmeticError):
+            return None
+        if den == 0 or not (math.isfinite(num) and math.isfinite(den)):
+            return None
+        fps = num / den
+        if fps <= 0:
+            return None
+        return round(fps, 2)
+
+    result = _try(avg)
+    if result is not None:
+        return result
+    return _try(fallback)
 
 
 def _run_ffprobe(path):
     if not shutil.which("ffprobe"):
         return None, ["ffprobe nahi mila — saboot bina pass nahi"]
     try:
-        proc = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_format", "-show_streams",
-             "-of", "json", os.path.abspath(path)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=_FFPROBE_TIMEOUT,
-            check=False,
-        )
-    except Exception:  # noqa: BLE001
+        returncode, stdout_data, stderr_data, stdout_capped, stderr_capped = \
+            _run_capped(
+                ["ffprobe", "-v", "error", "-show_format", "-show_streams",
+                 "-of", "json", os.path.abspath(path)],
+                timeout=_FFPROBE_TIMEOUT,
+                max_stdout=_MAX_FFPROBE_STDOUT_BYTES,
+                max_stderr=_MAX_FFMPEG_STDERR_BYTES,
+            )
+    except Exception:
         return None, ["ffprobe fail hua (generic)"]
-    if proc.returncode != 0:
+    if returncode is None:
+        return None, ["ffprobe timeout hua"]
+    if stdout_capped or stderr_capped:
+        return None, ["ffprobe output bahut badi hai"]
+    if returncode != 0:
         return None, ["ffprobe fail hua (generic)"]
     try:
-        data = json.loads(proc.stdout.decode("utf-8", "replace"))
-    except Exception:  # noqa: BLE001
+        data = json.loads(stdout_data.decode("utf-8", "replace"))
+    except Exception:
         return None, ["ffprobe output JSON nahi hai"]
     return data, []
 
@@ -154,20 +366,27 @@ def _parse_probe(data, width, height, min_duration, max_duration):
     else:
         tokens = [t.strip().lower() for t in format_name.split(",") if t.strip()]
         if not tokens or not all(t in _ALLOWED_FORMAT_TOKENS for t in tokens):
-            problems.append(f"format {format_name!r} MP4/MOV family nahi hai")
+            _append_problem(
+                problems,
+                f"format {_safe_repr(format_name)} MP4/MOV family nahi hai")
 
     streams = data.get("streams")
     if not isinstance(streams, list):
         problems.append("streams list nahi hai")
         streams = []
+    elif len(streams) > _MAX_STREAMS:
+        _append_problem(
+            problems,
+            f"streams {len(streams)} hain, max {_MAX_STREAMS} chahiye")
+        streams = streams[:_MAX_STREAMS]
 
     for idx, s in enumerate(streams):
         if not isinstance(s, dict):
-            problems.append(f"stream {idx} entry malformed")
+            _append_problem(problems, f"stream {idx} entry malformed")
             continue
         codec_type = s.get("codec_type")
         if codec_type is None:
-            problems.append(f"stream {idx} codec_type missing")
+            _append_problem(problems, f"stream {idx} codec_type missing")
             continue
         if codec_type == "video":
             disp = s.get("disposition")
@@ -185,7 +404,9 @@ def _parse_probe(data, width, height, min_duration, max_duration):
             audio_streams += 1
             audio = s
         else:
-            problems.append(f"unknown stream type: {codec_type!r}")
+            _append_problem(
+                problems,
+                f"unknown stream type: {_safe_repr(codec_type)}")
 
     if video is not None:
         w = video.get("width")
@@ -202,16 +423,20 @@ def _parse_probe(data, width, height, min_duration, max_duration):
         if not isinstance(v_codec, str) or not v_codec:
             problems.append("video codec missing")
         else:
-            video_codec = v_codec
+            video_codec = _scrub(v_codec)
             if video_codec != "h264":
-                problems.append(f"video codec {video_codec!r} hai, h264 chahiye")
+                _append_problem(
+                    problems,
+                    f"video codec {_safe_repr(video_codec)} hai, h264 chahiye")
         pix = video.get("pix_fmt")
         if not isinstance(pix, str) or not pix:
             problems.append("pix_fmt missing")
         else:
-            pix_fmt = pix
+            pix_fmt = _scrub(pix)
             if pix_fmt != "yuv420p":
-                problems.append(f"pix_fmt {pix_fmt!r} hai, yuv420p chahiye")
+                _append_problem(
+                    problems,
+                    f"pix_fmt {_safe_repr(pix_fmt)} hai, yuv420p chahiye")
         avg_rate = video.get("avg_frame_rate")
         r_rate = video.get("r_frame_rate")
         fps_val = _parse_fps(avg_rate, r_rate)
@@ -220,15 +445,18 @@ def _parse_probe(data, width, height, min_duration, max_duration):
         else:
             fps = fps_val
             if not (24 <= fps <= 60):
-                problems.append(f"fps {fps} hai, 24-60 chahiye")
+                _append_problem(
+                    problems, f"fps {fps} hai, 24-60 chahiye")
 
-        # --- New: profile and level ---
         profile = video.get("profile")
         if not isinstance(profile, str) or not profile:
             problems.append("video profile missing")
         else:
-            if profile.lower() not in _ALLOWED_H264_PROFILES:
-                problems.append(f"video profile {profile!r} allowed nahi hai")
+            profile_clean = _scrub(profile)
+            if profile_clean.lower() not in _ALLOWED_H264_PROFILES:
+                _append_problem(
+                    problems,
+                    f"video profile {_safe_repr(profile_clean)} allowed nahi hai")
         level = video.get("level")
         if level is None:
             problems.append("video level missing")
@@ -237,9 +465,10 @@ def _parse_probe(data, width, height, min_duration, max_duration):
             if level_int is None:
                 problems.append("video level malformed")
             elif level_int > _MAX_H264_LEVEL:
-                problems.append(f"video level {level_int} > {_MAX_H264_LEVEL}")
+                _append_problem(
+                    problems,
+                    f"video level {level_int} > {_MAX_H264_LEVEL}")
 
-        # --- New: nb_frames ---
         if "nb_frames" in video:
             nb = _parse_string_int(video.get("nb_frames"))
             if nb is None:
@@ -248,22 +477,21 @@ def _parse_probe(data, width, height, min_duration, max_duration):
                 if f_dur is not None and f_dur > 0:
                     min_frames = int(f_dur * 12)
                     if nb < min_frames:
-                        problems.append(
+                        _append_problem(
+                            problems,
                             f"nb_frames {nb} kam hai, minimum {min_frames} "
                             f"(duration*12) chahiye")
-                # else duration unknown, cannot verify; we still accept if present
         else:
             problems.append("nb_frames missing — static slideshow risk")
 
-        # --- New: start_time ---
         if "start_time" in video:
             st = _parse_finite_float(video.get("start_time"))
             if st is None:
                 problems.append("video start_time malformed")
             elif abs(st) > 1.0:
-                problems.append(f"video start_time {st} |start| > 1.0s")
+                _append_problem(
+                    problems, f"video start_time {st} |start| > 1.0s")
 
-        # --- New: stream duration missing ---
         if "duration" not in video:
             problems.append("video stream duration missing")
         else:
@@ -273,8 +501,6 @@ def _parse_probe(data, width, height, min_duration, max_duration):
             elif f_dur is not None and abs(v_dur - f_dur) > 1.5:
                 problems.append("video stream vs format duration mismatch >1.5s")
 
-        # --- New: rotation handling ---
-        # side_data
         side_rot_raw = None
         side_data_list = video.get("side_data_list")
         if not isinstance(side_data_list, list):
@@ -289,10 +515,8 @@ def _parse_probe(data, width, height, min_duration, max_duration):
             if parsed_rot is None:
                 problems.append("video rotation side_data malformed")
             else:
-                # normalize full rotations
                 if parsed_rot % 360 != 0:
                     problems.append("video rotation side_data non-zero hai")
-        # tags
         tags_rot_raw = None
         tags = video.get("tags")
         if isinstance(tags, dict):
@@ -310,31 +534,33 @@ def _parse_probe(data, width, height, min_duration, max_duration):
         if not isinstance(a_codec, str) or not a_codec:
             problems.append("audio codec missing")
         else:
-            audio_codec = a_codec
+            audio_codec = _scrub(a_codec)
             if audio_codec != "aac":
-                problems.append(f"audio codec {audio_codec!r} hai, aac chahiye")
+                _append_problem(
+                    problems,
+                    f"audio codec {_safe_repr(audio_codec)} hai, aac chahiye")
         sr = _parse_string_int(audio.get("sample_rate"))
         if sr is None:
             problems.append("audio sample_rate malformed")
         else:
             sample_rate = sr
             if not (16000 <= sr <= 192000):
-                problems.append(
+                _append_problem(
+                    problems,
                     f"sample rate {sr} hai, 16000-192000 chahiye")
         ch = audio.get("channels")
         if isinstance(ch, bool) or not isinstance(ch, int) or \
                 ch not in (1, 2):
             problems.append("audio channels 1 ya 2 chahiye")
 
-        # --- New: start_time ---
         if "start_time" in audio:
             st = _parse_finite_float(audio.get("start_time"))
             if st is None:
                 problems.append("audio start_time malformed")
             elif abs(st) > 1.0:
-                problems.append(f"audio start_time {st} |start| > 1.0s")
+                _append_problem(
+                    problems, f"audio start_time {st} |start| > 1.0s")
 
-        # --- New: stream duration missing ---
         if "duration" not in audio:
             problems.append("audio stream duration missing")
         else:
@@ -345,9 +571,13 @@ def _parse_probe(data, width, height, min_duration, max_duration):
                 problems.append("audio stream vs format duration mismatch >2s")
 
     if video_streams != 1 or audio_streams != 1:
-        problems.append(
+        _append_problem(
+            problems,
             f"stream ginati video={video_streams} "
             f"audio={audio_streams} hai, 1+1 chahiye")
+
+    if len(problems) > _MAX_PROBLEMS:
+        problems = problems[:_MAX_PROBLEMS] + ["... aur zyada problems hain"]
 
     return problems, duration, video_streams, audio_streams, video, audio, \
         width_v, height_v, video_codec, audio_codec, pix_fmt, fps, sample_rate
@@ -360,21 +590,27 @@ def _run_volumedetect(path, problems):
         problems.append("ffmpeg nahi mila — loudness check fail")
         return max_vol, mean_vol
     try:
-        proc = subprocess.run(
-            ["ffmpeg", "-i", os.path.abspath(path), "-af",
-             "volumedetect", "-f", "null", "-"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=_FFMPEG_TIMEOUT,
-            check=False,
-        )
-    except Exception:  # noqa: BLE001
+        returncode, stdout_data, stderr_data, stdout_capped, stderr_capped = \
+            _run_capped(
+                ["ffmpeg", "-i", os.path.abspath(path), "-af",
+                 "volumedetect", "-f", "null", "-"],
+                timeout=_FFMPEG_TIMEOUT,
+                max_stdout=1024 * 1024,  # 1MB
+                max_stderr=_MAX_FFMPEG_STDERR_BYTES,
+            )
+    except Exception:
         problems.append("ffmpeg loudness fail (generic)")
         return max_vol, mean_vol
-    if proc.returncode != 0:
+    if returncode is None:
+        problems.append("ffmpeg loudness timeout hua")
+        return max_vol, mean_vol
+    if stderr_capped:
+        problems.append("ffmpeg loudness output bahut badi hai")
+        return max_vol, mean_vol
+    if returncode != 0:
         problems.append("ffmpeg loudness fail (generic)")
         return max_vol, mean_vol
-    stderr_text = proc.stderr.decode("utf-8", "replace")
+    stderr_text = stderr_data.decode("utf-8", "replace")
     parsed = {}
     for m in _VOLUMEDETECT_RE.finditer(stderr_text):
         key = m.group("key")
@@ -382,7 +618,6 @@ def _run_volumedetect(path, problems):
         if val_str == "-inf" and key == "max_volume":
             parsed[key] = float('-inf')
         elif val_str in ("inf", "-inf", "nan"):
-            # malformed, treat as missing
             continue
         else:
             try:
@@ -422,11 +657,43 @@ def validate_audio_signal(path, min_max_volume_db=-40):
         return {"ok": False, "max_volume_db": None,
                 "mean_volume_db": None,
                 "problems": ["min_max_volume_db galat hai"]}
-    if not _is_nonempty_str(path) or os.path.islink(path) or \
-            not os.path.isfile(path):
+    if not (_MIN_MAX_VOLUME_DB_RANGE[0] <= float(min_max_volume_db) <=
+            _MIN_MAX_VOLUME_DB_RANGE[1]):
+        return {"ok": False, "max_volume_db": None,
+                "mean_volume_db": None,
+                "problems": [f"min_max_volume_db range "
+                             f"{_MIN_MAX_VOLUME_DB_RANGE[0]:g}.."
+                             f"{_MIN_MAX_VOLUME_DB_RANGE[1]:g} dB chahiye"]}
+    if not _is_nonempty_str(path):
+        return {"ok": False, "max_volume_db": None,
+                "mean_volume_db": None,
+                "problems": ["path non-empty string nahi hai"]}
+    if os.path.islink(path):
+        return {"ok": False, "max_volume_db": None,
+                "mean_volume_db": None,
+                "problems": ["symlink nahi chahiye"]}
+    if _is_hardlink(path):
+        return {"ok": False, "max_volume_db": None,
+                "mean_volume_db": None,
+                "problems": ["hardlink nahi chahiye"]}
+    if not os.path.isfile(path) or os.path.isdir(path):
         return {"ok": False, "max_volume_db": None,
                 "mean_volume_db": None,
                 "problems": ["audio file regular nahi hai"]}
+    try:
+        size = os.path.getsize(path)
+    except Exception:
+        return {"ok": False, "max_volume_db": None,
+                "mean_volume_db": None,
+                "problems": ["file size read fail hua"]}
+    if size <= _MIN_FILE_BYTES:
+        problems.append(f"audio bahut chhota: {size} bytes")
+    if size > _MAX_AUDIO_BYTES:
+        problems.append(f"file bahut badi hai: {size} bytes > 100MB")
+    if problems:
+        return {"ok": False, "max_volume_db": None,
+                "mean_volume_db": None, "problems": problems}
+
     max_vol, mean_vol = _run_volumedetect(path, problems)
     if max_vol is None or isinstance(max_vol, bool) or \
             not isinstance(max_vol, (int, float)) or \
@@ -455,7 +722,7 @@ def validate_audio_signal(path, min_max_volume_db=-40):
 
 def probe_media(path, width=1080, height=1920, min_duration=3,
                 max_duration=180):
-    out = {"path": path, "ok": False, "problems": [], "duration": 0,
+    out = {"path": _scrub(path), "ok": False, "problems": [], "duration": 0,
            "width": 0, "height": 0, "video_codec": "", "audio_codec": "",
            "pix_fmt": "", "fps": 0, "bytes": 0, "video_streams": 0,
            "audio_streams": 0, "max_volume_db": None, "mean_volume_db": None}
@@ -465,12 +732,15 @@ def probe_media(path, width=1080, height=1920, min_duration=3,
     if os.path.islink(path):
         out["problems"].append("symlink nahi chahiye")
         return out
+    if _is_hardlink(path):
+        out["problems"].append("hardlink nahi chahiye")
+        return out
     if not os.path.isfile(path) or os.path.isdir(path) or os.path.islink(path):
         out["problems"].append("regular file nahi hai")
         return out
     try:
         size = os.path.getsize(path)
-    except Exception:  # noqa: BLE001
+    except Exception:
         out["problems"].append("file size read fail hua")
         return out
     out["bytes"] = size
@@ -517,9 +787,9 @@ def probe_media(path, width=1080, height=1920, min_duration=3,
     out["audio_streams"] = audio_streams
     out["width"] = width_v
     out["height"] = height_v
-    out["video_codec"] = video_codec
-    out["audio_codec"] = audio_codec
-    out["pix_fmt"] = pix_fmt
+    out["video_codec"] = _scrub(video_codec)
+    out["audio_codec"] = _scrub(audio_codec)
+    out["pix_fmt"] = _scrub(pix_fmt)
     out["fps"] = fps
     out["problems"].extend(problems)
 
@@ -538,7 +808,6 @@ def probe_media(path, width=1080, height=1920, min_duration=3,
         out["max_volume_db"] = max_vol
         out["mean_volume_db"] = mean_vol
 
-        # Re-check thresholds (mocked seams may skip problem appending)
         if isinstance(max_vol, (int, float)) and not isinstance(max_vol, bool) \
                 and math.isfinite(max_vol) and max_vol < -40.0:
             msg = "loudness bahut kam hai (max_volume < -40dB)"
@@ -552,12 +821,16 @@ def probe_media(path, width=1080, height=1920, min_duration=3,
             if msg not in out["problems"]:
                 out["problems"].append(msg)
 
+    if len(out["problems"]) > _MAX_PROBLEMS:
+        out["problems"] = out["problems"][:_MAX_PROBLEMS] + \
+            ["... aur zyada problems hain"]
+
     out["ok"] = not out["problems"]
     return out
 
 
 def probe_audio(path, min_duration=5, max_duration=600):
-    out = {"path": path, "ok": False, "problems": [], "duration": 0,
+    out = {"path": _scrub(path), "ok": False, "problems": [], "duration": 0,
            "audio_codec": "", "sample_rate": 0, "bytes": 0,
            "max_volume_db": None, "mean_volume_db": None}
     if not _is_nonempty_str(path):
@@ -566,12 +839,15 @@ def probe_audio(path, min_duration=5, max_duration=600):
     if os.path.islink(path):
         out["problems"].append("symlink nahi chahiye")
         return out
+    if _is_hardlink(path):
+        out["problems"].append("hardlink nahi chahiye")
+        return out
     if not os.path.isfile(path) or os.path.isdir(path) or os.path.islink(path):
         out["problems"].append("regular file nahi hai")
         return out
     try:
         size = os.path.getsize(path)
-    except Exception:  # noqa: BLE001
+    except Exception:
         out["problems"].append("file size read fail hua")
         return out
     out["bytes"] = size
@@ -616,10 +892,27 @@ def probe_audio(path, min_duration=5, max_duration=600):
         out["duration"] = 0
     else:
         out["duration"] = f_dur
+
+    format_name = fmt.get("format_name") if fmt else None
+    if not isinstance(format_name, str):
+        out["problems"].append("format_name nahi hai")
+        format_tokens = []
+    else:
+        format_tokens = [
+            t.strip().lower() for t in format_name.split(",") if t.strip()]
+        if not format_tokens or not all(
+                t in _AUDIO_FORMAT_TOKENS for t in format_tokens):
+            out["problems"].append(
+                f"audio format {_safe_repr(format_name)} allowed nahi hai")
+
     streams = data.get("streams")
     if not isinstance(streams, list):
         out["problems"].append("streams list nahi hai")
         streams = []
+    elif len(streams) > _MAX_STREAMS:
+        out["problems"].append(
+            f"streams {len(streams)} hain, max {_MAX_STREAMS} chahiye")
+        streams = streams[:_MAX_STREAMS]
 
     audio = None
     audio_streams = 0
@@ -648,7 +941,7 @@ def probe_audio(path, min_duration=5, max_duration=600):
             else:
                 video_streams += 1
         else:
-            out["problems"].append(f"unknown stream type: {ctype!r}")
+            out["problems"].append(f"unknown stream type: {_safe_repr(ctype)}")
 
     if video_streams > 0:
         out["problems"].append("video stream nahi hone chahiye")
@@ -664,9 +957,16 @@ def probe_audio(path, min_duration=5, max_duration=600):
         if not isinstance(a_codec, str) or not a_codec:
             out["problems"].append("audio codec missing")
         else:
-            out["audio_codec"] = a_codec
+            out["audio_codec"] = _scrub(a_codec)
             if a_codec not in _FALLBACK_CODECS:
-                out["problems"].append(f"audio codec {a_codec!r} ajeeb hai")
+                out["problems"].append(
+                    f"audio codec {_safe_repr(a_codec)} ajeeb hai")
+            if format_tokens and a_codec in _AUDIO_CODEC_CONTAINER_OK:
+                if not any(t in _AUDIO_CODEC_CONTAINER_OK[a_codec]
+                           for t in format_tokens):
+                    out["problems"].append(
+                        f"audio codec {_safe_repr(a_codec)} container "
+                        f"{_safe_repr(format_name)} se mel nahi khata")
         sr = _parse_string_int(audio.get("sample_rate"))
         if sr is None:
             out["problems"].append("audio sample_rate malformed")
@@ -686,13 +986,15 @@ def probe_audio(path, min_duration=5, max_duration=600):
             if a_dur is None:
                 out["problems"].append("audio stream duration malformed")
             elif f_dur is not None and abs(a_dur - f_dur) > 2.0:
-                out["problems"].append("audio stream vs format duration mismatch >2s")
+                out["problems"].append(
+                    "audio stream vs format duration mismatch >2s")
         if "start_time" in audio:
             st = _parse_finite_float(audio.get("start_time"))
             if st is None:
                 out["problems"].append("audio start_time malformed")
             elif abs(st) > 1.0:
-                out["problems"].append(f"audio start_time {st} |start| > 1.0s")
+                out["problems"].append(
+                    f"audio start_time {st} |start| > 1.0s")
 
     if not (p_min <= out["duration"] <= p_max):
         out["problems"].append(
@@ -704,7 +1006,6 @@ def probe_audio(path, min_duration=5, max_duration=600):
         out["max_volume_db"] = max_vol
         out["mean_volume_db"] = mean_vol
 
-        # Re-check thresholds (mocked seams may skip problem appending)
         if isinstance(max_vol, (int, float)) and not isinstance(max_vol, bool) \
                 and math.isfinite(max_vol) and max_vol < -40.0:
             msg = "loudness bahut kam hai (max_volume < -40dB)"
@@ -718,12 +1019,15 @@ def probe_audio(path, min_duration=5, max_duration=600):
             if msg not in out["problems"]:
                 out["problems"].append(msg)
 
+    if len(out["problems"]) > _MAX_PROBLEMS:
+        out["problems"] = out["problems"][:_MAX_PROBLEMS] + \
+            ["... aur zyada problems hain"]
+
     out["ok"] = not out["problems"]
     return out
 
 
 if __name__ == "__main__":
-    import sys
     import glob
     paths = sys.argv[1:] or sorted(
         glob.glob("output/generation/**/*.mp4", recursive=True))

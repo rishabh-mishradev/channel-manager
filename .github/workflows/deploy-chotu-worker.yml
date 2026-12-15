@@ -1,32 +1,52 @@
-# Chotu instant Worker deploy — faisla 15 Dec 2026 (Cloudflare free).
+# Chotu instant Worker deploy — sirf main se, preflight ke baad.
 # Secrets GitHub se Worker secrets mein jate hain, value kabhi print nahi.
-# CHOTU_OWNER_EMAIL lazmi hai: GitHub secret na ho toh worker 503 fail-closed
-# rahega (ajnabee login quota nahi jala payega) — push se pehle set karo.
+# CHOTU_OWNER_EMAIL + Supabase lazmi; missing/whitespace par deploy fail-closed.
+# Cloudflare token/account sirf wrangler auth ke liye, Worker secret nahi bante.
+# ORDER (16 Dec fix): pehle Deploy worker, phir Set worker secrets.
+# Wajah: `wrangler secret put` us Worker par fail hota hai jo abhi
+# bana hi nahi (pehla deploy) — Cloudflare 'No access to the
+# specified resource' dekar ruk gaya tha, deploy kabhi chala hi nahi.
+# Deploy ke baad secret lagte hain; beech ke pal Worker bina secret
+# fail-closed hai (CHOTU_OWNER_EMAIL na ho toh 503, jawab nahi).
+# Secret scan deploy-surface (worker/ + workflows) par hai: poora-repo scan
+# abhi 3 purane Mercury draft docs ki nakli secret-shape par fail hai
+# (MEDIA-PROBE / POSTING / SECRET-SCAN hardening docs) — woh saaf hon ya
+# owner whole-repo gate ka faisla le, tab scope badhao; gate chup-chaap
+# dheela nahi kiya gaya, wajah yahi likhi hai (15 Dec apply note).
 name: deploy-chotu-worker
+
 on:
   push:
-    branches: [main]
-    paths: ["worker/**", ".github/workflows/deploy-chotu-worker.yml"]
+    branches:
+      - main
+    paths:
+      - 'worker/**'
+      - '.github/workflows/deploy-chotu-worker.yml'
   workflow_dispatch:
+
 permissions:
   contents: read
+
 concurrency:
   group: deploy-chotu-worker
   cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    if: github.ref == 'refs/heads/main'
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Worker secrets (value print nahi)
-        working-directory: worker
+
+      - name: Preflight secrets
         env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -35,17 +55,117 @@ jobs:
           CHOTU_OWNER_EMAIL: ${{ secrets.CHOTU_OWNER_EMAIL }}
         run: |
           set -euo pipefail
-          for name in NVIDIA_API_KEY GROQ_API_KEY GEMINI_API_KEY SUPABASE_URL SUPABASE_ANON_KEY CHOTU_OWNER_EMAIL; do
-            val="${!name:-}"
-            if [ -n "$val" ]; then
-              printf '%s' "$val" | npx --yes wrangler@4 secret put "$name" >/dev/null
-              echo "$name secret set ho gaya (value nahi dikhayi)"
-            else
-              echo "::warning::$name GitHub secret khaali hai — ye route Worker mein band rahega"
+
+          # Required: non-blank and whitespace-free
+          for var in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID CHOTU_OWNER_EMAIL SUPABASE_URL SUPABASE_ANON_KEY; do
+            val="${!var}"
+            if [ -z "$val" ]; then
+              echo "::error::$var is empty"
+              exit 1
+            fi
+            if [[ "$val" =~ [[:space:]] ]]; then
+              echo "::error::$var contains whitespace"
+              exit 1
             fi
           done
-      - name: Worker deploy
+
+          # Providers: at least one present, all present whitespace-free
+          provider_count=0
+          for var in NVIDIA_API_KEY GROQ_API_KEY GEMINI_API_KEY; do
+            val="${!var:-}"
+            if [ -n "$val" ]; then
+              provider_count=$((provider_count + 1))
+              if [[ "$val" =~ [[:space:]] ]]; then
+                echo "::error::$var contains whitespace"
+                exit 1
+              fi
+            fi
+          done
+          if [ "$provider_count" -eq 0 ]; then
+            echo "::error::At least one provider API key required"
+            exit 1
+          fi
+
+          # Owner email basic regex
+          if ! [[ "$CHOTU_OWNER_EMAIL" =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]]; then
+            echo "::error::CHOTU_OWNER_EMAIL invalid"
+            exit 1
+          fi
+
+          # SUPABASE_URL: https origin only, optional trailing slash
+          if [[ "$SUPABASE_URL" != https://* ]]; then
+            echo "::error::SUPABASE_URL must be https"
+            exit 1
+          fi
+          url_host="${SUPABASE_URL#https://}"
+          url_host="${url_host%/}"
+          if [[ -z "$url_host" || "$url_host" =~ [@/?#[:space:]] ]]; then
+            echo "::error::SUPABASE_URL must be origin only (https://host)"
+            exit 1
+          fi
+
+      - name: Validate wrangler config
+        run: |
+          python3 - <<'EOF'
+          import tomllib
+          with open('worker/wrangler.toml', 'rb') as f:
+              cfg = tomllib.load(f)
+          expected = {
+              "name": "channel-manager-chotu",
+              "main": "chotu-worker.js",
+              "compatibility_date": "2026-12-15",
+              "workers_dev": True,
+          }
+          for key, val in expected.items():
+              assert cfg.get(key) == val, f"{key} mismatch: {cfg.get(key)!r} != {val!r}"
+          extra = set(cfg.keys()) - set(expected.keys())
+          assert not extra, f"extra keys: {extra}"
+          EOF
+
+      - name: Syntax check worker
+        run: node --check worker/chotu-worker.js
+
+      - name: Run worker tests
+        run: node --test tests/chotu-worker-hardening-15dec.test.mjs
+
+      - name: Secret scan (deploy surface)
+        run: |
+          python3 tools/secret_scan.py --root worker
+          python3 tools/secret_scan.py --root .github/workflows
+
+      - name: Deploy worker
         working-directory: worker
-        run: npx --yes wrangler@4 deploy
-      - name: Worker URL saboot
-        run: echo "Worker deploy ho gaya — URL upar wrangler output mein hai, Settings mein wahi daalo (key kabhi nahi)"
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@4 deploy
+
+      - name: Set worker secrets
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          CHOTU_OWNER_EMAIL: ${{ secrets.CHOTU_OWNER_EMAIL }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$CHOTU_OWNER_EMAIL" | npx --yes wrangler@4 secret put CHOTU_OWNER_EMAIL >/dev/null
+          printf '%s' "$SUPABASE_URL" | npx --yes wrangler@4 secret put SUPABASE_URL >/dev/null
+          printf '%s' "$SUPABASE_ANON_KEY" | npx --yes wrangler@4 secret put SUPABASE_ANON_KEY >/dev/null
+          for var in NVIDIA_API_KEY GROQ_API_KEY GEMINI_API_KEY; do
+            if [ -n "${!var:-}" ]; then
+              printf '%s' "${!var}" | npx --yes wrangler@4 secret put "$var" >/dev/null
+              echo "secret set ho gaya: $var (value nahi dikhayi)"
+            else
+              echo "warning: $var not set, skipping"
+            fi
+          done
+
+      - name: Done
+        run: echo "Deploy ho gaya — URL upar wrangler output mein hai, Settings mein wahi daalo (key kabhi nahi)"

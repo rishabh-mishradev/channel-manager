@@ -39,7 +39,7 @@ class TestScrubSecrets(unittest.TestCase):
         self.assertIn('[REDACTED]', result)
 
     def test_scrub_secrets_url_userinfo(self):
-        result = nr.scrub_secrets('https://u:SECRET123@host/x')
+        result = nr.scrub_secrets('https://u:FAKEsecret123@host/x')
         self.assertNotIn('SECRET123', result)
         self.assertIn('[REDACTED]', result)
 

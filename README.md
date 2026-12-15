@@ -1,74 +1,94 @@
-# Channel Manager v2
+# Channel Manager
 
 Sirf teen YouTube channel aur teen Instagram page ka manager:
-**SnapBakchod, RamTech Labs, FrameWala.** RamTech/Papa ke leads ka data yahan
-nahi hai — unke dashboard pehle se alag hain, ek aur dashboard nahi chahiye.
-Baaki duniya se is app ko koi matlab nahi.
+**SnapBakchod, RamTech Labs, FrameWala.**
+FrameWala teesre channel ka FINAL naam hai (Instagram: `@framewala.editing`;
+andar ka purana id `editing` data/history na tootne ke liye barkarar hai).
 
-**Laptop band ho toh phone se kaam na ruke** — web app (PWA), koi install
-nahi, phone browser aur laptop dono par chalta hai.
+RamTech **channel ka content** yahan hai; RamTech/Papa ke **leads ka data**
+yahan nahi hai — unke dashboard alag hain. Dono baatein alag hain, takraav nahi.
 
-## Kya karta hai
-- **Aaj (Dashboard)** — aaj ke post, approval, reply aur analysis baaki kitne; hafte ka lakshya 24 post (SnapBakchod 10 + RamTech 7 + FrameWala 7)
-- **Channels** — teenon channel alag-alag: har channel ka apna content, apna schedule (YouTube har din ya 2 din mein ek, Instagram daily reel), apna analysis
-- **Schedule** — agle 7 din ka post calendar; auto-post permission tak ek click, permission ke baad khud post
-- **Content Pipeline** — har channel ke liye alag content dhoondhna/idea → script → banana → ready → approved → posted → analysis → sudhaar; title, YouTube description, Instagram caption sab ek jagah, ek click mein copy
-- **Approval Inbox** — READY content par Approve / Badlo / Roko; 🔴 rights wali post band
-- **Reply** — har channel/page ke comment/DM ka jawab draft, bhejna haan se
-- **Analysis** — har post ke views, like, comment, share, save, pehle 3 second retention; salah apne aap (hook kamzor, winner par 3 naye angle, 3 flop format band)
-- **Shayari Bank** — SnapBakchod ke liye, ek click mein reel
-- **AI Routing** — har kaam ke 3 free raaste, kisi ek AI par dependency nahi
-- **Offline-first** — net na ho toh bhi sab chalta hai; backup export/import
+## Asal sthiti — 15 Dec 2026 (honest status, complete ka daava NAHI)
 
-## Kahan chalega / phone se kaise khulega
-1. Is folder ko free static hosting par daalo — **Netlify Drop / Cloudflare Pages** (card nahi).
-2. Link phone browser mein kholo → "Add to Home Screen" — app jaisa icon.
-3. Wahi link laptop par bhi khulega.
+- **Posting band hai.** Do taale lage hain: `POSTING_ENABLED=false` aur
+  `POSTING_NOT_BEFORE=2026-12-17`. 17 Dec ke baad bhi asal post sirf owner ke
+  final OK par hoga. Is README ke likhne tak koi post is system se nahi gaya.
+- **System complete-working ghoshit NAHI hai.** Code, pipeline aur tests bane
+  hain aur kuch asal reel/gaana output bana hai, lekin poora chakkar
+  (generation → Approval mein asal MP4/MP3 chalna → posting → analysis)
+  owner ki asal jaanch se pass hona baaki hai. Green test ya code ka hona
+  hi saboot nahi mana jayega.
+- **App:** web app (PWA) — Cloudflare Pages par live aur Supabase login/sync
+  phone+laptop par pakka hua tha (14 Dec 2026 ki jaanch,
+  `docs/MASTER-CHECKLIST-STATUS.md`). Is task mein live site dobara verify
+  NAHI hui (koi deploy/push nahi kiya gaya). Netlify par deploy NAHI karna —
+  credits khatm hain.
+- **Hafte ka lakshya** (`pipeline/channel_manifest.py` ek sach):
+  kul **20 short master + 1 long gaana**. Purana "24 post" wala hisaab
+  superseded hai.
+- **Sync:** Supabase `app_state` par CAS (compare-and-swap) likhai hai —
+  dono taraf ek saath badlaav ho toh takraav pakda jata hai, chup-chaap
+  "naya jeetega" wala purana daava ab sahi nahi hai. Phir bhi backup
+  export/import rakha hai; sync ka asal do-device test owner ke saath baaki hai.
 
-## Cloud sync (laptop band, phone se kaam jaari)
-Abhi data har device par alag save hota hai. Dono par wahi data chahiye toh:
-1. Free **Supabase** project banao (card nahi).
-2. `schema.sql` wahan SQL editor mein chalao.
-3. App ke **Settings** mein Supabase URL + anon key daalo (key sirf device mein).
-4. Sync dabao — naya data jeetega, offline kaam net aate hi sync hoga.
+## Kya karta hai (aur kya abhi nahi)
 
-## Baaki hai (agle version)
-- Supabase login aur asal cloud par live test
-- Content asal mein banana (local pipeline) aur auto-post permission ke baad poora auto chakkar: banana → post → analysis → sudhaar
-- Trend/content apne aap dhoondhna har channel ke liye alag
-- Madhav Studio connect — awaaz se "aaj kitni post gayi, views kitne hue?"
+- **Aaj / Channels / Schedule** — teenon channel alag content, schedule aur
+  analysis ke saath; agle 7 din ka calendar. Auto-post code bana hai par
+  upar wale do taalon se band hai — "khud post ho jata hai" abhi sach nahi.
+- **Content Pipeline** — idea → script → banana → ready → approved → posted →
+  analysis → sudhaar ke stage app mein hain; asal banana pipeline
+  (`pipeline/`) aur nightly workflow se hota hai. Har stage har channel par
+  end-to-end owner-test se pass nahi hai.
+- **Approval Inbox** — READY content par Approve / Badlo / Roko.
+  Rights wala nishan (green/yellow/red) owner/system dwara lagaya gaya
+  flag hai; **red par approve band** hai. Yeh copyright ki automatic
+  pehchan NAHI hai — rights ka faisla owner ka hai.
+- **Reply** — comment/DM ke jawab ke draft bante hain; bhejna owner ki
+  haan se. Asal comment par bhejna abhi posting taalon ke peeche hai.
+- **Analysis** — views/like/comment/share/save aur jo retention data
+  platform asal mein de, wahi dikhta hai. "Pehle 3 second retention"
+  har platform par guaranteed NAHI hai; na mile toh woh khana khaali/
+  manual rahega, nakli number nahi banega.
+- **Shayari Bank** — SnapBakchod ki shayari ka bank; reel pipeline se
+  banti hai aur Approval se guzregi. "Ek click mein pakki reel" ka
+  daava nahi hai — photo/awaaz quality gate fail ho toh reel rukegi.
+- **Trend** — har channel ke trend note/score aur official raaston se
+  trend jaankari; bot se scroll/scrape kabhi nahi. Poora auto trend
+  dhoondhna abhi baaki hai.
+- **AI raaste** — har kaam ke ek se zyada free raaste rakhe hain (quota
+  khatm = wait/blocked, paid fallback kabhi nahi), par koi free service
+  kabhi bhi badal/band ho sakti hai — "dependency bilkul nahi" sach nahi.
+  Edge TTS ek unofficial free service hai; band ho toh doosra voice
+  raasta lagega. Whisper lyrics sun kar likhta hai, asal lyrics se
+  milan owner ko karna hoga.
 
-## Files
-`index.html` • `styles.css` • `app.js` • `manifest.webmanifest` • `sw.js` •
-`schema.sql` • `docs/mercury-spec.md` • `docs/mercury-review.md`
+## Chalana / jaanch
 
-## Raat ka kaam — 12/13 Dec 2026
-- **Local reel pipeline** `pipeline/make_reel.py` — shayari/text reel 1080x1920 Full HD, line-by-line animation, bina AI limit. Music file do toh lagega, nahi toh post par library music.
-- **SnapBakchod pehla batch** `output/batch1/` — 7 reel taiyaar (5 text render + 2 face script), title/description/caption/schedule `BATCH1-PACK.md` mein. Shayari DRAFT hai, Rishabh apni se badal sakta hai.
-- **Reply auto-draft** — comment/DM aate hi template dimaag se draft (price/booking/negative/collab/spam/praise), bhejna haan se.
-- **Trend tab** — har channel alag trend note, score, ek click mein pipeline idea.
+- App ke files: `index.html`, `styles.css`, `app.js`, `boot.js`,
+  `manifest.webmanifest`, `sw.js`; deploy copy `deploy/` mein (dono
+  ek jaise rehne chahiye, tests jaanchte hain).
+- Pipeline: `pipeline/` (Python 3.12, workflows mein pin hai);
+  render deps `requirements-render.txt` mein pin hain, ffmpeg/ffprobe
+  system dep hai jo nightly workflow khud install karke jaanchta hai.
+- Tests: `node tests/<file>.test.js` aur
+  `cd pipeline && python3 -m unittest discover -s tests`.
+  Test pass hona owner ki asal jaanch ka badal nahi hai.
 
-## System v3 — 13 Dec 2026
-- **Generation + SEO tab** — teenon channel ki generation recipe, ek click SEO pack (title/description/caption/hashtag), pipeline mein seedha.
-- **Sample reel** `output/system_v1/` — SnapBakchod shayari, RamTech map demo, FrameWala before-after. Full HD.
-- Chakkar pakka: research → script → generation → approval → ek-click post → roz analysis → sudhaar (3 flop band, winner 3 angle).
+## Sample output (repo mein maujood, quality ka daava nahi)
 
-- **SnapBakchod content mix (13 Dec sudhaar):** personal space hai — comedy, situation, gaana (Tirchi Tirchi), shayari. Sirf shayari nahi; hafte ka mix: 3 comedy/situation, 2 face, 1 gaana, 1 shayari.
+- `output/system_v1/` — SnapBakchod/RamTech/FrameWala sample reel.
+- `output/system_v3/` — comedy, shayari aur Tirchi Tirchi reel.
+  Tirchi Tirchi owner ka apna gaana hai; phir bhi kisi bhi gaane ko
+  post karne se pehle rights owner khud pakka karega (red flag wali
+  post approve nahi hogi).
+- `output/batch1/` — pehla batch, pack `output/batch1/BATCH1-PACK.md`.
 
-## System v3 — 13 Dec 2026 (awaaz sudhaar + Tirchi reel)
-- **Awaaz ka naya raasta:** Edge neural Hindi (Madhur ladka / Swara ladki) —
-  `pipeline/edge_tts_tunnel.py` proxy surang se chalti hai, Google TTS se kahin
-  natural. Lehja rate/pitch se (comedy tez/ruk-ruk, shayari dheemi -18%).
-- **Comedy V3** `output/system_v3/snapbakchod_comedy_v3.mp4` — visual V2 wala hi
-  (theek tha), awaaz Madhur + mummy wali line Swara mein.
-- **Shayari V3** `output/system_v3/snapbakchod_shayari_v3.mp4` — SAAF background
-  (gehri gradient + sunehri rekha, koi stock photo/ajeeb mahaul nahi), dheemi
-  dil-se awaaz. Rishabh feedback: V2 shayari bakwaas thi, awaaz/feel gayab.
-- **Tirchi Tirchi anime gaana-reel** `output/system_v3/tirchi_tirchi_anime_reel.mp4`
-  — asal gaana @snapbakchod YouTube se (pehle 30s hook), 8 AI anime shot ek hi
-  character jodi, lyrics shabd-dar-shabd (Whisper se sune, asal lyrics se sudhaar
-  sakte hain), beat cut + light leak.
-- **Web app sthiti:** app bani hui hai, local serve jaanch pass (sab file 200).
-  Deploy pack taiyaar: `deploy/` folder + `channel-manager-deploy.zip`.
-  Link ke liye ek kadam baaki: Netlify Drop / Cloudflare Pages par login karke
-  zip/folder daalna (card nahi) — phir wahi link phone+laptop, Add to Home Screen.
+## Baaki hai
+
+- Owner ki asal jaanch: Approval mein asal MP4 chalna + asal MP3 bajna,
+  phir final OK par hi pehli posting (17 Dec 2026 se pehle bilkul nahi).
+- Poora auto chakkar (banana → post → analysis → sudhaar) asal post par
+  sabit karna; long video (mahine mein 4/channel) ka pipeline.
+- Profile photo/bio/banner lagana owner ke OK par; Pixabay key baaki
+  (rate-limit) — uske bina reel rukti nahi, fallback hai.

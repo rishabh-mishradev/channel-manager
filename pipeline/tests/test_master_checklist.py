@@ -19,8 +19,16 @@ from guardrails import PublishLedger, kill_switch_on
 from dry_run import run_dry_run, probe_media, report_markdown
 
 def _png(path, color=(200, 80, 40), size=(400, 700)):
+    # batch25: flat solid ab thumbnail flat-bg gate se reject hota hai — photo-jaisi texture
     from PIL import Image
-    Image.new("RGB", size, color).save(path)
+    import random
+    rng = random.Random(42)
+    img = Image.new("RGB", size, color)
+    px = img.load()
+    for y in range(size[1]):
+        for x in range(size[0]):
+            px[x, y] = tuple(max(0, min(255, c + rng.randint(-60, 60))) for c in color)
+    img.save(path)
     return path
 
 class TestBrandBible(unittest.TestCase):

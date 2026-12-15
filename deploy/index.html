@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="hi-Latn">
+<html lang="hi-Latn" dir="ltr">
 <head>
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data: blob:; media-src 'self' https: blob:; connect-src 'self' https://*.supabase.co https://*.workers.dev; font-src 'self' data:; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'">
@@ -18,6 +18,8 @@
 <script src="boot.js"></script>
 </head>
 <body>
+<a class="skip-link" href="#main-content">Main content par jao</a>
+<noscript><p class="noscript-warn">Yeh app JavaScript ke bina nahi chalega. Kripya JavaScript chalu karo.</p></noscript>
 <header class="topbar">
  <div class="brand">
  <img class="brand-logo" src="icon.svg" alt="" width="46" height="46">
@@ -27,29 +29,29 @@
  </div>
  </div>
  <div class="top-actions">
- <span id="netStatus" class="pill">…</span>
+ <span id="netStatus" class="pill" aria-live="polite">…</span>
  <button id="installBtn" class="btn ghost" type="button">App lagao</button>
  <button id="syncBtn" class="btn ghost" type="button">Sync</button>
  </div>
 </header>
 
-<nav class="tabs" id="tabs">
- <button data-tab="dashboard" class="active"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg>Aaj</button>
- <button data-tab="channels"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M9 3l3 3 3-3"/></svg>Channels</button>
- <button data-tab="schedule"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Schedule</button>
- <button data-tab="pipeline"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>Pipeline</button>
- <button data-tab="approval"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>Approval <span id="approvalCount" class="badge"></span></button>
- <button data-tab="replies"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>Reply <span id="replyCount" class="badge"></span></button>
- <button data-tab="analysis"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>Analysis</button>
- <button data-tab="trends"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>Trend</button>
- <button data-tab="shayari"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L9 18z"/><path d="M14.5 6.5l3 3"/></svg>Shayari</button>
- <button data-tab="generate"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>Generate</button>
- <button data-tab="ai"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>AI</button>
- <button data-tab="settings"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg>Settings</button>
+<nav class="tabs" id="tabs" role="tablist" aria-label="Main tabs">
+ <button type="button" role="tab" id="tab-btn-dashboard" data-tab="dashboard" class="active" aria-selected="true" aria-controls="tab-dashboard"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg>Aaj</button>
+ <button type="button" role="tab" id="tab-btn-channels" data-tab="channels" aria-selected="false" aria-controls="tab-channels" tabindex="-1"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M9 3l3 3 3-3"/></svg>Channels</button>
+ <button type="button" role="tab" id="tab-btn-schedule" data-tab="schedule" aria-selected="false" aria-controls="tab-schedule" tabindex="-1"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Schedule</button>
+ <button type="button" role="tab" id="tab-btn-pipeline" data-tab="pipeline" aria-selected="false" aria-controls="tab-pipeline" tabindex="-1"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>Pipeline</button>
+ <button type="button" role="tab" id="tab-btn-approval" data-tab="approval" aria-selected="false" aria-controls="tab-approval" tabindex="-1"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>Approval <span id="approvalCount" class="badge"></span></button>
+ <button type="button" role="tab" id="tab-btn-replies" data-tab="replies" aria-selected="false" aria-controls="tab-replies" tabindex="-1"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>Reply <span id="replyCount" class="badge"></span></button>
+ <button type="button" role="tab" id="tab-btn-analysis" data-tab="analysis" aria-selected="false" aria-controls="tab-analysis" tabindex="-1"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>Analysis</button>
+ <button type="button" role="tab" id="tab-btn-trends" data-tab="trends" aria-selected="false" aria-controls="tab-trends" tabindex="-1"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>Trend</button>
+ <button type="button" role="tab" id="tab-btn-shayari" data-tab="shayari" aria-selected="false" aria-controls="tab-shayari" tabindex="-1"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L9 18z"/><path d="M14.5 6.5l3 3"/></svg>Shayari</button>
+ <button type="button" role="tab" id="tab-btn-generate" data-tab="generate" aria-selected="false" aria-controls="tab-generate" tabindex="-1"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>Generate</button>
+ <button type="button" role="tab" id="tab-btn-ai" data-tab="ai" aria-selected="false" aria-controls="tab-ai" tabindex="-1"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>AI</button>
+ <button type="button" role="tab" id="tab-btn-settings" data-tab="settings" aria-selected="false" aria-controls="tab-settings" tabindex="-1"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg>Settings</button>
 </nav>
 
-<main>
- <section id="tab-dashboard" class="tab active">
+<main id="main-content" tabindex="-1">
+ <section id="tab-dashboard" class="tab active" role="tabpanel" aria-labelledby="tab-btn-dashboard">
   <div class="hero">
    <div class="hero-eyebrow">Aaj</div>
    <h2 id="heroTitle">Namaste, Rishabh</h2>
@@ -75,18 +77,18 @@
   </div>
  </section>
 
- <section id="tab-channels" class="tab">
+ <section id="tab-channels" class="tab" role="tabpanel" aria-labelledby="tab-btn-channels">
   <h2>Channels</h2>
   <div id="channelDetail"></div>
  </section>
 
- <section id="tab-schedule" class="tab">
+ <section id="tab-schedule" class="tab" role="tabpanel" aria-labelledby="tab-btn-schedule">
   <h2>Schedule</h2>
   <p class="hint">Agle 7 din.</p>
   <div id="scheduleList"></div>
  </section>
 
- <section id="tab-pipeline" class="tab">
+ <section id="tab-pipeline" class="tab" role="tabpanel" aria-labelledby="tab-btn-pipeline">
   <h2>Pipeline</h2>
   <form id="postForm" class="card form">
    <h3>Naya content</h3>
@@ -94,7 +96,7 @@
     <select name="channel"><option value="snap">SnapBakchod</option><option value="ramtech">RamTech Labs</option><option value="editing">FrameWala</option></select>
    </label>
    <label>Platform
-    <select name="platform"><option value="both">YouTube + Instagram</option><option value="youtube">YouTube</option><option value="instagram">Instagram</option></select>
+    <select name="platform" required><option value="">Platform chuno</option><option value="both">YouTube + Instagram</option><option value="youtube">YouTube</option><option value="instagram">Instagram</option></select>
    </label>
    <label>Title <input name="title" required placeholder="Title"></label>
    <label>Hook / Script <textarea name="script" rows="2" placeholder="Pehle 3 second…"></textarea></label>
@@ -107,7 +109,7 @@
    </label>
    <div class="form-2col">
     <label>Tareekh <input name="scheduleDate" type="date"></label>
-    <label>Samay <input name="scheduleTime" type="time" value="19:00"></label>
+    <label>Samay <input name="scheduleTime" type="time"></label>
    </div>
    <button class="btn" type="submit">Pipeline mein daalo</button>
   </form>
@@ -118,7 +120,7 @@
     <select name="channel"><option value="snap">SnapBakchod</option><option value="ramtech">RamTech Labs</option><option value="editing">FrameWala</option></select>
    </label>
    <label>Platform
-    <select name="platform"><option value="both">YouTube + Instagram</option><option value="youtube">YouTube</option><option value="instagram">Instagram</option></select>
+    <select name="platform" required><option value="">Platform chuno</option><option value="both">YouTube + Instagram</option><option value="youtube">YouTube</option><option value="instagram">Instagram</option></select>
    </label>
    <label>Title <input name="title" required placeholder="Video ka title"></label>
    <label>Description <textarea name="description" rows="2" placeholder="Description + hashtag"></textarea></label>
@@ -128,7 +130,7 @@
    </label>
    <div class="form-2col">
     <label>Tareekh <input name="scheduleDate" type="date"></label>
-    <label>Samay <input name="scheduleTime" type="time" value="19:00"></label>
+    <label>Samay <input name="scheduleTime" type="time"></label>
    </div>
    <label>Video file (.mp4 / .mov, zyada se zyada 512 MB)
     <input id="humanVideoFile" name="video" type="file" accept=".mp4,.mov,video/mp4,video/quicktime" required>
@@ -140,13 +142,13 @@
   <div id="pipelineBoard"></div>
  </section>
 
- <section id="tab-approval" class="tab">
+ <section id="tab-approval" class="tab" role="tabpanel" aria-labelledby="tab-btn-approval">
   <h2>Approval</h2>
   <p class="hint">Ready — media dekho, phir haan ya na. Approve se post nahi hota, posting backend karega. Human presence wali apni video par preview is session mein hi chalta hai — reload ke baad wahi file phir chuno, tabhi approve hoga.</p>
   <div id="approvalList"></div>
  </section>
 
- <section id="tab-replies" class="tab">
+ <section id="tab-replies" class="tab" role="tabpanel" aria-labelledby="tab-btn-replies">
   <h2>Reply</h2>
   <p class="hint">Draft auto. Bhejna tumse.</p>
   <form id="replyForm" class="card form">
@@ -165,13 +167,13 @@
   <div id="replyList"></div>
  </section>
 
- <section id="tab-analysis" class="tab">
+ <section id="tab-analysis" class="tab" role="tabpanel" aria-labelledby="tab-btn-analysis">
   <h2>Analysis</h2>
-  <div class="card"><label class="btn ghost file">CSV / JSON import<input id="metricsFile" type="file" accept=".csv,application/json" hidden></label></div>
+  <div class="card"><label class="btn ghost file">CSV / JSON import<input id="metricsFile" type="file" accept=".csv,application/json" class="visually-hidden"></label></div>
   <div id="analysisList"></div>
  </section>
 
- <section id="tab-trends" class="tab">
+ <section id="tab-trends" class="tab" role="tabpanel" aria-labelledby="tab-btn-trends">
   <h2>Trend</h2>
   <p class="hint">Score zyada = pehle.</p>
   <form id="trendForm" class="card form">
@@ -187,7 +189,7 @@
   <div id="trendList"></div>
  </section>
 
- <section id="tab-shayari" class="tab">
+ <section id="tab-shayari" class="tab" role="tabpanel" aria-labelledby="tab-btn-shayari">
   <h2>Shayari Bank</h2>
   <form id="shayariForm" class="card form">
    <h3>Nayi shayari</h3>
@@ -196,11 +198,11 @@
    <label>Mood <input name="mood" placeholder="romantic / sad / funny"></label>
    <button class="btn" type="submit">Bank mein rakho</button>
   </form>
-  <div class="row"><input id="shayariFilter" placeholder="Mood se chhano…"></div>
+  <div class="row"><input id="shayariFilter" placeholder="Mood se chhano…" aria-label="Shayari mood se chhano" autocomplete="off"></div>
   <div id="shayariList"></div>
  </section>
 
- <section id="tab-generate" class="tab">
+ <section id="tab-generate" class="tab" role="tabpanel" aria-labelledby="tab-btn-generate">
   <h2>Generate + SEO</h2>
   <div class="grid">
    <div class="card mini"><h3>SnapBakchod</h3><p class="meta">Comedy · situation · gaana · shayari</p></div>
@@ -216,7 +218,7 @@
   <div id="seoOut"></div>
  </section>
 
- <section id="tab-ai" class="tab">
+ <section id="tab-ai" class="tab" role="tabpanel" aria-labelledby="tab-btn-ai">
   <h2>AI Routing</h2>
   <p class="hint">Ek band, agla auto. Private data online nahi.</p>
   <div id="aiTable"></div>
@@ -224,7 +226,7 @@
   <div class="card"><h3>API ginati</h3><div id="quotaBox"></div></div>
  </section>
 
- <section id="tab-settings" class="tab">
+ <section id="tab-settings" class="tab" role="tabpanel" aria-labelledby="tab-btn-settings">
   <h2>Settings</h2>
   <div class="card">
    <h3>Cloud sync</h3>
@@ -234,21 +236,21 @@
     <label>Password <input name="password" type="password" autocomplete="current-password" placeholder="cloud password"></label>
     <button class="btn" type="submit">Cloud login</button>
    </form>
-   <p class="hint" id="loginState"></p>
+   <p class="hint" id="loginState" aria-live="polite"></p>
    <button id="cloudLogoutBtn" class="btn ghost" type="button" hidden>Logout (is device ka local data + cache saaf hoga)</button>
    <p class="hint">Cloud setting badalni ho toh hi neeche bharo, warna default juda hai. <b>service_role key kabhi nahi.</b></p>
    <form id="cloudForm" class="form">
     <label>Supabase URL <input name="url" placeholder="https://xxxx.supabase.co"></label>
-    <label>Anon key <input name="anon" type="password" placeholder="publishable key"></label>
+    <label>Anon key <input name="anon" type="password" placeholder="publishable key" autocomplete="off"></label>
     <button class="btn ghost" type="submit">Setting save karo</button>
    </form>
-   <p class="hint" id="cloudState"></p>
+   <p class="hint" id="cloudState" aria-live="polite"></p>
   </div>
   <div class="card">
    <h3>AI key</h3>
    <p class="hint">Key sirf GitHub Secrets mein — browser mein kabhi nahi.</p>
-   <label class="btn ghost file">Nightly pack import<input id="nightlyPackFile" type="file" accept="application/json" hidden></label>
-   <p class="hint" id="aiKeyState"></p>
+   <label class="btn ghost file">Nightly pack import<input id="nightlyPackFile" type="file" accept="application/json" class="visually-hidden"></label>
+   <p class="hint" id="aiKeyState" aria-live="polite"></p>
   </div>
   <div class="card">
    <h3>AI backend</h3>
@@ -257,7 +259,7 @@
     <label>Backend URL <input name="url" placeholder="https://…"></label>
     <button class="btn" type="submit">Save karo</button>
    </form>
-   <p class="hint" id="aiBackendState"></p>
+   <p class="hint" id="aiBackendState" aria-live="polite"></p>
   </div>
   <div class="card">
    <h3>Feature flags</h3>
@@ -268,7 +270,7 @@
    <h3>Backup</h3>
    <div class="row">
     <button id="exportBtn" class="btn ghost" type="button">Export</button>
-    <label class="btn ghost file">Import<input id="importFile" type="file" accept="application/json" hidden></label>
+    <label class="btn ghost file">Import<input id="importFile" type="file" accept="application/json" class="visually-hidden"></label>
     <button id="resetBtn" class="btn danger" type="button">Demo reset</button>
    </div>
   </div>
@@ -276,9 +278,9 @@
 </main>
 
 <footer>3 channel · free stack</footer>
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite"></div>
 
-<button class="chat-fab" id="chatFab" type="button" aria-label="Chotu se baat karo">
+<button class="chat-fab" id="chatFab" type="button" aria-label="Chotu se baat karo" aria-expanded="false" aria-controls="chatPanel">
  <span class="sahayak-char" aria-hidden="true"><svg viewBox="0 0 100 100" focusable="false">
  <line class="ant-stem" x1="50" y1="16" x2="50" y2="6"/><circle class="ant-ball" cx="50" cy="6" r="5"/>
  <circle class="ear" cx="15" cy="54" r="8"/><circle class="ear" cx="85" cy="54" r="8"/>
@@ -293,7 +295,7 @@
  </svg></span>
  <span class="fab-badge" id="chatFabBadge"></span>
 </button>
-<div class="chat-panel" id="chatPanel" role="dialog" aria-label="Chotu chat">
+<div class="chat-panel" id="chatPanel" role="dialog" aria-labelledby="chatTitle" aria-hidden="true" inert>
  <div class="chat-head">
   <div class="chat-avatar"><span class="sahayak-char" aria-hidden="true"><svg viewBox="0 0 100 100" focusable="false">
   <line class="ant-stem" x1="50" y1="16" x2="50" y2="6"/><circle class="ant-ball" cx="50" cy="6" r="5"/>
@@ -307,7 +309,7 @@
   <circle class="mouth-o" cx="50" cy="69" r="4"/>
   <circle class="wave-hand" cx="88" cy="78" r="7"/>
   </svg></span></div>
-  <div><h3>Chotu</h3><p>Sahayak</p></div>
+  <div><h3 id="chatTitle">Chotu</h3><p>Sahayak</p></div>
   <button class="chat-voice" id="chatVoiceToggle" type="button" aria-pressed="true" aria-label="Chotu ki awaaz band karo">Awaaz: chalu</button>
   <button class="chat-close" id="chatClose" type="button" aria-label="Chat band karo">✕</button>
  </div>
@@ -327,20 +329,20 @@
  </div>
  <div class="queue-box" id="queueBox"></div>
  <form class="chat-form" id="chatForm">
-  <input id="chatInput" autocomplete="off" placeholder="Puchho…">
+  <input id="chatInput" autocomplete="off" placeholder="Puchho…" aria-label="Chotu se puchho">
   <button class="chat-send" type="submit" aria-label="Bhejo">↑</button>
  </form>
 </div>
 
 <nav class="bottom-nav" id="bottomNav" aria-label="Mukhya navigation">
- <button type="button" data-tab="dashboard" class="active"><span class="ic"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg></span>Aaj</button>
+ <button type="button" data-tab="dashboard" class="active" aria-current="page"><span class="ic"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg></span>Aaj</button>
  <button type="button" data-tab="pipeline"><span class="ic"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 10h4M3 14h4M17 10h4M17 14h4"/></svg></span>Pipeline</button>
  <button type="button" data-tab="approval"><span class="ic"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg></span>Approval<span id="approvalCountNav" class="badge"></span></button>
  <button type="button" data-tab="replies"><span class="ic"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg></span>Reply<span id="replyCountNav" class="badge"></span></button>
  <button type="button" data-tab="analysis"><span class="ic"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg></span>Analysis</button>
- <button type="button" id="moreBtn" aria-haspopup="true"><span class="ic"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></span>More</button>
+ <button type="button" id="moreBtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="moreSheet"><span class="ic"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></span>More</button>
 </nav>
-<div class="more-sheet" id="moreSheet" hidden>
+<div class="more-sheet" id="moreSheet" role="dialog" aria-label="Sab kuch" hidden>
  <div class="more-card">
   <h3>Sab kuch</h3>
   <div class="more-grid">

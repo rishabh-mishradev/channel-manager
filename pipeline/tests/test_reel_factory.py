@@ -2,6 +2,15 @@ import os, sys, unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import reel_factory as rf
 
+
+def visual_reviews(images):
+    return [
+        {"line_id": i, "image_sha256": rf.photo_review_key(img),
+         "subject_match": True, "photorealistic": True,
+         "face_status": "not_present", "detail_ok": True}
+        for i, img in enumerate(images)]
+
+
 class T(unittest.TestCase):
     def test_queue_five(self):
         self.assertEqual(len(rf.QUEUE), 5)
@@ -77,8 +86,17 @@ class QualityBar(unittest.TestCase):
             scenes = [fn(i, 4) for i in range(4)]
             lines, _ = rf.script_lines(
                 [j for j in rf.QUEUE if j["kind"] == kind][0])
-            gate = rf.quality_gate(scenes, lines, kind)
-            self.assertTrue(gate["ok"], gate["reasons"])
+            gate = rf.quality_gate(
+                scenes, lines, kind, bg_source=(
+                    "drawn-before-after MOCKUP" if kind == "editing" else None),
+                visual_reviews=(visual_reviews(scenes)
+                                if kind == "editing" else None))
+            if kind == "editing":
+                self.assertFalse(gate["ok"], gate["reasons"])
+                self.assertTrue(any("visual review" in r
+                                    or "mockup" in r for r in gate["reasons"]))
+            else:
+                self.assertTrue(gate["ok"], gate["reasons"])
             # har line ka visual alag (static poster nahi)
             self.assertNotEqual(scenes[0].tobytes(), scenes[2].tobytes())
 
@@ -100,8 +118,11 @@ class QualityBar(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
             job = [j for j in rf.QUEUE if j["kind"] == "ramtech"][0]
-            _, src = rf.backgrounds(job, 4, d)
-            self.assertIn("painting BAN", src)
+            scenes, src = rf.backgrounds(job, 4, d)
+            self.assertIn("drawn-motion-graphics MOCKUP", src)
+            gate = rf.quality_gate(scenes, ["line"] * 4, "ramtech",
+                                   bg_source=src)
+            self.assertFalse(gate["ok"], gate["reasons"])
 
     def test_music_bed_chord_progression_not_sine_drone(self):
         import tempfile, wave
@@ -152,7 +173,8 @@ class QualityBar(unittest.TestCase):
         gate2 = rf.quality_gate(scenes, rf.SHAYARI, "shayari",
                                 {"voice": True, "mix_peak": 0.9,
                                  "bed_peak_dbfs": -25.9,
-                                 "voice_line_durations": [2.0]*4})
+                                 "voice_line_durations": [2.0]*4},
+                                visual_reviews=visual_reviews(scenes))
         self.assertTrue(gate2["ok"], gate2["reasons"])
 
     def test_bed_ducked_under_voice(self):
@@ -168,7 +190,7 @@ class QualityBar(unittest.TestCase):
                                   dtype="<i2")
             self.assertLess(np.abs(x).max() / 32767, 0.06)
 
-    def test_borrowed_hero_beats_drawn_fallback(self):
+    def test_borrowed_hero_cannot_bypass_per_line_photo_gate(self):
         import tempfile
         from PIL import Image
         os.environ["REEL_FACTORY_NO_NET"] = "1"
@@ -180,8 +202,8 @@ class QualityBar(unittest.TestCase):
             img = Image.effect_noise((576, 1024), 60).convert("RGB")
             img.save(os.path.join(assets, "snap-song-photo-hero.jpg"),
                      quality=92)
-            _, src = rf.backgrounds(job, 4, d)
-            self.assertIn("borrowed snap-song-photo-hero.jpg", src)
+            with self.assertRaises(rf.SnapPhotoUnavailable):
+                rf.backgrounds(job, 4, d)
 
     def test_render_smoke_word_reveal_file(self):
         """Asal render: file bane, duration sahi. Status
@@ -288,7 +310,7 @@ class PerLinePhoto(unittest.TestCase):
         for banned in ("pexels", "pixabay", "unsplash"):
             self.assertNotIn(banned, src)
 
-    def test_per_line_cached_photos_use_hoti_hain(self):
+    def test_unverified_cached_photos_block_hoti_hain(self):
         import tempfile
         from PIL import Image
         os.environ["REEL_FACTORY_NO_NET"] = "1"
@@ -299,6 +321,5 @@ class PerLinePhoto(unittest.TestCase):
                 Image.effect_noise((576, 1024), 60).convert("RGB").save(
                     os.path.join(assets, f"snap-shayari-photo-line{i+1}.jpg"),
                     quality=92)
-            imgs, src = rf.backgrounds(job, 4, d, rf.SHAYARI)
-            self.assertEqual(len(imgs), 4)
-            self.assertIn("cached-line-photo via route-unknown x4", src)
+            with self.assertRaises(rf.SnapPhotoUnavailable):
+                rf.backgrounds(job, 4, d, rf.SHAYARI)

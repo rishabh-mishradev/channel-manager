@@ -30,8 +30,8 @@ line: apni cached line-photo -> router generate -> cached/borrowed
 hero photo -> drawn-fallback. Cache naam mein 'photo' hai taaki purani
 painting cache kabhi dobara na chale.
 """
-import glob, hashlib, json, math, os, re, subprocess, sys, tempfile
-import urllib.request, uuid, wave
+import base64, glob, hashlib, io, json, math, os, re, subprocess, sys
+import tempfile, urllib.request, uuid, wave
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from real_photo_rules import REAL_LIFE_STYLE as PHOTO_STYLE
 from real_photo_rules import banned_style_in, ensure_real_photo_prompt
@@ -203,12 +203,23 @@ LINE_SCENES = {
 }
 
 
-def line_prompt(kind, idx):
+def line_prompt(kind, idx, line=None):
     _strict_nonempty_str(kind, "kind")
     if kind not in LINE_SCENES:
         raise ValueError("unknown line scene kind")
     _strict_int(idx, "idx")
     scenes = LINE_SCENES[kind]
+    locks = {
+        "song": ("same adult Indian man whenever he appears: medium-brown "
+                 "skin, short black hair, neat stubble; keep any recurring "
+                 "woman's face, hair and clothing consistent too"),
+        "shayari": ("same adult Indian man and same adult Indian woman "
+                    "whenever they appear: consistent faces, hair and "
+                    "clothing across every scene"),
+        "bakchodi": ("same adult Indian college student whenever he appears: "
+                     "medium-brown skin, short black hair, consistent face "
+                     "and clothing"),
+    }
     # WP2c: scene cycle ke saath deterministic composition/camera/light
     # variation — 4 ke baad wahi prompt repeat nahi hoga
     cycle = idx // len(scenes)
@@ -226,8 +237,25 @@ def line_prompt(kind, idx):
                  f"{_cam[(cycle // len(_comp)) % len(_cam)]}, "
                  f"{_light[(cycle // (len(_comp) * len(_cam)))
                             % len(_light)]}")
+    scene = scenes[idx % len(scenes)]
+    if kind == "song":
+        scene = scene.replace("plain t-shirt", "plain charcoal t-shirt")
+        scene = scene.replace("everyday clothes", "plain charcoal t-shirt")
+    elif kind == "shayari":
+        scene = scene.replace("dark kurta", "blue buttoned shirt and jeans")
+    elif kind == "bakchodi":
+        scene = scene.replace("in a t-shirt", "in a navy hoodie")
+        scene = scene.replace("in a hoodie", "in a navy hoodie")
+
+    visual_context = ""
+    if line is not None:
+        if not isinstance(line, str) or not line.strip() or len(line) > 500:
+            raise ValueError("line must be non-empty text up to 500 characters")
+        visual_context = (
+            f". Exact spoken line for scene meaning only: {line.strip()}. "
+            "Show the described moment, never write the line into the photo")
     return _ensure_real_photo_prompt(
-        scenes[idx % len(scenes)] + ", " + variation)
+        scene + ", " + variation + ", " + locks[kind] + visual_context)
 
 
 ACE_SPACE = "https://ace-music-ace-step-v1-5.hf.space"
@@ -1507,10 +1535,9 @@ def backgrounds(job, n_lines, out_dir, lines=None):
                                          afters[i % len(afters)], i)
                     for i in range(n_lines)], \
                 f"asal before/after jodi x{min(len(befores), len(afters))}"
-        style = (job.get("variety") or {}).get("style")
-        return [editing_scene(i, n_lines, style)
-                for i in range(n_lines)], \
-            "drawn-before-after MOCKUP"
+        raise ValueError(
+            "FrameWala render blocked: actual before/after photos are "
+            "required; drawn/mockup fallback is disabled")
 
     safe_job_id = _safe_id(job)
     assets = os.path.join(out_dir, "assets")
@@ -1532,6 +1559,8 @@ def backgrounds(job, n_lines, out_dir, lines=None):
     for i in range(n_lines):
         line_path = os.path.join(
             assets, f"{safe_job_id}-photo-line{i + 1}.jpg")
+        line_text = lines[i] if isinstance(lines, list) and i < len(lines) else None
+        prompt = line_prompt(kind, i, line_text) if kind in LINE_SCENES else None
         have = (_safe_image_file(line_path)
                 and os.path.getsize(line_path) > 20000)
         src = None
@@ -1571,8 +1600,10 @@ def backgrounds(job, n_lines, out_dir, lines=None):
             try:
                 import gen_images
                 route = gen_images.generate(
-                    line_prompt(kind, i), line_path,
-                    seed=200 + i * 17 + len(safe_job_id))
+                    prompt, line_path,
+                    seed=int(hashlib.sha256(
+                        safe_job_id.encode("utf-8")).hexdigest()[:8], 16)
+                    % gen_images.MAX_SEED)
                 line_route = route
                 if snap_mode and route not in allowed_routes:
                     raise RuntimeError(f"draft route {route} used")
@@ -1597,8 +1628,8 @@ def backgrounds(job, n_lines, out_dir, lines=None):
                 "line_id": i, "path": line_path, "route": line_route,
                 "status": "quota" if missing_for_line and _looks_like_quota(missing_for_line)
                           else ("missing" if missing_for_line else "ready"),
-                "prompt": line_prompt(kind, i),
-                "line": (lines[i] if lines and i < len(lines) else "")})
+                "prompt": prompt,
+                "line": line_text or ""})
         if snap_mode and missing_for_line is not None:
             missing_lines.append(i + 1)
             missing_reasons.append(f"line{i + 1}: {missing_for_line}")
@@ -1679,6 +1710,56 @@ def _hz(midi):
     return 440.0 * 2 ** ((midi - 69) / 12)
 
 
+# --- mood-aware BGM (Batch28, Mercury BGM-MOOD-MATCH draft apply) ---
+# Draft ke jo hisse asal code se nahi mile, woh REJECT hue:
+# - BPM tempo_range: synthesis mein koi BPM grid nahi hai; asal tempo
+#   lever arpeggio beat hai (legacy 0.62/0.78s, seeded family arp_beat),
+#   isliye arp_beat_factor hai, nakli BPM daava nahi.
+# - romantic "maj7": CHORDS sirf triad hain aur seeded voicing 3-note
+#   maanti hai; chautha note jodna dono raaste todta. Romantic = dheema
+#   arp + halki pluck, third jaisa hai waisa.
+# - dynamic voice ducking envelope: make_music_bed ke paas voice-activity
+#   map aata hi nahi; asal ducking BED_GAIN_WITH_VOICE static gain +
+#   mix_voice_and_bed hai. Mood sirf gain ceiling neeche clamp karta hai
+#   (kabhi upar nahi — gate dheela nahi hota).
+MOOD_PROFILES = {
+    "sad":      {"gain_ceiling": 0.7,  "arp_beat_factor": 1.45,
+                 "pluck_factor": 0.75, "third": "minor"},
+    "comedy":   {"gain_ceiling": 1.0,  "arp_beat_factor": 0.62,
+                 "pluck_factor": 1.25, "third": "major"},
+    "romantic": {"gain_ceiling": 0.85, "arp_beat_factor": 1.18,
+                 "pluck_factor": 0.7,  "third": None},
+}
+VALID_MOODS = frozenset(MOOD_PROFILES)
+
+
+def _validate_mood(mood):
+    """None ya VALID_MOODS mein se ek; baaki sab fail-closed."""
+    if mood is None:
+        return None
+    if not isinstance(mood, str) or mood not in VALID_MOODS:
+        raise ValueError(
+            f"unknown mood: {mood!r}; expected one of {sorted(VALID_MOODS)}")
+    return mood
+
+
+def _mood_chords(kind, mood):
+    """Mood ka third-bias asal CHORDS triad par: sad=minor third,
+    comedy=major third, romantic=None (jaisa hai). Root/fifth nahi
+    chhedte; ajeeb interval ho toh chord waisa hi (invent nahi)."""
+    chords = CHORDS[kind]
+    target = {"minor": 3, "major": 4}.get(MOOD_PROFILES[mood]["third"])
+    if target is None:
+        return chords
+    out = []
+    for chord in chords:
+        interval = chord[1] - chord[0]
+        if interval in (3, 4) and interval != target:
+            chord = (chord[0], chord[1] + (target - interval), chord[2])
+        out.append(chord)
+    return out
+
+
 # --- seeded BGM arrangement families (15 Dec BGM seed-variation draft) ---
 # Har family ka register band, pad/bass/pluck/melody balance, harmonic
 # brightness, arpeggio octave/density/decay aur gate duty alag hai, taaki
@@ -1723,7 +1804,8 @@ def _validate_bed_seed(seed):
     return seed
 
 
-def _seeded_bed_mix(kind, durs, sr, seed_str):
+def _seeded_bed_mix(kind, durs, sr, seed_str, chords_override=None,
+                    arp_beat_factor=1.0, pluck_factor=1.0):
     """Seed se deterministic arrangement bed. Wahi seed+kind+durations
     = byte-identical (retry idempotent); alag seed = alag family/
     transpose/chord-order/gate/melody. Global random/time/hash() nahi.
@@ -1764,9 +1846,10 @@ def _seeded_bed_mix(kind, durs, sr, seed_str):
     drone_gain = rng.uniform(0.04, 0.20)
     drone_trem_hz = rng.uniform(0.08, 1.8)
     mel_g *= 1.45
-    pluck_g *= 1.3
+    pluck_g *= 1.3 * pluck_factor
     pad_g *= 0.85
-    chords = CHORDS[kind]
+    arp_beat *= arp_beat_factor
+    chords = chords_override if chords_override is not None else CHORDS[kind]
     order = list(range(len(chords)))
     rng.shuffle(order)
     if order == sorted(order) and len(order) > 1:
@@ -1929,22 +2012,31 @@ def _seeded_bed_mix(kind, durs, sr, seed_str):
     return mix, {"family": name, "transpose": transpose}
 
 
-def make_music_bed(kind, durations, out_wav, gain=1.0, seed=None):
+def make_music_bed(kind, durations, out_wav, gain=1.0, seed=None,
+                   mood=None):
     """Chord-progression pad + bass + halki arpeggio pluck, code se.
     Ye music-bed hai, gaya gaana NAHI (woh ACE-Step se aayega).
     gain<1 awaaz ke neeche duck karne ke liye (peak 0.72*gain).
     seed=None: purana synthesis bilkul waisa hi (byte-identical).
     seed mile toh arrangement-family variation (har job ka bed alag);
-    raw seed meta mein kabhi nahi, sirf bed_seed_hash + descriptor."""
+    raw seed meta mein kabhi nahi, sirf bed_seed_hash + descriptor.
+    mood=None: legacy byte-identical. mood sad/comedy/romantic:
+    MOOD_PROFILES (gain ceiling sirf neeche clamp, arp tempo, third
+    bias); galat mood ValueError (fail-closed, chup fallback nahi)."""
     import numpy as np
 
     # -- strict input validation -----------------------------------
     seed_str = _validate_bed_seed(seed)
+    mood = _validate_mood(mood)
     if kind not in CHORDS:
         raise ValueError(f"unknown kind: {kind!r}")
     gain = _finite_float(gain, 'gain')
     if gain <= 0 or gain > 10:
         raise ValueError(f"gain out of range: {gain}")
+    mood_clamped = False
+    if mood is not None and gain > MOOD_PROFILES[mood]["gain_ceiling"]:
+        gain = MOOD_PROFILES[mood]["gain_ceiling"]
+        mood_clamped = True
 
     if isinstance(durations, (str, bytes, dict)) or not hasattr(durations, '__iter__'):
         raise TypeError("durations must be an iterable of numbers")
@@ -1964,11 +2056,15 @@ def make_music_bed(kind, durations, out_wav, gain=1.0, seed=None):
         raise ValueError(f"total duration {total:g} out of range")
 
     sr = 44100
-    chords = CHORDS[kind]
+    chords = _mood_chords(kind, mood) if mood is not None else CHORDS[kind]
+    arp_factor = MOOD_PROFILES[mood]["arp_beat_factor"] if mood else 1.0
+    pluck_factor = MOOD_PROFILES[mood]["pluck_factor"] if mood else 1.0
     n = int(total * sr)
     bed_variation = None
     if seed_str is not None:
-        mix, bed_variation = _seeded_bed_mix(kind, durs, sr, seed_str)
+        mix, bed_variation = _seeded_bed_mix(
+            kind, durs, sr, seed_str, chords_override=chords,
+            arp_beat_factor=arp_factor, pluck_factor=pluck_factor)
     else:
         mix = np.zeros((n, 2), dtype=np.float64)
         pos = 0
@@ -1988,7 +2084,7 @@ def make_music_bed(kind, durations, out_wav, gain=1.0, seed=None):
             bass = 0.34 * np.sin(2 * np.pi * _hz(chord[0] - 12) * t) \
                 + 0.08 * np.sin(2 * np.pi * _hz(chord[0] - 12) * 2 * t)
             seg[:, 0] += bass; seg[:, 1] += bass
-            beat = 0.62 if kind == "bakchodi" else 0.78
+            beat = (0.62 if kind == "bakchodi" else 0.78) * arp_factor
             k = 0
             while k * beat < dur - 0.1:              # arpeggio pluck
                 note = chord[k % len(chord)] + 12
@@ -1997,7 +2093,7 @@ def make_music_bed(kind, durations, out_wav, gain=1.0, seed=None):
                 tt = np.arange(ln) / sr
                 pluck = (np.sin(2 * np.pi * _hz(note) * tt)
                          + 0.35 * np.sin(2 * np.pi * _hz(note) * 2 * tt)) \
-                    * np.exp(-tt * 5.5) * 0.20
+                    * np.exp(-tt * 5.5) * 0.20 * pluck_factor
                 seg[start:start + ln, k % 2] += pluck
                 seg[start:start + ln, 1 - k % 2] += pluck * 0.55
                 k += 1
@@ -2018,6 +2114,9 @@ def make_music_bed(kind, durations, out_wav, gain=1.0, seed=None):
             "bed_gain": gain,
             "bed_peak_dbfs": round(20 * math.log10(0.72 * gain), 1),
             "note": "music-bed hai, gaya gaana nahi"}
+    if mood is not None:
+        meta["bed_mood"] = mood
+        meta["mood_gain_clamped"] = mood_clamped
     if seed_str is not None:
         meta["bed_seed_hash"] = hashlib.sha256(
             seed_str.encode("utf-8")).hexdigest()[:8]
@@ -2059,6 +2158,17 @@ def spoken_text(line):
     if not isinstance(line, str):
         raise TypeError(f"line must be str, got {type(line).__name__}")
     return SHAYARI_SPOKEN.get(line, line)
+
+
+def pronunciation_missing(lines):
+    """batch28: jin lines ka Devanagari spoken roop dict mein nahi
+    hai, woh list. Shayari mein missing = needs-pronunciation-review
+    (fail-closed) — Roman spelling chup-chaap TTS ko nahi jayegi.
+    Bakchodi ki azaad lines par ye laagu nahi (wahan fallback hai)."""
+    if not isinstance(lines, list):
+        return ["<lines list nahi hai>"]
+    return [line for line in lines
+            if not isinstance(line, str) or line not in SHAYARI_SPOKEN]
 
 
 def _tts_python():
@@ -2166,6 +2276,12 @@ def synth_voice(lines, kind, assets_dir):
     for line in lines:
         if not isinstance(line, str) or not line.strip():
             raise ValueError(f"invalid line: {line!r}")
+    if kind == "shayari":
+        _missing = pronunciation_missing(lines)
+        if _missing:
+            raise RuntimeError(
+                "needs-pronunciation-review: SHAYARI_SPOKEN mein "
+                f"spoken roop nahi hai: {_missing!r}")
 
     assets_dir = _safe_assets_dir(assets_dir)
     prof = VOICE_PROFILES[kind]
@@ -2315,11 +2431,265 @@ def image_detail(img):
 DETAIL_MIN = 1.6
 
 
+def photo_review_key(img):
+    """Hash exact RGB pixels so visual approval cannot outlive an image edit."""
+    if not hasattr(img, "convert") or not hasattr(img, "width") \
+            or not hasattr(img, "height"):
+        raise ValueError("review image is malformed")
+    rgb = img.convert("RGB")
+    h = hashlib.sha256()
+    h.update(f"{rgb.width}x{rgb.height}:".encode("ascii"))
+    h.update(rgb.tobytes())
+    return h.hexdigest()
+
+
+def _visual_review_gate(bg_images, lines, kind, visual_reviews):
+    required = []
+    reasons = []
+    if kind not in ("song", "shayari", "bakchodi", "editing", "snap"):
+        return required, reasons
+
+    by_line = {}
+    if isinstance(visual_reviews, list):
+        for review in visual_reviews:
+            if not isinstance(review, dict):
+                continue
+            line_id = review.get("line_id")
+            if isinstance(line_id, int) and not isinstance(line_id, bool):
+                if line_id not in by_line:
+                    by_line[line_id] = review
+                else:
+                    by_line[line_id] = None
+
+    for i, img in enumerate(bg_images):
+        try:
+            key = photo_review_key(img)
+        except (AttributeError, TypeError, ValueError):
+            key = None
+            reasons.append(f"line {i}: image cannot be visually reviewed")
+        line = lines[i] if i < len(lines) and isinstance(lines[i], str) else ""
+        required.append({"line_id": i, "image_sha256": key,
+                         "expected_subject": line})
+        if key is None:
+            continue
+        review = by_line.get(i)
+        if review is None:
+            reasons.append(f"line {i}: exact-image visual review missing")
+            continue
+        if review.get("image_sha256") != key:
+            reasons.append(f"line {i}: visual review is for another image")
+            continue
+        if review.get("subject_match") is not True:
+            reasons.append(f"line {i}: requested subject not visually verified")
+        if review.get("photorealistic") is not True:
+            reasons.append(f"line {i}: real-photo appearance not verified")
+        if review.get("face_status") not in ("not_present", "uncropped"):
+            reasons.append(f"line {i}: face missing/cropped/uncertain")
+        if review.get("detail_ok") is not True:
+            reasons.append(f"line {i}: visual detail not verified")
+
+    if isinstance(visual_reviews, list) and len(visual_reviews) != len(bg_images):
+        reasons.append("visual review count does not match image count")
+    return required, reasons
+
+
+# ------------------------------------------------- visual review producer
+# Batch28 (15 Dec Mercury draft, asal code se sudhra): gate tha par
+# producer kahin nahi tha — job["visual_reviews"] koi bharta hi nahi
+# tha, isliye har snap/editing reel 'exact-image visual review
+# missing' par rukti thi. Producer Gemini vision route hai (wahi
+# GEMINI_API_KEY/model/endpoint jo dynamic_prompt_engine pehle se
+# istemal karta hai; channel-manager ki apni key, Madhav ki nahi).
+# Draft ki galtiyaan yahan nahi: bgs file-path nahi PIL image hain,
+# image_sha256 file-bytes ka nahi photo_review_key (exact RGB pixel)
+# hash hai, aur hash model se kabhi nahi liya jata — yahi code
+# bandhta hai. Fail-closed: key na ho / NO_NET / koi bhi call ya
+# parse fail = None, gate apni wajah se fail hoga; nakli review
+# kabhi nahi banta. Ek image = ek call, retry nahi (quota guard).
+_VISUAL_REVIEW_KINDS = ("song", "shayari", "bakchodi", "editing", "snap")
+_FACE_STATUSES = ("not_present", "uncropped", "cropped", "missing",
+                  "uncertain")
+_GEMINI_MODEL_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def _vision_review_one(img, line, kind, env, opener):
+    """Ek image ka vision review dict ya None (fail-closed).
+
+    Negative verdict (subject_match=False aadi) bhi wapas aata hai
+    taaki gate asal wajah bole; sirf route/parse fail par None."""
+    key = env.get("GEMINI_API_KEY")
+    if not isinstance(key, str) or not key.strip() \
+            or "\n" in key or "\r" in key:
+        return None
+    model = env.get("GEMINI_MODEL") or "gemini-2.5-flash"
+    if not isinstance(model, str) or not _GEMINI_MODEL_RE.match(model.strip()):
+        return None
+    try:
+        review_key = photo_review_key(img)
+        thumb = img.convert("RGB")
+        if thumb.width > 768:
+            thumb = thumb.resize(
+                (768, max(1, round(thumb.height * 768 / thumb.width))))
+        buf = io.BytesIO()
+        thumb.save(buf, format="JPEG", quality=82)
+        img_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception:
+        return None
+    prompt = (
+        "You are a strict visual reviewer for a short-video background "
+        "photo. The intended subject line is: "
+        + json.dumps(_scrub_secrets(line)[:500])
+        + " (kind: " + kind + "). Look at the image and answer ONLY "
+        "with a JSON object, no other text, with exactly these keys: "
+        '"subject_match" (true only if the image clearly shows the '
+        'intended subject/scene), "photorealistic" (true only if it '
+        "looks like a real-life photograph, not a painting, cartoon, "
+        '3D render or AI illustration), "face_status" (one of '
+        '"not_present", "uncropped", "cropped", "missing", '
+        '"uncertain" — uncropped only if every face is fully inside '
+        'the frame), "detail_ok" (true only if the image is sharp '
+        "and detailed, not blank, blurred or a plain gradient). "
+        "When unsure, answer false / uncertain.")
+    body = json.dumps({
+        "contents": [{"parts": [
+            {"text": prompt},
+            {"inlineData": {"mimeType": "image/jpeg", "data": img_b64}},
+        ]}],
+        "generationConfig": {"temperature": 0,
+                             "responseMimeType": "application/json"},
+    }).encode()
+    req = urllib.request.Request(
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        + model.strip() + ":generateContent",
+        data=body,
+        headers={"Content-Type": "application/json",
+                 "x-goog-api-key": key.strip()})
+    try:
+        if opener is not None:
+            raw = opener(req, 60)
+        else:
+            raw = _urlopen_capped(req, 60, 1024 * 1024)
+        if isinstance(raw, (bytes, bytearray)):
+            data = json.loads(bytes(raw).decode("utf-8"))
+        elif isinstance(raw, dict):
+            data = raw
+        else:
+            return None
+        cand = data["candidates"][0]
+        parts = cand["content"]["parts"]
+        text = "\n".join(p["text"] for p in parts
+                         if isinstance(p, dict)
+                         and isinstance(p.get("text"), str))
+        verdict = json.loads(text)
+    except Exception:
+        return None
+    if not isinstance(verdict, dict):
+        return None
+    for field in ("subject_match", "photorealistic", "detail_ok"):
+        if not isinstance(verdict.get(field), bool):
+            return None
+    if verdict.get("face_status") not in _FACE_STATUSES:
+        return None
+    return {"image_sha256": review_key,
+            "subject_match": verdict["subject_match"],
+            "photorealistic": verdict["photorealistic"],
+            "face_status": verdict["face_status"],
+            "detail_ok": verdict["detail_ok"]}
+
+
+def produce_visual_reviews(bg_images, lines, kind, env=None, opener=None):
+    """Saari imageon ke exact-image review, ya None (all-or-nothing).
+
+    RamTech par gate review maangta hi nahi — wahan None aur caller
+    kuch nahi badalta. Count/kind/line malformed = None."""
+    if kind not in _VISUAL_REVIEW_KINDS:
+        return None
+    if not isinstance(bg_images, list) or not isinstance(lines, list) \
+            or not bg_images or len(bg_images) != len(lines) \
+            or len(bg_images) > 24:
+        return None
+    env = _env_dict(env)
+    if env.get("REEL_FACTORY_NO_NET") == "1":
+        return None
+    reviews = []
+    for i, (img, line) in enumerate(zip(bg_images, lines)):
+        if not isinstance(line, str) or not line.strip():
+            return None
+        review = _vision_review_one(img, line, kind, env, opener)
+        if review is None:
+            return None
+        review = {"line_id": i, **review}
+        reviews.append(review)
+    return reviews
+
+
+def ensure_visual_reviews(job, bg_images, lines, env=None, opener=None):
+    """job mein review na hon toh producer se bharo; True = bhare gaye.
+
+    Pehle se diye gaye review (sahi ya galat) kabhi overwrite nahi
+    hote — galat review gate par hi fail hoga, chup-chaap sudhaar
+    nahi. Producer fail ho toh job waisa hi rehta hai aur gate
+    'exact-image visual review missing' se fail-closed rahega."""
+    if not isinstance(job, dict):
+        return False
+    existing = job.get("visual_reviews")
+    if existing is not None and existing != []:
+        return False
+    reviews = produce_visual_reviews(
+        bg_images, lines, job.get("kind"), env=env, opener=opener)
+    if reviews is None:
+        return False
+    job["visual_reviews"] = reviews
+    return True
+
+
+def _photo_manifest_problems(photo_manifest, lines):
+    if photo_manifest is None:
+        return []
+    if not isinstance(photo_manifest, list) or len(photo_manifest) != len(lines):
+        return ["photo manifest count does not match line count"]
+    try:
+        from gen_images import PHOTO_QUALITY_ROUTES
+    except ImportError:
+        return ["photo route allowlist unavailable"]
+    from real_photo_rules import validate_real_photo_prompt
+
+    reasons = []
+    for i, entry in enumerate(photo_manifest):
+        if not isinstance(entry, dict):
+            reasons.append(f"line {i}: photo manifest entry malformed")
+            continue
+        line_id = entry.get("line_id")
+        if (isinstance(line_id, bool) or not isinstance(line_id, int)
+                or line_id != i or entry.get("line") != lines[i]):
+            reasons.append(f"line {i}: photo is not linked to its exact lyric")
+        if entry.get("status") != "ready":
+            reasons.append(f"line {i}: photo generation is not ready")
+        route = entry.get("route")
+        if not isinstance(route, str) or route not in PHOTO_QUALITY_ROUTES:
+            reasons.append(f"line {i}: non-approved photo route")
+        prompt = entry.get("prompt")
+        if not isinstance(prompt, str) or lines[i] not in prompt:
+            reasons.append(f"line {i}: prompt does not include its exact lyric")
+            continue
+        prompt_lower = prompt.lower()
+        if ("real-life photograph of the exact subject" not in prompt_lower
+                or "same adult indian" not in prompt_lower
+):
+            reasons.append(f"line {i}: subject lock prompt missing")
+        try:
+            validate_real_photo_prompt(prompt)
+        except (TypeError, ValueError):
+            reasons.append(f"line {i}: prompt is not a valid real-photo prompt")
+    return reasons
+
+
 def quality_gate(bg_images, lines, kind, audio_meta=None,
-                 bg_source=None):
+                 bg_source=None, visual_reviews=None, photo_manifest=None):
     """'preview-ready' tabhi jab background asal visual ho (blank nahi),
     har line ka word-timing ho, text safe zone mein fit ho — aur
-    shayari mein asal awaaz ho (sirf music-bed = adhuri reel)."""
+    har photo ka exact-image subject/realism/face/detail review ho.
+    Shayari mein asal awaaz ho (sirf music-bed = adhuri reel)."""
     reasons, details = [], []
 
     # Strict type/length checks -----------------------------------------
@@ -2406,6 +2776,41 @@ def quality_gate(bg_images, lines, kind, audio_meta=None,
         if not boxes_in_safe_zone(layout_boxes(line, kind)):
             reasons.append(f"text safe zone se bahar: {_safe_line_repr(line)}")
 
+    # Batch27 hook + caption-sync render gate: pehli awaaz 0.5s ke
+    # andar shuru ho (hook late = retention gaya) aur har line ke
+    # shabd usi line ki asal awaaz ke andar khatm hon (150ms chhoot).
+    if isinstance(audio_meta, dict):
+        _offs = audio_meta.get("voice_offsets")
+        if isinstance(_offs, list) and _offs and \
+                isinstance(_offs[0], (int, float)) and \
+                not isinstance(_offs[0], bool) and _offs[0] > 0.5:
+            reasons.append(
+                f"hook late: pehli awaaz {_offs[0]:.2f}s par "
+                "(0.5s ke andar chahiye)")
+        _durs = audio_meta.get("voice_line_durations")
+        if isinstance(_durs, list) and len(_durs) == len(lines):
+            for _i, (_ln, _vd) in enumerate(zip(lines, _durs)):
+                if not isinstance(_ln, str) or not _ln.strip() or \
+                        isinstance(_vd, bool) or \
+                        not isinstance(_vd, (int, float)) or _vd <= 0:
+                    continue
+                try:
+                    _wt = word_timings(_ln, max(line_duration(_ln),
+                                                float(_vd)),
+                                       voice_start=0.0,
+                                       voice_dur=float(_vd))
+                except Exception:
+                    reasons.append(f"caption sync jaanch fail line {_i}")
+                    continue
+                # word_timings hamesha voice window mein fit hota hai,
+                # asal khatra sar-sar pace hai: 0.18s/shabd se tez
+                # caption padha nahi jata.
+                if _wt and float(_vd) / len(_wt) < 0.18:
+                    reasons.append(
+                        f"caption sar-sar line {_i}: "
+                        f"{float(_vd)/len(_wt):.2f}s/shabd "
+                        "(0.18s/shabd se tez)")
+
     # WP7: gaane mein voice + vocal_verified + lyric alignment
     # teeno asal jaanch se True lazmi — daava kabhi nahi
     if kind == "song":
@@ -2475,11 +2880,67 @@ def quality_gate(bg_images, lines, kind, audio_meta=None,
                     reasons.append(
                         f"music-bed level out of range: {bed_peak}dBFS")
 
+    review_requirements, review_reasons = _visual_review_gate(
+        bg_images, lines, kind, visual_reviews)
+    reasons.extend(review_reasons)
+    reasons.extend(_photo_manifest_problems(photo_manifest, lines))
+
     return {"ok": not reasons, "reasons": reasons,
-            "bg_detail": details, "words_timed": words}
+            "bg_detail": details, "words_timed": words,
+            "visual_review_required": review_requirements}
 
 
 # ----------------------------------------------------------------- render
+def _reel_motion_vf(idx, dur):
+    """Segment zoom/pan vf hissa (15 Dec motion-quality draft, sudhra).
+
+    Draft ki galtiyaan yahan nahi: _ease_in_out(0)/(_ease_in_out(1))
+    precompute karne se expression linear hi rehta tha (0 aur 1),
+    _ease_in_out(0.5)=0.5 se pan aadha ho jata tha, 25% zoom + 120px
+    pan baked pill/chehra kaat deta, aur zoompan par fps=30:round=0
+    ffmpeg mein option hi nahi hai (asal error). Yahan smoothstep
+    asal expression mein hai, zoom 1.0->1.14, pan crop-margin ke
+    andar bandha hai (window kabhi frame se bahar nahi), input
+    1620x2880 supersample hai taaki zoompan jitter kam ho.
+    Parallax nahi: bg+pill ek hi baked layer hai, alag foreground
+    asset bina nakli depth nahi banegi.
+    """
+    if isinstance(idx, bool) or not isinstance(idx, int) or idx < 0:
+        raise ValueError("idx non-negative int ho")
+    if isinstance(dur, bool) or not isinstance(dur, (int, float)) \
+            or not math.isfinite(dur) or dur <= 0:
+        raise ValueError("dur finite positive ho")
+    frames = max(1, int(round(float(dur) * 30)))
+    t = f"(on/{frames - 1})" if frames > 1 else "0"
+    eased = f"({t}*{t}*(3-2*{t}))"
+    if idx % 2 == 0:  # zoom-in, pan ek disha
+        z = f"min(1+0.14*{eased},1.14)"
+        direction = 1
+    else:             # zoom-out, pan ulti disha
+        z = f"max(1.14-0.14*{eased},1.0)"
+        direction = -1
+    # Pan margin ke 40% (x) / 30% (y) ke andar: x hamesha
+    # [0, iw-iw/zoom] mein, isliye kinara kabhi khaali/clamp nahi.
+    x = (f"(iw-iw/zoom)/2+{direction}*0.40*((iw-iw/zoom)/2)"
+         f"*(2*{eased}-1)")
+    y = (f"(ih-ih/zoom)/2-0.30*((ih-ih/zoom)/2)*(2*{eased}-1)")
+    return (f"scale=1620:2880:flags=lanczos,zoompan=z='{z}'"
+            f":x='{x}':y='{y}':d={frames}:s=1080x1920:fps=30")
+
+
+def _transition_for(kind, idx):
+    """Line-transition: gaana/shayari par dissolve (sukoon), baaki
+    par smooth slide disha badal-badal kar. Draft ka fadeblack
+    har dusri line par kaala dip deta — reject."""
+    if isinstance(idx, bool) or not isinstance(idx, int) or idx < 1:
+        raise ValueError("idx positive int ho")
+    if kind in ("song", "shayari"):
+        return "dissolve"
+    if kind in ("bakchodi", "editing", "ramtech"):
+        return "smoothleft" if idx % 2 else "smoothright"
+    raise ValueError(f"unknown kind: {kind!r}")
+
+
 def _overlay_pill(img, job, idx, total):
     """Pehle jaisa logo pill (channel + kind), sirf progress
     bindu/dots nahi — Rishabh 14 Dec sudhaar."""
@@ -2496,10 +2957,18 @@ def _overlay_pill(img, job, idx, total):
     label = f"{channel_label}  ·  {kind_label}"
     font = ImageFont.truetype(SANS, 40)
     tw = d.textlength(label, font=font)
-    _rr(d, [48, 110, 48 + tw + 96, 182], 36, fill=(8, 10, 24, 165),
+    pill = (SAFE["x0"], SAFE["y0"], tw + 96, 72)
+    from safe_zones import check_box
+    if not check_box(pill, "9x16")["ok"]:
+        raise ValueError("channel pill outside safe zone")
+    x0, y0 = pill[:2]
+    _rr(d, [x0, y0, x0 + pill[2], y0 + pill[3]], 36,
+        fill=(8, 10, 24, 165),
         outline=(255, 196, 96, 200), width=2)
-    d.ellipse([72, 132, 100, 160], fill=(255, 140, 40, 255))
-    d.text((116, 146), label, font=font, fill=(255, 244, 224), anchor="lm")
+    d.ellipse([x0 + 24, y0 + 22, x0 + 52, y0 + 50],
+              fill=(255, 140, 40, 255))
+    d.text((x0 + 68, y0 + 36), label, font=font,
+           fill=(255, 244, 224), anchor="lm")
     return img
 
 
@@ -2550,7 +3019,9 @@ def _drawtext_chain(job, line, duration, tmp, timings=None):
                 f":textfile={_ff_path(tf)}:fontsize={size}"
                 f":x={box['x']}:y={box['y']}:shadowcolor=black@0.85"
                 f":shadowx=3:shadowy=4:borderw=2:bordercolor=black@0.45")
-        fade = f"min(1\\,(t-{tm['start']})/0.22)"
+        # Shabd fade bhi smoothstep: linear alpha pop lagta tha.
+        _u = f"min(1\\,(t-{tm['start']})/0.22)"
+        fade = f"({_u})*({_u})*(3-2*({_u}))"
         parts.append(f"{base}:fontcolor=0xFFC860"
                      f":enable='between(t,{tm['start']},{tm['end']})'"
                      f":alpha='{fade}'")
@@ -2755,10 +3226,12 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
             _job_seed = hashlib.sha256("|".join([
                 job["id"], job["channel"], job["kind"],
                 "\n".join(lines)]).encode("utf-8")).hexdigest()
+            # bed_mood sirf job mein saaf diya ho tabhi; kind se mood
+            # guess NAHI (galat mood = ValueError, render fail-closed).
             audio_meta = make_music_bed(
                 job["kind"], bed_durs, bed_wav,
                 gain=BED_GAIN_WITH_VOICE if voice_parts else 1.0,
-                seed=_job_seed)
+                seed=_job_seed, mood=job.get("bed_mood"))
             if not isinstance(audio_meta, dict):
                 raise ValueError("music bed result is malformed")
             wav = bed_wav
@@ -2787,8 +3260,15 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
         # fingerprint na bane toh preview-ready kabhi nahi
         component_fingerprints, _comp_err = _component_fingerprints(
             job, bgs, bg_source, voice_parts, bed_wav, tmp)
-        gate = quality_gate(bgs, lines, job["kind"], audio_meta,
-                            bg_source=bg_source)
+        # Batch28: visual review producer — job mein review na hon
+        # toh Gemini vision se exact-image review bharo; fail ho
+        # toh gate fail-closed rahega (nakli review kabhi nahi).
+        ensure_visual_reviews(job, bgs, lines)
+        gate = quality_gate(
+            bgs, lines, job["kind"], audio_meta, bg_source=bg_source,
+            visual_reviews=job.get("visual_reviews"),
+            photo_manifest=(job.get("photo_manifest")
+                            if job.get("photo_manifest") else None))
         gate = _validate_gate(gate)
         if _comp_err:
             gate = dict(gate)
@@ -2802,20 +3282,10 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
             created_outside.append(bg_png)
             frame.save(bg_png)
             seg = os.path.join(tmp, f"seg{i}.mp4")
-            frames = int(dur * 30)
-            if frames < 1:
-                frames = 1
-            zoom_in = i % 2 == 0
-            z = (f"min(1+{0.11 / frames:.6f}*on,1.11)" if zoom_in
-                 else f"max(1.11-{0.11 / frames:.6f}*on,1.0)")
-            pan = 46 if i % 2 == 0 else -46
             timings = (word_timings(line, dur, VOICE_LEAD,
                                     voice_parts[i]["duration"])
                        if voice_parts else None)
-            vf = (f"scale=1350:2400:flags=lanczos,zoompan=z='{z}'"
-                  f":x='iw/2-(iw/zoom/2)+{pan}*(on/{frames}-0.5)'"
-                  f":y='ih/2-(ih/zoom/2)-30*(on/{frames}-0.5)'"
-                  f":d={frames}:s=1080x1920:fps=30"
+            vf = (_reel_motion_vf(i, dur)
                   + "," + _drawtext_chain(job, line, dur, tmp, timings)
                   + ",unsharp=5:5:0.55:5:5:0.0,eq=saturation=1.06:contrast=1.02,format=yuv420p")
             try:
@@ -2838,8 +3308,10 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
             if offset < 0:
                 raise ValueError("segment durations too short for crossfade")
             out = f"vx{i}"
-            filt.append(f"[{prev}][{i}:v]xfade=transition=dissolve"
-                        f":duration={xfade}:offset={offset:.2f}[{out}]")
+            filt.append(
+                f"[{prev}][{i}:v]xfade="
+                f"transition={_transition_for(job['kind'], i)}"
+                f":duration={xfade}:offset={offset:.2f}[{out}]")
             prev = out
 
         mp4 = _safe_output_path(out_dir, stem + ".mp4")

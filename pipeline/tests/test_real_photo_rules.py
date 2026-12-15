@@ -100,15 +100,28 @@ class RealPhotoRules(unittest.TestCase):
                                 for r in gate["reasons"]), src)
         gate = rf.quality_gate(
             imgs, rf.SHAYARI, "shayari", meta,
-            bg_source="per-line photo: generated-line-photo via cloudflare x4")
+            bg_source="per-line photo: generated-line-photo via cloudflare x4",
+            photo_manifest=[
+                {"line_id": i, "line": line, "status": "ready",
+                 "route": "cloudflare",
+                 "prompt": rf.line_prompt("shayari", i, line)}
+                for i, line in enumerate(rf.SHAYARI)],
+            visual_reviews=[
+                {"line_id": i, "image_sha256": rf.photo_review_key(imgs[i]),
+                 "subject_match": True, "photorealistic": True,
+                 "face_status": "not_present", "detail_ok": True}
+                for i in range(len(imgs))])
         self.assertTrue(gate["ok"], gate["reasons"])
 
     def test_line_prompts_real_life(self):
         for kind in ("song", "shayari", "bakchodi"):
             for i in range(4):
-                p = rf.line_prompt(kind, i)
+                line = f"line-specific moment {kind} {i}"
+                p = rf.line_prompt(kind, i, line)
                 self.assertIn("real-life photograph", p)
                 self.assertIn("fully clothed in modest", p)
+                self.assertIn(line, p)
+                self.assertIn("same adult Indian", p)
                 self.assertIsNone(banned_style_in(p), p)
 
     def test_app_aur_deploy_mein_painting_allowed_nahi(self):
@@ -141,5 +154,10 @@ class DraftRouteGate(unittest.TestCase):
             self.assertFalse(gate["ok"], src)
         gate = rf.quality_gate(
             imgs, rf.SHAYARI, "shayari", meta,
-            bg_source="per-line photo: cached-line-photo via cloudflare x4")
+            bg_source="per-line photo: cached-line-photo via cloudflare x4",
+            visual_reviews=[
+                {"line_id": i, "image_sha256": rf.photo_review_key(imgs[i]),
+                 "subject_match": True, "photorealistic": True,
+                 "face_status": "not_present", "detail_ok": True}
+                for i in range(len(imgs))])
         self.assertTrue(gate["ok"], gate["reasons"])

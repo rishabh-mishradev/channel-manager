@@ -698,3 +698,36 @@ body.ff-no-anim .stage-empty::before,body.ff-no-anim .card.meta::before{animatio
 .human-upload .media-preview video{width:100%;max-height:420px;border-radius:14px;background:#000;display:block}
 .tag.human-tag{color:#7a3b06;background:#fdeeda;border:1px solid #f0cf9f}
 .human-meta{margin-top:8px}
+
+/* --- Batch24: styles/index a11y hardening (Mercury draft jaanch ke baad) --- */
+/* G1: v7 ka 55% alpha focus ring solid accent (contrast) */
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+/* G2: form/chat focus par solid ring + naram halo (pehle 16% alpha / sirf border) */
+.form input:focus,.form select:focus,.form textarea:focus,.row input:focus,
+.chat-form input:focus{outline:none;border-color:var(--accent);
+  box-shadow:0 0 0 2px var(--accent),0 0 0 4px var(--accent-soft)}
+/* G3+G4: touch target 44 (q-btn ki unchai pehle se 44 thi, chaudai bhi) */
+.chat-voice{min-height:44px}
+.queue-item .q-btn.q-del{min-width:44px;min-height:44px;display:grid;place-items:center}
+/* G5: slider dots --line (1.27:1) ki jagah --muted; .on gradient waisa hi */
+.slider-dots button::after{background:var(--muted)}
+/* G7: lambi Devanagari/Hinglish line overflow band */
+.chat-head h3,.queue-item .q-text,.hero h2,.hero p,.today,.hint,
+.stage-col>h3,.more-card h3{overflow-wrap:anywhere}
+/* G8: ff-no-anim saari animation/transition band kare (pehle sirf kuch) */
+body.ff-no-anim *,body.ff-no-anim *::before,body.ff-no-anim *::after{
+  animation:none!important;transition:none!important}
+body.ff-no-anim{scroll-behavior:auto}
+/* G9: chat panel ka upar ka kinara viewport ke andar (12px jagah ke saath) */
+@media(max-width:760px){
+  .chat-panel{height:min(600px,calc(100dvh - 100px - env(safe-area-inset-bottom)))}
+}
+/* Index draft ke saathi rule: skip link, noscript, chhupa file input */
+.skip-link{position:absolute;left:-9999px;top:0;z-index:999;background:var(--text);
+  color:#fff;padding:10px 16px;border-radius:0 0 12px 0;font-weight:650}
+.skip-link:focus{left:0}
+.noscript-warn{background:var(--accent-soft);color:var(--text);border:1px solid var(--line);
+  padding:12px 16px;margin:12px;border-radius:12px}
+.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;
+  clip:rect(0 0 0 0);white-space:nowrap}
+label.btn.file:focus-within{outline:3px solid var(--accent);outline-offset:2px}

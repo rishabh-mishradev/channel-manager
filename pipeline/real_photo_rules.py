@@ -9,6 +9,7 @@ search hote hain), patterns ek baar compile.
 Negation/safe-mask plain roop par hai: homoglyph/leet mein likhi manahi
 ("not pаinting") fail-closed ban degi — jaanboojh kar, photo gate hai.
 """
+import io
 import re
 import unicodedata
 
@@ -471,3 +472,102 @@ def ensure_real_photo_prompt(scene):
     if REAL_LIFE_STYLE.lower() in scene.lower():
         return scene
     return scene + ', ' + REAL_LIFE_STYLE
+
+
+# ---------------------------------------------------------------------------
+# Image-side gate (15 Dec 2026, Mercury IMAGE-RELEVANCE +
+# PHOTO-VS-CARTOON-GATE drafts, verified apply).
+#
+# Prompt-text jaanch (upar) sirf intent dekhti hai; model phir bhi
+# flat cartoon/painting-jaisi image de sakta hai. Ye Tier-1 heuristic
+# asal output bytes dekhta hai: bahut kam quantized rang + lagbhag har
+# padosi pixel ek jaisa (flat colour) = cartoon/solid jaisa, reject.
+# Ye semantic/CLIP jaanch NAHI hai: textured painting ya galat subject
+# wali photo isse pass ho sakti hai (NOT VERIFIED, calibrated
+# confidence bhi nahi hai isliye confidence=None). Threshold asal
+# photo-proof images (uniq 116-127, flat 0.475-0.572) aur synthetic
+# flat-cartoon (uniq 4-20, flat >=0.98) / solid (uniq 1, flat 1.0)
+# par calibrate hue; B&W textured aur blurry textured pass rehte hain
+# kyunki flat-fraction kam hota hai. Fail-closed: corrupt/oversize/
+# PIL-missing sab reject, draft ka fail-open (True) nahi liya gaya.
+# ---------------------------------------------------------------------------
+_IMAGE_GATE_MAX_BYTES = 25 * 1024 * 1024
+_IMAGE_GATE_MAX_UNIQ = 32
+_IMAGE_GATE_MIN_FLAT = 0.90
+
+
+def validate_real_photo_image(data, prompt=None):
+    """Generated image bytes ko flat cartoon/solid ke liye jaancho.
+
+    Returns dict {is_real_photo, confidence(None), reason, method,
+    metrics}. data bytes/bytearray na ho to TypeError; corrupt ya
+    oversize image par is_real_photo=False (raise nahi), taaki caller
+    agle route par ja sake. prompt diya ho aur usme banned style ho
+    to bhi False.
+    """
+    if isinstance(data, bool) or not isinstance(data, (bytes, bytearray)):
+        raise TypeError("image data must be bytes")
+    if prompt is not None:
+        if not isinstance(prompt, str):
+            raise TypeError("prompt must be a string or None")
+        banned = banned_style_in(prompt)
+        if banned is not None:
+            return {"is_real_photo": False, "confidence": None,
+                    "reason": f"banned style in prompt: {banned}",
+                    "method": "heuristic-flat-colour-v1", "metrics": {}}
+    if not data or len(data) > _IMAGE_GATE_MAX_BYTES:
+        return {"is_real_photo": False, "confidence": None,
+                "reason": f"bad image size {len(data)}",
+                "method": "heuristic-flat-colour-v1", "metrics": {}}
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(bytes(data))) as im:
+            im.load()
+            width, height = im.size
+            thumb = im.convert("RGB")
+        thumb.thumbnail((160, 160), Image.NEAREST)
+        tw, th = thumb.size
+        pixels = list(thumb.getdata())
+    except Exception:
+        return {"is_real_photo": False, "confidence": None,
+                "reason": "image decode fail",
+                "method": "heuristic-flat-colour-v1", "metrics": {}}
+    if tw < 2 or th < 2 or not pixels:
+        return {"is_real_photo": False, "confidence": None,
+                "reason": "image too small to assess",
+                "method": "heuristic-flat-colour-v1",
+                "metrics": {"width": width, "height": height}}
+    quantized = [(r >> 5, g >> 5, b >> 5) for r, g, b in pixels]
+    gray = [(r * 299 + g * 587 + b * 114) // 1000 for r, g, b in pixels]
+    flat = total = 0
+    grad_sq = 0.0
+    for y in range(th):
+        base = y * tw
+        for x in range(tw):
+            i = base + x
+            if x + 1 < tw:
+                total += 1
+                flat += quantized[i] == quantized[i + 1]
+                d = gray[i] - gray[i + 1]
+                grad_sq += d * d
+            if y + 1 < th:
+                total += 1
+                flat += quantized[i] == quantized[i + tw]
+                d = gray[i] - gray[i + tw]
+                grad_sq += d * d
+    uniq = len(set(quantized))
+    flat_fraction = flat / total if total else 1.0
+    metrics = {
+        "width": width, "height": height,
+        "unique_quantized_colours": uniq,
+        "flat_neighbour_fraction": round(flat_fraction, 4),
+        "gradient_variance": round(grad_sq / total, 2) if total else 0.0,
+    }
+    if uniq <= _IMAGE_GATE_MAX_UNIQ and flat_fraction >= _IMAGE_GATE_MIN_FLAT:
+        return {"is_real_photo": False, "confidence": None,
+                "reason": ("flat-colour cartoon/solid-like image "
+                           f"(uniq={uniq}, flat={flat_fraction:.3f})"),
+                "method": "heuristic-flat-colour-v1", "metrics": metrics}
+    return {"is_real_photo": True, "confidence": None,
+            "reason": "not flat-colour cartoon/solid-like",
+            "method": "heuristic-flat-colour-v1", "metrics": metrics}

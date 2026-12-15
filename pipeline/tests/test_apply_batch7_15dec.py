@@ -85,8 +85,15 @@ def main():
                         ("bakchodi", ["Exam kal hai bhai", "Syllabus aaj khula",
                                       "Notes dost ke paas", "Neend meri gayab"])):
         ok(f"quality {kind} voice pass",
-           rf.quality_gate(imgs, lines, kind, meta,
-                           bg_source="per-line photo via cloudflare")["ok"])
+           rf.quality_gate(
+               imgs, lines, kind, meta,
+               bg_source="per-line photo via cloudflare",
+               visual_reviews=[
+                   {"line_id": i,
+                    "image_sha256": rf.photo_review_key(imgs[i]),
+                    "subject_match": True, "photorealistic": True,
+                    "face_status": "not_present", "detail_ok": True}
+                   for i in range(len(imgs))])["ok"])
         ok(f"quality {kind} bina voice fail",
            not rf.quality_gate(imgs, lines, kind, {"voice": False})["ok"])
         bad = dict(meta, voice_line_durations=[2.0] * 3)

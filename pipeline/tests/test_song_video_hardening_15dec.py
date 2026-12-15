@@ -114,5 +114,75 @@ class Batch22RealCodeAdaptation(unittest.TestCase):
                     bg_source="test")
             self.assertEqual(os.listdir(outside), [])
 
+    def test_video_transitions_are_dissolves(self):
+        graph, _total = sv._xfade_filter([2.0, 3.0, 4.0])
+        self.assertIn("xfade=transition=dissolve:duration=0.3:offset=1.70", graph)
+        self.assertIn("xfade=transition=dissolve:duration=0.3:offset=4.40", graph)
+        self.assertNotIn("fadeblack", graph)
+
+    def test_vertical_lyrics_fit_caption_safe_zone(self):
+        import reel_factory as rf
+        import safe_zones
+        from PIL import Image, ImageDraw, ImageFont
+
+        line = "Abhi shok ke liye likhta hu aur dil se gaata hu"
+        boxes, size = sv._word_layout(line, 1080, 1920)
+        font = ImageFont.truetype(rf.SERIF, size)
+        probe = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+        x0, y0, width, height = safe_zones.ZONES_9X16["caption"]
+        for box in boxes:
+            box_width = int(probe.textlength(box["word"], font=font)) + 2
+            box_height = int(size * 1.2)
+            self.assertTrue(safe_zones.check_box(
+                (box["x"], box["y"], box_width, box_height), "9x16")["ok"])
+            self.assertGreaterEqual(box["x"], x0)
+            self.assertGreaterEqual(box["y"], y0)
+            self.assertLessEqual(box["x"] + box_width, x0 + width)
+            self.assertLessEqual(box["y"] + box_height, y0 + height)
+
+    def test_vertical_pill_fits_safe_zone(self):
+        import reel_factory as rf
+        import safe_zones
+        from PIL import ImageDraw, ImageFont
+
+        label = "FrameWala  Gaana"
+        sv._pill(Image.new("RGB", (1080, 1920)), label)
+        font = ImageFont.truetype(rf.SANS, 40)
+        text_width = ImageDraw.Draw(Image.new("RGB", (10, 10))).textlength(
+            label, font=font)
+        x0, y0, width, height = safe_zones.ZONES_9X16["safe"]
+        self.assertTrue(safe_zones.check_box(
+            (x0, y0, int(text_width) + 97, 72), "9x16")["ok"])
+
+    def test_vertical_pill_scales_for_non_1080x1920(self):
+        # Pill safe-zone origin 1080x1920 ke liye hai; chhote vertical
+        # frame (720x1280) par same sx,sy factor se scale hona chahiye —
+        # nahi toh pill 1080x1920 origin par hi banti (galat jagah).
+        from PIL import Image
+
+        label = "FrameWala  Gaana"
+        frame = Image.new("RGB", (720, 1280))
+        sv._pill(frame, label)
+
+        # Accent dot (255,140,40) ke saare pixel — centroid = asal jagah.
+        sx_all, sy_all = [], []
+        px = frame.load()
+        for y in range(frame.height):
+            for x in range(frame.width):
+                r, g, b = px[x, y]
+                if abs(r - 255) <= 8 and abs(g - 140) <= 8 and abs(b - 40) <= 8:
+                    sx_all.append(x)
+                    sy_all.append(y)
+        self.assertGreater(len(sx_all), 0, "accent dot nahi mila")
+        cx = sum(sx_all) / len(sx_all)
+        cy = sum(sy_all) / len(sy_all)
+        # Scaled origin: safe (60,240) * (720/1080, 1280/1920) = (40,160);
+        # dot centre ~ +38x, +36y se ~ (65,184). Phir bhi 1080x1920 dot
+        # (98,276) se bahut door — scaling lagni chahiye.
+        self.assertLess(cy, 230, f"dot y={cy:.1f} scaled nahi (unscaled ~276)")
+        self.assertGreater(cx, 40, f"dot x={cx:.1f} off")
+        self.assertLess(cx, 90, f"dot x={cx:.1f} off")
+
+
 if __name__ == "__main__":
     unittest.main()

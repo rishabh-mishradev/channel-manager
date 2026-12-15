@@ -1,4 +1,4 @@
-import os, sys, socket, tempfile, json
+import os, sys, socket, tempfile, json, hashlib
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 os.environ["IG_TOKEN_RAMTECH"]="fake-test-token"
 import posting, comment_dm_engine as dm, guardrails, ramtech_p0 as rp, generation_jobs as gj
@@ -9,7 +9,7 @@ ok=fail=0
 def chk(name, cond):
     global ok,fail
     print(("PASS" if cond else "FAIL"),name); ok+=bool(cond); fail+=not cond
-def reply(): return {"id":"r1","comment_id":"c1","channel":"ramtech","platform":"instagram","action":"public_reply","draft":"hi","status":"APPROVED","dedup_key":"d1"}
+def reply(): return {"id":"r1","comment_id":"c1","channel":"ramtech","platform":"instagram","action":"public_reply","draft":"hi","status":"APPROVED","dedup_key":hashlib.sha256(b"ramtech:c1").hexdigest()[:16]}
 # timeout -> outcome_unknown, retry blocked, persist attempting first
 st={"replies":[],"replyLedger":[]}; seen=[]
 r=dm.send_reply(reply(),state=st,opener=lambda *a,**k:(_ for _ in ()).throw(socket.timeout("t")),persist=lambda s:seen.append(s["replyLedger"][0]["status"]))

@@ -5,7 +5,33 @@
 *.key
 *.pem
 *token*.json
+*token*.yaml
+*token*.yml
+*token*.toml
+*token*.cfg
+*token*.ini
 credentials*
+credential*
+# secret* broad NAHI — tools/secret_scan.py takra jata hai; sirf data-file roop
+secret*.json
+secret*.txt
+secret*.yaml
+secret*.yml
+secrets*.json
+secrets*.txt
+secrets*.yaml
+secrets*.yml
+*.log
+*.bak
+*.swp
+*.swo
+*.tmp
+*.temp
+*.orig
+*.rej
+*.db
+*.sqlite
+*.sqlite3
 
 # Generated media / outputs
 output/
@@ -22,6 +48,8 @@ channel-manager-phone-v3.html
 channel-manager-phone-v4.html
 channel-manager-phone-v5.html
 channel-manager-phone-v6.html
+# v7 ka byte-identical legacy duplicate (md5 mila) — drift guard; delete owner faisla
+channel-manager-live.html
 design-*-preview.png
 
 # Python / tooling
@@ -55,6 +83,7 @@ session.cookie
 
 # SSH private keys (beyond *.key)
 id_rsa
+id_dsa
 id_ecdsa
 id_ed25519
 *.ssh_key
@@ -74,9 +103,17 @@ id_ed25519
 channel-manager-backup*.json
 channel-manager-backup*.zip
 
-# Auth JSON — CAUTION: if the codebase legitimately uses auth.json as a
-# config file, rename it (e.g. auth.config.json) and update references.
-# auth.json jaan-boojh kar ignore NAHI — asal code file galti se ruk sakti hai
+# Auth JSON — koi asal auth.json/code reference repo mein nahi (15 Dec jaanch);
+# secret-shape naam hai, isliye ignore. Template chahiye toh auth.example.json
+# (yeh pattern use nahi rokta).
+auth.json
+auth.json.*
+!auth.example.json
 
-# Generated nightly pack (test/nightly output, repo mein nahi)
+# Generated nightly/checklist output (repo mein nahi; artifact mein jata hai)
+# Bina slash wala pattern har level par lagta hai (pipeline/ wala bhi).
 nightly-pack.json
+nightly-summary.json
+checklist-report.json
+# pipeline/prompt_history.json jaan-boojh kar ignore NAHI — woh seed/history
+# file hai jo repo mein rehti hai (sirf hash, koi secret nahi).

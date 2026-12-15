@@ -25,15 +25,26 @@ class _CleanDead(unittest.TestCase):
         gen_images._dead_routes.clear()
 
 
+def _textured(w, h):
+    # Solid rang ab real-photo image gate (flat cartoon/solid) se
+    # reject hota hai; success fixture asal photo jaisi textured ho.
+    import random
+    rnd = random.Random(7)
+    im = Image.new("RGB", (w, h))
+    im.putdata([(rnd.randrange(256), rnd.randrange(256),
+                 rnd.randrange(256)) for _ in range(w * h)])
+    return im
+
+
 def make_image(w, h, fmt="PNG"):
     buf = io.BytesIO()
-    Image.new("RGB", (w, h), "red").save(buf, format=fmt)
+    _textured(w, h).save(buf, format=fmt)
     return buf.getvalue()
 
 
 def make_image_with_orientation(w, h, orientation):
     buf = io.BytesIO()
-    im = Image.new("RGB", (w, h), "red")
+    im = _textured(w, h)
     exif = Image.Exif()
     exif[274] = orientation
     im.save(buf, format="JPEG", exif=exif)

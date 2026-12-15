@@ -236,7 +236,7 @@ class TestRealworldLearningCycleHardened(unittest.TestCase):
     def test_secret_url_userinfo_blocked(self):
         records = [{
             "id": "r1",
-            "source": "https://user:pass12345@example.com",
+            "source": "https://user:FAKEpass12345@example.com",
             "views": 100,
         }]
         cfg = self._cfg(records=records)

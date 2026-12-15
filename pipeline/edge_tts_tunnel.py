@@ -42,6 +42,92 @@ _FORBIDDEN_TEXT_RANGES = (
 )
 _DEVANAGARI_RANGES = ((0x0900, 0x097F), (0xA8E0, 0xA8FF), (0x1CD0, 0x1CFF))
 
+# Channel pace profile (Batch26 lane E, 15 Dec 2026). Naam asal code
+# wale hain: snap (=SnapBakchod), ramtech (=RamTech Labs),
+# editing (=FrameWala). Shayari snap par hai, editing/FrameWala par
+# NAHI — draft ki woh galti yahan sudhri hai, aur shayari/bakchodi
+# kind editing/ramtech par maangna ValueError hai taaki galti chup-
+# chaap dusre channel ki pace na ban jaye.
+# Rate/pitch asal chalte profile se liye hain (reel_factory
+# VOICE_PROFILES): shayari -8%/+2Hz, bakchodi -4%/+0Hz. Draft ke
+# anumaanit +15% comedy / -10% FrameWala-shayari reject — asal
+# comedy dheemi hi chalti hai, tez karne se sar-sar badhega.
+# RamTech/FrameWala par abhi voiceover profile hai hi nahi (bed
+# chalta hai), isliye wahan neutral default (+0%/+0Hz) hai, koi
+# invented pace nahi. Sar-sar kam karne ka asal jod shayari mein
+# har misre ke baad thahraav hai (prepare_pace_text), sirf rate nahi.
+CHANNEL_PACE_PROFILES = {
+    "snap": {
+        "shayari": {"rate": "-8%", "pitch": "+2Hz", "pause_lines": True},
+        "bakchodi": {"rate": "-4%", "pitch": "+0Hz", "pause_lines": False},
+    },
+    "ramtech": {
+        "ramtech": {"rate": "+0%", "pitch": "+0Hz", "pause_lines": False},
+    },
+    "editing": {
+        "editing": {"rate": "+0%", "pitch": "+0Hz", "pause_lines": False},
+    },
+}
+# Asal code mein snap comedy ko bakchodi bhi kehte hain
+# (channel_manifest weekly mein "comedy", reel_factory mein
+# "bakchodi") — dono ek hi profile par jayein.
+_KIND_ALIASES = {"comedy": "bakchodi"}
+_DEFAULT_KIND = {"snap": "shayari", "ramtech": "ramtech",
+                 "editing": "editing"}
+
+
+def channel_pace_profile(channel, kind=None):
+    """(channel, kind) ka pace profile copy mein do.
+
+    snap bina kind ke shayari pace par jata hai (dheema = sar-sar
+    surakshit); bakchodi ke liye kind spasht dena hoga. Ajnabi
+    channel/kind par ValueError — silent default invented channel
+    ki galti chhupa deta."""
+    if not isinstance(channel, str) or channel not in CHANNEL_PACE_PROFILES:
+        raise ValueError(f"unknown channel: {channel!r} "
+                         "(snap/ramtech/editing)")
+    if kind is None:
+        kind = _DEFAULT_KIND[channel]
+    if not isinstance(kind, str):
+        raise ValueError(f"unknown kind: {kind!r}")
+    kind = _KIND_ALIASES.get(kind.strip().lower(), kind.strip().lower())
+    prof = CHANNEL_PACE_PROFILES[channel].get(kind)
+    if prof is None:
+        raise ValueError(f"kind {kind!r} channel {channel!r} par nahi hai")
+    return {"channel": channel, "kind": kind, **prof}
+
+
+# Line ke aakhir mein ye ho toh thahraav pehle se hai, danda dobara nahi.
+_LINE_END_PUNCT = "।.!?…,:;"
+
+
+def prepare_pace_text(text, channel, kind=None):
+    """Shayari (sirf snap) mein har misre ke baad thahraav jodo.
+
+    Jo line terminal punctuation par khatm nahi hoti, uske aakhir
+    mein danda (।) lagta hai taaki Edge TTS misron ko ek saans mein
+    sar-sar na bole. Baaki channel/kind par text jaise-ka-taisa.
+    Devanagari ZWJ/ZWNJ ko haath nahi lagta — koi strip/normalize
+    nahi, aur jo line ZWJ/ZWNJ par khatm ho (adhoora conjunct) us
+    par danda nahi lagta warna shaping tootegi. Forbidden char
+    yahan saaf NAHI hote; synth ki jaanch unhe waise hi rokegi.
+    Idempotent hai: dobara chalane par dusra danda nahi lagta."""
+    prof = channel_pace_profile(channel, kind)
+    if not isinstance(text, str):
+        raise ValueError("text must be a string")
+    if not prof["pause_lines"]:
+        return text
+    out_lines = []
+    for line in text.split("\n"):
+        core = line.rstrip(" \t\r")
+        tail = line[len(core):]
+        if (not core or core[-1] in _LINE_END_PUNCT
+                or ord(core[-1]) in (0x200C, 0x200D)):
+            out_lines.append(line)
+        else:
+            out_lines.append(core + "।" + tail)
+    return "\n".join(out_lines)
+
 
 def _is_devanagari(ch):
     return bool(ch) and any(lo <= ord(ch) <= hi
@@ -184,7 +270,22 @@ def tunnel():
         raise
 
 
-async def synth(text, voice, out, rate="+0%", pitch="+0Hz"):
+async def synth(text, voice, out, rate="+0%", pitch="+0Hz",
+                channel=None, kind=None):
+    # Channel diya ho toh pace profile lagega: jo rate/pitch caller
+    # ne default par chhoda hai woh profile se bharega, spasht diya
+    # hua (non-default) rate/pitch profile ko override karega.
+    # Neutral (+0%/+0Hz) zabardasti chahiye toh channel mat do.
+    # Channel na ho toh purana vyavhaar bilkul waisa hi hai —
+    # reel_factory jaise caller apna rate/pitch khud dete hain.
+    if channel is not None or kind is not None:
+        prof = channel_pace_profile(channel, kind)
+        if rate == "+0%":
+            rate = prof["rate"]
+        if pitch == "+0Hz":
+            pitch = prof["pitch"]
+        if isinstance(text, str):
+            text = prepare_pace_text(text, channel, kind)
     # ---------- input validation (before any network) ----------
     if not isinstance(text, str) or not text.strip():
         raise ValueError("text must be a non-blank string")
@@ -321,19 +422,56 @@ async def synth(text, voice, out, rate="+0%", pitch="+0Hz"):
     print(out_abs, len(audio))
 
 
+def _parse_cli_args(args):
+    """TEXT VOICE OUT [RATE] [PITCH] [--channel CH] [--kind KIND].
+
+    Purana positional roop bilkul waisa hi chalta hai; channel/kind
+    flag subprocess caller ko pace profile tak pahunchata hai.
+    Ajnabi ya dohra flag ValueError — chup-chaap ignore nahi."""
+    positional, channel, kind = [], None, None
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg in ("--channel", "--kind"):
+            if i + 1 >= len(args):
+                raise ValueError(f"{arg} ke baad value chahiye")
+            if arg == "--channel":
+                if channel is not None:
+                    raise ValueError("--channel do baar diya")
+                channel = args[i + 1]
+            else:
+                if kind is not None:
+                    raise ValueError("--kind do baar diya")
+                kind = args[i + 1]
+            i += 2
+        elif arg.startswith("--"):
+            raise ValueError(f"unknown flag: {arg}")
+        else:
+            positional.append(arg)
+            i += 1
+    if len(positional) not in (3, 4, 5):
+        raise ValueError(
+            "usage: edge_tts_tunnel.py TEXT VOICE OUT [RATE] [PITCH] "
+            "[--channel snap|ramtech|editing] [--kind KIND]")
+    return {
+        "text": positional[0], "voice": positional[1],
+        "out": positional[2],
+        "rate": positional[3] if len(positional) >= 4 else "+0%",
+        "pitch": positional[4] if len(positional) >= 5 else "+0Hz",
+        "channel": channel, "kind": kind,
+    }
+
+
 if __name__ == "__main__":
-    args = sys.argv[1:]
-    if len(args) not in (3, 4, 5):
-        print(
-            "usage: edge_tts_tunnel.py TEXT VOICE OUT [RATE] [PITCH]",
-            file=sys.stderr,
-        )
-        sys.exit(2)
-    text, voice, out = args[0], args[1], args[2]
-    rate = args[3] if len(args) >= 4 else "+0%"
-    pitch = args[4] if len(args) >= 5 else "+0Hz"
     try:
-        asyncio.run(synth(text, voice, out, rate, pitch))
+        cli = _parse_cli_args(sys.argv[1:])
+    except ValueError as e:
+        print(str(e), file=sys.stderr)
+        sys.exit(2)
+    try:
+        asyncio.run(synth(cli["text"], cli["voice"], cli["out"],
+                          cli["rate"], cli["pitch"],
+                          channel=cli["channel"], kind=cli["kind"]))
     except Exception as e:
         print(f"error: {e}", file=sys.stderr)
         sys.exit(1)

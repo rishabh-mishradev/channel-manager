@@ -102,11 +102,20 @@ def _clean_text(text):
     return _CONTROL_CHARS_RE.sub('', text)
 
 
+_KEY_SHAPE_RE = re.compile(
+    r'(?:sk-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}'
+    r'|gsk_[A-Za-z0-9]{8,}|nvapi-[A-Za-z0-9_-]{8,}'
+    r'|\d{8,10}:[A-Za-z0-9_-]{35})')
+_BEARER_RE = re.compile(r'(?i)\bBearer\s+\S+')
+
+
 def _scrub_secrets(text):
     """Redact API keys, phone numbers, and emails from a string."""
     if not isinstance(text, str):
         return text
     text = _API_KEY_VALUE_RE.sub(r'\1[REDACTED]', text)
+    text = _BEARER_RE.sub('Bearer [REDACTED]', text)
+    text = _KEY_SHAPE_RE.sub('[REDACTED]', text)
     text = _PHONE_RE.sub('[REDACTED]', text)
     text = _EMAIL_RE.sub('[REDACTED]', text)
     return text
@@ -683,6 +692,85 @@ def collect(queries=("hindi shayari reel", "cafe qr ordering", "wedding editing 
     except Exception as e:
         out.append({"source": "rishabh-saved", "error": _sanitize_error(e)})
     return out
+
+
+_DIGEST_MAX_ITEMS = 10
+_DIGEST_MAX_TEXT = 160
+
+
+def _digest_text(value, cap=_DIGEST_MAX_TEXT):
+    if not isinstance(value, str):
+        return ""
+    return _clean_text(_scrub_secrets(value)).strip()[:cap]
+
+
+def _digest_rows(value):
+    if isinstance(value, (list, tuple)):
+        return [r for r in value[:200] if isinstance(r, dict)
+                and not r.get("error")]
+    return []
+
+
+def build_research_digest(trends=None, competitor_videos=None,
+                          saved_links=None):
+    """Research -> chhota digest jo dynamic prompt tak ja sake.
+
+    Competitor se SIRF technique: title/script copy nahi — sirf
+    pattern ke sanket (sawaal/number hook, title lambai bucket,
+    duration bucket) + saboot (views/duration, null = None, 0 nahi).
+    Trend topic aur saved note scrub + cap ke saath; saved URL
+    digest mein kabhi nahi (query-string secret leak rokne ko).
+    Khaali/galat input par khaali digest, crash nahi. IDEA_ONLY.
+    """
+    topics, seen = [], set()
+    for row in _digest_rows(trends):
+        topic = _digest_text(row.get("topic") or row.get("title"))
+        if topic and topic.lower() not in seen:
+            seen.add(topic.lower())
+            topics.append(topic)
+        if len(topics) >= _DIGEST_MAX_ITEMS:
+            break
+    techniques = []
+    for row in _digest_rows(competitor_videos):
+        title = row.get("title") or row.get("topic")
+        if not isinstance(title, str) or not title.strip():
+            continue
+        clean_title = _clean_text(title).strip()
+        dur = row.get("duration_seconds")
+        dur = dur if isinstance(dur, int) and not isinstance(dur, bool) \
+            and 0 <= dur <= MAX_DURATION_SECONDS else None
+        techniques.append({
+            "hook_has_question": "?" in clean_title,
+            "hook_has_number": any(ch.isdigit() for ch in clean_title),
+            "title_length_bucket": ("short" if len(clean_title) <= 40
+                                    else "medium" if len(clean_title) <= 80
+                                    else "long"),
+            "duration_bucket": (None if dur is None else
+                                "short" if dur <= 60 else
+                                "medium" if dur <= 180 else "long"),
+            "duration_seconds": dur,
+            "views": _parse_count(row.get("views")),
+            "technique_only": True})
+        if len(techniques) >= _DIGEST_MAX_ITEMS:
+            break
+    notes, seen_notes = [], set()
+    for row in _digest_rows(saved_links):
+        note = _digest_text(row.get("note") or row.get("topic")
+                            or row.get("title"))
+        if note and note.lower() not in seen_notes:
+            seen_notes.add(note.lower())
+            notes.append(note)
+        if len(notes) >= _DIGEST_MAX_ITEMS:
+            break
+    return {"topics": topics, "competitor_techniques": techniques,
+            "saved_notes": notes,
+            "counts": {"topics": len(topics),
+                       "competitor_techniques": len(techniques),
+                       "saved_notes": len(notes)},
+            "technique_only": True,
+            "copy_warning": "competitor title/script copy mat karo, "
+                            "sirf technique seekho",
+            "status": "IDEA_ONLY", "publishing_permission": False}
 
 
 if __name__ == "__main__":

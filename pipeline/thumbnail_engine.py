@@ -212,6 +212,43 @@ h1{{font-size:96px;line-height:1.08;margin:36px 0;font-weight:900}}
 </body></html>"""
 
 
+def _stroke_for(text_c):
+    """Title stroke text ke opposite rang ka — Mercury draft ka
+    contrast(text,bg)<3 wala hisaab ulta tha (gate pehle hi
+    >=4.5 pakka karta hai, aur safed text par safed stroke
+    akshar ghula deta). Halke text par kaala, gehre par safed."""
+    black, white = (0, 0, 0), (255, 255, 255)
+    return (black if contrast_ratio(text_c, black)
+            >= contrast_ratio(text_c, white) else white)
+
+
+def _cover_crop_box(img_w, img_h):
+    """1280x720 cover-crop box, upar ki taraf bias — chehre
+    aam taur par frame ke upari hisse mein hote hain, centre
+    crop portrait photo mein sir kaat deta tha. Ye face
+    detection NAHI hai (cv2 uplabdh nahi), sirf bias hai."""
+    x = max(0, (img_w - 1280) // 2)
+    y = max(0, (img_h - 720) // 3)
+    return (x, y, x + 1280, y + 720)
+
+
+# Flat/blank background gate: downscale sample mein itne se kam
+# unique rang = asal photo nahi (solid/flat illustration).
+# Ye cartoon detector NAHI hai — JPEG cartoon mein artifacts
+# se hazaaron rang aa jate hain, woh isse nahi pakda jayega;
+# asal rok prompt-side real-photo rules + owner review hai.
+_FLAT_MAX_UNIQUE_COLORS = 64
+
+
+def _reject_flat_bg(img):
+    sample = img.resize((256, 144))
+    colors = sample.getcolors(maxcolors=256 * 144)
+    if colors is not None and len(colors) < _FLAT_MAX_UNIQUE_COLORS:
+        raise ValueError(
+            "bg_image flat/blank lagti hai — asal photo chahiye, "
+            "flat illustration/cartoon nahi")
+
+
 def _load_bg(path):
     if isinstance(path, bool) or not isinstance(path, str):
         raise TypeError("bg_image must be str or None")
@@ -245,7 +282,9 @@ def _load_bg(path):
         im2 = ImageOps.exif_transpose(im)
         try:
             im2.load()
-            return im2.convert("RGB")
+            rgb = im2.convert("RGB")
+            _reject_flat_bg(rgb)
+            return rgb
         finally:
             if im2 is not im:
                 im2.close()
@@ -361,8 +400,7 @@ def render_thumbnail(title, channel, out_png, variant="A", bg_image=None):
         img = _load_bg(bg_image)
         scale = max(1280 / img.width, 720 / img.height)
         img = img.resize((int(img.width * scale) + 1, int(img.height * scale) + 1))
-        x, y = (img.width - 1280) // 2, (img.height - 720) // 2
-        img = img.crop((x, y, x + 1280, y + 720))
+        img = img.crop(_cover_crop_box(img.width, img.height))
         strip = Image.new("RGB", (860, 720), bg)
         img.paste(strip, (0, 0))
     else:
@@ -406,15 +444,29 @@ def render_thumbnail(title, channel, out_png, variant="A", bg_image=None):
            fill=badge_text_c, anchor="lm")
 
     y = 170
+    title_ink = None
     for line in lines:
         d.text((62, y), line, font=font, fill=text_c,
-               stroke_width=2, stroke_fill=(0, 0, 0))
+               stroke_width=2, stroke_fill=_stroke_for(text_c))
+        ink = d.textbbox((62, y), line, font=font, stroke_width=2)
+        title_ink = ink if title_ink is None else (
+            min(title_ink[0], ink[0]), min(title_ink[1], ink[1]),
+            max(title_ink[2], ink[2]), max(title_ink[3], ink[3]))
         y += int(size * 1.12)
 
     cta_font = ImageFont.truetype(fp, 42)
     d.text((62, 620), b["cta"], font=cta_font, fill=cta_c)
+    cta_ink = d.textbbox((62, 620), b["cta"], font=cta_font)
 
-    title_box = (62, 170, max(1, widest), max(1, y - 170))
+    # Safe-zone boxes (x, y, w, h) hain — safe_zones._validate_box
+    # ka yahi format hai. Mercury draft ne inhe (x1,y1,x2,y2)
+    # samajh kar 'inverted/critical' kaha tha, woh galat tha:
+    # badge box asal badge se exact milta tha. Title/CTA box ab
+    # andaze (widest/50px) ki jagah asal ink bbox se bante hain
+    # (CTA ink 675 tak jata tha, purana box 670 par rukta tha).
+    title_box = (title_ink[0], title_ink[1],
+                 max(1, title_ink[2] - title_ink[0]),
+                 max(1, title_ink[3] - title_ink[1]))
 
     # Contrast already validated in _compute_colors, but keep explicit checks
     # for clarity (they will pass).
@@ -422,10 +474,11 @@ def render_thumbnail(title, channel, out_png, variant="A", bg_image=None):
     badge_ratio = contrast_ratio(badge_text_c, accent)
     cta_ratio = contrast_ratio(cta_c, bg)
 
-    # Safe-zone gate
+    # Safe-zone gate — boxes (x, y, w, h)
     badge_box = (60, 56, badge_w, 60)
-    cta_w = d.textlength(b["cta"], font=cta_font)
-    cta_box = (62, 620, max(1, cta_w), 50)
+    cta_box = (cta_ink[0], cta_ink[1],
+               max(1, cta_ink[2] - cta_ink[0]),
+               max(1, cta_ink[3] - cta_ink[1]))
     try:
         layout = check_layout({"title": title_box, "badge": badge_box,
                                "cta": cta_box}, "thumb")
@@ -445,6 +498,8 @@ def render_thumbnail(title, channel, out_png, variant="A", bg_image=None):
             "contrast_text_bg": ratio,
             "contrast_badge": badge_ratio, "contrast_cta": cta_ratio,
             "safe_zone": layout,
+            "boxes": {"title": title_box, "badge": badge_box,
+                      "cta": cta_box},
             "bg_image_used": variant == "C",
             "bytes": os.path.getsize(out_png)}
 

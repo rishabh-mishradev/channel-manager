@@ -379,9 +379,47 @@ class TestLLM(unittest.TestCase):
 
         calls = []
 
+        # 15 Dec faisla kram: NVIDIA -> Groq -> Gemini
         def fake_openai(url, key, model, prompt):
             calls.append(("openai", url))
-            raise RuntimeError("groq fail")
+            if "nvidia" in url:
+                raise RuntimeError("nvidia fail")
+            return "groq script"
+
+        def fake_gemini(prompt):
+            calls.append(("gemini",))
+            return "gemini script"
+
+        dpe._openai_chat = fake_openai
+        dpe._gemini_generate = fake_gemini
+
+        try:
+            src, text = dpe._llm("test prompt")
+            self.assertEqual(src, "groq")
+            self.assertEqual(text, "groq script")
+            self.assertEqual(len(calls), 2)
+            self.assertIn("nvidia", calls[0][1])
+            self.assertIn("groq", calls[1][1])
+        finally:
+            dpe._openai_chat = original_openai
+            dpe._gemini_generate = original_gemini
+            del os.environ["GROQ_API_KEY"]
+            del os.environ["GEMINI_API_KEY"]
+            del os.environ["NVIDIA_API_KEY"]
+
+    def test_llm_fallback_gemini_last(self):
+        os.environ["GROQ_API_KEY"] = "test-groq"
+        os.environ["GEMINI_API_KEY"] = "test-gemini"
+        os.environ["NVIDIA_API_KEY"] = "test-nvidia"
+
+        original_openai = dpe._openai_chat
+        original_gemini = dpe._gemini_generate
+
+        calls = []
+
+        def fake_openai(url, key, model, prompt):
+            calls.append(("openai", url))
+            raise RuntimeError("fail")
 
         def fake_gemini(prompt):
             calls.append(("gemini",))
@@ -394,43 +432,10 @@ class TestLLM(unittest.TestCase):
             src, text = dpe._llm("test prompt")
             self.assertEqual(src, "gemini")
             self.assertEqual(text, "gemini script")
-            self.assertEqual(calls[0][0], "openai")
-            self.assertEqual(calls[1][0], "gemini")
-        finally:
-            dpe._openai_chat = original_openai
-            dpe._gemini_generate = original_gemini
-            del os.environ["GROQ_API_KEY"]
-            del os.environ["GEMINI_API_KEY"]
-            del os.environ["NVIDIA_API_KEY"]
-
-    def test_llm_fallback_nvidia(self):
-        os.environ["GROQ_API_KEY"] = "test-groq"
-        os.environ["GEMINI_API_KEY"] = "test-gemini"
-        os.environ["NVIDIA_API_KEY"] = "test-nvidia"
-
-        original_openai = dpe._openai_chat
-        original_gemini = dpe._gemini_generate
-
-        calls = []
-
-        def fake_openai(url, key, model, prompt):
-            calls.append(("openai", url))
-            if "nvidia" in url:
-                return "nvidia script"
-            raise RuntimeError("fail")
-
-        def fake_gemini(prompt):
-            calls.append(("gemini",))
-            raise RuntimeError("gemini fail")
-
-        dpe._openai_chat = fake_openai
-        dpe._gemini_generate = fake_gemini
-
-        try:
-            src, text = dpe._llm("test prompt")
-            self.assertEqual(src, "nvidia-nemotron")
-            self.assertEqual(text, "nvidia script")
             self.assertEqual(len(calls), 3)
+            self.assertIn("nvidia", calls[0][1])
+            self.assertIn("groq", calls[1][1])
+            self.assertEqual(calls[2][0], "gemini")
         finally:
             dpe._openai_chat = original_openai
             dpe._gemini_generate = original_gemini

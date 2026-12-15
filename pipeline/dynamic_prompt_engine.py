@@ -220,11 +220,25 @@ def _safe_analytics(analytics):
             if row.get("views") is None:
                 continue
             views = _metric(row.get("views"), "views")
-            shares = _metric(row["shares"], "shares") if row.get("shares") is not None else 0
-            saves = _metric(row["saves"], "saves") if row.get("saves") is not None else 0
+            # Null metric kabhi 0 nahi — missing = None bacha rahe.
+            shares = _metric(row["shares"], "shares") if row.get("shares") is not None else None
+            saves = _metric(row["saves"], "saves") if row.get("saves") is not None else None
+            comments = _metric(row["comments"], "comments") if row.get("comments") is not None else None
         except (TypeError, ValueError):
             continue
+        dur = row.get("duration_seconds")
+        dur = dur if isinstance(dur, (int, float)) \
+            and not isinstance(dur, bool) and math.isfinite(dur) \
+            and 0 <= dur <= 315_360_000 else None
+        labels = {}
+        for key in ("hook", "format", "cta"):
+            raw = row.get(key) or row.get(key + "_type")
+            labels[key] = _scrub_secrets(_clean_control(raw)).strip()[:80] \
+                if isinstance(raw, str) and raw.strip() else None
         out.append({"views": views, "shares": shares, "saves": saves,
+                    "comments": comments, "duration_seconds": dur,
+                    "hook": labels["hook"], "format": labels["format"],
+                    "cta": labels["cta"],
                     "title": _sanitize_title(row.get("title"))})
         if len(out) >= _MAX_ANALYTICS:
             break
@@ -317,8 +331,152 @@ def _history_contains(hist, h):
     return any(item.strip().lower() == h_norm for item in hist)
 
 
+_MAX_PROMPT_CHARS = 4000
+_MAX_RESEARCH_CHARS = 1200
+_MIN_PROOF_VIDEOS = 100
+
+
+def _learn_from_proofs(analytics, min_videos=_MIN_PROOF_VIDEOS):
+    """Asal videos ke saboot se technique — copy nahi, daava saboot bina nahi.
+
+    min_videos (default 100) se kam valid-views rows par ready=False,
+    koi pattern/CTA/duration daava nahi. Kaafi data par top-quartile
+    (views se) mein sabse aam hook/format/CTA label + duration range,
+    har daave ke saath evidence count; jo field data mein nahi woh
+    None/khaali — invented kabhi nahi.
+    """
+    if isinstance(min_videos, bool) or not isinstance(min_videos, int) \
+            or min_videos < 1:
+        raise ValueError("min_videos positive int hona chahiye")
+    try:
+        rows = _safe_analytics(analytics)
+    except (TypeError, ValueError):
+        rows = []
+    n = len(rows)
+    base = {"ready": False, "n": n, "min_videos": min_videos,
+            "hook_patterns": [], "best_cta": None,
+            "best_duration_range": None, "confidence": "low",
+            "claim_allowed": False, "technique_only": True,
+            "publishing_permission": False}
+    if n < min_videos:
+        base["note"] = "saboot kam hai — technique daava nahi"
+        return base
+    ranked = sorted(rows, key=lambda r: r["views"], reverse=True)
+    top = ranked[:max(1, n // 4)]
+
+    def _common(key):
+        counts = {}
+        for r in top:
+            if r.get(key):
+                counts[r[key]] = counts.get(r[key], 0) + 1
+        if not counts:
+            return None, 0
+        label, count = max(sorted(counts.items()), key=lambda kv: kv[1])
+        return label, count
+
+    hook_label, hook_n = _common("hook")
+    format_label, format_n = _common("format")
+    cta_label, cta_n = _common("cta")
+    patterns = []
+    if hook_label:
+        patterns.append({"kind": "hook", "label": hook_label,
+                         "evidence_top": hook_n, "top_n": len(top)})
+    if format_label:
+        patterns.append({"kind": "format", "label": format_label,
+                         "evidence_top": format_n, "top_n": len(top)})
+    durations = [r["duration_seconds"] for r in top
+                 if r.get("duration_seconds") is not None]
+    base.update({
+        "ready": True, "top_n": len(top), "hook_patterns": patterns,
+        "best_cta": ({"label": cta_label, "evidence_top": cta_n,
+                      "top_n": len(top)} if cta_label else None),
+        "best_duration_range": ((min(durations), max(durations))
+                                if durations else None),
+        "duration_evidence_n": len(durations),
+        "confidence": "ok" if patterns or cta_label or durations else "low",
+        "claim_allowed": bool(patterns or cta_label or durations),
+        "note": "top-quartile technique, copy nahi"})
+    return base
+
+
+def _research_segment(research):
+    """build_research_digest() output -> capped, scrubbed prompt hissa.
+
+    Sirf topics/technique-sanket/notes; competitor title yahan bhi
+    nahi aata. Galat shape = khaali (research optional hai)."""
+    if not isinstance(research, dict):
+        return ""
+    parts = []
+
+    def _texts(key, cap_items, cap_chars):
+        vals = research.get(key)
+        if not isinstance(vals, (list, tuple)):
+            return []
+        out = []
+        for v in vals[:cap_items]:
+            if isinstance(v, str) and v.strip():
+                out.append(_scrub_secrets(_clean_control(v)).strip()
+                           [:cap_chars])
+        return [v for v in out if v]
+
+    topics = _texts("topics", 5, 120)
+    if topics:
+        parts.append("Trending topics: " + "; ".join(topics))
+    techs = research.get("competitor_techniques")
+    if isinstance(techs, (list, tuple)) and techs:
+        hints = []
+        for t in techs[:5]:
+            if not isinstance(t, dict):
+                continue
+            bits = []
+            if t.get("hook_has_question"):
+                bits.append("sawaal-hook")
+            if t.get("hook_has_number"):
+                bits.append("number-hook")
+            for key in ("title_length_bucket", "duration_bucket"):
+                v = t.get(key)
+                if v in ("short", "medium", "long"):
+                    bits.append(key.split("_")[0] + "=" + v)
+            if bits:
+                hints.append(",".join(bits))
+        if hints:
+            parts.append("Competitor technique (copy nahi, sirf andaaz): "
+                         + "; ".join(hints))
+    notes = _texts("saved_notes", 3, 120)
+    if notes:
+        parts.append("Saved notes: " + "; ".join(notes))
+    if not parts:
+        return ""
+    return (" Research: " + ". ".join(parts) + ".")[:_MAX_RESEARCH_CHARS]
+
+
+def _full_segment(research, learnings):
+    segment = _research_segment(research)
+    if learnings.get("claim_allowed"):
+        bits = [p["kind"] + "=" + p["label"]
+                for p in learnings["hook_patterns"]]
+        if learnings["best_cta"]:
+            bits.append("cta=" + learnings["best_cta"]["label"])
+        if learnings["best_duration_range"]:
+            lo, hi = learnings["best_duration_range"]
+            bits.append(f"duration={lo:g}-{hi:g}s")
+        segment += (" Saboot technique (n=%d, copy nahi): %s."
+                    % (learnings["n"], "; ".join(bits)))[:600]
+    return _scrub_secrets(segment)
+
+
+def _append_capped(prompt, segment):
+    """Prompt cap: brand/visual niyam kabhi na kate, research kate."""
+    if not segment:
+        return prompt
+    room = _MAX_PROMPT_CHARS - len(prompt)
+    if room <= 0:
+        return prompt
+    return prompt + segment[:room]
+
+
 def local_generate(channel, topic, analytics=None, history=None, seed=None,
-                   hook=None):
+                   hook=None, research=None):
     """hook: hook_rotation.next_hook() ka nateeja (dict) ya hook_line
     string. Hook prompt + hash dono mein jata hai — rotation badla toh
     prompt bhi asal mein badla, sirf naam ka hook nahi (14 Dec fix:
@@ -342,12 +500,19 @@ def local_generate(channel, topic, analytics=None, history=None, seed=None,
     b, blocks = BRAND_BIBLE[channel], BLOCKS[channel]
     combo = {k: rng.choice(v) for k, v in blocks.items()}
     prompt = _make_prompt(channel, topic, combo, hook_line, b)
+    # Research loop band: digest + 100-video saboot technique prompt
+    # tak, dono capped/scrubbed; saboot kam ho toh koi daava nahi.
+    learnings = _learn_from_proofs(ana)
+    segment = _full_segment(research, learnings)
+    prompt = _append_capped(prompt, segment)
     h = _hash(prompt)
     repeat = _history_contains(hist, h)
     out = {"channel": channel, "topic": topic, "prompt": prompt, "hash": h,
            "repeat_90d": repeat, "source": "local-dynamic-engine",
            "combo": combo,
            "analytics_note": analytics_weight(ana),
+           "learnings": learnings,
+           "research_used": bool(_research_segment(research)),
            "visual_rule": b["visual"], "forbidden": list(b["forbidden"])}
     if hook_line:
         out["hook_line"] = hook_line
@@ -364,10 +529,16 @@ def analytics_weight(analytics):
         analytics = []
     if not analytics:
         return "analytics abhi nahi — pehle hafte ka data aate hi seekhega"
-    best = max(analytics, key=lambda a: (a.get("views", 0) + 20 * a.get("shares", 0)
-                                         + 20 * a.get("saves", 0)))
+    # Null shares/saves 0 nahi: ranking views se, tie par sirf jaane
+    # hue shares/saves. Kam data (n<6) par winner daava nahi.
+    best = max(analytics, key=lambda a: (
+        a["views"], (a["shares"] or 0) + (a["saves"] or 0)
+        if a["shares"] is not None or a["saves"] is not None else -1))
     title = _scrub_secrets(str(best.get("title") or "?"))
-    return f"winner DNA: {title} ({best.get('views', 0)} views) — usi hook andaaz par naya angle"
+    if len(analytics) < 6:
+        return (f"provisional (n={len(analytics)}, daava nahi): {title} "
+                f"({best['views']:g} views)")
+    return f"winner DNA: {title} ({best['views']:g} views) — usi hook andaaz par naya angle"
 
 
 class _AuthSafeRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -574,7 +745,7 @@ def _validate_llm_script(script, channel):
     return True, ""
 
 
-def _find_unseen_combo(channel, topic, history, hook_line):
+def _find_unseen_combo(channel, topic, history, hook_line, segment=""):
     """Deterministically find a combo whose hash is not in history."""
     try:
         blocks = BLOCKS[channel]
@@ -586,7 +757,8 @@ def _find_unseen_combo(channel, topic, history, hook_line):
     b = BRAND_BIBLE.get(channel, {})
     for values in itertools.product(*[blocks[k] for k in keys]):
         combo = dict(zip(keys, values))
-        prompt = _make_prompt(channel, topic, combo, hook_line, b)
+        prompt = _append_capped(
+            _make_prompt(channel, topic, combo, hook_line, b), segment)
         h = _hash(prompt)
         if not _history_contains(history, h):
             return combo, prompt, h
@@ -594,7 +766,7 @@ def _find_unseen_combo(channel, topic, history, hook_line):
 
 
 def generate(channel, topic, analytics=None, history=None, seed=None,
-             use_llm=True, hook=None, max_attempts=40):
+             use_llm=True, hook=None, max_attempts=40, research=None):
     """Dedupe asal mein: hash history mein ho toh seed badal-badal kar
     naya combo dhoondho (LLM call se PEHLE, quota ek hi baar jale).
     Pehle repeat par wahi prompt warning ke saath wapas jata tha aur
@@ -628,7 +800,7 @@ def generate(channel, topic, analytics=None, history=None, seed=None,
     for attempt in range(max_attempts):
         s = seed if attempt == 0 else f"{seed if seed is not None else topic + channel}#{attempt}"
         cand = local_generate(channel, topic, analytics_clean, history_list, s,
-                              hook=hook)
+                              hook=hook, research=research)
         cand["dedupe_attempts"] = attempt + 1
         base = cand
         if not cand["repeat_90d"]:
@@ -636,7 +808,10 @@ def generate(channel, topic, analytics=None, history=None, seed=None,
 
     if base["repeat_90d"]:
         hook_line = base.get("hook_line")
-        unseen = _find_unseen_combo(channel, topic, history_list, hook_line)
+        segment = _full_segment(research,
+                                _learn_from_proofs(analytics_clean))
+        unseen = _find_unseen_combo(channel, topic, history_list, hook_line,
+                                    segment)
         if unseen:
             combo, prompt, h = unseen
             base["combo"] = combo

@@ -269,6 +269,60 @@ def merge_snapshots(old, new):
     return out
 
 
+# Retention curve (Batch28): repo mein curve ka koi producer nahi hai
+# (analytics_api sirf scalar retention deta hai) — isliye ye sirf
+# fail-closed ingest hai: curve maujood+saaf ho tabhi use hoga,
+# missing/galat = None, kabhi 0/[]/andaaza nahi. 30% drop threshold
+# provisional hai, asal data par calibration NOT VERIFIED.
+RETENTION_DROP_RATIO = 0.30
+_MAX_CURVE_POINTS = 10_000
+
+
+def _clean_retention_curve(raw):
+    """[(second, retention_percent), ...] saaf karo, warna None.
+
+    Har point 2-item list/tuple, second finite >=0 aur sakht badhta
+    hua, percent finite 0..100, bool/string kabhi number nahi. Ek bhi
+    point galat = poori curve None (aadhi curve se daava nahi)."""
+    if not isinstance(raw, (list, tuple)) or not raw:
+        return None
+    if len(raw) > _MAX_CURVE_POINTS:
+        return None
+    out = []
+    prev_sec = None
+    for point in raw:
+        if not isinstance(point, (list, tuple)) or len(point) != 2:
+            return None
+        sec, pct = point
+        if isinstance(sec, bool) or isinstance(pct, bool) \
+                or not isinstance(sec, (int, float)) \
+                or not isinstance(pct, (int, float)):
+            return None
+        sec, pct = float(sec), float(pct)
+        if not math.isfinite(sec) or not math.isfinite(pct) \
+                or sec < 0 or pct < 0 or pct > 100.0:
+            return None
+        if prev_sec is not None and sec <= prev_sec:
+            return None
+        prev_sec = sec
+        out.append((sec, pct))
+    return out
+
+
+def _find_drop_point(curve):
+    """Pehla second jahan retention pichhle point se >30% (relative)
+    gire; curve missing/galat/khaali ya aisa drop na ho toh None."""
+    clean = _clean_retention_curve(curve)
+    if not clean or len(clean) < 2:
+        return None
+    prev = clean[0][1]
+    for sec, pct in clean[1:]:
+        if prev > 0 and pct < prev * (1.0 - RETENTION_DROP_RATIO):
+            return sec
+        prev = pct
+    return None
+
+
 def _post_metrics(post):
     m = post.get("metrics") if isinstance(post.get("metrics"), dict) else post
     out = {}
@@ -277,6 +331,13 @@ def _post_metrics(post):
         if raw is None and name == "subscribers_gained":
             raw = m.get("subscribers")
         out[name] = _num(raw, METRIC_DICTIONARY[name]["kind"], [], name)
+    # Curve metrics dict mein ho ya post par (apply_metrics_to_posts
+    # scalar metrics post par rakhta hai) — dono jagah dekho, par
+    # saaf curve na mile toh None hi rahega.
+    raw_curve = m.get("retention_curve")
+    if raw_curve is None and m is not post:
+        raw_curve = post.get("retention_curve")
+    out["retention_curve"] = _clean_retention_curve(raw_curve)
     return out
 
 
@@ -325,6 +386,27 @@ def detect_weaknesses(posts):
     ret = _stats([m["retention"] for m in ms])
     if ret["median"] is not None and ret["median"] < 40:
         add("retention_low", ret, "pehle 2 second hook majboot, pacing tez")
+    # Curve drop-point (Batch28): sirf asal saaf curve wale post gine
+    # jayenge; curve na ho toh koi curve-weakness nahi (fail-closed),
+    # upar wala scalar retention_low apni jagah chalta rahega.
+    drop_points = [dp for dp in
+                   (_find_drop_point(m.get("retention_curve")) for m in ms)
+                   if dp is not None]
+    if drop_points:
+        dp_stats = _stats(drop_points)
+        dp_median = dp_stats["median"]
+        evidence = {"n": dp_stats["n"],
+                    "drop_point_median": dp_median,
+                    "drop_threshold_pct": RETENTION_DROP_RATIO * 100}
+        if dp_median is not None and dp_median <= 2:
+            add("retention_hook_low", evidence,
+                "sirf pehle 2 second ka hook badlo")
+        elif dp_median is not None and dp_median <= 10:
+            add("retention_pacing_low", evidence,
+                "pacing tez karo, beech mein value jaldi do")
+        elif dp_median is not None:
+            add("retention_value_block_low", evidence,
+                "sirf ek save-worthy block jodo")
     views = _stats([m["views"] for m in ms])
     for name, ratio, code, fix in (
             ("shares", 0.005, "shares_low", "share karne layak ek line/CTA"),
@@ -348,6 +430,11 @@ def detect_weaknesses(posts):
 
 _EXPERIMENT = {
     "retention_low": ("hook", "sirf pehle 2 second ka hook badlo"),
+    "retention_hook_low": ("hook", "sirf pehle 2 second ka hook badlo"),
+    "retention_pacing_low": ("pacing",
+                             "sirf pacing badlo, beech mein value jaldi do"),
+    "retention_value_block_low": ("value_block",
+                                  "sirf ek save-worthy block jodo"),
     "shares_low": ("cta", "sirf share-CTA badlo"),
     "saves_low": ("value_block", "sirf ek save-worthy block jodo"),
     "comments_low": ("ending_question", "sirf ant ka sawaal badlo"),
@@ -424,6 +511,91 @@ def competitor_inputs(collect_output):
     return out
 
 
+CONFIDENT_SAMPLE = 30  # isse kam par threshold provisional, daava nahi
+_MAX_CALIBRATE_SNAPSHOTS = 100_000
+
+
+def calibrate_channel_thresholds(snapshots, channel):
+    """Per-channel winner/flop threshold asal fresh snapshots se.
+
+    Niyam: sirf isi channel ka data, stale/age-unknown hatao, null
+    metric kabhi 0 nahi (skip + ginti), asal 0 bacha rahe, views/reach
+    alag metric. n < MIN_SAMPLE par threshold None (daava nahi);
+    MIN_SAMPLE..CONFIDENT_SAMPLE-1 par provisional (confidence low,
+    claim_allowed False); uske upar confidence ok. Median = beech ka
+    threshold, p25 = flop seema, p75 = winner seema — ye varnan hai,
+    statistically validated daava nahi. IDEA_ONLY, publish kabhi nahi.
+    """
+    chan = channel.strip().lower() if isinstance(channel, str) else None
+    if chan not in CHANNELS:
+        raise ValueError("channel ajnabi: %r" % (channel,))
+    if snapshots is None:
+        rows = []
+    elif isinstance(snapshots, (list, tuple)):
+        rows = list(snapshots[:_MAX_CALIBRATE_SNAPSHOTS])
+    else:
+        raise TypeError("snapshots list hona chahiye")
+    values = {m: [] for m in METRICS}
+    nulls = {m: 0 for m in METRICS}
+    seen = excluded_stale = excluded_other = 0
+    for snap in rows:
+        if not isinstance(snap, dict):
+            continue
+        seen += 1
+        s_chan = snap.get("channel")
+        s_chan = s_chan.strip().lower() if isinstance(s_chan, str) else None
+        if s_chan != chan:
+            excluded_other += 1
+            continue
+        age = snap.get("age_hours")
+        if isinstance(age, bool) or not isinstance(age, (int, float)) \
+                or not math.isfinite(age):
+            age = None
+        if snap.get("stale") or age is None or age < 0 \
+                or age > STALE_AFTER_HOURS:
+            excluded_stale += 1
+            continue
+        metrics = snap.get("metrics") \
+            if isinstance(snap.get("metrics"), dict) else {}
+        for name in METRICS:
+            v = _num(metrics.get(name), METRIC_DICTIONARY[name]["kind"],
+                     [], name)
+            if v is None:
+                nulls[name] += 1  # null/invalid skip — 0 kabhi nahi
+            else:
+                values[name].append(v)
+    out_metrics = {}
+    for name in METRICS:
+        vals = values[name]
+        n = len(vals)
+        if n < MIN_SAMPLE:
+            out_metrics[name] = {
+                "n": n, "null_skipped": nulls[name], "threshold": None,
+                "flop_threshold": None, "winner_threshold": None,
+                "mean": None, "median": None, "confidence": "low",
+                "claim_allowed": False}
+            continue
+        stats = _stats(vals)
+        p25, _p50, p75 = statistics.quantiles(vals, n=4, method="inclusive")
+        confident = n >= CONFIDENT_SAMPLE
+        out_metrics[name] = {
+            "n": n, "null_skipped": nulls[name],
+            "threshold": stats["median"],
+            "flop_threshold": round(p25, 2),
+            "winner_threshold": round(p75, 2),
+            "mean": stats["mean"], "median": stats["median"],
+            "confidence": _normalize_confidence("ok" if confident else "low"),
+            "claim_allowed": confident}
+    return {"channel": chan, "metrics": out_metrics,
+            "snapshots_seen": seen, "excluded_stale": excluded_stale,
+            "excluded_other_channel": excluded_other,
+            "min_sample": MIN_SAMPLE, "confident_sample": CONFIDENT_SAMPLE,
+            "stale_after_hours": STALE_AFTER_HOURS,
+            "status": "IDEA_ONLY", "publishing_permission": False,
+            "note": "null metric 0 nahi; kam data par daava nahi; "
+                    "views/reach alag"}
+
+
 def dashboard_report(posts, snapshots=None, collect_output=None):
     learning = group_learning(posts)
     weaknesses = detect_weaknesses(posts)
@@ -436,6 +608,8 @@ def dashboard_report(posts, snapshots=None, collect_output=None):
         "weaknesses": weaknesses,
         "experiments": improvement_experiments(weaknesses),
         "competitor_inputs": competitor_inputs(collect_output),
+        "thresholds": {ch: calibrate_channel_thresholds(snaps, ch)
+                       for ch in CHANNELS},
         "stale_snapshots": sum(1 for s in snaps if s.get("stale")),
         "snapshots": len(snaps),
         "publishing_permission": False,

@@ -1,5 +1,6 @@
 import React from "react";
 import {AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig} from "remotion";
+import {getSafeAccent, safeDisplayText} from "./textUtils";
 
 export type HookCardProps = {
   title: string;
@@ -8,23 +9,22 @@ export type HookCardProps = {
   accent: string;
 };
 
-// Props contract guard (15 Dec draft): galat type/lambai par crash ya
-// safe-zone overflow nahi — fallback + font shrink. Asal jaanch
-// pipeline/remotion_render.py validate_props mein hai; ye dusri parat.
-const str = (v: unknown, fallback: string, max: number): string =>
-  typeof v === "string" && v.trim() ? v.slice(0, max) : fallback;
-const accentOf = (v: unknown): string =>
-  typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v) ? v : "#f5c518";
+// Props contract guard: galat type/lambai par crash ya safe-zone
+// overflow nahi — fallback + font shrink. Batch24: bidi/zero-width/
+// secret-jaisa text render nahi hota, grapheme cap surrogate/Devanagari
+// nahi todta, adrishya accent default ho jata hai (textUtils). Asal
+// jaanch pipeline/remotion_render.py validate_props mein hai.
 
 // Pehle 3 second ka hook card — bada saaf text, safe zone ke andar
 // (upar 280px / neeche 420px khaali, IG UI wahan aata hai).
 export const HookCard: React.FC<HookCardProps> = (props) => {
   const p = (props ?? {}) as Record<string, unknown>;
-  const title = str(p.title, "Hook yahan likho", 60);
-  const subtitle = typeof p.subtitle === "string" ? p.subtitle.slice(0, 140) : "";
-  const channel = str(p.channel, "SnapBakchod", 40);
-  const accent = accentOf(p.accent);
-  const titleSize = title.length <= 24 ? 96 : title.length <= 42 ? 76 : 60;
+  const title = safeDisplayText(p.title, 60, "Hook yahan likho");
+  const subtitle = safeDisplayText(p.subtitle, 140, "");
+  const channel = safeDisplayText(p.channel, 40, "SnapBakchod");
+  const accent = getSafeAccent(p.accent);
+  const titleLen = Array.from(title).length;
+  const titleSize = titleLen <= 24 ? 96 : titleLen <= 42 ? 76 : 60;
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
   const pop = spring({frame, fps, config: {damping: 14, stiffness: 160}});

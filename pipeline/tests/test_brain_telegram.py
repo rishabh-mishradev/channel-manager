@@ -20,20 +20,27 @@ class BrainFallback(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             dpe._llm("hi")
 
-    def test_nvidia_fallback_after_groq_gemini_fail(self):
-        os.environ.update(GROQ_API_KEY="x", GEMINI_API_KEY="y", NVIDIA_API_KEY="z")
+    def test_fallback_chain_nvidia_groq_gemini(self):
+        # 15 Dec faisla: NVIDIA -> Groq -> Gemini. Pehle do fail,
+        # teesra (Gemini) jawab de — kram aur teeno try saboot ke saath.
+        os.environ.update(GROQ_API_KEY="x", GEMINI_API_KEY="x",
+                          NVIDIA_API_KEY="x")
         calls = []
         def fake_open(req, timeout=60):
             calls.append(req.full_url)
-            if "nvidia" in req.full_url:
-                return fake_resp({"choices": [{"message": {"content": "nemotron jawab"}}]})
+            if "generativelanguage" in req.full_url:
+                return fake_resp({"candidates": [{"content": {
+                    "parts": [{"text": "gemini jawab"}]}}]})
             raise OSError("down")
         # asal patch point dpe._urlopen hai — urllib.request patch se network nikal jata tha
         with patch.object(dpe, "_urlopen", fake_open):
             src, text = dpe._llm("script likho")
-        self.assertEqual(src, "nvidia-nemotron")
-        self.assertEqual(text, "nemotron jawab")
+        self.assertEqual(src, "gemini")
+        self.assertEqual(text, "gemini jawab")
         self.assertEqual(len(calls), 3)
+        self.assertIn("nvidia", calls[0])
+        self.assertIn("groq", calls[1])
+        self.assertIn("generativelanguage", calls[2])
 
     def test_groq_first(self):
         os.environ["GROQ_API_KEY"] = "x"

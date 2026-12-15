@@ -1,5 +1,6 @@
 import React from "react";
 import {AbsoluteFill, Img, interpolate, staticFile, useCurrentFrame} from "remotion";
+import {getSafeAccent, labelOf, srcOf} from "./textUtils";
 
 export type BeforeAfterProps = {
   beforeLabel: string;
@@ -9,31 +10,21 @@ export type BeforeAfterProps = {
   afterSrc?: string;
 };
 
-// Props contract guard (15 Dec draft): src sirf public/ ke andar ka
-// relative jpg/png/webp naam — URL/absolute/traversal band (render
-// par network fetch nahi). Galat/khaali src par laal error frame,
-// rang wala nakli card "safal MP4" kabhi nahi. Asal jaanch
-// pipeline/remotion_render.py validate_props mein hai.
-const SRC_OK =
-  /^[A-Za-z0-9][A-Za-z0-9._-]*(\/[A-Za-z0-9][A-Za-z0-9._-]*)*\.(jpg|jpeg|png|webp)$/i;
-const srcOf = (v: unknown): string | null =>
-  typeof v === "string" && SRC_OK.test(v) && !v.split("/").includes("..")
-    ? v
-    : null;
-const labelOf = (v: unknown, fallback: string): string =>
-  (typeof v === "string" && v.trim() ? v : fallback).slice(0, 24);
+// Props contract guard: src sirf public/ ke andar ka relative
+// jpg/png/webp naam (lambai cap ke saath) — URL/absolute/traversal band
+// (render par network fetch nahi). Dono src ek hi file hon toh bhi
+// reject (nakli before/after nahi). Galat/khaali src par laal error
+// frame, rang wala nakli card "safal MP4" kabhi nahi. Helper textUtils
+// mein hain; asal jaanch pipeline/remotion_render.py validate_props mein.
 
 // FrameWala channel before/after — pehle aadha BEFORE, phir wipe se AFTER.
 export const BeforeAfter: React.FC<BeforeAfterProps> = (props) => {
   const p = (props ?? {}) as Record<string, unknown>;
   const beforeLabel = labelOf(p.beforeLabel, "BEFORE");
   const afterLabel = labelOf(p.afterLabel, "AFTER");
-  const accent =
-    typeof p.accent === "string" && /^#[0-9a-fA-F]{6}$/.test(p.accent)
-      ? p.accent
-      : "#f5c518";
-  const beforeSrc = srcOf(p.beforeSrc);
-  const afterSrc = srcOf(p.afterSrc);
+  const accent = getSafeAccent(p.accent);
+  const beforeSrc = srcOf(p.beforeSrc, null);
+  const afterSrc = srcOf(p.afterSrc, beforeSrc);
   const frame = useCurrentFrame();
   const wipe = interpolate(frame, [75, 105], [0, 100], {
     extrapolateLeft: "clamp",
@@ -51,7 +42,7 @@ export const BeforeAfter: React.FC<BeforeAfterProps> = (props) => {
       >
         <div style={{color: "#ffffff", fontSize: 56, fontWeight: 800, textAlign: "center"}}>
           BeforeAfter src galat/khaali hai — public/ ke andar ka relative
-          jpg/png/webp naam do
+          jpg/png/webp naam do (dono src alag hone chahiye)
         </div>
       </AbsoluteFill>
     );

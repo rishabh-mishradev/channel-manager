@@ -10,6 +10,9 @@
   "background_color": "#faf6f1",
   "theme_color": "#faf6f1",
   "lang": "hi-Latn",
+  "dir": "ltr",
+  "related_applications": [],
+  "prefer_related_applications": false,
   "icons": [
     {
       "src": "/icons/icon-192.png",

@@ -1,2 +1,23 @@
+# Netlify LEGACY GUARD (Batch26 lane B, 15 Dec 2026) — Netlify credits
+# SAKT BAND hain, asal deploy Cloudflare Pages se hota hai
+# (deploy-pages.yml: wrangler pages deploy deploy). Ye file sirf
+# parity/allowlist ke liye hai (root == deploy/netlify.toml, byte
+# barabar — deploy guard jaanchta hai); Cloudflare iska content
+# padhta hi nahi, wahan ye inert static file hai.
+# Pehle publish="." tha: galti se Netlify build chale toh poora repo
+# (pipeline/docs/output sab) publish + credit kharch. Ab teen parat:
+# 1) ignore="true": Netlify ignore command exit 0 par build skip
+#    karta hai (Netlify ka documented vyavhaar; is workspace mein
+#    asal Netlify par verify NAHI hua — NOT VERIFIED).
+# 2) command jaan-bujh kar fail: ignore kaam na kare toh bhi build
+#    publish se pehle ruk jaye, repo bahar na jaye.
+# 3) publish="deploy": command kabhi hataya jaye toh bhi sirf
+#    deploy/ (allowlist wali app files) publish ho, poora repo nahi.
+# Netlify kabhi wapas chahiye toh owner ke faisle se ye guard hatao —
+# credits ka hisaab pehle jaanch kar. Draft ka rename-to-.disabled
+# reject: parity/allowlist test toot-ta aur file gayab hone se
+# Cloudflare deploy guard fail hota.
 [build]
-  publish = "."
+  publish = "deploy"
+  command = "echo 'Netlify band hai - asal deploy Cloudflare Pages se hota hai, credits kharch mat karo' && exit 1"
+  ignore = "true"

@@ -92,7 +92,7 @@ class TestHardening(unittest.TestCase):
                 "views":100,"likes":10,"comments":2,"shares":1,"saves":0,
                 "subscribers":5,"retention":50.0,"avg_percentage_viewed":0.5,
                 "watch_time_hours":1.5,"published_at":"2024-01-01","score":0.8,
-                "note":"secret","api_key":"sk-" + "12345678901234567890"}
+                "note":"secret","api_key":"sk-" + "FAKE5678901234567890"}
         rows = []
         for i in range(1, 7):
             row = dict(base)

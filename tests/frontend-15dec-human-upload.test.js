@@ -202,6 +202,18 @@ await check("5e reload ke baad: preview nahi toh approve band, wahi file jode to
   assert.ok(!p2.posted_url, "approve se posting nahi");
 });
 
+await check("5f platform na chuna ho toh entry nahi — 'both' default band", async () => {
+  const { t } = loadApp();
+  t.getDb().posts = [];
+  for (const platform of ["", undefined, "galat"]) {
+    const r = await t.addHumanVideoPost(
+      { channel: "snap", platform, title: "X", humanPresence: true },
+      fakeFile("a.mp4", "video/mp4", [1, 2]));
+    assert.strictEqual(r, null, "platform=" + platform);
+  }
+  assert.strictEqual(t.getDb().posts.length, 0);
+});
+
 await check("deploy copies byte-identical (index/app/styles)", () => {
   for (const f of ["index.html", "app.js", "styles.css"]) {
     const a = fs.readFileSync(path.join(root, f));

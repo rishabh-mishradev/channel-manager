@@ -424,8 +424,15 @@ def main():
         printed = out.getvalue() + json.dumps(summ)
         check("poora chakkar: sync ho gaya",
               summ["supabase"]["synced"] is True)
+        # Batch26 quota gate: image job free key bina
+        # WAITING_FOR_FREE_QUOTA mein rukta hai, run nahi hota —
+        # baaki 3 chale, kul hisaab 4 ka 4.
+        _waiting = [d for d in summ.get("provider_quota_gate", [])
+                    if d.get("status") == "WAITING_FOR_FREE_QUOTA"]
         check("chakkar mein queued job chale",
-              len(summ["generation_jobs"]) == 4)
+              len(summ["generation_jobs"]) == 3
+              and len(_waiting) == 1
+              and len(summ["generation_jobs"]) + len(_waiting) == 4)
         check("secret kahin print nahi hua", SECRET not in printed)
         check("redact secret hata deta hai",
               SECRET not in supabase_sync.redact(f"err {SECRET} x", ENV))

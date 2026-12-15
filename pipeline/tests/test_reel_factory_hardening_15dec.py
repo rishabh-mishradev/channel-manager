@@ -17,9 +17,15 @@ class TestHardening(unittest.TestCase):
         self.addCleanup(patcher.stop)
         patcher.start()
 
+    def visual_review(self):
+        return [{"line_id": 0, "image_sha256": rf.photo_review_key(self.img),
+                 "subject_match": True, "photorealistic": True,
+                 "face_status": "not_present", "detail_ok": True}]
+
     def shayari(self, meta):
         return rf.quality_gate([self.img], ["dil ki baat"], "shayari",
-                               audio_meta=meta)
+                               audio_meta=meta,
+                               visual_reviews=self.visual_review())
 
     def test_empty_aur_blank_fail(self):
         r = rf.quality_gate([], [], "editing")
@@ -82,13 +88,76 @@ class TestHardening(unittest.TestCase):
 
     def test_normal_passes(self):
         self.assertTrue(rf.quality_gate(
-            [self.img], ["ek normal line"], "editing")["ok"])
+            [self.img], ["ek normal line"], "editing",
+            visual_reviews=self.visual_review())["ok"])
         self.assertTrue(rf.quality_gate(
-            [self.img], ["कर्म\u200dण्येवाधिकारस्ते"], "editing")["ok"])
+            [self.img], ["कर्म\u200dण्येवाधिकारस्ते"], "editing",
+            visual_reviews=self.visual_review())["ok"])
         self.assertTrue(rf.quality_gate(
             [self.img], ["gaana line"], "song",
             audio_meta={"voice": True, "vocal_verified": True,
-                        "lyric_alignment_verified": True})["ok"])
+                        "lyric_alignment_verified": True},
+            visual_reviews=self.visual_review())["ok"])
+
+    def test_visual_review_is_required_and_image_bound(self):
+        image = self.img.copy()
+        line = "Portrait mein naya glow"
+        review = {"line_id": 0, "image_sha256": rf.photo_review_key(image),
+                  "subject_match": True, "photorealistic": True,
+                  "face_status": "uncropped", "detail_ok": True}
+        good = rf.quality_gate([image], [line], "editing",
+                               visual_reviews=[review])
+        self.assertTrue(good["ok"], good["reasons"])
+
+        for field, value in (("subject_match", False),
+                             ("photorealistic", False),
+                             ("face_status", "cropped"),
+                             ("detail_ok", False)):
+            bad = dict(review, **{field: value})
+            gate = rf.quality_gate([image], [line], "editing",
+                                   visual_reviews=[bad])
+            self.assertFalse(gate["ok"], field)
+
+        changed = image.copy()
+        changed.putpixel((0, 0), (255, 0, 0))
+        stale = rf.quality_gate([changed], [line], "editing",
+                                visual_reviews=[review])
+        self.assertFalse(stale["ok"])
+        self.assertTrue(any("another image" in r for r in stale["reasons"]))
+
+    def test_generated_photo_manifest_links_exact_line_and_approved_route(self):
+        line = "Kal yehi mohabbat ban jayegi"
+        good = {"line_id": 0, "line": line, "status": "ready",
+                "route": "cloudflare",
+                "prompt": rf.line_prompt("song", 0, line)}
+        self.assertEqual(rf._photo_manifest_problems([good], [line]), [])
+        wrong_line = dict(good, line="different scene")
+        self.assertTrue(rf._photo_manifest_problems(
+            [wrong_line], [line]))
+        draft = dict(good, route="pollinations")
+        self.assertTrue(rf._photo_manifest_problems([draft], [line]))
+
+    def test_framewala_without_real_before_after_stops(self):
+        import tempfile
+        job = {"id": "framewala-test", "kind": "editing"}
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(ValueError, "actual before/after"):
+                rf.backgrounds(job, 1, d, ["Portrait mein naya glow"])
+
+    def test_framewala_pill_is_inside_reel_safe_zone(self):
+        import safe_zones
+        from PIL import Image, ImageDraw, ImageFont
+
+        frame = rf._overlay_pill(Image.new("RGB", (1080, 1920)),
+                                 {"channel": "editing", "kind": "editing"},
+                                 0, 1)
+        font = ImageFont.truetype(rf.SANS, 40)
+        label = "FrameWala  ·  Editing"
+        width = int(ImageDraw.Draw(Image.new("RGB", (10, 10))).textlength(
+            label, font=font)) + 96
+        self.assertTrue(safe_zones.check_box(
+            (rf.SAFE["x0"], rf.SAFE["y0"], width, 72), "9x16")["ok"])
+        self.assertEqual(frame.size, (1080, 1920))
 
 
 if __name__ == "__main__":

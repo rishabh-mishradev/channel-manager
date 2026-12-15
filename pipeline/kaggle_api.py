@@ -309,6 +309,41 @@ def _call(env, method, path, payload=None, opener=None, raw=False):
     return data
 
 
+def dataset_data_sources(env):
+    """Batch26 lane A: ACE model dataset cache (opt-in).
+
+    Env ACE_MODEL_DATASET_SLUG set ho tabhi dataset source judta hai;
+    set na ho toh [] — purana raasta (notebook khud download karega),
+    auto-band bilkul waisa hi. Slug asal Kaggle dataset slug form
+    "owner/dataset-name" hai (string list). Mercury draft ka
+    {datasetId, datasetVersionId} object form asal API se verify nahi
+    hua — reject, invent nahi kiya. Set par galat form ho toh
+    fail-closed RuntimeError (chup-chaap purana raasta nahi, typo
+    chhupna nahi chahiye; nakli gaana bhi nahi). Ye secret nahi hai.
+    Notebook ka /kaggle/input se load karna is lane mein NAHI joda —
+    notebook file chhuna manzoor nahi tha; woh NOT VERIFIED hai."""
+    env = _env_or_default(env)
+    if not isinstance(env, collections.abc.Mapping):
+        return []
+    try:
+        slug = env.get("ACE_MODEL_DATASET_SLUG")
+    except Exception:
+        return []
+    if slug is None or (isinstance(slug, str) and not slug.strip()):
+        return []
+    if not isinstance(slug, str):
+        raise RuntimeError("ACE_MODEL_DATASET_SLUG string hona chahiye")
+    slug = slug.strip()
+    parts = slug.split("/")
+    if len(parts) != 2 or not all(
+            part and all(ch in _VALID_ASCII for ch in part)
+            for part in parts):
+        raise RuntimeError(
+            "ACE_MODEL_DATASET_SLUG 'owner/dataset-name' form mein "
+            "hona chahiye")
+    return [slug]
+
+
 def push_kernel(env, job, opener=None):
     """Notebook Kaggle par bhej kar run shuru karo (GPU T4, internet)."""
     _sane_job(job)
@@ -320,7 +355,8 @@ def push_kernel(env, job, opener=None):
         "text": build_notebook(job),
         "language": "python", "kernelType": "notebook",
         "isPrivate": True, "enableGpu": True, "enableInternet": True,
-        "datasetDataSources": [], "competitionDataSources": [],
+        "datasetDataSources": dataset_data_sources(env),
+        "competitionDataSources": [],
         "kernelDataSources": [], "categoryIds": [],
     }
     out = _call(env, "POST", "/kernels/push", payload, opener=opener)

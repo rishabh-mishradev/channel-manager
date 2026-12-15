@@ -289,7 +289,8 @@ async function addHumanVideoPost(fields,file){
  if(!v.ok){ toast(v.error); return null; }
  if(!fields||fields.humanPresence!==true){
   toast("Human presence wala tick lazmi hai — apni video, khud dikh rahe ho, tabhi aage badhega"); return null; }
- const platform=["youtube","instagram","both"].includes(fields.platform)?fields.platform:"both";
+ const platform=["youtube","instagram","both"].includes(fields.platform)?fields.platform:"";
+ if(!platform){ toast("Platform saaf chuno — YouTube, Instagram ya dono; bina chune entry nahi banegi"); return null; }
  const sha=await humanFileSha256(file);
  const post=addPipelineItem({channel:fields.channel,platform,
   destinations:platform==="both"?["youtube","instagram"]:[platform],
@@ -370,6 +371,17 @@ function jobForPost(post,kind){
    jata hai; bina chalaye approve = player_checked false. */
 const _playerPlayed=new Map();
 function playerCheckedFor(p,fp){ return !!p&&!!fp&&_playerPlayed.get(p.id)===fp; }
+/* Batch27: signed URL expiry guzar chuki ho toh play saboot nahi
+   gina jayega — purana/expired link asal playback ka saboot nahi. */
+function mediaUrlExpired(u){
+ try{ const q=new URL(String(u||""),location.href).searchParams;
+  for(const k of ["Expires","expires","exp","expiry"]){
+   const v=q.get(k); if(v===null) continue;
+   const n=Number(v); if(Number.isFinite(n)&&n>0)
+    return (n>1e12?n:n*1000)<=Date.now();
+   const d=Date.parse(v); if(Number.isFinite(d)) return d<=Date.now();
+  } }catch{}
+ return false; }
 function notePlayerPlayed(id){ const p=(db.posts||[]).find(x=>x.id===id); if(!p)return;
  const fp=approvalFingerprint(p); if(fp)_playerPlayed.set(p.id,fp); }
 /* Approval tab ka player — media ho toh asal preview, na ho toh saaf khaali haal */
@@ -2111,7 +2123,7 @@ document.addEventListener('play', function(e){
   const el=e.target;
   if(!el||!el.getAttribute)return;
   const id=el.getAttribute('data-player-post');
-  if(id)notePlayerPlayed(id);
+  if(id&&!mediaUrlExpired(el.currentSrc||el.getAttribute('src')))notePlayerPlayed(id);
 }, true);
 /* Media error bubble nahi karta — capture phase mein purana onerror wala sandesh */
 document.addEventListener('error', function(e){
@@ -2123,7 +2135,10 @@ document.addEventListener('error', function(e){
 
 /* ---------- Tabs / Net / Boot ---------- */
 function goTab(name){
- document.querySelectorAll("[data-tab]").forEach(x=>x.classList.toggle("active",x.dataset.tab===name));
+ document.querySelectorAll("[data-tab]").forEach(x=>{const on=x.dataset.tab===name;x.classList.toggle("active",on);
+  /* Batch24: ARIA state class ke saath sync — stale aria-selected/current nahi */
+  if(x.getAttribute&&x.getAttribute("role")==="tab"){x.setAttribute("aria-selected",on?"true":"false");x.tabIndex=on?0:-1;}
+  else if(x.closest&&x.closest(".bottom-nav")){if(on)x.setAttribute("aria-current","page");else x.removeAttribute("aria-current");}});
  document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active",x.id==="tab-"+name));
  const activeBtn=document.querySelector('.tabs button[data-tab="'+name+'"]');
  if(activeBtn) activeBtn.scrollIntoView({behavior:reducedMotion()?"auto":"smooth",block:"nearest",inline:"center"});
@@ -2138,6 +2153,15 @@ document.addEventListener("click",e=>{
 });
 document.addEventListener("keydown",e=>{
  if(e.key==="Enter" && e.target.matches && e.target.matches("[data-goto]")) goTab(e.target.dataset.goto);
+ /* Tablist keyboard pattern: teer/Home/End se tab badlo, focus saath chale */
+ const cur=e.target.closest&&e.target.closest('.tabs [role="tab"]');
+ if(cur&&["ArrowRight","ArrowLeft","Home","End"].includes(e.key)){
+  const tabs=[...document.querySelectorAll('.tabs [role="tab"]')].filter(x=>x.offsetParent!==null);
+  if(!tabs.length)return; e.preventDefault();
+  let i=tabs.indexOf(cur);
+  i=e.key==="Home"?0:e.key==="End"?tabs.length-1:(i+(e.key==="ArrowRight"?1:-1)+tabs.length)%tabs.length;
+  goTab(tabs[i].dataset.tab); tabs[i].focus();
+ }
 });
 function net(){ document.getElementById("netStatus").textContent=navigator.onLine?"Online":"Offline — kaam jaari"; }
 addEventListener("online",()=>{net();syncNow();}); addEventListener("offline",net);
@@ -2971,6 +2995,11 @@ function aiRouterAsk(question){
  })
  .catch(err=>{
  if(timer) clearTimeout(timer);
+ /* Batch27: fail ka nishan queue par — sawal pending rahega,
+    nightly jawab dega, par wajah/attempts dikhenge. */
+ saveAIQueue(loadAIQueue().map(x=>x.id===entry.id?{...x,
+  last_error:String(err&&err.message||err).slice(0,160),
+  attempts:(Number.isInteger(x.attempts)?x.attempts:0)+1}:x));
  chatAdd(`Backend AI se jawab nahi aaya (${err.message}). Sawal AI queue mein surakshit hai — raat ke nightly pack se jawab aayega, jhootha jawab main nahi bana raha.`,"bot");
  });
  return `Ye sawal mere local data se pakka nahi banta, isliye smart AI router ko bhej diya hai:\n“${question}”\n\n`+
@@ -4071,6 +4100,12 @@ function toggleChat(open){
  const panel = document.getElementById("chatPanel");
  const willOpen = open !== undefined ? open : !panel.classList.contains("open");
  panel.classList.toggle("open", willOpen);
+ /* Band panel keyboard/SR se bahar (pehle opacity-0 par bhi tabbable tha);
+    aria-modal NAHI — panel modal nahi hai, peeche ka app chalta rehta hai */
+ panel.inert=!willOpen;
+ panel.setAttribute("aria-hidden",willOpen?"false":"true");
+ const fab=document.getElementById("chatFab");
+ if(fab)fab.setAttribute("aria-expanded",willOpen?"true":"false");
  if(willOpen){
  renderQueue(); updateChatVoiceBtn(); setMood("happy");
  if(!chatWelcomed){

@@ -43,7 +43,14 @@ job = {"id": "test-song", "channel": "snap", "kind": "song",
        # jaanch fixture — asal pipeline mein ye flags
        # generation_jobs._verify_song_vocals ki asal jaanch se aate hain
        "voice": True, "vocal_verified": True,
-       "lyric_alignment_verified": True}
+       "lyric_alignment_verified": True,
+       # exact-image visual review fixture — asal mein review
+       # system/owner jaanch se aata hai, bina iske gate band rahega
+       "visual_reviews": [
+           {"line_id": i, "image_sha256": rf.photo_review_key(bgs[i]),
+            "subject_match": True, "photorealistic": True,
+            "face_status": "not_present", "detail_ok": True}
+           for i in range(len(bgs))]}
 
 # --- segment hisaab: teaser pehle 30s hi, line kata hua
 segs, total = sv._segments_for(lines, 60.0, 30.0)

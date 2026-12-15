@@ -3,11 +3,27 @@
 # value GitHub Secrets mein. TELEGRAM_ALERTS_ENABLED tabhi true karo
 # jab TELEGRAM_CHAT_ID secret dal jaye.
 # 15 Dec 2026: IG token jaanch (IG_TOKEN_SNAP/RAMTECH/EDITING) +
-# META_APP_ID/SECRET (meta_token_refresh) + SUPABASE_SERVICE_ROLE_KEY
-# (checklist_ops fallback) env mein pass — sirf jaanch ke liye.
+# META_APP_ID/SECRET (meta_token_refresh) env mein pass — sirf jaanch ke liye.
 # Posting locks BAND hi rahenge: POSTING_ENABLED=false +
 # POSTING_NOT_BEFORE=2026-12-17; Rishabh ke final OK bina mat kholo.
 # Cron pakka: 30 3 UTC = 09:00 IST roz; 0 18 UTC Sunday = 23:30 IST.
+#
+# HARDENING (15 Dec 2026, batch23):
+# - workflow_dispatch sirf main branch se (secrets ke saath kisi branch
+#   ka code na chale).
+# - Secret preflight: jo secret asal run istemal karta hai wahi lazmi
+#   (IG_TOKEN_* + META_TOKEN_ISSUED_AT); SUPABASE_* tab lazmi jab
+#   CHECKLIST_ALLOW_NETWORK=true, Telegram tab jab alerts on,
+#   archive chat tab jab ARCHIVE_ENABLED=true. Whitespace-only = missing.
+#   META_APP_ID/SECRET lazmi NAHI — ops_report inhe istemal nahi karta
+#   (sirf refresh_token karta hai, jo yahan chalta nahi).
+# - SUPABASE_SERVICE_ROLE_KEY env se hata — anon key kaafi hai,
+#   service-role fallback yahan zaroorat nahi (least privilege).
+# - TELEGRAM_ALERTS_ENABLED / ARCHIVE_ENABLED / CHECKLIST_ALLOW_NETWORK
+#   default false; owner true kare toh module asal mein kaam karta hai
+#   aur fail ho toh laal (band = SKIPPED, laal nahi).
+# - Report pura JSON file + artifact (truncate nahi); summary
+#   GITHUB_STEP_SUMMARY mein; mandatory subsystem fail par exit 1.
 name: checklist-ops
 on:
   schedule:
@@ -24,28 +40,93 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      # Repo mein padi purani checklist-report.json stale artifact
+      # bankar upload na ho — report is run ki hi honi chahiye.
+      - name: Purani report hatao (stale artifact band)
+        run: rm -f checklist-report.json
+      - name: Enforce main branch for workflow_dispatch
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          if [[ "${{ github.ref }}" != "refs/heads/main" ]]; then
+            echo "::error::workflow_dispatch is only allowed from main (got ${{ github.ref }})."
+            exit 1
+          fi
+          echo "Dispatch from main confirmed."
+      - name: Secret preflight (mandatory secrets)
+        shell: bash
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          IG_TOKEN_SNAP: ${{ secrets.IG_TOKEN_SNAP }}
+          IG_TOKEN_RAMTECH: ${{ secrets.IG_TOKEN_RAMTECH }}
+          IG_TOKEN_EDITING: ${{ secrets.IG_TOKEN_EDITING }}
+          META_TOKEN_ISSUED_AT: ${{ secrets.META_TOKEN_ISSUED_AT }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TG_ARCHIVE_CHAT_ID: ${{ secrets.TG_ARCHIVE_CHAT_ID }}
+          TELEGRAM_ALERTS_ENABLED: "false"
+          ARCHIVE_ENABLED: "false"
+          CHECKLIST_ALLOW_NETWORK: "false"
+        run: |
+          set -u
+          require() {
+            local var="$1" val="${!1:-}"
+            if [[ -z "${val//[[:space:]]/}" ]]; then
+              echo "::error::Missing mandatory secret/env: ${var}"
+              exit 1
+            fi
+          }
+          # Hamesha lazmi: meta_refresh jaanch asal mein inhi se chalti hai
+          for var in IG_TOKEN_SNAP IG_TOKEN_RAMTECH IG_TOKEN_EDITING META_TOKEN_ISSUED_AT; do
+            require "$var"
+          done
+          if [[ "${CHECKLIST_ALLOW_NETWORK}" == "true" ]]; then
+            for var in SUPABASE_URL SUPABASE_ANON_KEY; do require "$var"; done
+          fi
+          if [[ "${TELEGRAM_ALERTS_ENABLED}" == "true" ]]; then
+            for var in TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID; do require "$var"; done
+          fi
+          if [[ "${ARCHIVE_ENABLED}" == "true" ]]; then
+            require TG_ARCHIVE_CHAT_ID
+          fi
+          echo "Secret preflight OK."
       - name: Checklist ops report
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           IG_TOKEN_SNAP: ${{ secrets.IG_TOKEN_SNAP }}
           IG_TOKEN_RAMTECH: ${{ secrets.IG_TOKEN_RAMTECH }}
           IG_TOKEN_EDITING: ${{ secrets.IG_TOKEN_EDITING }}
           META_APP_ID: ${{ secrets.META_APP_ID }}
           META_APP_SECRET: ${{ secrets.META_APP_SECRET }}
           META_TOKEN_ISSUED_AT: ${{ secrets.META_TOKEN_ISSUED_AT }}
+          # Telegram secrets sirf tab consume hote hain jab
+          # TELEGRAM_ALERTS_ENABLED=true (owner faisla). Abhi false.
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_ALERTS_ENABLED: "false"
+          # Archive chat id sirf tab jab ARCHIVE_ENABLED=true. Abhi false.
           TG_ARCHIVE_CHAT_ID: ${{ secrets.TG_ARCHIVE_CHAT_ID }}
           ARCHIVE_ENABLED: "false"
+          # Posting locks BAND — kabhi mat kholo.
           POSTING_ENABLED: "false"
           POSTING_NOT_BEFORE: "2026-12-17"
+          # Keep-alive network call sirf tab jab owner true kare. Abhi false.
+          CHECKLIST_ALLOW_NETWORK: "false"
+          CHECKLIST_REPORT_FILE: "checklist-report.json"
         run: python pipeline/checklist_ops.py
+      - name: Upload checklist report artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: checklist-report
+          path: checklist-report.json
+          if-no-files-found: error
+          retention-days: 14
+        if: always()

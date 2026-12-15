@@ -3,6 +3,7 @@ import {Composition} from "remotion";
 import {HookCard} from "./HookCard";
 import {WordCaption} from "./WordCaption";
 import {BeforeAfter} from "./BeforeAfter";
+import {cleanWords, MAX_REEL_SECONDS} from "./textUtils";
 
 // Saare template 1080x1920 (9:16 reel), 30fps. Props pipeline/remotion_render.py
 // --props JSON se deta hai; default props sirf studio preview ke liye hain.
@@ -39,15 +40,12 @@ export const Root: React.FC = () => (
         accent: "#f5c518",
       }}
       calculateMetadata={({props}) => {
-        // guard: words missing/galat ho toh crash nahi; duration
-        // sabse bade end se (last word max maana nahi jata)
-        const words = Array.isArray(props?.words) ? props.words : [];
-        const maxEnd = words.reduce(
-          (m, w) =>
-            w && Number.isFinite(w.end) && w.end > m ? w.end : m,
-          0,
-        );
-        const seconds = Math.max(2, maxEnd + 0.5);
+        // guard: cleanWords se saaf shabd hi gino — end=1e9 jaisa
+        // galat props duration ko arabon frame nahi bana sakta
+        // (120s cap, pipeline validate_props contract jaisa).
+        const words = cleanWords(props?.words);
+        const maxEnd = words.reduce((m, w) => Math.max(m, w.end), 0);
+        const seconds = Math.min(MAX_REEL_SECONDS, Math.max(2, maxEnd + 0.5));
         return {durationInFrames: Math.ceil(seconds * 30)};
       }}
     />

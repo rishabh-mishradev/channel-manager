@@ -12,8 +12,12 @@ saboot sirf asal MP4 + ffprobe hai.
 bajaye wahi photo poori unchai par beech mein, peeche usi ka blurred
 bada roop (fill) — photo asal rehti hai, kinare khaali kaale nahi.
 Lyrics screen par Rishabh ke Roman shabd, ek line ek samay,
-shabd-dar-shabd reveal. Teaser gaane ke pehle 30s hi hai — jo line
-us hisse mein aati hai wahi dikhegi, samay jhootha nahi kheenchta.
+shabd-dar-shabd reveal. Teaser (Batch28): asal alignment ho toh
+line-start se shuru hone wala sabse zyada shabd-ghanatva (word
+density) wala 30s hissa — audio bhi usi offset se seek hota hai,
+lyrics/audio desync nahi. Alignment na ho toh estimated timing par
+pehle 30s hi (energy/hook ka jhootha daava nahi), samay jhootha
+nahi kheenchta.
 """
 import hashlib
 import os
@@ -169,16 +173,39 @@ def _pill(frame, label):
     if not hasattr(frame, "width") or not hasattr(frame, "height"):
         raise ValueError("frame malformed")
 
+    w, h = int(frame.width), int(frame.height)
+    if w <= 0 or h <= 0:
+        raise ValueError("frame dimensions invalid")
+
     d = ImageDraw.Draw(frame, "RGBA")
-    size = 40 if frame.height > frame.width else 36
+    size = 40 if h > w else 36
     font = ImageFont.truetype(rf.SANS, size)
     tw = d.textlength(label, font=font)
-    x0, y0 = 48, 64 if frame.height <= frame.width else 110
-    rf._rr(d, [x0, y0, x0 + tw + 96, y0 + size + 32], 36,
-           fill=(8, 10, 24, 165), outline=(255, 196, 96, 200), width=2)
-    d.ellipse([x0 + 24, y0 + 22, x0 + 52, y0 + 50],
+
+    if h > w:
+        from safe_zones import ZONES_9X16, check_box
+        # Canonical 1080x1920 space mein fit check — safety lock.
+        zx, zy, zw, zh = ZONES_9X16["safe"]
+        if not check_box((zx, zy, tw + 96, size + 32), "9x16")["ok"]:
+            raise ValueError("pill label outside safe zone")
+        # Frame size ke hisaab se scale (same factor as _word_layout).
+        sx, sy = w / 1080, h / 1920
+        x0, y0 = round(zx * sx), round(zy * sy)
+        pw, ph = int((tw + 96) * sx), int((size + 32) * sy)
+    else:
+        x0, y0 = 48, 64
+        pw, ph = tw + 96, size + 32
+        sx, sy = 1.0, 1.0
+
+    dot_r = max(6, int(14 * min(sx, sy)))
+    dot_cx, dot_cy = x0 + round(38 * sx), y0 + round(36 * sy)
+    rf._rr(d, [x0, y0, x0 + pw, y0 + ph], 36,
+           fill=(8, 10, 24, 165), outline=(255, 196, 96, 200),
+           width=max(1, int(2 * min(sx, sy))))
+    d.ellipse([dot_cx - dot_r, dot_cy - dot_r,
+               dot_cx + dot_r, dot_cy + dot_r],
               fill=(255, 140, 40, 255))
-    d.text((x0 + 68, y0 + (size + 32) // 2), label, font=font,
+    d.text((x0 + round(68 * sx), y0 + ph // 2), label, font=font,
            fill=(255, 244, 224), anchor="lm")
     return frame
 
@@ -198,8 +225,19 @@ def _word_layout(line, w, h):
         raise ValueError("layout dimensions invalid")
 
     probe = ImageDraw.Draw(Image.new("RGB", (10, 10)))
-    max_w = int(w * 0.86)
     base = 82 if h > w else 64
+
+    if h > w:
+        from safe_zones import ZONES_9X16
+        zx, zy, zw, zh = ZONES_9X16["caption"]
+        sx, sy = w / 1080, h / 1920
+        zone_x, zone_y = round(zx * sx), round(zy * sy)
+        zone_w, zone_h = round(zw * sx), round(zh * sy)
+        max_w = int(zone_w * 0.96)
+    else:
+        zone_x, zone_y = 0, 0
+        zone_w, zone_h = w, h
+        max_w = int(w * 0.86)
 
     words = line.split()
     if not words:
@@ -228,10 +266,11 @@ def _word_layout(line, w, h):
         raise ValueError("lyrics line too long for caption zone")
 
     line_h = int(size * 1.32)
-    y = int(h * 0.76) - line_h * len(rows) // 2
+    y = (zone_y + (zone_h - line_h * len(rows)) // 2
+         if h > w else int(h * 0.76) - line_h * len(rows) // 2)
     boxes = []
     for row, row_w in rows:
-        x = (w - row_w) / 2
+        x = zone_x + (zone_w - row_w) / 2
         for word, ww in row:
             boxes.append({"word": word, "x": round(x), "y": y})
             x += ww + space
@@ -257,8 +296,157 @@ def _ff_path(path, base):
                    for ch in rel)
 
 
-def _drawtext_chain(line, duration, tmp, w, h):
-    """Shabd-dar-shabd: current sunehra, pehle wale cream."""
+def _pan_expressions(n, dur):
+    """Segment n ke crop pan expressions (x, y) — Mercury motion
+    draft (15 Dec) ka sudhra roop. Pehle sirf horizontal pan tha,
+    y centre par bandha. Ab diagonal pan: x poori 1.1x chaudaai,
+    y aadhi amplitude centre ke aas-paas — poora vertical pan
+    (draft wala) pill/chehra upar-neeche kaat deta, isliye y
+    (ih-oh) ke 1/4..3/4 ke beech hi chalta hai. Direction har
+    segment badalti hai taaki long video ek-ranga na lage."""
+    if isinstance(n, bool) or not isinstance(n, int) or n < 0:
+        raise ValueError("segment index invalid")
+    if isinstance(dur, bool) or not isinstance(dur, (int, float)):
+        raise ValueError("segment duration invalid")
+    dur = float(dur)
+    if not (dur > 0 and dur < float("inf")):
+        raise ValueError("segment duration invalid")
+    fwd_x = n % 2 == 0
+    fwd_y = (n // 2) % 2 == 0
+    x = (f"(iw-ow)*t/{dur}" if fwd_x
+         else f"(iw-ow)*(1-t/{dur})")
+    y = (f"(ih-oh)*(0.25+0.5*t/{dur})" if fwd_y
+         else f"(ih-oh)*(0.75-0.5*t/{dur})")
+    return x, y
+
+
+def _xfade_filter(durations):
+    """Segment durations -> (filter_complex, total_sec).
+    transition=dissolve (fadeblack har boundary par kaala dip
+    deta tha). Har duration XFADE se badi honi chahiye warna
+    offset/total hisaab galat — fail closed."""
+    if not isinstance(durations, list) or not durations:
+        raise ValueError("durations must be a non-empty list")
+    durs = []
+    for i, d in enumerate(durations):
+        if isinstance(d, bool) or not isinstance(d, (int, float)):
+            raise ValueError(f"segment {i} duration invalid")
+        d = float(d)
+        if not (d > 0 and d < float("inf")):
+            raise ValueError(f"segment {i} duration invalid")
+        if len(durations) > 1 and d <= XFADE:
+            raise ValueError(
+                f"segment {i} duration {d}s must exceed XFADE {XFADE}s")
+        durs.append(d)
+    if len(durs) == 1:
+        return "[0:v]format=yuv420p[vout]", round(durs[0], 3)
+    parts, prev, offset = [], "0:v", 0.0
+    for i in range(1, len(durs)):
+        offset += durs[i - 1] - XFADE
+        out = f"vx{i}"
+        parts.append(f"[{prev}][{i}:v]xfade=transition=dissolve"
+                     f":duration={XFADE}:offset={offset:.2f}[{out}]")
+        prev = out
+    total = round(sum(durs) - XFADE * (len(durs) - 1), 3)
+    return ";".join(parts) + f";[{prev}]format=yuv420p[vout]", total
+
+
+def _aligned_segments(lines, alignment, audio_dur, window_sec,
+                      strict_all=False, offset_sec=0.0):
+    """Asal alignment se segment timing, ya None agar alignment
+    istemal-layak nahi. Mercury draft ka assumed structure
+    (alignment[idx]['start']) galat tha — asal roop
+    song_lyric_alignment ka hai: {status:'ALIGNED', lines:[
+    {display_text,start,end,words:[{display_word,start,end}]}]}.
+    Segment i line i ke start se agli line ke start tak chalta
+    hai (pehla 0 se, aakhri audio ke ant tak) taaki intro/gap
+    mein bhi photo+lyrics rahein aur shabd apne asal samay par
+    chamkein. Kuch bhi mismatch ho toh None — caller estimated
+    timing par jayega aur timing_source sach bolega, jhootha
+    'sung-verified' nahi."""
+    if isinstance(offset_sec, bool) or \
+            not isinstance(offset_sec, (int, float)):
+        return None
+    offset_sec = float(offset_sec)
+    if not (0.0 <= offset_sec < float("inf")):
+        return None
+    if not isinstance(alignment, dict):
+        return None
+    if alignment.get("status") != "ALIGNED":
+        return None
+    alines = alignment.get("lines")
+    if not isinstance(alines, list) or len(alines) != len(lines):
+        return None
+    starts, word_map = [], {}
+    prev_end = 0.0
+    for i, (line, aline) in enumerate(zip(lines, alines)):
+        if not isinstance(aline, dict):
+            return None
+        if aline.get("display_text") != line:
+            return None
+        start, end = aline.get("start"), aline.get("end")
+        for v in (start, end):
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                return None
+            if not (0 <= float(v) < float("inf")):
+                return None
+        start, end = float(start), float(end)
+        if end <= start or end > audio_dur or start < prev_end:
+            return None
+        prev_end = end
+        words = aline.get("words")
+        if not isinstance(words, list) \
+                or len(words) != len(line.split()):
+            return None
+        timings = []
+        for wd in words:
+            if not isinstance(wd, dict):
+                return None
+            ws, we = wd.get("start"), wd.get("end")
+            for v in (ws, we):
+                if isinstance(v, bool) \
+                        or not isinstance(v, (int, float)):
+                    return None
+                if not (0 <= float(v) < float("inf")):
+                    return None
+            ws, we = float(ws), float(we)
+            if we < ws or ws < start or we > end:
+                return None
+            timings.append((ws, we))
+        starts.append(start)
+        word_map[i] = timings
+    if offset_sec + window_sec > audio_dur + 1e-6:
+        return None
+    win_start, win_end = offset_sec, offset_sec + window_sec
+    segs, acc, seg_words = [], 0.0, {}
+    for i in range(len(lines)):
+        seg_start = 0.0 if i == 0 else starts[i]
+        seg_end = starts[i + 1] if i + 1 < len(lines) else audio_dur
+        if seg_end <= win_start:
+            continue
+        if seg_start >= win_end:
+            break
+        cut_start = max(seg_start, win_start)
+        dur = min(seg_end, win_end) - cut_start
+        if strict_all and dur <= 0.4:
+            raise ValueError("lyrics line segment too short for long video")
+        if dur > 0.4:
+            dur_r = round(dur, 3)
+            segs.append((i, dur_r))
+            acc += dur
+            seg_words[i] = [
+                {"start": round(min(max(ws - cut_start, 0.0), dur_r), 3),
+                 "end": round(min(max(we - cut_start, 0.0), dur_r), 3)}
+                for ws, we in word_map[i]]
+    if not segs:
+        return None
+    return segs, round(acc, 3), seg_words
+
+
+def _drawtext_chain(line, duration, tmp, w, h, word_timings=None):
+    """Shabd-dar-shabd: current sunehra, pehle wale cream.
+    word_timings diya ho toh wahi asal alignment samay, warna
+    reel_factory ka estimated hisaab."""
     import reel_factory as rf
     import uuid
 
@@ -273,7 +461,8 @@ def _drawtext_chain(line, duration, tmp, w, h):
         raise ValueError("drawtext dimensions invalid")
 
     boxes, size = _word_layout(line, w, h)
-    timings = rf.word_timings(line, duration)
+    timings = (word_timings if word_timings is not None
+               else rf.word_timings(line, duration))
 
     if not isinstance(timings, list) or len(timings) != len(boxes):
         raise ValueError("word timings mismatch")
@@ -321,7 +510,8 @@ def _drawtext_chain(line, duration, tmp, w, h):
     return ",".join(parts)
 
 
-def _segments_for(lines, audio_dur, window_sec, strict_all=False):
+def _segments_for(lines, audio_dur, window_sec, strict_all=False,
+                  offset_sec=0.0):
     """(line_idx, duration) list window ke andar. Line ka hissa
     window se bahar ho toh kata hua hissa hi chalega.
 
@@ -342,19 +532,83 @@ def _segments_for(lines, audio_dur, window_sec, strict_all=False):
     if not (window_sec > 0 and window_sec < float("inf")):
         raise ValueError("window must be finite positive")
 
+    if isinstance(offset_sec, bool) or \
+            not isinstance(offset_sec, (int, float)):
+        raise ValueError("offset must be numeric")
+    offset_sec = float(offset_sec)
+    if not (0.0 <= offset_sec < float("inf")):
+        raise ValueError("offset must be finite non-negative")
+    if offset_sec + window_sec > audio_dur + 1e-6:
+        raise ValueError("offset+window audio duration se bahar hai")
     each = audio_dur / len(lines)
     segs, acc = [], 0.0
     for i in range(len(lines)):
         start, end = i * each, (i + 1) * each
-        if start >= window_sec:
+        if end <= offset_sec:
+            continue
+        if start >= offset_sec + window_sec:
             break
-        dur = min(end, window_sec) - start
+        dur = min(end, offset_sec + window_sec) - max(start, offset_sec)
         if strict_all and dur <= 0.4:
             raise ValueError("lyrics line segment too short for long video")
         if dur > 0.4:
             segs.append((i, round(dur, 3)))
             acc += dur
     return segs, round(acc, 3)
+
+
+
+def _teaser_segments(lines, alignment, audio_dur, window_sec):
+    """Teaser ke liye (offset, segs, total, seg_words).
+
+    Batch28 (Mercury TEASER-BEST-SEGMENT draft, asal code se sudhra):
+    draft ka alignment.lines[].start object-roop galat tha — asal
+    roop dict hai {status:'ALIGNED', lines:[{display_text,start,end,
+    words:[{start,end}]}]} (_aligned_segments yahi jaanchta hai).
+    Draft ka score=total bhi galat tha: total shabd-sankhya nahi,
+    segment avadhi (seconds) hai — har candidate par ~window, isliye
+    chunav bekaar hota. Yahan score asal alignment ke un shabdon ki
+    sankhya hai jinka start window ke andar hai. Hook/chorus/RMS
+    energy ka koi metadata code mein hai hi nahi, isliye uska daava
+    nahi — sirf shabd-ghanatva, tie par pehle wala offset.
+    Candidate sirf 0 aur line-start hain (line beech se nahi kategi);
+    draft ka 1s grid fallback NAHI liya: alignment bina shabd-samay
+    hi nahi, grid par score invent karna hota — estimated par
+    offset=0 (purana vyavhaar). Koi bhi gadbad -> offset=0 wala
+    asal raasta, gate dheela nahi (total<3 caller par ab bhi raise).
+    """
+    aligned0 = _aligned_segments(lines, alignment, audio_dur, window_sec)
+    if aligned0 is None:
+        segs, total = _segments_for(lines, audio_dur, window_sec)
+        return 0.0, segs, total, {}
+    if window_sec >= audio_dur:
+        segs, total, seg_words = aligned0
+        return 0.0, segs, total, seg_words
+
+    def _score(offset):
+        end = offset + window_sec
+        return sum(1 for aline in alignment["lines"]
+                   for wd in aline["words"]
+                   if offset <= float(wd["start"]) < end)
+
+    best_offset, best = 0.0, aligned0
+    best_score = _score(0.0)
+    for aline in alignment["lines"]:
+        cand = float(aline["start"])
+        if cand <= 0.0 or cand + window_sec > audio_dur + 1e-6:
+            continue
+        try:
+            aligned = _aligned_segments(lines, alignment, audio_dur,
+                                        window_sec, offset_sec=cand)
+        except Exception:
+            continue
+        if aligned is None or not aligned[0]:
+            continue
+        score = _score(cand)
+        if score > best_score:
+            best_offset, best, best_score = cand, aligned, score
+    segs, total, seg_words = best
+    return best_offset, segs, total, seg_words
 
 
 def _safe_stem(raw):
@@ -607,7 +861,7 @@ def _validate_photo_manifest(manifest):
 
 
 def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
-                audio_dur, label):
+                audio_dur, label, alignment=None):
     # Real spec key -> expected exact spec values.
     expected_kinds = {"long": "song_long", "teaser": "song_teaser"}
     expected_dims = {"long": (1920, 1080), "teaser": (1080, 1920)}
@@ -655,8 +909,19 @@ def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
 
     window = (min(TEASER_MAX_SEC, audio_dur) if spec_key == "teaser"
               else audio_dur)
-    segs, total = _segments_for(lines, audio_dur, window,
-                                strict_all=(spec_key == "long"))
+    offset_sec = 0.0
+    if spec_key == "teaser":
+        offset_sec, segs, total, seg_words = _teaser_segments(
+            lines, alignment, audio_dur, window)
+    else:
+        aligned = _aligned_segments(lines, alignment, audio_dur, window,
+                                    strict_all=True)
+        if aligned is not None:
+            segs, total, seg_words = aligned
+        else:
+            segs, total = _segments_for(lines, audio_dur, window,
+                                        strict_all=True)
+            seg_words = {}
     if not segs or total < 3:
         raise ValueError(f"{spec_key}: gaana bahut chhota "
                          f"({audio_dur}s) — MP4 nahi banega")
@@ -706,10 +971,10 @@ def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
                             pass
 
                 seg = os.path.join(tmp, f"seg{n}.mp4")
-                pan = ("(iw-ow)*t/{d}" if n % 2 == 0
-                       else "(iw-ow)*(1-t/{d})")
-                vf = (f"crop={w}:{h}:x='{pan.format(d=dur)}':y='(ih-oh)/2',"
-                      + _drawtext_chain(lines[idx], dur, tmp, w, h)
+                pan_x, pan_y = _pan_expressions(n, dur)
+                vf = (f"crop={w}:{h}:x='{pan_x}':y='{pan_y}',"
+                      + _drawtext_chain(lines[idx], dur, tmp, w, h,
+                                        word_timings=seg_words.get(idx))
                       + ",unsharp=5:5:0.55:5:5:0.0,"
                         "eq=saturation=1.06:contrast=1.02,format=yuv420p")
                 cmd = ["ffmpeg", "-y", "-v", "error", "-loop", "1",
@@ -725,25 +990,11 @@ def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
                 seg_files.append(seg)
                 durations.append(dur)
 
-            if len(seg_files) > 1:
-                total = round(sum(durations) - XFADE * (len(durations) - 1), 3)
+            filt, total = _xfade_filter(durations)
 
             inputs = []
             for s in seg_files:
                 inputs += ["-i", s]
-
-            if len(seg_files) == 1:
-                filt = "[0:v]format=yuv420p[vout]"
-                prev = "0:v"
-            else:
-                parts, prev, offset = [], "0:v", 0.0
-                for i in range(1, len(seg_files)):
-                    offset += durations[i - 1] - XFADE
-                    out = f"vx{i}"
-                    parts.append(f"[{prev}][{i}:v]xfade=transition=fadeblack"
-                                 f":duration={XFADE}:offset={offset:.2f}[{out}]")
-                    prev = out
-                filt = ";".join(parts) + f";[{prev}]format=yuv420p[vout]"
 
             mp4 = os.path.join(out_dir, f"{stem}-{spec_key}.mp4")
             fd, mp4_tmp = tempfile.mkstemp(
@@ -754,7 +1005,13 @@ def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
 
             af = ("loudnorm=I=-14:TP=-1.5:LRA=11,"
                   f"afade=t=out:st={max(total - 1.2, 0):.2f}:d=1.2")
-            cmd2 = ["ffmpeg", "-y", "-v", "error", *inputs, "-i", audio_path,
+            # Teaser offset par audio bhi wahi se seek: sirf segment
+            # badalna lyrics/photo ko aage aur audio ko shuru par
+            # chhod deta (desync). -ss input se pehle = usi input ka
+            # seek, video inputs par asar nahi.
+            audio_input = ((["-ss", f"{offset_sec:.3f}", "-i", audio_path]
+                            if offset_sec > 0 else ["-i", audio_path]))
+            cmd2 = ["ffmpeg", "-y", "-v", "error", *inputs, *audio_input,
                     "-filter_complex", filt,
                     "-map", "[vout]", "-map", f"{len(seg_files)}:a",
                     "-c:v", "libx264", "-crf", "17", "-preset", "superfast",
@@ -818,6 +1075,7 @@ def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
                     "aspect": spec["aspect"], "width": w, "height": h,
                     "file": mp4, "artifact": os.path.basename(mp4),
                     "bytes": byte_len, "duration_sec": pdur_f,
+                    "offset_sec": round(offset_sec, 3),
                     "sha256": sha, "probe": probe, "ok": True}
 
         except Exception:
@@ -909,6 +1167,9 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
         raise ValueError("out_dir could not be created")
     if not os.path.isdir(out_dir) or os.path.islink(out_dir):
         raise ValueError("out_dir is not a directory")
+    # Output-proof 15 Dec: relative out_dir + ffmpeg cwd=tmp par segment
+    # input path toot jata tha (asal render fail). Hamesha absolute rakho.
+    out_dir = os.path.abspath(out_dir)
 
     # ── audio_path validation and probe ────────────────────────────────
     if not isinstance(audio_path, str) or not audio_path:
@@ -916,6 +1177,7 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
     if os.path.islink(audio_path):
         raise ValueError("audio path must not be a symlink")
     _regular_file_size(audio_path)
+    audio_path = os.path.abspath(audio_path)
 
     try:
         apr = probe_audio(audio_path)
@@ -1005,16 +1267,32 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
         _voice = job.get("voice") is True
         _vocal = job.get("vocal_verified") is True
     if isinstance(alignment, dict):
-        _align = alignment.get("status") == "ALIGNED"
+        # Sirf status ka daava kaafi nahi — alignment asal mein
+        # segment/word timing chala sake tabhi verified. Warna
+        # gate fail-closed rahega, estimated par chup-chaap
+        # preview-ready nahi banega.
+        _align = _aligned_segments(lines, alignment, audio_dur,
+                                   audio_dur) is not None
     else:
         _align = job.get("lyric_alignment_verified") is True
-    timing_source = "sung-verified" if _align else "estimated"
+    # timing_source asal render ki sachchai: alignment object
+    # timing chala raha ho tabhi sung-verified; sirf job flag
+    # ho aur alignment na diya ho toh render estimated hai.
+    timing_source = ("sung-verified"
+                     if isinstance(alignment, dict) and _align
+                     else "estimated")
     audio_meta = {"kind": "ace-step-generated-song", "file": audio_path,
                   "voice": _voice, "vocal_verified": _vocal,
                   "lyric_alignment_verified": _align,
                   "timing_source": timing_source}
-    gate = rf.quality_gate(bgs, lines, "song", audio_meta,
-                           bg_source=bg_source)
+    # Batch28: visual review producer (reel_factory) — review na
+    # hon toh Gemini vision se bharo, fail par gate fail-closed.
+    rf.ensure_visual_reviews(job, bgs, lines)
+    gate = rf.quality_gate(
+        bgs, lines, "song", audio_meta, bg_source=bg_source,
+        visual_reviews=job.get("visual_reviews"),
+        photo_manifest=(job.get("photo_manifest")
+                        if job.get("photo_manifest") else None))
 
     # ── quality gate strictness ────────────────────────────────────────
     if not isinstance(gate, dict):
@@ -1055,7 +1333,8 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
     with ThreadPoolExecutor(max_workers=2) as pool:
         futs = {key: pool.submit(_render_one, key, specs[key],
                                  audio_path, lines, bgs, out_dir,
-                                 stem, audio_dur, label)
+                                 stem, audio_dur, label,
+                                 alignment=alignment)
                 for key in ("long", "teaser")}
         for key, fut in futs.items():
             try:

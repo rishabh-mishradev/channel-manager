@@ -249,7 +249,7 @@ class TestThumbnail(EnvCase):
     def setUp(self):
         super().setUp()
         fd, self.thumb = tempfile.mkstemp(suffix=".jpg")
-        os.write(fd, b"\xff\xd8fakejpeg")
+        os.write(fd, b"\xff\xd8\xff\xe0fakejpeg")  # asal JPEG magic (batch23)
         os.close(fd)
         fd, self.video = tempfile.mkstemp(suffix=".mp4")
         os.write(fd, b"x" * 5000)

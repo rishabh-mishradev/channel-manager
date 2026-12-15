@@ -288,7 +288,10 @@ class TestOutMp4Hardening(_RenderMocksMixin, unittest.TestCase):
             self._setup_render_mocks()
             result = rr.render("HookCard", {"title": "Test"}, out_path, env=env)
             self.assertFalse(result["dry_run"])
-            self.assertEqual(result["file"], os.path.join(real_dir, "out.mp4"))
+            # Windows short-name (RISHAB~1) vs long-name path ek hi
+            # jagah hai — realpath se milao
+            self.assertEqual(os.path.realpath(result["file"]),
+                             os.path.realpath(os.path.join(real_dir, "out.mp4")))
 
     def test_hardlink_rejected(self):
         with tempfile.TemporaryDirectory() as tmpdir:

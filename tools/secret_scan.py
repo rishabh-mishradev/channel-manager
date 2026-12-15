@@ -50,24 +50,49 @@ SECRET_PATTERNS = [
     ("bearer_token", re.compile(
         r'\bBearer\s+[A-Za-z0-9._~+/-]{20,}\b', re.IGNORECASE
     )),
-    ("credit_card", re.compile(r'(?<![\d-])(?:\d{4}[ -]){3}\d{4}(?![\d-])')),
+    # 4-4-4-4 and Amex 4-6-5
+    ("credit_card", re.compile(
+        r'(?<![\d-])(?:(?:\d{4}[ -]){3}\d{4}|\d{4}[ -]\d{6}[ -]\d{5})(?![\d-])'
+    )),
+    ("supabase_key", re.compile(r'\bsbp_[0-9a-f]{40}\b')),
 ]
 
-# Generic assignment:  key = "long value"
+# Generic assignment:  key = "long value"  (single/double/backtick quotes)
 GENERIC_ASSIGN_RE = re.compile(
     r'(?i)\b(?:api[_-]?key|secret|token|password|passwd|client[_-]?secret|'
     r'access[_-]?key|auth[_-]?token)\b'
-    r'\s*[:=]\s*["\']([^"\']{16,})["\']'
+    r'\s*[:=]\s*'
+    r'["\'`]([^"\'`]{16,})["\'`]'
+)
+
+# Env-style unquoted assignment:  KEY=value  at line start (optional export)
+ENV_ASSIGN_RE = re.compile(
+    r'^\s*(?:export\s+)?([A-Z][A-Z0-9_]{2,})\s*=\s*'
+    r'([^"\'\s#][^\s#]*)\s*(?:#.*)?$'
+)
+
+# Keys that indicate a secret value
+ENV_SECRET_KEY_RE = re.compile(
+    r'(?:API[_-]?KEY|SECRET|TOKEN|PASSWORD|PASSWD|AUTH|ACCESS[_-]?KEY|'
+    r'ACCESS[_-]?TOKEN|CLIENT[_-]?SECRET|PRIVATE[_-]?KEY)',
+    re.IGNORECASE
+)
+
+# URL userinfo password:  scheme://user:password@host
+URL_USERINFO_RE = re.compile(
+    r'://[^/\s:@]+:([^@\s]+)@'
 )
 
 # Values that are clearly placeholders / examples / env-var references /
 # secrets-manager references / GitHub Actions secrets.
 ALLOWED_VALUE_RE = re.compile(
     r'(?i)'
-    r'(?:^|[\s_\-:/]|\d)'
+    # Boundary koi bhi non-alnum hai — [REDACTED]/[SCRUBBED] jaise
+    # bracket-wale placeholder bhi pehchane jayein.
+    r'(?:^|[^A-Za-z0-9])'
     r'(?:placeholder|example|sample|dummy|fake|test|testing|your|xxx+|'
-    r'changeme|redacted|todo|fixme)'
-    r'(?:$|[\s_\-:/]|\d)'
+    r'changeme|redacted|scrubbed|todo|fixme)'
+    r'(?:$|[^A-Za-z0-9])'
     r'|'
     r'(?:\$\{?[A-Z_][A-Z0-9_]*\}?|%[A-Z_]+%)'
     r'|'
@@ -80,6 +105,8 @@ ALLOWED_VALUE_RE = re.compile(
     r'(?:process\.env\.[A-Za-z0-9_.]+)'
     r'|'
     r'(?:os\.environ)'
+    r'|'
+    r'(?:\bpass\b|\bpassword\b)'
 )
 
 # Inline ignore marker — only honoured when it appears in a comment context.
@@ -183,6 +210,19 @@ def is_allowed_value(text):
     return bool(ALLOWED_VALUE_RE.search(text))
 
 
+def _env_assignment_is_code(key, value):
+    """True jab UPPER_SNAKE = ... line asal mein code hai, env nahi.
+
+    Regex-constant (AUTHORIZATION_RE = re.compile(...)) env_assignment
+    false positive tha. Code-shape: key _RE/_REGEX/_PATTERN par khatm,
+    ya value mein call/quote/bracket — env value mein ye nahi hote
+    (base64/hex/token shape mein paren/quote nahi aata).
+    """
+    if re.search(r'(?:_RE|_REGEX|_PATTERN)$', key):
+        return True
+    return any(ch in value for ch in "()[]{}'\"`")
+
+
 def luhn_ok(digits):
     total, alt = 0, False
     for ch in reversed(digits):
@@ -192,6 +232,123 @@ def luhn_ok(digits):
         total += d
         alt = not alt
     return total % 10 == 0
+
+
+def _marker_in_comment(line):
+    """Return True if the ignore marker appears in a comment context."""
+    idx = line.find(INLINE_IGNORE_MARKER)
+    if idx == -1:
+        return False
+
+    comment_positions = []
+    i = 0
+    n = len(line)
+    in_single = False
+    in_double = False
+    in_backtick = False
+
+    while i < n:
+        ch = line[i]
+
+        if ch == "'" and not in_double and not in_backtick:
+            in_single = not in_single
+            i += 1
+            continue
+        if ch == '"' and not in_single and not in_backtick:
+            in_double = not in_double
+            i += 1
+            continue
+        if ch == '`' and not in_single and not in_double:
+            in_backtick = not in_backtick
+            i += 1
+            continue
+
+        if (in_single or in_double) and ch == '\\' and i + 1 < n:
+            i += 2
+            continue
+
+        if not in_single and not in_double and not in_backtick:
+            if ch == '#':
+                comment_positions.append((i, n))
+                break
+            if ch == '/' and i + 1 < n and line[i + 1] == '/':
+                comment_positions.append((i, n))
+                break
+            if ch == '<' and i + 3 < n and line[i:i + 4] == '<!--':
+                end = line.find('-->', i + 4)
+                if end == -1:
+                    end = n
+                else:
+                    end += 3
+                comment_positions.append((i, end))
+                i = end
+                continue
+
+        i += 1
+
+    for start, end in comment_positions:
+        if start <= idx < end:
+            return True
+
+    return False
+
+
+def _line_has_real_secret(line):
+    """Return True if the line contains a real (non-FAKE, non-placeholder) secret."""
+    for _, pattern in SECRET_PATTERNS:
+        for m in pattern.finditer(line):
+            matched = m.group(0)
+            if "FAKE" not in matched and not is_allowed_value(matched):
+                return True
+
+    for m in GENERIC_ASSIGN_RE.finditer(line):
+        val = m.group(1)
+        if "FAKE" not in val and not is_allowed_value(val) and not TIMESTAMP_RE.match(val):
+            return True
+
+    env_m = ENV_ASSIGN_RE.match(line)
+    if env_m:
+        key, raw_value = env_m.group(1), env_m.group(2)
+        value = raw_value.strip('"\'`')
+        if ENV_SECRET_KEY_RE.search(key) and len(value) >= 16 \
+                and not _env_assignment_is_code(key, value):
+            if not is_allowed_value(value) and not TIMESTAMP_RE.match(value):
+                if not any(pattern.search(value) for _, pattern in SECRET_PATTERNS):
+                    if "FAKE" not in value:
+                        return True
+
+    for um in URL_USERINFO_RE.finditer(line):
+        password = um.group(1)
+        if len(password) >= 8 and not is_allowed_value(password):
+            if "FAKE" not in password:
+                return True
+
+    return False
+
+
+def _extract_concatenations(line):
+    """Extract concatenated string literal values from a line."""
+    results = []
+    tokens = []
+    for m in re.finditer(r'["\'`]([^"\'`]{1,})["\'`]', line):
+        tokens.append((m.start(), m.end(), m.group(1)))
+
+    i = 0
+    while i < len(tokens):
+        group = [tokens[i][2]]
+        j = i
+        while j < len(tokens) - 1:
+            between = line[tokens[j][1]:tokens[j + 1][0]]
+            if '+' in between:
+                group.append(tokens[j + 1][2])
+                j += 1
+            else:
+                break
+        if len(group) > 1:
+            results.append(''.join(group))
+        i = j + 1
+
+    return results
 
 
 def scan_file(path, rel_path, fixture_file=False):
@@ -205,18 +362,14 @@ def scan_file(path, rel_path, fixture_file=False):
     findings = []
     marker_count = 0
     first_marker_line = None
-    total_lines = len(lines)
+    rel_str = str(rel_path).replace("\\", "/")
+    is_md = rel_str.endswith(".md")
 
     for lineno, line in enumerate(lines, 1):
-        if INLINE_IGNORE_MARKER in line:
-            # Markdown draft scanner-test code quote karte hain; wahan
-            # marker sirf tab gino jab woh asal-shape (bina FAKE) finding
-            # dabaye. Code files mein har marker gina jata hai (strict).
-            if str(rel_path).endswith(".md"):
-                real = any(pat.search(line) and "FAKE" not in pat.search(line).group(0)
-                           for _, pat in SECRET_PATTERNS) or \
-                    (GENERIC_ASSIGN_RE.search(line) and
-                     "FAKE" not in GENERIC_ASSIGN_RE.search(line).group(1))
+        # Inline ignore marker — only honoured in comment context.
+        if _marker_in_comment(line):
+            if is_md:
+                real = _line_has_real_secret(line)
                 if not real:
                     continue
             marker_count += 1
@@ -224,44 +377,90 @@ def scan_file(path, rel_path, fixture_file=False):
                 first_marker_line = lineno
             continue
 
-        # Check each named secret pattern.
-        for name, pattern in SECRET_PATTERNS:
-            m = pattern.search(line)
-            if m:
-                matched = m.group(0)
-                # FAKE value sirf scanner/test fixture aur markdown draft
-                # (quoted test code) mein allow; asal code file mein FAKE
-                # wala shape bhi pakda jayega.
-                if "FAKE" in matched and (fixture_file or str(rel_path).endswith(".md")):
-                    break
-                if "FAKE" in matched:
-                    # Asal code mein FAKE shape bhi finding hai; neeche
-                    # wala placeholder-allow use chhod na de.
-                    findings.append((lineno, name))
-                    break
-                if name == "credit_card" and (fixture_file or str(rel_path).endswith(".md")) and re.sub(r"\D", "", matched) in TEST_PANS:
-                    break
-                if name == "credit_card" and not luhn_ok(re.sub(r"\D", "", matched)):
-                    break
-                if is_allowed_value(matched):
-                    break
-                findings.append((lineno, name))
-                break
+        line_findings = []
 
-        # Generic key = "long value" assignment.
-        m = GENERIC_ASSIGN_RE.search(line)
-        if m:
+        # Named secret patterns — check ALL matches, not just the first.
+        for name, pattern in SECRET_PATTERNS:
+            for m in pattern.finditer(line):
+                matched = m.group(0)
+                if "FAKE" in matched and (fixture_file or is_md):
+                    continue
+                if "FAKE" in matched:
+                    line_findings.append((name, matched))
+                    continue
+                if name == "credit_card" and (fixture_file or is_md) and \
+                        re.sub(r"\D", "", matched) in TEST_PANS:
+                    continue
+                if name == "credit_card" and not luhn_ok(re.sub(r"\D", "", matched)):
+                    continue
+                if is_allowed_value(matched):
+                    continue
+                line_findings.append((name, matched))
+
+        # Generic key = "long value" assignment — check ALL matches.
+        for m in GENERIC_ASSIGN_RE.finditer(line):
             val = m.group(1)
-            if "FAKE" in val and (fixture_file or str(rel_path).endswith(".md")):
-                continue
-            if "FAKE" in val:
-                findings.append((lineno, "generic_assignment"))
-                continue
-            if TIMESTAMP_RE.match(val):
-                continue
-            if is_allowed_value(val):
-                continue
-            findings.append((lineno, "generic_assignment"))
+            matches_named = any(pattern.search(val) for _, pattern in SECRET_PATTERNS)
+            if not matches_named:
+                if "FAKE" in val and (fixture_file or is_md):
+                    pass
+                elif "FAKE" in val:
+                    line_findings.append(("generic_assignment", val))
+                elif TIMESTAMP_RE.match(val):
+                    pass
+                elif is_allowed_value(val):
+                    pass
+                elif is_md and (re.search(r'\s', val) or
+                                (val.islower() and '-' in val)):
+                    # Markdown prose / code-span paar ka match: space
+                    # wala value credential nahi hota.
+                    pass
+                else:
+                    line_findings.append(("generic_assignment", val))
+
+        # Env-style unquoted assignment.
+        env_m = ENV_ASSIGN_RE.match(line)
+        if env_m:
+            key, raw_value = env_m.group(1), env_m.group(2)
+            value = raw_value.strip('"\'`')
+            if ENV_SECRET_KEY_RE.search(key) and len(value) >= 16 \
+                    and not _env_assignment_is_code(key, value):
+                if not is_allowed_value(value) and not TIMESTAMP_RE.match(value):
+                    if not any(pattern.search(value) for _, pattern in SECRET_PATTERNS):
+                        if not ("FAKE" in value and (fixture_file or is_md)):
+                            line_findings.append(("env_assignment", value))
+
+        # URL userinfo password.
+        for um in URL_USERINFO_RE.finditer(line):
+            password = um.group(1)
+            if len(password) >= 8 and not is_allowed_value(password):
+                if not ("FAKE" in password and (fixture_file or is_md)):
+                    line_findings.append(("url_userinfo_password", password))
+
+        # Concatenated string literals.
+        for joined in _extract_concatenations(line):
+            for name, pattern in SECRET_PATTERNS:
+                if pattern.search(joined):
+                    if "FAKE" in joined and (fixture_file or is_md):
+                        continue
+                    if "FAKE" in joined:
+                        line_findings.append((name, joined))
+                        continue
+                    if name == "credit_card" and (fixture_file or is_md) and \
+                            re.sub(r"\D", "", joined) in TEST_PANS:
+                        continue
+                    if name == "credit_card" and not luhn_ok(re.sub(r"\D", "", joined)):
+                        continue
+                    if is_allowed_value(joined):
+                        continue
+                    line_findings.append((name, joined))
+
+        # Deduplicate findings for this line.
+        seen = set()
+        for name, matched in line_findings:
+            if (name, matched) not in seen:
+                seen.add((name, matched))
+                findings.append((lineno, name))
 
     # Marker overuse guard.
     if marker_count > MAX_MARKERS_PER_FILE:
@@ -293,6 +492,7 @@ def main():
 
     all_findings = []
     errors = []
+    warned = set()
 
     for path in files:
         try:
@@ -301,14 +501,31 @@ def main():
             rel_path = path
 
         rel_str = str(rel_path).replace("\\", "/")
+        # Scanner aur uska guard test jaan-boojh kar secret-shape
+        # rakhte hain (concat/PEM aadi) — poori chhoot sirf in do
+        # file ko; baaki fixture par sirf FAKE-shape chhoot hai.
+        if rel_str in ALLOWLIST_FILES:
+            continue
         fixture_file = is_fixture_file(rel_str)
+
         try:
-            if path.stat().st_size > MAX_FILE_SIZE:
+            size = path.stat().st_size
+            if size > MAX_FILE_SIZE:
+                if rel_str not in warned:
+                    print(
+                        f"warning: skipping {rel_str}: file size {size} "
+                        f"exceeds {MAX_FILE_SIZE} bytes",
+                        file=sys.stderr,
+                    )
+                    warned.add(rel_str)
                 continue
         except OSError:
             continue
 
         if is_binary(path):
+            if rel_str not in warned:
+                print(f"warning: skipping {rel_str}: binary file", file=sys.stderr)
+                warned.add(rel_str)
             continue
 
         try:

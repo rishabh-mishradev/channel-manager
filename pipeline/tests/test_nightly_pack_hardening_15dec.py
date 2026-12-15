@@ -253,7 +253,7 @@ class TestSecretPatternScrubbing(unittest.TestCase):
 
     def test_url_userinfo_scrubbed(self):
         result = nightly_pack._scrub(
-            "https://user:password123@example.com/path", [])
+            "https://user:FAKEpassword123@example.com/path", [])
         self.assertNotIn("password123", result)
 
 

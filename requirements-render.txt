@@ -1,6 +1,17 @@
-# Render deps pin (ChatGPT P0, 14 Dec 2026) — bina pin runner par
+# Render deps pin (14 Dec 2026) — bina pin runner par
 # edge-tts/websockets tha hi nahi, awaaz chup-chaap fail hoti thi.
+# Python: 3.12 (sab workflows mein actions/setup-python se pin hai;
+# numpy==1.26.4 Python 3.12 par chalta hai — 3.11 par girane ki
+# zaroorat nahi, aur 3.13 par ye pin jaancha nahi gaya).
+# System deps (pip se nahi aate): ffmpeg + ffprobe (libx264/aac ke
+# saath) aur Noto/DejaVu fonts. Nightly workflow (.github/workflows/
+# nightly.yml) inhe khud install karke jaanchta hai — ffmpeg version,
+# encoder, font load aur edge_tts/websockets import fail ho toh run
+# wahi ruk jata hai, chup-chaap aage nahi badhta.
+# Hash pin abhi NAHI lagaye: aadhe/placeholder hash pip install tod
+# denge (hash mode mein har package + transitive dep ka hash lazmi
+# hai). Hash lagane hon toh poora lock ek saath banana hoga.
 pillow==10.2.0
-numpy
+numpy==1.26.4
 edge-tts==7.4.2
 websockets==17.4

@@ -359,12 +359,19 @@ class TestEnsureSongReelJob(unittest.TestCase):
 
 class TestWriteFunction(unittest.TestCase):
     def test_nan_writes_fallback(self):
+        # Batch24: NaN sirf apni field null karega, poori summary nahi
+        # gayab hogi; scrub ginati dikhegi, write_error nahi.
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "summary.json")
-            nightly_run._write(path, {"x": float("nan")})
+            nightly_run._write(path, {"x": float("nan"), "y": 3,
+                                      "z": [float("inf")]})
             with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            self.assertIn("write_error", data)
+            self.assertNotIn("write_error", data)
+            self.assertIsNone(data["x"])
+            self.assertEqual(data["y"], 3)
+            self.assertEqual(data["z"], [None])
+            self.assertEqual(data["data_scrubbed"], 2)
 
     def test_secrets_scrubbed(self):
         with tempfile.TemporaryDirectory() as tmp:

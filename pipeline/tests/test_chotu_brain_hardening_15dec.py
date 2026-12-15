@@ -43,16 +43,16 @@ class TestScrubHardening(unittest.TestCase):
         out = cb._scrub(
             "password=mysecret123, "
             "api_key=ABCDFAKEIJKLMNOPQRSTUVWXYZ012345, "
-            "gsk_"+"AbCdEfGhIjKlMnOpQrStUvWxYz123456, normal title")
+            "gsk_"+"FAKECdEfGhIjKlMnOpQrStUvWxYz123456, normal title")
         self.assertNotIn("mysecret123", out)
         self.assertNotIn("ABCDEFGHIJKLMNOPQRSTUVWXYZ012345", out)
-        self.assertNotIn("gsk_"+"AbCdEfGhIjKlMnOpQrStUvWxYz123456", out)
+        self.assertNotIn("gsk_"+"FAKECdEfGhIjKlMnOpQrStUvWxYz123456", out)
         self.assertIn("normal title", out)
 
     def test_evidence_scrub_secret_title(self):
         state = {"posts": [{"channel": "snap", "status": "READY",
                             "title": "key=supersecret "
-                                     "gsk_"+"AbCdEfGhIjKlMnOpQrStUvWxYz123456"}]}
+                                     "gsk_"+"FAKECdEfGhIjKlMnOpQrStUvWxYz123456"}]}
         ev = cb.evidence_pack(state)
         title = ev["channels"]["snap"]["ready_titles"][0]
         self.assertNotIn("supersecret", title)
@@ -159,7 +159,7 @@ class TestHardening(unittest.TestCase):
         class EvilLLM:
             def __call__(self, prompt):
                 return "groq", ("Jawab: secret=xyz123 and "
-                                "gsk_"+"AbCdEfGhIjKlMnOpQrStUvWxYz123456")
+                                "gsk_"+"FAKECdEfGhIjKlMnOpQrStUvWxYz123456")
         r = cb.answer_queue(
             [{"id": "a1", "question": "test", "status": "pending"}],
             state=STATE, llm=EvilLLM())

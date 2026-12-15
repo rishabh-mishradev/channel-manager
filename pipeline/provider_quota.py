@@ -375,3 +375,90 @@ def check_group_available(ledger: Dict[str, int], route: str, capacity: int) -> 
 
     return total_usage < capacity
 
+
+
+# ---------------------------------------------------------------------------
+# Batch26 lane A (15 Dec 2026): asal env se availability + quota gate.
+# Mercury draft ka shadow_evidence.probe_free_quota asal code mein hai
+# hi nahi (invented) — reject. Yahan availability sirf un env key-naamo
+# se banti hai jo asal caller pehle se padhta hai:
+#   kaggle          KAGGLE_USERNAME+KAGGLE_KEY (kaggle_api.configured)
+#   hf_zerogpu      HF_TOKEN ya ACE_ANONYMOUS="true" (generation_jobs)
+#   cloudflare_flux CLOUDFLARE_ACCOUNT_ID/CF_ACCOUNT_ID +
+#                   CLOUDFLARE_API_TOKEN/CF_API_TOKEN (generation_jobs)
+#   zhipu           ZHIPU_API_KEY (generation_jobs)
+#   groq/gemini/nvidia  GROQ_API_KEY/GEMINI_API_KEY/NVIDIA_API_KEY
+#                   (dynamic_prompt_engine)
+# local/edge_tts ke liye koi pakka env saboot nahi — fail-closed False
+# (unknown = unavailable; quota khatm/unknown par intezaar, bill nahi).
+# Key ki value kabhi return/log nahi hoti, sirf strict bool.
+# ---------------------------------------------------------------------------
+
+_KIND_ALIASES = {"thumbnail": "image", "photo": "image",
+                 "gaana": "song"}
+
+
+def _env_present(env: Any, *names: str) -> bool:
+    """True sirf jab koi naam non-empty string value rakhta ho."""
+    if not callable(getattr(env, "get", None)):
+        return False
+    for name in names:
+        try:
+            value = env.get(name)
+        except Exception:
+            return False
+        if isinstance(value, str) and value.strip():
+            return True
+    return False
+
+
+def availability_from_env(env: Any) -> Dict[str, bool]:
+    """Free canonical routes ka {route: strict bool} asal env se.
+
+    Paid route kabhi shamil nahi. Env dict na ho / evil mapping ho toh
+    sab False (fail-closed)."""
+    try:
+        kaggle = (_env_present(env, "KAGGLE_USERNAME")
+                  and _env_present(env, "KAGGLE_KEY"))
+        hf = _env_present(env, "HF_TOKEN") or (
+            _safe_env_get(env, "ACE_ANONYMOUS") == "true")
+        cf = (_env_present(env, "CLOUDFLARE_ACCOUNT_ID", "CF_ACCOUNT_ID")
+              and _env_present(env, "CLOUDFLARE_API_TOKEN",
+                               "CF_API_TOKEN"))
+        return {
+            "kaggle": kaggle is True,
+            "hf_zerogpu": hf is True,
+            "cloudflare_flux": cf is True,
+            "zhipu": _env_present(env, "ZHIPU_API_KEY") is True,
+            "groq": _env_present(env, "GROQ_API_KEY") is True,
+            "gemini": _env_present(env, "GEMINI_API_KEY") is True,
+            "nvidia": _env_present(env, "NVIDIA_API_KEY") is True,
+            "local": False,
+            "edge_tts": False,
+        }
+    except Exception:
+        return {route: False for route in _CANONICAL_ROUTES}
+
+
+def _safe_env_get(env: Any, name: str) -> Any:
+    try:
+        return env.get(name)
+    except Exception:
+        return None
+
+
+def quota_gate(kind: Any, env: Any) -> Dict[str, Any]:
+    """Dispatch se pehle quota faisla.
+
+    Quota table wale kind (song/image/script/voice + thumbnail/photo/
+    gaana alias) par pick_route ka ready/WAITING_* faisla. Table se
+    bahar ke kind (reel/template/ajnabee) par status="not_applicable"
+    — woh is table ka provider quota kharch hi nahi karte, unka asal
+    raasta caller ke paas hai; yahan unhe rokna galat hoga."""
+    if not isinstance(kind, str):
+        return {"status": "not_applicable", "route": None}
+    canonical = _KIND_ALIASES.get(kind.strip().lower(),
+                                  kind.strip().lower())
+    if canonical not in _CANONICAL_ROUTES_BY_KIND:
+        return {"status": "not_applicable", "route": None}
+    return pick_route(canonical, availability_from_env(env))

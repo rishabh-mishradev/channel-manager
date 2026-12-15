@@ -1,3 +1,31 @@
+# Chotu Worker config — sirf yahi 4 key asal hain (workflow validator
+# extra key par fail karta hai; naya key jodo toh validator + test bhi
+# saath badlo, chup-chaap nahi).
+# Batch25 (Mercury WRANGLER-CONFIG draft, asal code se verify karke):
+# - Secret NAAM (value kabhi yahan nahi; `wrangler secret put` se
+#   deploy workflow lagata hai): CHOTU_OWNER_EMAIL, SUPABASE_URL,
+#   SUPABASE_ANON_KEY, NVIDIA_API_KEY, GROQ_API_KEY, GEMINI_API_KEY.
+#   Wrangler toml mein secret ghoshna ka koi section hota hi nahi.
+# - [vars] POSTING_ENABLED/POSTING_NOT_BEFORE yahan NAHI: ye Worker
+#   post karta hi nahi (sirf Chotu Q&A, owner-auth fail-closed);
+#   posting taale pipeline + nightly.yml mein hain
+#   (POSTING_ENABLED="false", POSTING_NOT_BEFORE="2026-12-17").
+#   Yahan dead var jodna jhootha taala dikhayega. Draft ka boolean
+#   var + dohre [vars] wala sketch TOML mein galat bhi tha.
+# - workers_dev=true jaan-bujh kar: app CSP connect-src
+#   https://*.workers.dev hai aur koi custom domain/route hai hi
+#   nahi; false karte hi Chotu toot jayega. Suraksha owner email
+#   auth + CORS se hai, URL chhupane se nahi.
+# - compatibility_flags/nodejs_compat NAHI: worker sirf web API
+#   (fetch/TextEncoder/AbortSignal) use karta hai, Node API ek bhi
+#   nahi. Bina zaroorat flag vyavhaar badal sakta hai.
+# - [env.staging]/[env.production] NAHI: dusra environment, domain
+#   ya secret set hai hi nahi; workflow bina --env deploy karta hai.
+# - [observability] abhi NAHI: schema/free-plan seema is workspace
+#   mein verify nahi hui (NOT VERIFIED) — andha config deploy
+#   tod sakta hai. Chahiye ho toh pehle asal wrangler se jaancho.
+# - compatibility_date 2026-12-15 aaj ki tareekh hai, future nahi
+#   (draft ne 2025-08 maan kar galat gap banaya tha).
 name = "channel-manager-chotu"
 main = "chotu-worker.js"
 compatibility_date = "2026-12-15"

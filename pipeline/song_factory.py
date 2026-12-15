@@ -24,6 +24,7 @@ __all__ = [
     "song_provider_route",
     "route_provider",
     "arrange",
+    "song_structure_plan",
     "providers_sharing_quota",
     "classify_song_failure",
     "ace_payload_contract",
@@ -926,3 +927,93 @@ def arrange(lines, chorus_repeat=False):
     if chorus_repeat is True:
         text += "\n[Chorus]\n" + "\n".join(clean)
     return text
+
+
+# ---------------------------------------------------------------------------
+# Song structure / duration plan (explicit target only)
+# ---------------------------------------------------------------------------
+# Owner faisla (full-song duration) abhi baaki hai, isliye:
+#   * target_duration_seconds ka KOI default nahi — caller ko explicit
+#     target dena hi hoga; 60s default chup-chaap 171s NAHI banta.
+#   * ace_payload_contract validator hi rehta hai: payload mutate nahi
+#     karta, missing duration ab bhi problem hai.
+#   * arrange() asal signature (lines, chorus_repeat) barkarar hai —
+#     draft ka arrange(lyrics, bpm, target) invented tha, reject.
+#   * WORD_PRONUNCIATION / LINE_PRONUNCIATION bilkul untouched.
+# Teaser alag variant hai: sirf mukhda+chorus, antara/bridge/outro nahi,
+# chorus_repeat=False (ace contract mein bool hi chalta hai, int nahi).
+
+_STRUCTURE_WEIGHTS = {
+    "full": (("intro", 1), ("mukhda", 2), ("antara", 3), ("chorus", 2),
+             ("bridge", 1), ("chorus_repeat", 2), ("outro", 1)),
+    "teaser": (("mukhda", 2), ("chorus", 2)),
+}
+# Chhote target par section chunne ki priority (canonical order baad mein).
+_STRUCTURE_PRIORITY = ("mukhda", "chorus", "antara", "chorus_repeat",
+                       "intro", "bridge", "outro")
+
+
+def song_structure_plan(target_duration_seconds, bpm=84, variant="full"):
+    """Explicit target par section/bars ka plan; koi default duration nahi.
+
+    target_duration_seconds: int 10..600 (ace_payload_contract wali hi
+    range; bool reject). bpm: int 40..240. variant: "full" ya "teaser".
+    Return dict mein ace_duration_seconds wahi explicit target hai jo
+    caller ne diya — helper payload nahi banata/badalta, aur estimated
+    duration bars se hisaab hai (ACE output ki guarantee nahi).
+    """
+    if isinstance(target_duration_seconds, bool) or not isinstance(
+            target_duration_seconds, int):
+        raise ValueError(
+            "target_duration_seconds must be an int (reject bool); "
+            "explicit target do, default duration nahi hai")
+    if not (10 <= target_duration_seconds <= 600):
+        raise ValueError(
+            "target_duration_seconds must be within 10..600 seconds")
+    if isinstance(bpm, bool) or not isinstance(bpm, int):
+        raise ValueError("bpm must be an int (reject bool)")
+    if not (40 <= bpm <= 240):
+        raise ValueError("bpm must be within 40..240")
+    if variant not in _STRUCTURE_WEIGHTS:
+        raise ValueError('variant must be "full" or "teaser"')
+
+    seconds_per_bar = 240 / bpm  # 4/4 time
+    total_bars = max(1, round(target_duration_seconds / seconds_per_bar))
+
+    weighted = list(_STRUCTURE_WEIGHTS[variant])
+    if total_bars < len(weighted):
+        keep = set(_STRUCTURE_PRIORITY[:total_bars])
+        weighted = [(n, w) for n, w in weighted if n in keep]
+
+    # Har section ko kam se kam 1 bar, baaki weight se (largest remainder).
+    bars = {name: 1 for name, _ in weighted}
+    remaining = total_bars - len(weighted)
+    if remaining > 0:
+        total_weight = sum(w for _, w in weighted)
+        quotas = [(name, remaining * w / total_weight)
+                  for name, w in weighted]
+        for name, quota in quotas:
+            bars[name] += int(quota)
+        leftover = total_bars - sum(bars.values())
+        for name, _ in sorted(quotas,
+                              key=lambda kv: kv[1] - int(kv[1]),
+                              reverse=True)[:leftover]:
+            bars[name] += 1
+
+    sections = [{"name": name, "bars": bars[name],
+                 "estimated_seconds": round(bars[name] * seconds_per_bar, 2)}
+                for name, _ in weighted]
+    return {
+        "variant": variant,
+        "target_duration_seconds": target_duration_seconds,
+        "ace_duration_seconds": target_duration_seconds,
+        "duration_source": "explicit_target",
+        "default_applied": False,
+        "bpm": bpm,
+        "seconds_per_bar": round(seconds_per_bar, 4),
+        "total_bars": total_bars,
+        "estimated_duration_seconds": round(total_bars * seconds_per_bar),
+        "chorus_repeat": any(s["name"] == "chorus_repeat"
+                             for s in sections),
+        "sections": sections,
+    }

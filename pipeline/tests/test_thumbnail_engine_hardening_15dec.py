@@ -87,7 +87,16 @@ class TestThumbnailEngine(unittest.TestCase):
         with self._mock_brand(self.brand_snap):
             with tempfile.TemporaryDirectory() as tmp:
                 bg = os.path.join(tmp, "bg.png")
-                Image.new("RGB", (1280, 720), "blue").save(bg)
+                # photo-jaisi detail wala bg — flat solid rang ab
+                # flat-bg gate par rukta hai (15 Dec motion/thumb)
+                import random as _random
+                _random.seed(5)
+                _img = Image.new("RGB", (1280, 720))
+                _img.putdata([(_random.randrange(256),
+                               _random.randrange(256),
+                               _random.randrange(256))
+                              for _ in range(1280 * 720)])
+                _img.save(bg)
                 out_dir = os.path.join(tmp, "out")
                 results = te.ab_variants("Hello World", "snap", out_dir, bg_image=bg)
                 self.assertEqual(len(results), 3)

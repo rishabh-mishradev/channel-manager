@@ -391,34 +391,74 @@ def _posting_all_secrets():
         add(os.environ.get(name))
     return secrets
 
-def _posting_scrub(obj, secrets):
-    if isinstance(obj, dict):
-        result = {}
-        for k, v in obj.items():
-            if k == "access_token":
-                continue
-            if isinstance(k, str):
-                k = _posting_redact(k, secrets)
-            result[k] = _posting_scrub(v, secrets)
+_MAX_SCRUB_DEPTH = 20
+
+def _posting_scrub(obj, secrets, _depth=0, _seen=None):
+    """Secret scrub: dict/list/tuple/set/frozenset/bytes/str.
+
+    access_token key poori drop (asal vyavhaar); tuple list banta
+    hai (asal vyavhaar); depth cap + cycle marker, crash kabhi nahi.
+    """
+    if _depth > _MAX_SCRUB_DEPTH:
+        return "[MAX_DEPTH]"
+    secrets = [s for s in (secrets or []) if s]
+    if isinstance(obj, bytes):
+        result = obj
+        for s in secrets:
+            s_bytes = s.encode("utf-8", "ignore") \
+                if isinstance(s, str) else s
+            if isinstance(s_bytes, (bytes, bytearray)) and s_bytes:
+                result = result.replace(bytes(s_bytes), b"[REDACTED]")
         return result
-    if isinstance(obj, list):
-        return [_posting_scrub(item, secrets) for item in obj]
-    if isinstance(obj, tuple):
-        return [_posting_scrub(item, secrets) for item in obj]
     if isinstance(obj, str):
-        return _posting_redact(obj, secrets)
+        return _posting_redact(
+            obj, [s for s in secrets if isinstance(s, str)])
+    if isinstance(obj, (dict, list, tuple, set, frozenset)):
+        if _seen is None:
+            _seen = set()
+        obj_id = id(obj)
+        if obj_id in _seen:
+            return "[CYCLE]"
+        _seen.add(obj_id)
+        try:
+            if isinstance(obj, dict):
+                result = {}
+                for k, v in obj.items():
+                    if k == "access_token":
+                        continue
+                    if isinstance(k, str):
+                        k = _posting_redact(
+                            k, [s for s in secrets
+                                if isinstance(s, str)])
+                    result[k] = _posting_scrub(
+                        v, secrets, _depth + 1, _seen)
+                return result
+            if isinstance(obj, (list, tuple)):
+                return [_posting_scrub(item, secrets, _depth + 1, _seen)
+                        for item in obj]
+            scrubbed = [_posting_scrub(item, secrets, _depth + 1, _seen)
+                        for item in obj]
+            try:
+                return type(obj)(scrubbed)
+            except TypeError:
+                # Scrub ke baad unhashable item (jaise list) ban gaya
+                # toh set ki jagah list — crash se behtar.
+                return scrubbed
+        finally:
+            _seen.discard(obj_id)
     return obj
 
 def _posting_valid_date_string(s):
+    """YYYY-MM-DD, saal 2000-2100 hi (9999/0001 jaisi nakli band)."""
     if not isinstance(s, str) or len(s) != 10:
         return False
     if s[4] != '-' or s[7] != '-':
         return False
     try:
-        datetime.date.fromisoformat(s)
-        return True
+        d = datetime.date.fromisoformat(s)
     except ValueError:
         return False
+    return 2000 <= d.year <= 2100
 
 
 def yt_access_token(channel, opener=None):
@@ -968,18 +1008,42 @@ def _thumbnail_plan(thumbnail_path):
     if mime is None:
         return {"status": "error",
                 "error": "thumbnail format sirf jpg/png/gif chalega"}
-    if not os.path.isfile(thumbnail_path):
+    if os.path.islink(thumbnail_path):
         return {"status": "error",
-                "error": f"thumbnail file nahi mili: {thumbnail_path}"}
+                "error": "thumbnail symlink nahi ho sakta"}
+    if not os.path.isfile(thumbnail_path):
+        # Poora path error mein nahi — sirf basename.
+        return {"status": "error",
+                "error": "thumbnail file nahi mili: "
+                         + os.path.basename(thumbnail_path)}
     try:
-        size = os.path.getsize(thumbnail_path)
+        st = os.stat(thumbnail_path)
     except OSError:
         return {"status": "error", "error": "thumbnail size nahi mila"}
+    if st.st_nlink > 1:
+        return {"status": "error",
+                "error": "thumbnail hardlink nahi ho sakta"}
+    size = st.st_size
     if size == 0:
         return {"status": "error", "error": "thumbnail file khaali hai"}
     if size > MAX_THUMBNAIL_BYTES:
         return {"status": "error", "bytes": size,
                 "error": f"thumbnail 2 MB se bada hai ({size} bytes)"}
+    # Extension hi kaafi nahi — asal magic bytes bhi mel khaayein.
+    try:
+        with open(thumbnail_path, "rb") as f:
+            header = f.read(8)
+    except OSError:
+        return {"status": "error", "error": "thumbnail read nahi ho saka"}
+    magic_ok = (
+        header.startswith(b"\xff\xd8\xff") if ext in (".jpg", ".jpeg")
+        else header.startswith(b"\x89PNG\r\n\x1a\n") if ext == ".png"
+        else header.startswith(b"GIF8"))
+    if not magic_ok:
+        kind = "JPEG" if ext in (".jpg", ".jpeg") else \
+            "PNG" if ext == ".png" else "GIF"
+        return {"status": "error",
+                "error": f"thumbnail content {kind} nahi hai"}
     return {"status": "planned", "bytes": size, "content_type": mime,
             "path": thumbnail_path}
 
@@ -1353,8 +1417,18 @@ def _ig_sanitize_status(text, token=None):
         s = str(text)
     except Exception:
         return ""
-    if token:
+    if token and isinstance(token, str):
         s = s.replace(token, "[REDACTED]")
+    # Pehchaane jaane wale secret roop (keyword ke bina bhi leak na ho):
+    # gsk_/ghp_ key, Google AIza key (prefix samet), Telegram bot token.
+    s = re.sub(
+        r"\b(?:gsk_[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{30,}"
+        r"|AIza[0-9A-Za-z_-]{35,})\b",
+        "[REDACTED]", s, flags=re.IGNORECASE)
+    s = re.sub(r"\b\d{8,10}:[A-Za-z0-9_-]{30,}\b", "[REDACTED]", s)
+    # URL userinfo: scheme://user:pass@host
+    s = re.sub(r"(?i)([a-z][a-z0-9+.-]*://)[^/@\s]+@",
+               r"\1[REDACTED]@", s)
     s = re.sub(
         r"\b(?:token|access_token|secret|password|passwd|apikey|api_key)\b"
         r"\s*(?:=|:)?\s*\S+",
@@ -1362,6 +1436,11 @@ def _ig_sanitize_status(text, token=None):
     s = re.sub(
         r"\b(?:token|access_token|secret|password|passwd|apikey|api_key)\b",
         "[REDACTED]", s, flags=re.IGNORECASE)
+    # Bidi/format control hatao; Devanagari ZWJ (U+200D) aur ZWNJ
+    # (U+200C) barkarar. Lone surrogate -> U+FFFD (encoding crash na ho).
+    s = re.sub("[\u202a-\u202e\u2066-\u2069\u200b\u200e\u200f"
+               "\u061c\ufeff]", "", s)
+    s = re.sub("[\ud800-\udfff]", "\ufffd", s)
     return s[:200]
 
 def _ig_validate_url(video_url):

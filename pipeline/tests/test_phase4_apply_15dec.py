@@ -196,7 +196,15 @@ def t_gen_images_sidecar():
     from PIL import Image
     import io
     buf = io.BytesIO()
-    Image.new("RGB", (540, 960), (200, 30, 30)).save(buf, "JPEG")
+    # batch25: flat solid ab real-photo gate se reject — photo-jaisi texture
+    import random
+    rng = random.Random(7)
+    img = Image.new("RGB", (540, 960), (200, 30, 30))
+    px = img.load()
+    for y in range(960):
+        for x in range(540):
+            px[x, y] = (200 + rng.randint(-60, 60), 30 + rng.randint(-25, 60), 30 + rng.randint(-25, 60))
+    img.save(buf, "JPEG")
     data = buf.getvalue()
     orig = gen_images.ROUTES
     orig_known = dict(gen_images._KNOWN_ROUTE_FNS)

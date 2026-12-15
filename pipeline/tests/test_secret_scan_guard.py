@@ -134,9 +134,12 @@ def test_gitignore_covers_new_names():
                or fnmatch.fnmatch(name.split("/")[-1], p)]
         assert hit, f".gitignore {name} cover nahi karta"
         print(f"PASS: .gitignore covers {name}")
-    # auth.json jaan-boojh kar ignore nahi (asal code file ruk sakti hai)
-    assert not [p for p in pats if fnmatch.fnmatch("auth.json", p)], "auth.json ignore ho gaya"
-    print("PASS: auth.json ignore nahi")
+    # auth.json ignore hai (15 Dec batch24: koi asal auth.json/reference nahi,
+    # secret-shape naam hai); auth.example.json template rukna nahi chahiye.
+    assert [p for p in pats if fnmatch.fnmatch("auth.json", p)], "auth.json ignore nahi"
+    assert not [p for p in pats if not p.startswith("!")
+                and fnmatch.fnmatch("auth.example.json", p)], "auth.example.json ruk gaya"
+    print("PASS: auth.json ignore, example template khula")
 
 
 def test_binary_skipped():
