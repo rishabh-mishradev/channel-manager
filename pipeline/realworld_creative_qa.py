@@ -1,7 +1,7 @@
 """
 realworld_creative_qa.py
 
-Draft module for WP-5: Thumbnail/hook/retention QA (Section 8).
+Hardened draft module for WP-5: Thumbnail/hook/retention QA (Section 8).
 Implements hook_package, thumbnail_manifest, retention_qa, bgm_variation_report,
 and write_outputs with fail-closed validation and injected test hooks.
 
@@ -9,16 +9,27 @@ All functions are self-contained; only stdlib imports are used.
 External functions from existing pipeline modules are imported but can be
 overridden via parameters for offline testing.
 
-Applied 15 Dec 2026 from docs/MERCURY-REALWORLD-WP5-CREATIVE-QA-15DEC.md
-with apply-lane fixes: default contrast/safe-zone adapters now match the
-real pipeline APIs (contrast_ratio takes RGB tuples, check_layout takes a
-non-empty elements dict + kind "9x16"/"thumb" and returns {"ok": ...};
-pipeline modules use flat imports, so they are loaded via this file's
-directory, not as pipeline.*), write_outputs guard checks permission bits
-as well as probing (root bypassed the draft chmod probe = known FAIL),
-and bgm different-seed similarity no longer misuses pacing.hash_similarity
-(which takes int average-hashes, not sha256 hex): without an injected
-similarity_fn it fails closed as NOT VERIFIED.
+Hardening applied (15 Dec 2026):
+- hook_package: rejects NaN/inf/absurd duration, control/bidi chars, secret-like
+  title/channel; no clickbait phrase generation; honest evidence labels;
+  promise_verified=False and score_basis="heuristic_not_measured" added.
+- thumbnail_manifest: fail-closed gate. Status is FAIL unless rendering is
+  verified, dimensions match spec, no misleading claims, contrast is finite and
+  in sane range, safe-zone returns exactly True, and variants are unique.
+  All variants validated before any file I/O; symlink out_dir refused;
+  existing files never overwritten; injected fn exceptions -> FAIL entries.
+  Duplicate variants produce FAIL report (errors mention duplicate), no crash.
+  Duplicate sha256 across generated files also reported as FAIL.
+- retention_qa: finite segment times, 0<=start<end<=duration, sorted
+  non-overlapping; metadata values must be bool if present; no-evidence yields
+  verdict="NOT_VERIFIED" and predicted_risk=None; gaps reported.
+- bgm_variation_report: similarity must be finite in [0,1]; ALL seed pairs
+  compared; single-seed/single-run cannot PASS; missing metadata -> FAIL;
+  audio_path must be regular non-symlink file; hash_fn result validated;
+  injected fn exceptions -> FAIL report.
+- write_outputs: pre-validates dicts; rejects NaN/inf; redacts secrets;
+  refuses symlink out_dir; exclusive create (no overwrite); summary status
+  allowlist.
 
 NOT VERIFIED:
 - Actual rendering via thumbnail_engine.render_thumbnail is not exercised here;
@@ -34,11 +45,15 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
+import math
 import os
+import re
 import stat
 import struct
 import sys
 import tempfile
+import zlib
+from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -47,7 +62,6 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 # Constants
 # ----------------------------------------------------------------------
 
-# Platform specs: source and last checked date.  NOT_VERIFIED used if unknown.
 PLATFORM_SPECS = {
     "vertical_9x16": {
         "source": "YouTube Shorts / TikTok / Reels",
@@ -63,14 +77,49 @@ PLATFORM_SPECS = {
     },
 }
 
-# Minimum contrast ratio required for text/overlays.
 MIN_CONTRAST_RATIO = 4.5
-
-# BGM similarity threshold for "different arrangement" (lower is more different).
 BGM_SIMILARITY_THRESHOLD = 0.80
-
-# Output directory base.
 DEFAULT_OUTPUT_DIR = Path("output/realworld-bulk-1/creative-qa")
+
+MAX_TITLE_LENGTH = 200
+MAX_CHANNEL_LENGTH = 100
+MAX_DURATION_SECONDS = 86400  # 24h
+
+_CONTRAST_MIN = 1.0
+_CONTRAST_MAX = 21.0
+
+_CLICKBAIT_PHRASES = [
+    "you won't believe",
+    "guaranteed",
+    "shocking",
+    "best ever",
+    "unbelievable",
+    "insane",
+    "crazy",
+    "mind blowing",
+]
+
+_SECRET_KEY_PATTERN = re.compile(
+    r"(api[_-]?key|secret|password|token|authorization|auth)", re.I
+)
+
+_SECRET_VALUE_PATTERNS = [
+    re.compile(r"sk-[A-Za-z0-9_-]{20,}"),          # OpenAI-style
+    re.compile(r"api[_-]?key\s*[=:]\s*\S+", re.I),
+    re.compile(r"AKIA[0-9A-Z]{16}"),                # AWS access key
+    re.compile(r"ghp_[A-Za-z0-9]{36,}"),            # GitHub PAT
+    re.compile(r"[A-Za-z0-9]{40,}"),                # very long alphanumeric
+]
+
+_BIDI_CHARS = {
+    0x200E, 0x200F,  # LRM, RLM
+    0x202A, 0x202B, 0x202C, 0x202D, 0x202E,  # LRE, RLE, PDF, LRO, RLO
+    0x2066, 0x2067, 0x2068, 0x2069,  # LRI, RLI, FSI, PDI
+}
+
+# Representative title boxes inside the real safe zones (safe_zones.py).
+_TITLE_BOX = {"9x16": (60, 280, 760, 160), "thumb": (40, 120, 760, 480)}
+
 
 # ----------------------------------------------------------------------
 # Helper functions (internal)
@@ -93,53 +142,230 @@ def _sha256_file(path: Path) -> str:
 def _png_dimensions(path: Path) -> Tuple[int, int]:
     """
     Read width and height from a PNG file's IHDR chunk.
-    Raises ValueError if file is not a valid PNG.
+    Validates IHDR length (must be 13), CRC, and positive dimensions.
+    Raises ValueError if the file is not a valid PNG.
     """
     with open(path, "rb") as f:
         header = f.read(8)
         if header != b"\x89PNG\r\n\x1a\n":
             raise ValueError("Not a PNG file")
-        # IHDR chunk: length (4) + type (4) + data (13) + CRC (4)
-        f.read(4)  # length
+
+        length_bytes = f.read(4)
+        if len(length_bytes) != 4:
+            raise ValueError("Truncated PNG: missing IHDR length")
+        length = struct.unpack(">I", length_bytes)[0]
+        if length != 13:
+            raise ValueError(f"Invalid IHDR length: {length} (expected 13)")
+
         chunk_type = f.read(4)
         if chunk_type != b"IHDR":
             raise ValueError("Missing IHDR chunk")
+
         data = f.read(13)
+        if len(data) != 13:
+            raise ValueError("Truncated PNG: incomplete IHDR data")
+
+        crc_bytes = f.read(4)
+        if len(crc_bytes) != 4:
+            raise ValueError("Truncated PNG: missing IHDR CRC")
+
+        expected_crc = zlib.crc32(chunk_type + data) & 0xFFFFFFFF
+        actual_crc = struct.unpack(">I", crc_bytes)[0]
+        if actual_crc != expected_crc:
+            raise ValueError(
+                f"IHDR CRC mismatch: got {actual_crc:#x}, expected {expected_crc:#x}"
+            )
+
         width, height = struct.unpack(">II", data[:8])
+        if width <= 0 or height <= 0:
+            raise ValueError(f"Invalid PNG dimensions: {width}x{height}")
+
     return width, height
+
+
+def _is_finite_number(x: Any) -> bool:
+    """True if x is an int or float (not bool) and finite."""
+    return (
+        not isinstance(x, bool)
+        and isinstance(x, (int, float))
+        and math.isfinite(float(x))
+    )
+
+
+def _has_control_chars(s: str) -> bool:
+    """True if s contains ASCII control characters."""
+    return any(ord(c) < 32 or ord(c) == 127 for c in s)
+
+
+def _has_bidi_chars(s: str) -> bool:
+    """True if s contains Unicode bidi control characters."""
+    return any(ord(c) in _BIDI_CHARS for c in s)
+
+
+def _looks_like_secret(s: str) -> bool:
+    """True if s looks like a secret/credential."""
+    return any(pattern.search(s) for pattern in _SECRET_VALUE_PATTERNS)
+
+
+def _strip_clickbait(text: str) -> str:
+    """Remove clickbait phrases from text (case-insensitive)."""
+    result = text
+    for phrase in _CLICKBAIT_PHRASES:
+        result = re.sub(re.escape(phrase), "", result, flags=re.I)
+    return " ".join(result.split())
+
+
+def _contains_non_finite(obj: Any) -> bool:
+    """Recursively check for NaN/inf in nested structures."""
+    if isinstance(obj, float):
+        return not math.isfinite(obj)
+    if isinstance(obj, dict):
+        return any(_contains_non_finite(v) for v in obj.values())
+    if isinstance(obj, (list, tuple)):
+        return any(_contains_non_finite(v) for v in obj)
+    return False
+
+
+def _redact_secrets(obj: Any) -> Any:
+    """Recursively redact secret-like keys and values."""
+    if isinstance(obj, dict):
+        result = {}
+        for k, v in obj.items():
+            if _SECRET_KEY_PATTERN.search(str(k)):
+                result[k] = "[REDACTED]"
+            elif isinstance(v, str) and _looks_like_secret(v):
+                result[k] = "[REDACTED]"
+            else:
+                result[k] = _redact_secrets(v)
+        return result
+    if isinstance(obj, list):
+        return [_redact_secrets(v) for v in obj]
+    if isinstance(obj, str) and _looks_like_secret(obj):
+        return "[REDACTED]"
+    return obj
+
+
+def _check_not_symlink(path: Path) -> None:
+    """Raise OSError if path or any ancestor is a symlink."""
+    p = Path(path)
+    current = p
+    while current != current.parent:
+        if current.is_symlink():
+            raise OSError(f"Path must not contain a symlink: {current}")
+        current = current.parent
+
+
+def _create_exclusive(directory: Path, base_name: str):
+    """
+    Create a new file exclusively, returning (path, file_object).
+    Retries with a numeric suffix if the file already exists.
+    """
+    for attempt in range(1000):
+        suffix = "" if attempt == 0 else f"_{attempt}"
+        path = directory / f"{base_name}{suffix}.json"
+        try:
+            fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            return path, os.fdopen(fd, "w", encoding="utf-8")
+        except FileExistsError:
+            continue
+    raise OSError(f"Could not create unique file for {base_name}")
 
 
 def _validate_video(video: Any) -> None:
     """Fail-closed validation for video input."""
     if not isinstance(video, dict):
         raise TypeError("video must be a dict")
+
     required = {"title", "channel", "duration"}
     missing = required - set(video.keys())
     if missing:
-        raise ValueError(f"video missing required fields: {missing}")
-    if not isinstance(video["title"], str) or not video["title"].strip():
+        raise ValueError(f"video missing required fields: {sorted(missing)}")
+
+    title = video["title"]
+    channel = video["channel"]
+    duration = video["duration"]
+
+    # Title validation
+    if not isinstance(title, str) or not title.strip():
         raise ValueError("video['title'] must be non-empty string")
-    if not isinstance(video["channel"], str) or not video["channel"].strip():
+    if len(title) > MAX_TITLE_LENGTH:
+        raise ValueError(f"video['title'] exceeds maximum length {MAX_TITLE_LENGTH}")
+    if _has_control_chars(title):
+        raise ValueError("video['title'] contains control characters")
+    if _has_bidi_chars(title):
+        raise ValueError("video['title'] contains bidi control characters")
+    if _looks_like_secret(title):
+        raise ValueError("video['title'] looks like a secret/credential")
+
+    # Channel validation
+    if not isinstance(channel, str) or not channel.strip():
         raise ValueError("video['channel'] must be non-empty string")
-    if isinstance(video["duration"], bool) or not isinstance(video["duration"], (int, float)) or video["duration"] <= 0:
-        raise ValueError("video['duration'] must be positive number")
+    if len(channel) > MAX_CHANNEL_LENGTH:
+        raise ValueError(f"video['channel'] exceeds maximum length {MAX_CHANNEL_LENGTH}")
+    if _has_control_chars(channel):
+        raise ValueError("video['channel'] contains control characters")
+    if _has_bidi_chars(channel):
+        raise ValueError("video['channel'] contains bidi control characters")
+    if _looks_like_secret(channel):
+        raise ValueError("video['channel'] looks like a secret/credential")
+
+    # Duration validation
+    if not _is_finite_number(duration):
+        raise ValueError("video['duration'] must be a finite number")
+    if duration <= 0:
+        raise ValueError("video['duration'] must be positive")
+    if duration > MAX_DURATION_SECONDS:
+        raise ValueError(
+            f"video['duration'] exceeds maximum {MAX_DURATION_SECONDS} seconds"
+        )
 
 
-def _validate_segments(segments: Any) -> None:
+def _validate_segments(segments: Any, duration: Optional[float] = None) -> None:
     """Fail-closed validation for segments list."""
     if not isinstance(segments, list):
         raise TypeError("segments must be a list")
     if not segments:
         raise ValueError("segments must not be empty")
+
     for i, seg in enumerate(segments):
         if not isinstance(seg, dict):
             raise TypeError(f"segments[{i}] must be a dict")
         if "start" not in seg or "end" not in seg:
             raise ValueError(f"segments[{i}] missing start/end")
-        if isinstance(seg["start"], bool) or isinstance(seg["end"], bool) or not isinstance(seg["start"], (int, float)) or not isinstance(seg["end"], (int, float)):
-            raise ValueError(f"segments[{i}] start/end must be numbers")
-        if seg["start"] >= seg["end"]:
+
+        start = seg["start"]
+        end = seg["end"]
+
+        if not _is_finite_number(start) or not _is_finite_number(end):
+            raise ValueError(f"segments[{i}] start/end must be finite numbers")
+        if start < 0:
+            raise ValueError(f"segments[{i}] start must be >= 0")
+        if duration is not None and end > duration:
+            raise ValueError(f"segments[{i}] end must be <= video duration")
+        if start >= end:
             raise ValueError(f"segments[{i}] start must be < end")
+
+        # Metadata values must be bool if present
+        for key in (
+            "dead_air", "repeated", "pause", "slow_opening",
+            "delayed_payoff", "caption_timing", "bgm_masking",
+            "blank", "frozen", "weak_ending",
+        ):
+            if key in seg and not isinstance(seg[key], bool):
+                raise ValueError(
+                    f"segments[{i}][{key!r}] must be bool if present"
+                )
+
+    # Sorted and non-overlapping
+    for i in range(len(segments) - 1):
+        if segments[i]["start"] > segments[i + 1]["start"]:
+            raise ValueError(
+                f"segments[{i}] start > segments[{i+1}] start (unsorted)"
+            )
+        if segments[i]["end"] > segments[i + 1]["start"]:
+            raise ValueError(
+                f"segments[{i}] end > segments[{i+1}] start (overlap)"
+            )
 
 
 def _validate_runs(runs: Any) -> None:
@@ -148,6 +374,7 @@ def _validate_runs(runs: Any) -> None:
         raise TypeError("runs must be a list")
     if not runs:
         raise ValueError("runs must not be empty")
+
     for i, run in enumerate(runs):
         if not isinstance(run, dict):
             raise TypeError(f"runs[{i}] must be a dict")
@@ -155,6 +382,16 @@ def _validate_runs(runs: Any) -> None:
             raise ValueError(f"runs[{i}] missing seed")
         if isinstance(run["seed"], bool) or not isinstance(run["seed"], int):
             raise ValueError(f"runs[{i}] seed must be int")
+
+        if "audio_path" not in run:
+            raise ValueError(f"runs[{i}] missing audio_path")
+        path = Path(run["audio_path"])
+        if not path.exists():
+            raise ValueError(f"runs[{i}] audio_path does not exist")
+        if not path.is_file():
+            raise ValueError(f"runs[{i}] audio_path is not a regular file")
+        if path.is_symlink():
+            raise ValueError(f"runs[{i}] audio_path must not be a symlink")
 
 
 def _pipeline_module(name: str):
@@ -165,10 +402,6 @@ def _pipeline_module(name: str):
     if here not in sys.path:
         sys.path.insert(0, here)
     return importlib.import_module(name)
-
-
-# Representative title boxes inside the real safe zones (safe_zones.py).
-_TITLE_BOX = {"9x16": (60, 280, 760, 160), "thumb": (40, 120, 760, 480)}
 
 
 # ----------------------------------------------------------------------
@@ -182,10 +415,12 @@ def hook_package(video: Dict[str, Any]) -> Dict[str, Any]:
       - variants: list of 3 variant dicts
       - selected: index (0-2) of selected variant
       - rejected: list of dicts {index, reason}
-      - hook_score: score for selected hook
+      - hook_score: heuristic score for selected hook
+      - hook_score_basis: "heuristic_not_measured"
       - retention_score: separate score (default None)
       - promise: first 1-2s promise text
-      - promise_fulfilled: None (unknown) or bool
+      - promise_fulfilled: None (unknown)
+      - promise_verified: False
       - song_full_hook: full song hook reference
       - song_teaser_hook: teaser hook reference
       - strongest_line_rationale: rationale for strongest line
@@ -196,23 +431,37 @@ def hook_package(video: Dict[str, Any]) -> Dict[str, Any]:
     channel = video["channel"].strip()
     duration = video["duration"]
 
-    # Simple heuristics for hook generation (no fabrication, derived from input).
-    # In production this would call a creative model, but here we use rules.
-    first_words = title.split()[:3]
-    if len(first_words) < 1:
+    # Determine whether real evidence is supplied.
+    has_owner_analytics = (
+        isinstance(video.get("owner_analytics"), dict)
+        and len(video["owner_analytics"]) > 0
+    )
+    has_competitor_analysis = (
+        isinstance(video.get("competitor_analysis"), dict)
+        and len(video["competitor_analysis"]) > 0
+    )
+
+    # Strip clickbait phrases from the source title before generating variants.
+    clean_title = _strip_clickbait(title)
+    first_words = clean_title.split()[:3]
+    if not first_words:
         first_words = ["Watch"]
 
     # Variant 1: Direct promise
     v1 = {
         "id": "hook_1",
         "title": f"{' '.join(first_words)} - Full Video",
-        "evidence_label": "OWNER_ANALYTICS",
+        "evidence_label": (
+            "OWNER_ANALYTICS" if has_owner_analytics else "CREATIVE_HYPOTHESIS"
+        ),
         "promise": f"See {' '.join(first_words)} in the first 2 seconds",
-        "promise_fulfilled": None,  # to be checked later
-        "song_full_hook": f"{title} (full)",
-        "song_teaser_hook": f"{title} (teaser)",
+        "promise_fulfilled": None,
+        "promise_verified": False,
+        "song_full_hook": f"{clean_title} (full)",
+        "song_teaser_hook": f"{clean_title} (teaser)",
         "strongest_line_rationale": "Direct opening line matches title keywords.",
         "hook_score": 0.8,
+        "score_basis": "heuristic_not_measured",
     }
 
     # Variant 2: Question/curiosity
@@ -222,31 +471,40 @@ def hook_package(video: Dict[str, Any]) -> Dict[str, Any]:
         "evidence_label": "CREATIVE_HYPOTHESIS",
         "promise": "Answer revealed in first 2 seconds",
         "promise_fulfilled": None,
-        "song_full_hook": f"{title} (full)",
-        "song_teaser_hook": f"{title} (teaser)",
+        "promise_verified": False,
+        "song_full_hook": f"{clean_title} (full)",
+        "song_teaser_hook": f"{clean_title} (teaser)",
         "strongest_line_rationale": "Curiosity gap creates engagement.",
         "hook_score": 0.75,
+        "score_basis": "heuristic_not_measured",
     }
 
-    # Variant 3: Competitor style
+    # Variant 3: Story / pattern interrupt
     v3 = {
         "id": "hook_3",
-        "title": f"Best of {' '.join(first_words)} - You Won't Believe",
-        "evidence_label": "COMPETITOR",
-        "promise": "Shocking moment in first 2 seconds",
+        "title": f"The story behind {' '.join(first_words)}",
+        "evidence_label": (
+            "COMPETITOR" if has_competitor_analysis else "CREATIVE_HYPOTHESIS"
+        ),
+        "promise": "Unexpected reveal in first 2 seconds",
         "promise_fulfilled": None,
-        "song_full_hook": f"{title} (full)",
-        "song_teaser_hook": f"{title} (teaser)",
-        "strongest_line_rationale": "Uses common clickbait pattern from competitors.",
+        "promise_verified": False,
+        "song_full_hook": f"{clean_title} (full)",
+        "song_teaser_hook": f"{clean_title} (teaser)",
+        "strongest_line_rationale": "Pattern interrupt creates curiosity.",
         "hook_score": 0.7,
+        "score_basis": "heuristic_not_measured",
     }
 
     variants = [v1, v2, v3]
-    # Select highest hook_score
     selected_idx = max(range(len(variants)), key=lambda i: variants[i]["hook_score"])
     rejected = [
-        {"index": i, "reason": f"Lower hook score ({variants[i]['hook_score']})"}
-        for i in range(len(variants)) if i != selected_idx
+        {
+            "index": i,
+            "reason": f"Lower heuristic hook score ({variants[i]['hook_score']})",
+        }
+        for i in range(len(variants))
+        if i != selected_idx
     ]
 
     selected = variants[selected_idx]
@@ -256,9 +514,11 @@ def hook_package(video: Dict[str, Any]) -> Dict[str, Any]:
         "selected": selected_idx,
         "rejected": rejected,
         "hook_score": selected["hook_score"],
-        "retention_score": None,  # separate, not known yet
+        "hook_score_basis": "heuristic_not_measured",
+        "retention_score": None,
         "promise": selected["promise"],
-        "promise_fulfilled": selected["promise_fulfilled"],
+        "promise_fulfilled": None,
+        "promise_verified": False,
         "song_full_hook": selected["song_full_hook"],
         "song_teaser_hook": selected["song_teaser_hook"],
         "strongest_line_rationale": selected["strongest_line_rationale"],
@@ -279,6 +539,10 @@ def thumbnail_manifest(
     Generate exactly 12 thumbnails (9 vertical + 3 horizontal) and produce a manifest.
     Uses injected contrast and safe-zone functions for validation.
 
+    Fail-closed: status is FAIL unless rendering is verified, dimensions match
+    spec, no misleading claims, contrast is finite and in sane range, safe-zone
+    returns exactly True, and variants are unique.
+
     Parameters:
         variants: list of 3 video variant dicts (from hook_package or similar)
         contrast_fn: callable(fg, bg) -> float contrast ratio
@@ -293,117 +557,245 @@ def thumbnail_manifest(
     if safe_zone_fn is None:
         check_layout = _pipeline_module("safe_zones").check_layout
         safe_zone_fn = lambda meta: bool(
-            check_layout(meta["elements"], meta.get("kind", "9x16"))["ok"])
+            check_layout(meta["elements"], meta.get("kind", "9x16"))["ok"]
+        )
 
+    # ---- Validate variants fully BEFORE any file I/O ----
     if not isinstance(variants, list) or len(variants) != 3:
         raise ValueError("variants must be a list of exactly 3 items")
 
-    # Validate each variant has required fields
-    for v in variants:
+    for i, v in enumerate(variants):
         if not isinstance(v, dict):
-            raise TypeError("each variant must be a dict")
+            raise TypeError(f"variants[{i}] must be a dict")
         if "title" not in v or "channel" not in v:
-            raise ValueError("variant missing title or channel")
+            raise ValueError(f"variants[{i}] missing title or channel")
 
+        title = v["title"]
+        channel = v["channel"]
+
+        if not isinstance(title, str) or not title.strip():
+            raise ValueError(f"variants[{i}]['title'] must be non-empty string")
+        if not isinstance(channel, str) or not channel.strip():
+            raise ValueError(f"variants[{i}]['channel'] must be non-empty string")
+        if len(title) > MAX_TITLE_LENGTH:
+            raise ValueError(f"variants[{i}]['title'] exceeds maximum length")
+        if len(channel) > MAX_CHANNEL_LENGTH:
+            raise ValueError(f"variants[{i}]['channel'] exceeds maximum length")
+        if _has_control_chars(title) or _has_control_chars(channel):
+            raise ValueError(f"variants[{i}] contains control characters")
+        if _has_bidi_chars(title) or _has_bidi_chars(channel):
+            raise ValueError(f"variants[{i}] contains bidi control characters")
+        if _looks_like_secret(title) or _looks_like_secret(channel):
+            raise ValueError(f"variants[{i}] looks like a secret/credential")
+
+    # ---- Initialize result state ----
+    manifest: List[Dict[str, Any]] = []
+    errors: List[str] = []
+    status = "PASS"
+
+    def _fail(msg: str) -> None:
+        nonlocal status
+        status = "FAIL"
+        errors.append(msg)
+
+    # ---- Duplicate check (canonical title+channel) ----
+    # Duplicates produce FAIL report (errors mention duplicate), no crash.
+    seen = set()
+    for i, v in enumerate(variants):
+        key = (v["title"].strip().lower(), v["channel"].strip().lower())
+        if key in seen:
+            _fail(f"variants[{i}] duplicates another variant's title+channel")
+        else:
+            seen.add(key)
+
+    # ---- out_dir checks ----
+    _check_not_symlink(out_dir)
     out_dir = Path(out_dir)
+    if out_dir.exists() and not out_dir.is_dir():
+        raise OSError(f"Output directory path exists and is not a directory: {out_dir}")
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    manifest = []
-    hashes = set()
-    status = "PASS"
-    errors = []
-
-    # Generate 9 vertical covers: 3 shorts x 3 variants
-    # We'll create 3 shorts per variant (different bg colors or styles)
+    # ---- Generate 9 vertical covers: 3 shorts x 3 variants ----
     shorts_per_variant = 3
     for vi, variant in enumerate(variants):
         for si in range(shorts_per_variant):
-            # Simulate different background for each short
-            bg_image = None  # would be a path in real implementation
-            variant_letter = chr(ord("A") + si)
             out_png = out_dir / f"vertical_v{vi+1}_s{si+1}.png"
-            # In real code: render_thumbnail(variant['title'], variant['channel'], out_png, variant=variant_letter, bg_image=bg_image)
-            # For draft, we create a placeholder file (must be valid PNG for hash/dim)
-            # We'll write a minimal 1x1 PNG (or use a known pattern)
-            # To avoid external deps, we write a tiny valid PNG.
-            # (This is a placeholder; real implementation would call render_thumbnail.)
-            # We'll use a function to create a dummy PNG with deterministic content.
-            _write_dummy_png(out_png, seed=f"{vi}{si}")
+            if out_png.exists():
+                _fail(f"Refusing to overwrite existing file: {out_png.name}")
+                continue
+
+            try:
+                _write_dummy_png(out_png, seed=f"{vi}{si}")
+                sha = _sha256_file(out_png)
+                width, height = _png_dimensions(out_png)
+
+                # Contrast check
+                fg = (255, 255, 255)
+                bg = (0, 0, 0)
+                try:
+                    contrast = contrast_fn(fg, bg)
+                except Exception as e:
+                    contrast = None
+                    _fail(f"Contrast function failed for {out_png.name}: {type(e).__name__}")
+
+                if contrast is not None:
+                    if not _is_finite_number(contrast):
+                        _fail(f"Contrast for {out_png.name} is not a finite number")
+                    elif contrast < _CONTRAST_MIN or contrast > _CONTRAST_MAX:
+                        _fail(
+                            f"Contrast for {out_png.name} out of sane range "
+                            f"[{_CONTRAST_MIN}, {_CONTRAST_MAX}]: {contrast}"
+                        )
+                    elif contrast < MIN_CONTRAST_RATIO:
+                        _fail(
+                            f"Contrast too low for {out_png.name}: {contrast} "
+                            f"(min {MIN_CONTRAST_RATIO})"
+                        )
+
+                # Safe zone check
+                safe_meta = {"elements": {"title": _TITLE_BOX["9x16"]}, "kind": "9x16"}
+                try:
+                    safe = safe_zone_fn(safe_meta)
+                except Exception as e:
+                    safe = None
+                    _fail(f"Safe zone function failed for {out_png.name}: {type(e).__name__}")
+
+                if safe is not True:
+                    _fail(f"Safe zone not confirmed for {out_png.name}")
+
+                # Misleading claim check
+                misleading = any(
+                    word in variant["title"].lower()
+                    for word in ["guaranteed", "best ever", "shocking", "you won't believe"]
+                )
+
+                # Dimensions match spec
+                spec = PLATFORM_SPECS["vertical_9x16"]
+                dims_match = (width, height) == (spec["width"], spec["height"])
+
+                # Dummy PNGs are never rendering-verified.
+                rendering_verified = False
+
+                # Fail-closed gates
+                if not rendering_verified:
+                    _fail(f"Rendering not verified for {out_png.name}")
+                if not dims_match:
+                    _fail(
+                        f"Dimensions do not match spec for {out_png.name}: "
+                        f"{width}x{height}"
+                    )
+                if misleading:
+                    _fail(f"Misleading claim in {out_png.name}")
+
+                manifest.append({
+                    "type": "vertical",
+                    "variant_index": vi,
+                    "short_index": si,
+                    "file": str(out_png),
+                    "sha256": sha,
+                    "dimensions": {"width": width, "height": height},
+                    "platform_spec": spec,
+                    "dimensions_match_spec": dims_match,
+                    "rendering_verified": rendering_verified,
+                    "contrast_ratio": contrast,
+                    "safe_zone_ok": safe,
+                    "misleading_claim": misleading,
+                })
+            except Exception as e:
+                _fail(f"Failed to process {out_png.name}: {type(e).__name__}")
+
+    # ---- Generate 3 horizontal song thumbnails ----
+    for vi, variant in enumerate(variants):
+        out_png = out_dir / f"horizontal_v{vi+1}.png"
+        if out_png.exists():
+            _fail(f"Refusing to overwrite existing file: {out_png.name}")
+            continue
+
+        try:
+            _write_dummy_png(out_png, seed=f"h{vi}")
             sha = _sha256_file(out_png)
-            if sha in hashes:
-                status = "FAIL"
-                errors.append(f"Duplicate sha256 for {out_png.name}")
-            hashes.add(sha)
             width, height = _png_dimensions(out_png)
-            # Contrast check (injected)
-            fg = (255, 255, 255)  # placeholder; real contrast_ratio takes RGB tuples
-            bg = (0, 0, 0)  # placeholder
-            contrast = contrast_fn(fg, bg)
-            if contrast < MIN_CONTRAST_RATIO:
-                status = "FAIL"
-                errors.append(f"Contrast too low for {out_png.name}: {contrast}")
-            safe_meta = {"elements": {"title": _TITLE_BOX["9x16"]}, "kind": "9x16"}
-            safe = safe_zone_fn(safe_meta)
-            if not safe:
-                status = "FAIL"
-                errors.append(f"Safe zone violation for {out_png.name}")
-            # Misleading claim flag: check if title contains overpromise words
-            misleading = any(word in variant["title"].lower() for word in ["guaranteed", "best ever", "shocking"])
+
+            fg = (255, 255, 255)
+            bg = (0, 0, 0)
+            try:
+                contrast = contrast_fn(fg, bg)
+            except Exception as e:
+                contrast = None
+                _fail(f"Contrast function failed for {out_png.name}: {type(e).__name__}")
+
+            if contrast is not None:
+                if not _is_finite_number(contrast):
+                    _fail(f"Contrast for {out_png.name} is not a finite number")
+                elif contrast < _CONTRAST_MIN or contrast > _CONTRAST_MAX:
+                    _fail(
+                        f"Contrast for {out_png.name} out of sane range "
+                        f"[{_CONTRAST_MIN}, {_CONTRAST_MAX}]: {contrast}"
+                    )
+                elif contrast < MIN_CONTRAST_RATIO:
+                    _fail(
+                        f"Contrast too low for {out_png.name}: {contrast} "
+                        f"(min {MIN_CONTRAST_RATIO})"
+                    )
+
+            safe_meta = {"elements": {"title": _TITLE_BOX["thumb"]}, "kind": "thumb"}
+            try:
+                safe = safe_zone_fn(safe_meta)
+            except Exception as e:
+                safe = None
+                _fail(f"Safe zone function failed for {out_png.name}: {type(e).__name__}")
+
+            if safe is not True:
+                _fail(f"Safe zone not confirmed for {out_png.name}")
+
+            misleading = any(
+                word in variant["title"].lower()
+                for word in ["guaranteed", "best ever", "shocking", "you won't believe"]
+            )
+
+            spec = PLATFORM_SPECS["horizontal_song"]
+            dims_match = (width, height) == (spec["width"], spec["height"])
+            rendering_verified = False
+
+            if not rendering_verified:
+                _fail(f"Rendering not verified for {out_png.name}")
+            if not dims_match:
+                _fail(
+                    f"Dimensions do not match spec for {out_png.name}: "
+                    f"{width}x{height}"
+                )
+            if misleading:
+                _fail(f"Misleading claim in {out_png.name}")
+
             manifest.append({
-                "type": "vertical",
+                "type": "horizontal",
                 "variant_index": vi,
-                "short_index": si,
                 "file": str(out_png),
                 "sha256": sha,
                 "dimensions": {"width": width, "height": height},
-                "platform_spec": PLATFORM_SPECS["vertical_9x16"],
-                "dimensions_match_spec": (width, height) == (PLATFORM_SPECS["vertical_9x16"]["width"], PLATFORM_SPECS["vertical_9x16"]["height"]),
-                "rendering_verified": False,
+                "platform_spec": spec,
+                "dimensions_match_spec": dims_match,
+                "rendering_verified": rendering_verified,
                 "contrast_ratio": contrast,
                 "safe_zone_ok": safe,
                 "misleading_claim": misleading,
             })
+        except Exception as e:
+            _fail(f"Failed to process {out_png.name}: {type(e).__name__}")
 
-    # Generate 3 horizontal song thumbnails
-    for vi, variant in enumerate(variants):
-        out_png = out_dir / f"horizontal_v{vi+1}.png"
-        _write_dummy_png(out_png, seed=f"h{vi}")
-        sha = _sha256_file(out_png)
-        if sha in hashes:
-            status = "FAIL"
-            errors.append(f"Duplicate sha256 for {out_png.name}")
-        hashes.add(sha)
-        width, height = _png_dimensions(out_png)
-        fg = (255, 255, 255)
-        bg = (0, 0, 0)
-        contrast = contrast_fn(fg, bg)
-        if contrast < MIN_CONTRAST_RATIO:
-            status = "FAIL"
-            errors.append(f"Contrast too low for {out_png.name}: {contrast}")
-        safe_meta = {"elements": {"title": _TITLE_BOX["thumb"]}, "kind": "thumb"}
-        safe = safe_zone_fn(safe_meta)
-        if not safe:
-            status = "FAIL"
-            errors.append(f"Safe zone violation for {out_png.name}")
-        misleading = any(word in variant["title"].lower() for word in ["guaranteed", "best ever", "shocking"])
-        manifest.append({
-            "type": "horizontal",
-            "variant_index": vi,
-            "file": str(out_png),
-            "sha256": sha,
-            "dimensions": {"width": width, "height": height},
-            "platform_spec": PLATFORM_SPECS["horizontal_song"],
-            "dimensions_match_spec": (width, height) == (PLATFORM_SPECS["horizontal_song"]["width"], PLATFORM_SPECS["horizontal_song"]["height"]),
-            "rendering_verified": False,
-            "contrast_ratio": contrast,
-            "safe_zone_ok": safe,
-            "misleading_claim": misleading,
-        })
+    # ---- Duplicate sha256 check ----
+    sha_to_file: Dict[str, str] = {}
+    for entry in manifest:
+        sha = entry["sha256"]
+        if sha in sha_to_file:
+            _fail(f"Duplicate sha256 for {entry['file']}")
+            _fail(f"Duplicate sha256 for {sha_to_file[sha]}")
+        else:
+            sha_to_file[sha] = entry["file"]
 
     # Enforce exactly 12
     if len(manifest) != 12:
-        status = "FAIL"
-        errors.append(f"Expected 12 thumbnails, got {len(manifest)}")
+        _fail(f"Expected 12 thumbnails, got {len(manifest)}")
 
     return {
         "status": status,
@@ -419,9 +811,6 @@ def _write_dummy_png(path: Path, seed: str) -> None:
     Write a minimal valid PNG file with deterministic content based on seed.
     This is a placeholder for actual rendering; in production, use render_thumbnail.
     """
-    # Create a 1x1 RGBA PNG with color derived from seed hash.
-    # This is a minimal valid PNG (no compression).
-    import zlib
     seed_hash = int(hashlib.md5(seed.encode()).hexdigest(), 16)
     r = seed_hash & 0xFF
     g = (seed_hash >> 8) & 0xFF
@@ -431,10 +820,12 @@ def _write_dummy_png(path: Path, seed: str) -> None:
         b"\x00",  # filter type 0
         bytes([r, g, b, a]),
     ])
+
     def chunk(tag: bytes, data: bytes) -> bytes:
         c = struct.pack(">I", len(data)) + tag + data
-        crc = zlib.crc32(tag + data) & 0xffffffff
+        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
         return c + struct.pack(">I", crc)
+
     png_data = b"\x89PNG\r\n\x1a\n"
     png_data += chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
     png_data += chunk(b"IDAT", zlib.compress(raw))
@@ -457,36 +848,39 @@ def retention_qa(
       - media QA
       - measured retention (None unless analytics_source provided)
     Returns a report with per-segment records.
+
+    No-evidence segments yield verdict="NOT_VERIFIED" and predicted_risk=None.
     """
     _validate_video(video)
-    _validate_segments(segments)
+
+    if analytics_source is not None:
+        if not isinstance(analytics_source, str) or not analytics_source.strip():
+            raise ValueError("analytics_source must be non-empty string if provided")
+
+    _validate_segments(segments, duration=video["duration"])
 
     report = {
         "video_title": video["title"],
         "analytics_source": analytics_source,
         "measured_retention": None,
-        "predicted_risk": 0.0,
+        "predicted_risk": None,
+        "verdict": "NOT_VERIFIED",
+        "evidence_completeness": 0.0,
         "media_qa": [],
         "segments": [],
+        "gaps": [],
     }
 
-    if analytics_source is not None:
-        # In real implementation, we would fetch measured retention from analytics.
-        # For draft, we set to None unless a source is given.
-        # If source is given, we still cannot fabricate numbers, so we keep None.
-        # The requirement says "measured retention None unless real analytics source given"
-        # but we don't have actual data, so we leave it None even if source exists.
-        # We'll note that.
-        report["measured_retention"] = None  # no real data available
+    qa_metadata_count = 0
 
-    # Analyze each segment
     for i, seg in enumerate(segments):
         seg_record = {
             "index": i,
             "start": seg["start"],
             "end": seg["end"],
             "duration": seg["end"] - seg["start"],
-            "predicted_risk": 0.0,
+            "predicted_risk": None,
+            "has_qa_metadata": False,
             "media_qa": {
                 "dead_air": False,
                 "repeated_shots": False,
@@ -500,43 +894,85 @@ def retention_qa(
             },
         }
 
-        # Use provided segment metadata if available
-        if "dead_air" in seg:
-            seg_record["media_qa"]["dead_air"] = bool(seg["dead_air"])
-        if "repeated" in seg:
-            seg_record["media_qa"]["repeated_shots"] = bool(seg["repeated"])
-        if "pause" in seg:
-            seg_record["media_qa"]["pauses"] = bool(seg["pause"])
-        if "slow_opening" in seg:
-            seg_record["media_qa"]["slow_opening"] = bool(seg["slow_opening"])
-        if "delayed_payoff" in seg:
-            seg_record["media_qa"]["delayed_payoff"] = bool(seg["delayed_payoff"])
-        if "caption_timing" in seg:
-            seg_record["media_qa"]["caption_timing"] = bool(seg["caption_timing"])
-        if "bgm_masking" in seg:
-            seg_record["media_qa"]["bgm_masking"] = bool(seg["bgm_masking"])
-        if "blank" in seg or "frozen" in seg:
-            seg_record["media_qa"]["blank_frozen"] = bool(seg.get("blank", False) or seg.get("frozen", False))
-        if "weak_ending" in seg:
-            seg_record["media_qa"]["weak_ending"] = bool(seg["weak_ending"])
+        has_metadata = False
 
-        # Compute predicted risk as simple count of issues
-        issues = sum(1 for v in seg_record["media_qa"].values() if v)
-        seg_record["predicted_risk"] = issues / len(seg_record["media_qa"])
+        if "dead_air" in seg:
+            seg_record["media_qa"]["dead_air"] = seg["dead_air"]
+            has_metadata = True
+        if "repeated" in seg:
+            seg_record["media_qa"]["repeated_shots"] = seg["repeated"]
+            has_metadata = True
+        if "pause" in seg:
+            seg_record["media_qa"]["pauses"] = seg["pause"]
+            has_metadata = True
+        if "slow_opening" in seg:
+            seg_record["media_qa"]["slow_opening"] = seg["slow_opening"]
+            has_metadata = True
+        if "delayed_payoff" in seg:
+            seg_record["media_qa"]["delayed_payoff"] = seg["delayed_payoff"]
+            has_metadata = True
+        if "caption_timing" in seg:
+            seg_record["media_qa"]["caption_timing"] = seg["caption_timing"]
+            has_metadata = True
+        if "bgm_masking" in seg:
+            seg_record["media_qa"]["bgm_masking"] = seg["bgm_masking"]
+            has_metadata = True
+        if "blank" in seg or "frozen" in seg:
+            seg_record["media_qa"]["blank_frozen"] = bool(
+                seg.get("blank", False) or seg.get("frozen", False)
+            )
+            has_metadata = True
+        if "weak_ending" in seg:
+            seg_record["media_qa"]["weak_ending"] = seg["weak_ending"]
+            has_metadata = True
+
+        seg_record["has_qa_metadata"] = has_metadata
+        if has_metadata:
+            qa_metadata_count += 1
+            issues = sum(1 for v in seg_record["media_qa"].values() if v)
+            seg_record["predicted_risk"] = issues / len(seg_record["media_qa"])
 
         report["segments"].append(seg_record)
 
-    # Aggregate predicted risk (average across segments)
-    if report["segments"]:
-        report["predicted_risk"] = sum(s["predicted_risk"] for s in report["segments"]) / len(report["segments"])
+    # Evidence completeness
+    report["evidence_completeness"] = qa_metadata_count / len(segments)
 
-    # Media QA summary: list of issues found
+    # Verdict and aggregate risk
+    if qa_metadata_count == 0:
+        report["verdict"] = "NOT_VERIFIED"
+        report["predicted_risk"] = None
+    elif qa_metadata_count < len(segments):
+        report["verdict"] = "PARTIALLY_VERIFIED"
+        risks = [
+            s["predicted_risk"]
+            for s in report["segments"]
+            if s["predicted_risk"] is not None
+        ]
+        report["predicted_risk"] = sum(risks) / len(risks) if risks else None
+    else:
+        report["verdict"] = "VERIFIED"
+        risks = [s["predicted_risk"] for s in report["segments"]]
+        report["predicted_risk"] = sum(risks) / len(risks)
+
+    # Media QA summary
     all_issues = set()
     for s in report["segments"]:
         for k, v in s["media_qa"].items():
             if v:
                 all_issues.add(k)
     report["media_qa"] = sorted(all_issues)
+
+    # Gaps between segments
+    sorted_segs = sorted(report["segments"], key=lambda s: s["start"])
+    for i in range(len(sorted_segs) - 1):
+        gap_start = sorted_segs[i]["end"]
+        gap_end = sorted_segs[i + 1]["start"]
+        if gap_end > gap_start:
+            report["gaps"].append({
+                "start": gap_start,
+                "end": gap_end,
+                "duration": gap_end - gap_start,
+            })
 
     return report
 
@@ -555,83 +991,166 @@ def bgm_variation_report(
     - Same seed must produce identical hash.
     - Different seeds must produce similarity < 0.80.
     - Licensing documented, voice intelligibility, clipping check.
+
+    Fail-closed: similarity must be finite in [0,1]; all seed pairs compared;
+    single-seed/single-run cannot PASS; missing metadata -> FAIL.
     """
     _validate_runs(runs)
 
     if hash_fn is None:
         hash_fn = _sha256_file
-    # No default similarity_fn: pacing.hash_similarity compares int
-    # average-hashes of images, not sha256 hex of audio. Without an
-    # injected audio similarity function, different-seed variation is
-    # NOT VERIFIED and the report fails closed (below).
 
     report = {
         "status": "PASS",
         "errors": [],
         "runs": [],
-        "same_seed_reproducible": True,
+        "same_seed_reproducible": None,
         "different_seed_similarity": None,
-        "licensing_documented": True,
-        "voice_intelligibility": True,
-        "clipping_detected": False,
+        "licensing_documented": None,
+        "voice_intelligibility": None,
+        "clipping_detected": None,
     }
 
+    def _fail(msg: str) -> None:
+        report["status"] = "FAIL"
+        report["errors"].append(msg)
+
     # Group runs by seed
-    from collections import defaultdict
-    seed_groups = defaultdict(list)
+    seed_groups: Dict[int, List[Tuple[int, Optional[str], Dict[str, Any]]]] = defaultdict(list)
     for i, run in enumerate(runs):
         seed = run["seed"]
-        # Check required fields
-        if "audio_path" not in run:
-            raise ValueError(f"runs[{i}] missing audio_path")
-        path = Path(run["audio_path"])
-        if not path.exists():
-            raise ValueError(f"runs[{i}] audio_path does not exist: {path}")
-        # Compute hash
-        h = hash_fn(path)
+        audio_path = Path(run["audio_path"])
+
+        # audio_path validated in _validate_runs (regular, non-symlink file)
+        try:
+            h = hash_fn(audio_path)
+        except Exception as e:
+            h = None
+            _fail(f"hash_fn failed for runs[{i}]: {type(e).__name__}")
+
+        if h is None:
+            _fail(f"hash_fn returned None for runs[{i}]")
+        elif not isinstance(h, str) or not h:
+            _fail(f"hash_fn must return non-empty string for runs[{i}]")
+
         seed_groups[seed].append((i, h, run))
 
-    # Check same-seed reproducibility
-    for seed, items in seed_groups.items():
-        hashes = [h for _, h, _ in items]
-        if len(set(hashes)) != 1:
-            report["status"] = "FAIL"
-            report["errors"].append(f"Seed {seed} produced different hashes: {hashes}")
-            report["same_seed_reproducible"] = False
+    # ---- Same-seed reproducibility ----
+    if len(runs) < 2:
+        _fail("Cannot verify reproducibility with fewer than 2 runs")
+        report["same_seed_reproducible"] = None
+    else:
+        all_reproducible = True
+        for seed, items in seed_groups.items():
+            if len(items) < 2:
+                all_reproducible = False
+                _fail(
+                    f"Seed {seed} has only {len(items)} run(s); "
+                    "need at least 2 for reproducibility"
+                )
+                continue
+            hashes = [h for _, h, _ in items if h is not None]
+            if len(hashes) >= 2 and len(set(hashes)) != 1:
+                all_reproducible = False
+                _fail(f"Seed {seed} produced different hashes")
+        report["same_seed_reproducible"] = all_reproducible
+        if not all_reproducible:
+            _fail("Same-seed reproducibility check failed")
 
-    # Check different-seed similarity
+    # ---- Different-seed similarity (ALL pairs) ----
     seeds = list(seed_groups.keys())
-    if len(seeds) >= 2 and similarity_fn is None:
-        report["status"] = "FAIL"
-        report["errors"].append(
-            "different-seed similarity NOT VERIFIED: no similarity_fn provided")
-    elif len(seeds) >= 2:
-        # Compare first two different seeds
-        seed1, seed2 = seeds[0], seeds[1]
-        h1 = seed_groups[seed1][0][1]
-        h2 = seed_groups[seed2][0][1]
-        sim = similarity_fn(h1, h2)
-        report["different_seed_similarity"] = sim
-        if sim >= BGM_SIMILARITY_THRESHOLD:
-            report["status"] = "FAIL"
-            report["errors"].append(
-                f"Different seeds {seed1} and {seed2} have similarity {sim:.2f} >= {BGM_SIMILARITY_THRESHOLD}"
-            )
+    if len(seeds) < 2:
+        _fail("Cannot verify variation with fewer than 2 distinct seeds")
+        report["different_seed_similarity"] = None
+    else:
+        if similarity_fn is None:
+            _fail("different-seed similarity NOT VERIFIED: no similarity_fn provided")
+            report["different_seed_similarity"] = None
+        else:
+            similarities: List[float] = []
+            all_pairs_ok = True
 
-    # Check licensing, voice intelligibility, clipping from run metadata
+            for i in range(len(seeds)):
+                for j in range(i + 1, len(seeds)):
+                    seed1, seed2 = seeds[i], seeds[j]
+                    h1 = seed_groups[seed1][0][1]
+                    h2 = seed_groups[seed2][0][1]
+
+                    if h1 is None or h2 is None:
+                        all_pairs_ok = False
+                        continue
+
+                    try:
+                        sim = similarity_fn(h1, h2)
+                    except Exception as e:
+                        all_pairs_ok = False
+                        _fail(
+                            f"similarity_fn failed for seeds {seed1}/{seed2}: "
+                            f"{type(e).__name__}"
+                        )
+                        continue
+
+                    if not _is_finite_number(sim):
+                        all_pairs_ok = False
+                        _fail(
+                            f"similarity_fn returned non-finite value for seeds "
+                            f"{seed1}/{seed2}"
+                        )
+                        continue
+                    if sim < 0.0 or sim > 1.0:
+                        all_pairs_ok = False
+                        _fail(
+                            f"similarity out of range [0,1] for seeds "
+                            f"{seed1}/{seed2}: {sim}"
+                        )
+                        continue
+
+                    similarities.append(float(sim))
+                    if sim >= BGM_SIMILARITY_THRESHOLD:
+                        all_pairs_ok = False
+                        _fail(
+                            f"Different seeds {seed1} and {seed2} have similarity "
+                            f"{sim:.2f} >= {BGM_SIMILARITY_THRESHOLD}"
+                        )
+
+            if similarities:
+                report["different_seed_similarity"] = max(similarities)
+            else:
+                report["different_seed_similarity"] = None
+
+            if not all_pairs_ok:
+                _fail("Different-seed similarity check failed")
+
+    # ---- Licensing / voice / clipping metadata ----
+    licensing_ok = True
+    voice_ok = True
+    clipping_ok = True
+
     for i, run in enumerate(runs):
-        if not run.get("license_documented", False):
-            report["status"] = "FAIL"
-            report["errors"].append(f"Run {i} missing license documentation")
-            report["licensing_documented"] = False
-        if run.get("voice_intelligibility", True) is False:
-            report["voice_intelligibility"] = False
-            report["status"] = "FAIL"
-            report["errors"].append(f"Run {i} voice intelligibility poor")
-        if run.get("clipping", False):
-            report["clipping_detected"] = True
-            report["status"] = "FAIL"
-            report["errors"].append(f"Run {i} has clipping")
+        if "license_documented" not in run:
+            licensing_ok = False
+            _fail(f"Run {i} missing license documentation")
+        elif run["license_documented"] is not True:
+            licensing_ok = False
+            _fail(f"Run {i} license not documented")
+
+        if "voice_intelligibility" not in run:
+            voice_ok = False
+            _fail(f"Run {i} missing voice intelligibility metadata")
+        elif run["voice_intelligibility"] is not True:
+            voice_ok = False
+            _fail(f"Run {i} voice intelligibility poor")
+
+        if "clipping" not in run:
+            clipping_ok = False
+            _fail(f"Run {i} missing clipping metadata")
+        elif run["clipping"] is True:
+            clipping_ok = False
+            _fail(f"Run {i} has clipping")
+
+    report["licensing_documented"] = licensing_ok
+    report["voice_intelligibility"] = voice_ok
+    report["clipping_detected"] = not clipping_ok
 
     return report
 
@@ -647,17 +1166,34 @@ def write_outputs(
 ) -> Dict[str, Any]:
     """
     Write report and manifest to output directory.
-    Guard: directory must be writable; if not, raises OSError.
-    Returns a manifest of written files.
+
+    Fail-closed:
+      - report/manifest must be dicts (validated before any file I/O)
+      - NaN/inf rejected anywhere in either structure
+      - secret-like strings redacted in written JSON
+      - symlink out_dir refused
+      - existing files never overwritten (exclusive create)
+      - summary status only from allowlist (PASS/FAIL/UNKNOWN)
     """
+    # ---- Pre-validation before any file operations ----
     if not isinstance(report, dict):
         raise TypeError("report must be a dict")
+    if manifest is not None and not isinstance(manifest, dict):
+        raise TypeError("manifest must be a dict if provided")
+
+    if _contains_non_finite(report):
+        raise ValueError("report contains non-finite values (NaN/inf)")
+    if manifest is not None and _contains_non_finite(manifest):
+        raise ValueError("manifest contains non-finite values (NaN/inf)")
+
+    # ---- out_dir checks ----
+    _check_not_symlink(out_dir)
     out_dir = Path(out_dir)
+    if out_dir.exists() and not out_dir.is_dir():
+        raise OSError(f"Output directory path exists and is not a directory: {out_dir}")
+
     try:
         out_dir.mkdir(parents=True, exist_ok=True)
-        # Permission-bit check first: a probe alone is bypassed when
-        # running as root (draft test_write_outputs_guard_non_writable
-        # FAIL), and a read-only-marked dir must stay read-only.
         if not stat.S_IMODE(out_dir.stat().st_mode) & 0o222:
             raise OSError(f"Output directory not writable: {out_dir}")
         with tempfile.NamedTemporaryFile(dir=out_dir, delete=True) as probe:
@@ -667,33 +1203,69 @@ def write_outputs(
             raise
         raise OSError(f"Output directory not writable: {out_dir}") from e
 
+    # ---- Redact secrets ----
+    safe_report = _redact_secrets(report)
+    safe_manifest = _redact_secrets(manifest) if manifest is not None else None
+
+    # ---- Write files with exclusive create ----
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    report_file = out_dir / f"creative_qa_report_{timestamp}.json"
-    with open(report_file, "w", encoding="utf-8") as f:
-        json.dump(report, f, indent=2)
+    written: Dict[str, Any] = {"timestamp": timestamp}
 
-    written = {
-        "report_file": str(report_file),
-        "timestamp": timestamp,
-    }
+    # Write report
+    report_path, report_f = _create_exclusive(out_dir, f"creative_qa_report_{timestamp}")
+    try:
+        json.dump(safe_report, report_f, indent=2, allow_nan=False)
+        report_f.close()
+    except Exception:
+        report_f.close()
+        try:
+            report_path.unlink()
+        except OSError:
+            pass
+        raise
+    written["report_file"] = str(report_path)
 
+    # Write manifest
     if manifest is not None:
-        manifest_file = out_dir / f"thumbnail_manifest_{timestamp}.json"
-        with open(manifest_file, "w", encoding="utf-8") as f:
-            json.dump(manifest, f, indent=2)
-        written["manifest_file"] = str(manifest_file)
+        manifest_path, manifest_f = _create_exclusive(
+            out_dir, f"thumbnail_manifest_{timestamp}"
+        )
+        try:
+            json.dump(safe_manifest, manifest_f, indent=2, allow_nan=False)
+            manifest_f.close()
+        except Exception:
+            manifest_f.close()
+            try:
+                manifest_path.unlink()
+            except OSError:
+                pass
+            raise
+        written["manifest_file"] = str(manifest_path)
 
-    # Write a summary file
+    # Write summary
+    status = report.get("status", "UNKNOWN")
+    if status not in ("PASS", "FAIL", "UNKNOWN"):
+        status = "UNKNOWN"
+
     summary = {
         "generated_at": _utc_now_iso(),
-        "report": str(report_file),
+        "report": str(report_path),
         "manifest": written.get("manifest_file"),
-        "status": report.get("status", "UNKNOWN"),
+        "status": status,
     }
-    summary_file = out_dir / f"summary_{timestamp}.json"
-    with open(summary_file, "w", encoding="utf-8") as f:
-        json.dump(summary, f, indent=2)
-    written["summary_file"] = str(summary_file)
+
+    summary_path, summary_f = _create_exclusive(out_dir, f"summary_{timestamp}")
+    try:
+        json.dump(summary, summary_f, indent=2, allow_nan=False)
+        summary_f.close()
+    except Exception:
+        summary_f.close()
+        try:
+            summary_path.unlink()
+        except OSError:
+            pass
+        raise
+    written["summary_file"] = str(summary_path)
 
     return written
 
@@ -713,17 +1285,19 @@ if __name__ == "__main__":
     print("Hook package:", hook["selected"], hook["hook_score"])
 
     # Create dummy audio files for BGM test
-    import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
-        # We'll reuse the dummy PNG writer to create dummy files (not audio, but hash works)
         audio1 = tmp / "bgm_seed1.wav"
         audio2 = tmp / "bgm_seed2.wav"
         _write_dummy_png(audio1, "seed1")
         _write_dummy_png(audio2, "seed2")
         runs = [
-            {"seed": 42, "audio_path": str(audio1), "license_documented": True},
-            {"seed": 43, "audio_path": str(audio2), "license_documented": True},
+            {"seed": 42, "audio_path": str(audio1),
+             "license_documented": True, "voice_intelligibility": True,
+             "clipping": False},
+            {"seed": 43, "audio_path": str(audio2),
+             "license_documented": True, "voice_intelligibility": True,
+             "clipping": False},
         ]
         # Demo-only injected similarity; NOT a real audio comparison.
         bgm_report = bgm_variation_report(runs, similarity_fn=lambda a, b: 0.5)

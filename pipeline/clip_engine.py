@@ -4,7 +4,7 @@ SnapBakchod: Cloudflare FLUX scene art (gen_images) -> Ken Burns motion clip;
   asal moving clip Wan 2.2 Kaggle par sirf hero/batch prayog (neeche note).
 RamTech: asal demo + motion-graphics explainer + asal B-roll (Pexels/Pixabay)
   + 1 demo = 5 angle + mini-mockup recording. Painting BAN rahega.
-Editing: raw + edited input folder -> before/after studio template.
+FrameWala: raw + edited input folder -> before/after studio template.
 Studio: Whisper shabd-timing -> ASS word caption; FFmpeg loudnorm -14 LUFS.
 Remotion note: free license sirf <=3 logo ki team tak (RamTech 2 bhai = theek),
 par Node/Chromium render bhaari hai — pehle yahi ffmpeg template chalega,
@@ -326,7 +326,7 @@ def broll_search(query, per_page=5, opener=None):
 
 
 def editing_intake(folder):
-    """Editing input: raw + edited jodi dhoondho (Drive folder ka local roop)."""
+    """FrameWala input: raw + edited jodi dhoondho (Drive folder ka local roop)."""
     check_format("editing", "before_after")
     if not isinstance(folder, str) or not folder.strip():
         raise ValueError("folder path chahiye")

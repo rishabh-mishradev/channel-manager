@@ -3,11 +3,13 @@ Tests for realworld_brand_setup.py
 Uses only stdlib unittest and temporary directories.
 """
 
+import binascii
 import json
 import os
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -22,11 +24,20 @@ from pipeline.realworld_brand_setup import (
 )
 
 
+def _chunk(chunk_type: bytes, data: bytes) -> bytes:
+    crc = (binascii.crc32(chunk_type + data) & 0xFFFFFFFF).to_bytes(4, "big")
+    return len(data).to_bytes(4, "big") + chunk_type + data + crc
+
+
 def make_fake_png(path: str, width: int, height: int) -> None:
-    """Create a minimal valid PNG file with given dimensions."""
-    # PNG signature
+    """Create a genuinely valid PNG (apply adapt: valid CRC + IDAT/IEND).
+
+    Purana fixture dummy CRC + bina IDAT tha; hardened reader use sahi
+    taur par reject karta hai — gate dheela karne ke bajaye fixture
+    asal valid PNG banaya gaya. Unique tEXt (IHDR ke baad, IDAT se
+    pehle) har file ka sha alag rakhta hai.
+    """
     sig = b"\x89PNG\r\n\x1a\n"
-    # IHDR chunk: length 13, type "IHDR", data (width, height, bit depth, color type, etc.)
     ihdr_data = (
         width.to_bytes(4, "big")
         + height.to_bytes(4, "big")
@@ -36,32 +47,15 @@ def make_fake_png(path: str, width: int, height: int) -> None:
         + b"\x00"  # filter
         + b"\x00"  # interlace
     )
-    ihdr_len = (13).to_bytes(4, "big")
-    ihdr_type = b"IHDR"
-    # CRC is not validated by our reader, so we can put dummy bytes
-    ihdr_crc = b"\x00\x00\x00\x00"
-    # We only need the header; the rest can be empty for our purposes.
-    # But to be safe, we'll add an IEND chunk.
-    iend_len = (0).to_bytes(4, "big")
-    iend_type = b"IEND"
-    iend_crc = b"\x00\x00\x00\x00"
-
-    # Unique tEXt chunk per filename: without it every same-size fixture
-    # is byte-identical and validate_pack (correctly) BLOCKs on duplicate
-    # sha256 across channels -- that was the draft's 1 FAIL.
     text = b"fixture\x00" + os.path.basename(str(path)).encode()
-    text_chunk = len(text).to_bytes(4, "big") + b"tEXt" + text + b"\x00\x00\x00\x00"
+    row = b"\x00" + b"\x00" * (width * 4)
+    idat = zlib.compress(row * height)
     with open(path, "wb") as f:
         f.write(sig)
-        f.write(ihdr_len)
-        f.write(ihdr_type)
-        f.write(ihdr_data)
-        f.write(ihdr_crc)
-        f.write(text_chunk)
-        f.write(iend_len)
-        f.write(iend_type)
-        f.write(iend_crc)
-
+        f.write(_chunk(b"IHDR", ihdr_data))
+        f.write(_chunk(b"tEXt", text))
+        f.write(_chunk(b"IDAT", idat))
+        f.write(_chunk(b"IEND", b""))
 
 class TestBrandSetupPack(unittest.TestCase):
     def setUp(self):
@@ -185,6 +179,10 @@ class TestBrandSetupPack(unittest.TestCase):
             "- Bio (IG): Student life | Comedy\n"
             "  Roz nayi reel\n"
             "- Category: Entertainment\n\n"
+            "## 2. RamTech (@ramtechlabs / YouTube RamTechLabs)\n"
+            "- Bio (IG): Website demos | App demos\n\n"
+            "## 3. FrameWala (@framewala.editing / YouTube FrameWala)\n"
+            "- Bio (IG): Editing | Before/After\n\n"
             "## Lagane ka kram\n- ye bio nahi hai\n", encoding="utf-8")
         pack = brand_setup_pack(str(self.asset_root))
         snap = pack["channels"]["snapbakchod"]

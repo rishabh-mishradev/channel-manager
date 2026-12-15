@@ -381,7 +381,7 @@ class TestMetadataLimits(unittest.TestCase):
         self.assertTrue(r["ok"], r)
         r = validate_youtube_metadata("x" * 101, "", [])
         self.assertFalse(r["ok"])
-        self.assertEqual(len(r["clean"]["title"]), 101)  # kaata nahi
+        self.assertFalse(r["clean"]["title"])  # ok=False par clean khaali (fail-closed, batch20)
         self.assertFalse(validate_youtube_metadata("ok", "d" * 5001, [])["ok"])
         self.assertFalse(validate_youtube_metadata("ok <b>", "d", [])["ok"])
         self.assertTrue(validate_youtube_metadata("ok", None, None)["ok"])
@@ -391,7 +391,7 @@ class TestMetadataLimits(unittest.TestCase):
             "ok", "", ["Reel", "reel"])["ok"])
         r = validate_youtube_metadata("ok", "", ["a\tb", "c\x00d", "  ", "sahi"])
         self.assertFalse(r["ok"])
-        self.assertEqual(r["clean"]["tags"], ["sahi"])
+        self.assertEqual(r["clean"]["tags"], [])  # ok=False par clean khaali (fail-closed, batch20)
         for args in [(True, "", []), ("ok", 5, []), ("ok", "", "tag"),
                      ("ok", "", [1])]:
             self.assertFalse(validate_youtube_metadata(*args)["ok"])
@@ -405,7 +405,7 @@ class TestMetadataLimits(unittest.TestCase):
             " ".join("#t%d" % i for i in range(31)))["ok"])
         r = validate_instagram_metadata("hi #a #A", ["#b c", "##d", ""])
         self.assertFalse(r["ok"])
-        self.assertEqual(r["clean"]["hashtags"], ["a"])
+        self.assertEqual(r["clean"]["hashtags"], [])  # ok=False par clean khaali (fail-closed, batch20)
         self.assertFalse(validate_instagram_metadata(None)["ok"])
         self.assertFalse(validate_instagram_metadata("hi", "tag")["ok"])
 

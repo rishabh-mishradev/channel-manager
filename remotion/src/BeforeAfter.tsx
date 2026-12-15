@@ -23,7 +23,7 @@ const srcOf = (v: unknown): string | null =>
 const labelOf = (v: unknown, fallback: string): string =>
   (typeof v === "string" && v.trim() ? v : fallback).slice(0, 24);
 
-// Editing channel before/after — pehle aadha BEFORE, phir wipe se AFTER.
+// FrameWala channel before/after — pehle aadha BEFORE, phir wipe se AFTER.
 export const BeforeAfter: React.FC<BeforeAfterProps> = (props) => {
   const p = (props ?? {}) as Record<string, unknown>;
   const beforeLabel = labelOf(p.beforeLabel, "BEFORE");

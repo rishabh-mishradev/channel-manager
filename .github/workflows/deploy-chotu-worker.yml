@@ -1,0 +1,48 @@
+# Chotu instant Worker deploy — faisla 15 Dec 2026 (Cloudflare free).
+# Secrets GitHub se Worker secrets mein jate hain, value kabhi print nahi.
+name: deploy-chotu-worker
+on:
+  push:
+    branches: [main]
+    paths: ["worker/**", ".github/workflows/deploy-chotu-worker.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: deploy-chotu-worker
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Worker deploy
+        working-directory: worker
+        run: npx --yes wrangler@4 deploy
+      - name: Worker secrets (value print nahi)
+        working-directory: worker
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          for name in NVIDIA_API_KEY GROQ_API_KEY GEMINI_API_KEY SUPABASE_URL SUPABASE_ANON_KEY; do
+            val="${!name:-}"
+            if [ -n "$val" ]; then
+              printf '%s' "$val" | npx --yes wrangler@4 secret put "$name" >/dev/null
+              echo "$name secret set ho gaya (value nahi dikhayi)"
+            else
+              echo "::warning::$name GitHub secret khaali hai — ye route Worker mein band rahega"
+            fi
+          done
+      - name: Worker URL saboot
+        run: echo "Worker deploy ho gaya — URL upar wrangler output mein hai, Settings mein wahi daalo (key kabhi nahi)"

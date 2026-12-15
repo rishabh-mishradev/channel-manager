@@ -48,10 +48,10 @@ class TestMapMetricsToPosts(unittest.TestCase):
             result = map_metrics_to_posts(rows, self.posts)
             self.assertIsNone(result["p1"]["views"])
 
-    def test_retention_clamped_to_100(self):
+    def test_retention_over_100_is_none_not_clamped(self):
         rows = [{"platform": "youtube", "external_id": "yt1", "retention": "250"}]
         result = map_metrics_to_posts(rows, self.posts)
-        self.assertEqual(result["p1"]["retention"], 100.0)
+        self.assertIsNone(result["p1"]["retention"])
 
     def test_duplicate_same_platform_last_wins(self):
         rows = [
@@ -164,12 +164,13 @@ class TestApplyMetricsToPosts(unittest.TestCase):
         self.assertEqual(state["posts"][0]["views"], 0)
         self.assertEqual(state["posts"][0]["status"], "ANALYSED")
 
-    def test_retention_clamped_in_apply(self):
+    def test_retention_over_100_skipped_in_apply(self):
         state = {"posts": [{"id": "p1", "status": "POSTED"}]}
         metrics = {"p1": {"retention": 250}}
         n = apply_metrics_to_posts(state, metrics)
-        self.assertEqual(n, 1)
-        self.assertEqual(state["posts"][0]["retention"], 100.0)
+        self.assertEqual(n, 0)
+        self.assertNotIn("retention", state["posts"][0])
+        self.assertEqual(state["posts"][0]["status"], "POSTED")
 
     def test_bool_metric_skipped(self):
         state = {"posts": [{"id": "p1", "status": "POSTED", "likes": 5}]}

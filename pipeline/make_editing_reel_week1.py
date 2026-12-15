@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Editing channel pehli reel (Week 1) — Full HD 1080x1920.
+"""FrameWala channel pehli reel (Week 1) — Full HD 1080x1920.
 Andaaz (naya, kisi example ki copy nahi): "Photo achhi, phir edit sasta kyun?
 3 galtiyan" — har galti visual proof ke saath dikhayi jaati hai:
   1) hadd se zyada filter (skin natural nahi)

@@ -20,7 +20,7 @@ Mark: ✅ ho gaya (code/test) | 🟡 aadha/baaki Muse ka | 🔑 Rishabh ka kaam 
 #16 TTS + voice polish — ✅ Edge Hindi + voice polish/phatna-repair jaanch ke saath
 #17 Whisper word captions — ✅ ek-line word caption, overlap nahi
 #18 Stock B-roll + mockup — ✅ engine poora (broll_mockup.py: query plan/dedup/variant/credit + phone/browser mockup + fallback card); 🔑 Pixabay key Rishabh ki, Pexels paused
-#19 Editing studio ffmpeg — ✅ template; Remotion shart ke saath baad mein; Wan Kaggle hero-clip prayog hi
+#19 FrameWala studio ffmpeg — ✅ template; Remotion shart ke saath baad mein; Wan Kaggle hero-clip prayog hi
 #20 Dynamic prompt + 90-day dedup — ✅ engine laga
 #21 12-hook rotation — ✅ ho gaya (hook_rotation.py: 12 hook x 3 channel, cycle mein repeat nahi, winner wazan)
 #22 Visual anti-repetition/pacing — ✅ ho gaya (pacing.py: cuts/10s, max hold, hook-change, repeat + aHash duplicate naap)

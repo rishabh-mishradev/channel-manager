@@ -15,7 +15,7 @@
 
 ## Teesri baithak (lagbhag 45-60 min) — channel jodo
 9. **Google Cloud project** + YouTube API on karo.
-10. **Teeno YouTube channel login** (SnapBakchod, RamTech, Editing) — ek-ek karke Allow dabana hai.
+10. **Teeno YouTube channel login** (SnapBakchod, RamTech Labs, FrameWala) — ek-ek karke Allow dabana hai.
 11. **Phone verify check** teeno channel par.
 12. **Teeno Instagram Professional** karo + Facebook Page link.
 13. **Meta app** banao, IG token GitHub Secrets mein.
@@ -23,7 +23,7 @@
 ## Haan wale faisle (jab Rishabh bole tabhi)
 - Auto-posting ki haan — tab tak har post par uski haan.
 - Personal photo/face wale post par har baar haan.
-- Editing channel ka naam pakka (FrameWala sujhaya hai).
+- ✅ Teesre channel ka naam FINAL (15 Dec 2026): YouTube par **FrameWala**, Instagram @framewala.editing. YouTube channel banana abhi Rishabh ka step hai (us email par channel abhi bana nahi).
 - Storage hybrid par final haan (Supabase text, Telegram reel, Drive assets, YouTube sirf upload/preview).
 
 ## Niyam jo kabhi nahi tootenge

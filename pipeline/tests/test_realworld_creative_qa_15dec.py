@@ -66,7 +66,11 @@ class TestThumbnailManifest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             result = thumbnail_manifest(variants, out_dir=Path(tmp))
             self.assertEqual(len(result["manifest"]), 12)
-            self.assertEqual(result["status"], "PASS")  # assuming no issues
+            # Sakht gate (15 Dec hardening): dummy 1x1 PNG rendering
+            # verified nahi, dimensions spec se match nahi — PASS kabhi nahi.
+            self.assertEqual(result["status"], "FAIL")
+            self.assertTrue(any("Rendering not verified" in e
+                                for e in result["errors"]))
 
     def test_duplicate_sha_fails(self):
         # Force duplicate by using same seed for all thumbnails? Our dummy PNG uses seed.
@@ -159,11 +163,17 @@ class TestBGMVariationReport(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_same_seed_identical(self):
+        # Sakht gate: PASS ke liye har seed ke >=2 run, >=2 alag seed,
+        # similarity saboot aur license/voice/clipping metadata sab chahiye.
+        meta = {"license_documented": True, "voice_intelligibility": True,
+                "clipping": False}
         runs = [
-            {"seed": 42, "audio_path": str(self.audio1), "license_documented": True},
-            {"seed": 42, "audio_path": str(self.audio1), "license_documented": True},
+            {"seed": 42, "audio_path": str(self.audio1), **meta},
+            {"seed": 42, "audio_path": str(self.audio1), **meta},
+            {"seed": 43, "audio_path": str(self.audio2), **meta},
+            {"seed": 43, "audio_path": str(self.audio2), **meta},
         ]
-        result = bgm_variation_report(runs)
+        result = bgm_variation_report(runs, similarity_fn=lambda a, b: 0.5)
         self.assertEqual(result["status"], "PASS")
         self.assertTrue(result["same_seed_reproducible"])
 
@@ -171,9 +181,14 @@ class TestBGMVariationReport(unittest.TestCase):
         # Use a similarity function that returns 0.5 (pass)
         def fake_similarity(a, b):
             return 0.5
+        # Sakht gate: har seed ke >=2 run + poora metadata, tabhi PASS.
+        meta = {"license_documented": True, "voice_intelligibility": True,
+                "clipping": False}
         runs = [
-            {"seed": 1, "audio_path": str(self.audio1), "license_documented": True},
-            {"seed": 2, "audio_path": str(self.audio2), "license_documented": True},
+            {"seed": 1, "audio_path": str(self.audio1), **meta},
+            {"seed": 1, "audio_path": str(self.audio1), **meta},
+            {"seed": 2, "audio_path": str(self.audio2), **meta},
+            {"seed": 2, "audio_path": str(self.audio2), **meta},
         ]
         result = bgm_variation_report(runs, similarity_fn=fake_similarity)
         self.assertEqual(result["status"], "PASS")
@@ -234,7 +249,10 @@ class TestApplyLaneFixes15Dec(unittest.TestCase):
                     {"title": "V3", "channel": "C3"}]
         with tempfile.TemporaryDirectory() as tmp:
             result = thumbnail_manifest(variants, out_dir=Path(tmp))
-            self.assertEqual(result["status"], "PASS")
+            # Adapters asal API se chale (neeche contrast/safe-zone saboot),
+            # par dummy rendering unverified hai — sakht gate par FAIL hi
+            # imaandaar status hai, PASS nahi.
+            self.assertEqual(result["status"], "FAIL")
             self.assertEqual(len(result["manifest"]), 12)
             for entry in result["manifest"]:
                 self.assertGreaterEqual(entry["contrast_ratio"], 4.5)

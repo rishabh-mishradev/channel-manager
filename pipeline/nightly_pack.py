@@ -460,9 +460,28 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
                 usage[name]["calls"] += calls
                 usage[name]["last"] = now_utc
 
+    # Competitor watchlist rows collect() playlistItems.list (1 unit/
+    # channel) se laata hai jab COMPETITOR_CHANNEL_IDS env set ho —
+    # yahan sirf alag karke pack mein rakho, doosri API call nahi.
+    competitor_watchlist = [
+        t for t in trends if isinstance(t, dict)
+        and t.get("source") == "youtube-playlist-items"]
+    try:
+        from official_trends import competitor_watchlist_ids
+        _watch_ids = competitor_watchlist_ids()
+    except Exception:
+        _watch_ids = []
+
     pack = {
         "built": now_utc,
         "trends": trends,
+        "competitorWatchlist": competitor_watchlist,
+        "competitorWatchlistNote": (
+            f"{len(_watch_ids)} competitor channel, playlistItems.list "
+            "1 unit/channel (search.list ke 100 ki jagah)"
+            if _watch_ids else
+            "COMPETITOR_CHANNEL_IDS env set nahi — watchlist band, "
+            "koi quota nahi jala"),
         "prompts": prompts,
         "replyDrafts": reply_drafts,
         "replyStatus": reply_status,

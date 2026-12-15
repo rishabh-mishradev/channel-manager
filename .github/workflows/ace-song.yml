@@ -3,9 +3,8 @@
 # Posting ismein hai hi nahi — audio sirf artifact mein milega.
 # Chalane ka ek kadam: GitHub repo > Actions > ace-song > Run workflow,
 # phir run ke neeche "ace-song" artifact download karo.
-# Quota sach: HF ZeroGPU free account ~5 min GPU/roz — ek run = ek gaana.
-# Dobara Run dabane se pehle pehle run ka nateeja dekho; quota khatm ho
-# toh Kaggle raasta hai (pipeline/ace_kaggle/), quota reset 24 ghante baad.
+# Faisla 15 Dec 2026: Kaggle pehle (primary), HuggingFace backup.
+# auto = Kaggle fail/na ho toh HF official, phir HF fallback Spaces.
 name: ace-song
 on:
   workflow_dispatch:
@@ -27,11 +26,11 @@ on:
         required: false
         default: ""
       route:
-        description: "auto = official fail ho toh fallback khud; official/fallback = sirf wahi"
+        description: "auto = Kaggle pehle, HF backup; kaggle/official/fallback = sirf wahi"
         required: false
         default: "auto"
         type: choice
-        options: ["auto", "official", "fallback"]
+        options: ["auto", "kaggle", "official", "fallback"]
 # Ek samay par ek hi run — do run saath chale toh quota dugna jalta hai.
 concurrency:
   group: ace-song
@@ -41,7 +40,7 @@ permissions:
 jobs:
   ace-song:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,12 +51,21 @@ jobs:
       - name: Secret jaanch (value kabhi print nahi)
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
         run: |
+          if [ -z "$KAGGLE_USERNAME" ] || [ -z "$KAGGLE_KEY" ]; then
+            echo "::warning::Kaggle secret khaali hai — HF backup chalega"
+          else
+            echo "Kaggle secret maujood hai (value nahi dikhayi) — primary chalega"
+          fi
           if [ -z "$HF_TOKEN" ]; then
-            echo "::error::HF_TOKEN secret khaali hai — repo Settings > Secrets mein channel-manager wala HF token rakho. Bina token anonymous quota (~2 min/roz) par gaana nahi banega, isliye run yahi roka."
+            echo "::warning::HF_TOKEN khaali hai — HF backup band rahega"
+          fi
+          if { [ -z "$KAGGLE_USERNAME" ] || [ -z "$KAGGLE_KEY" ]; } && [ -z "$HF_TOKEN" ]; then
+            echo "::error::Kaggle aur HF dono secret khaali hain — gaana nahi banega"
             exit 1
           fi
-          echo "HF_TOKEN secret maujood hai (value nahi dikhayi)."
       - name: ACE-Step generation (Rishabh ke lyrics, recipe pakki)
         env:
           ACE_ENABLED: "true"
@@ -68,6 +76,8 @@ jobs:
           ACE_STYLE: ${{ inputs.style }}
           ACE_ROUTE: ${{ inputs.route }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
         run: |
           python - <<'PY'
           import json, os, sys
@@ -82,7 +92,36 @@ jobs:
                   os.environ.pop(k, None)
           payload = rf.ace_payload(rf.current_lyrics(allow_legacy_sample=True))
           route = os.environ.get("ACE_ROUTE") or "auto"
-          if route == "fallback":
+          job = None
+          if route in ("auto", "kaggle"):
+              # Faisla 15 Dec: Kaggle pehle, HF backup.
+              import kaggle_api
+              if kaggle_api.configured(os.environ):
+                  kjob = {"id": "ace-song",
+                          "lyrics": payload["lyrics"],
+                          "style": payload["style"], "bpm": payload["bpm"],
+                          "duration": payload["duration"],
+                          "vocal_language": payload.get("vocal_language", "hi"),
+                          "seed": -1}
+                  kres = kaggle_api.run_song_job(
+                      kjob, "output/ace_step_test", env=os.environ)
+                  print("kaggle:", kres.get("status"))
+                  if kres.get("status") == "audio-ready":
+                      job = {"status": "audio-ready",
+                             "audio_file": kres.get("audio_file"),
+                             "space": "kaggle-primary"}
+                  elif route == "kaggle":
+                      job = {"status": kres.get("status") or "error",
+                             "error": str(kres.get("error") or "kaggle fail")[:500],
+                             "space": "kaggle-primary"}
+              elif route == "kaggle":
+                  job = {"status": "error", "space": "kaggle-primary",
+                         "error": "Kaggle secret nahi hai"}
+              else:
+                  print("Kaggle secret nahi — HF backup chalega")
+          if job is not None:
+              pass
+          elif route == "fallback":
               import ace_spaces
               job = ace_spaces.submit_with_fallback(
                   payload, "output/ace_step_test")

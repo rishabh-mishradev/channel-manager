@@ -2,6 +2,12 @@
 # Posting yahan kabhi nahi hota; sirf jaanch/khabar. Secrets naam hi,
 # value GitHub Secrets mein. TELEGRAM_ALERTS_ENABLED tabhi true karo
 # jab TELEGRAM_CHAT_ID secret dal jaye.
+# 15 Dec 2026: IG token jaanch (IG_TOKEN_SNAP/RAMTECH/EDITING) +
+# META_APP_ID/SECRET (meta_token_refresh) + SUPABASE_SERVICE_ROLE_KEY
+# (checklist_ops fallback) env mein pass — sirf jaanch ke liye.
+# Posting locks BAND hi rahenge: POSTING_ENABLED=false +
+# POSTING_NOT_BEFORE=2026-12-17; Rishabh ke final OK bina mat kholo.
+# Cron pakka: 30 3 UTC = 09:00 IST roz; 0 18 UTC Sunday = 23:30 IST.
 name: checklist-ops
 on:
   schedule:
@@ -28,6 +34,12 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          IG_TOKEN_SNAP: ${{ secrets.IG_TOKEN_SNAP }}
+          IG_TOKEN_RAMTECH: ${{ secrets.IG_TOKEN_RAMTECH }}
+          IG_TOKEN_EDITING: ${{ secrets.IG_TOKEN_EDITING }}
+          META_APP_ID: ${{ secrets.META_APP_ID }}
+          META_APP_SECRET: ${{ secrets.META_APP_SECRET }}
           META_TOKEN_ISSUED_AT: ${{ secrets.META_TOKEN_ISSUED_AT }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

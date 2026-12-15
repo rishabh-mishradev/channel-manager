@@ -8,7 +8,7 @@ quota/number kahin nahi — jo chala wahi likha jata hai).
 Channel format niyam (audit 13 Dec 2026, sahi point):
 - SnapBakchod: har line ki ekdum real-life photo, subject kuch bhi ho (painting/anime/cartoon BAN).
 - RamTech: painting/generic slideshow BAN — asal software demo/screen-record.
-- Editing: fake AI demo BAN — asal before/after split-screen.
+- FrameWala: fake AI demo BAN — asal before/after split-screen.
 """
 import copy
 import hashlib
@@ -512,7 +512,7 @@ def _gemini_generate(prompt):
 
 
 def _llm(prompt):
-    """Chotu ka dimaag: Groq -> Gemini -> NVIDIA Nemotron fallback.
+    """Chotu ka dimaag: NVIDIA Nemotron -> Groq -> Gemini fallback (15 Dec faisla).
     Ek fail ho toh agla; key env se, code mein kabhi nahi. Madhav ki
     keys alag hain — yahan sirf channel-manager wali keys aati hain."""
     if not isinstance(prompt, str):
@@ -524,6 +524,18 @@ def _llm(prompt):
     prompt = _scrub_secrets(prompt)
 
     errors = []
+    nv_key = _env_value("NVIDIA_API_KEY")
+    if nv_key:
+        try:
+            model = _resolve_model("NVIDIA_MODEL",
+                                   "nvidia/nemotron-3-super-120b-a12b",
+                                   _OPENAI_LIKE_MODEL_RE, "NVIDIA_MODEL")
+            return "nvidia-nemotron", _openai_chat(
+                "https://integrate.api.nvidia.com/v1/chat/completions",
+                nv_key, model, prompt)
+        except Exception as e:
+            errors.append("nvidia: " + _scrub_secrets(str(e)))
+
     groq_key = _env_value("GROQ_API_KEY")
     if groq_key:
         try:
@@ -541,18 +553,6 @@ def _llm(prompt):
             return "gemini", _gemini_generate(prompt)
         except Exception as e:
             errors.append("gemini: " + _scrub_secrets(str(e)))
-
-    nv_key = _env_value("NVIDIA_API_KEY")
-    if nv_key:
-        try:
-            model = _resolve_model("NVIDIA_MODEL",
-                                   "nvidia/nemotron-3-super-120b-a12b",
-                                   _OPENAI_LIKE_MODEL_RE, "NVIDIA_MODEL")
-            return "nvidia-nemotron", _openai_chat(
-                "https://integrate.api.nvidia.com/v1/chat/completions",
-                nv_key, model, prompt)
-        except Exception as e:
-            errors.append("nvidia: " + _scrub_secrets(str(e)))
 
     raise RuntimeError("koi LLM key kaam nahi ki: "
                        + ("; ".join(errors)

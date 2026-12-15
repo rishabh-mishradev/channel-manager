@@ -20,12 +20,27 @@ _MAX_CSV_ROWS = 10_000
 _MAX_TITLE_LEN = 500
 _MAX_RESPONSE = 2 * 1024 * 1024
 _REQUEST_TIMEOUT = 10
+_MAX_NORMALIZE_ROWS = 10_000
+_MAX_YT_ROWS = 10_000
 ALLOWED_HOSTS = {"youtubeanalytics.googleapis.com", "graph.facebook.com"}
 CHANNELS = ("snap", "ramtech", "editing")
 _ALLOWED_YT_METRICS = {"views","estimatedMinutesWatched","likes","comments",
                        "shares","subscribersGained","averageViewPercentage"}
 _ALLOWED_IG_METRICS = {"views","reach","saved","shares","likes","comments"}
 _RE_ID = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
+_RE_BAD_CHARS = re.compile(
+    r'[\x00-\x1f\x7f\x80-\x9f\u202a-\u202e\u2066-\u2069\u200b\ufeff]'
+)
+_RE_SECRET_ASSIGN = re.compile(
+    r'(?i)(access_token|api_key|apikey|client_secret|refresh_token|authorization)\s*=\s*([^&\s]+)'
+)
+_RE_AUTH_BEARER = re.compile(r'(?i)(Authorization:\s*Bearer\s+)(\S+)')
+
+_SENSITIVE_KEYS = {
+    "access_token", "token", "authorization", "refresh_token",
+    "client_secret", "password", "secret",
+    "accesstoken", "api_key", "apikey", "clientsecret", "refreshtoken",
+}
 
 
 def _clean_text(value, max_len=_MAX_TITLE_LEN):
@@ -33,23 +48,29 @@ def _clean_text(value, max_len=_MAX_TITLE_LEN):
         return ""
     if not isinstance(value, str):
         value = str(value)
-    value = re.sub(r'[\x00-\x1f\x7f]', '', value).strip()
+    value = _RE_BAD_CHARS.sub('', value)
+    # strip lone surrogates via utf-8 round-trip
+    value = value.encode('utf-8', errors='ignore').decode('utf-8')
+    value = value.strip()
     if max_len and len(value) > max_len:
         value = value[:max_len]
     return value
 
 
-def _to_finite_nonneg(value, default=0.0, clamp100=False):
-    if isinstance(value, bool):
-        return default
+def _num_or_none(value, clamp100=False):
+    """Phase 8: missing/galat = None (nakli zero nahi), asal 0 bacha."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        value = value.replace(',', '').replace('%', '').strip()
     try:
         v = float(value)
     except (TypeError, ValueError):
-        return default
+        return None
     if not math.isfinite(v) or v < 0:
-        return default
+        return None
     if clamp100 and v > 100:
-        v = 100.0
+        return None
     return v
 
 
@@ -63,6 +84,8 @@ def _validate_date_range(start, end):
         ed = datetime.date.fromisoformat(end)
     except Exception:
         return "invalid date"
+    if sd.year < 2005 or ed.year < 2005:
+        return "invalid date"
     if sd > ed:
         return "start after end"
     if (ed - sd).days > 366:
@@ -73,7 +96,12 @@ def _validate_date_range(start, end):
 def _metrics_ok(metrics, allowed):
     if not isinstance(metrics, str):
         return False
-    return all(m.strip() in allowed for m in metrics.split(',') if m.strip())
+    parts = [m.strip() for m in metrics.split(',')]
+    if not parts or any(not p for p in parts):
+        return False
+    if len(set(parts)) != len(parts):
+        return False
+    return all(p in allowed for p in parts)
 
 
 def _limit_ok(limit):
@@ -98,8 +126,11 @@ def _env_token(name):
     return s
 
 
-_SENSITIVE_KEYS = {"access_token","token","authorization","refresh_token",
-                    "client_secret","password","secret"}
+def _redact_string(s):
+    s = _RE_SECRET_ASSIGN.sub(lambda m: m.group(1) + '=[REDACTED]', s)
+    s = _RE_AUTH_BEARER.sub(lambda m: m.group(1) + '[REDACTED]', s)
+    return s
+
 
 def _redact(obj):
     if isinstance(obj, dict):
@@ -107,6 +138,10 @@ def _redact(obj):
                     else _redact(v)) for k, v in obj.items()}
     if isinstance(obj, list):
         return [_redact(x) for x in obj]
+    if isinstance(obj, tuple):
+        return tuple(_redact(x) for x in obj)
+    if isinstance(obj, str):
+        return _redact_string(obj)
     return obj
 
 
@@ -173,6 +208,8 @@ def parse_csv_metrics(text):
     rows = []
     try:
         reader = csv.DictReader(io.StringIO(text))
+        if reader.fieldnames and reader.fieldnames[0].startswith('\ufeff'):
+            reader.fieldnames[0] = reader.fieldnames[0][1:]
         for row in reader:
             if len(rows) >= _MAX_CSV_ROWS:
                 break
@@ -187,17 +224,12 @@ def parse_csv_metrics(text):
 
             def num(*names, clamp100=False):
                 for n in names:
-                    if low.get(n) is not None and low[n] != "":
-                        try:
-                            parsed = float(low[n].replace(",", "").replace("%", ""))
-                        except ValueError:
-                            continue
-                        if not math.isfinite(parsed) or parsed < 0:
-                            continue
-                        if clamp100:
-                            parsed = min(parsed, 100.0)
-                        return parsed
-                return 0.0
+                    val = low.get(n)
+                    if val is not None and val != "":
+                        parsed = _num_or_none(val, clamp100=clamp100)
+                        if parsed is not None:
+                            return parsed
+                return None
 
             rows.append({"title": title, "views": num("views"),
                          "likes": num("likes"), "comments": num("comments"),
@@ -213,18 +245,32 @@ def parse_csv_metrics(text):
 
 
 def _yt_response_rows(d):
-    cols = []
-    headers = d.get("columnHeaders") if isinstance(d, dict) else None
-    if isinstance(headers, list):
-        for c in headers:
-            if isinstance(c, dict) and isinstance(c.get("name"), str):
-                cols.append(c["name"])
+    MAX_ROWS = _MAX_YT_ROWS
+    if not isinstance(d, dict):
+        return []
+    headers = d.get("columnHeaders")
+    if not isinstance(headers, list):
+        return []
+    col_info = []
+    seen = set()
+    for idx, c in enumerate(headers):
+        if isinstance(c, dict) and isinstance(c.get("name"), str):
+            name = c["name"].strip()
+            if name and name not in seen:
+                seen.add(name)
+                col_info.append((name, idx))
+    if not col_info:
+        return []
+    max_idx = max(idx for _, idx in col_info)
     rows = []
-    raw = d.get("rows") if isinstance(d, dict) else None
-    if isinstance(raw, list):
-        for r in raw:
-            if isinstance(r, list) and len(r) == len(cols):
-                rows.append(dict(zip(cols, r)))
+    raw = d.get("rows")
+    if not isinstance(raw, list):
+        return []
+    for r in raw:
+        if len(rows) >= MAX_ROWS:
+            break
+        if isinstance(r, list) and len(r) > max_idx:
+            rows.append({name: r[idx] for name, idx in col_info})
     return rows
 
 
@@ -362,6 +408,17 @@ def instagram_media_list(limit=25, opener=None):
     media = d.get("data") if isinstance(d, dict) else None
     if not isinstance(media, list):
         media = []
+    # clean caption/title in copies
+    cleaned_media = []
+    for m in media:
+        if not isinstance(m, dict):
+            continue
+        copy = dict(m)
+        if "caption" in copy:
+            copy["caption"] = _clean_text(copy.get("caption"))
+        if "title" in copy:
+            copy["title"] = _clean_text(copy.get("title"))
+        cleaned_media.append(copy)
     next_url = None
     paging = d.get("paging") if isinstance(d, dict) else None
     if isinstance(paging, dict) and isinstance(paging.get("next"), str):
@@ -370,27 +427,18 @@ def instagram_media_list(limit=25, opener=None):
             pu = urllib.parse.urlparse(nxt)
             if (pu.scheme == "https" and pu.hostname == "graph.facebook.com"
                     and pu.port in (None, 443)):
+                # strip userinfo and fragment
+                netloc = pu.hostname
+                if pu.port:
+                    netloc += f":{pu.port}"
                 qs = urllib.parse.parse_qs(pu.query, keep_blank_values=True)
                 qs.pop("access_token", None)
                 next_url = urllib.parse.urlunparse(
-                    (pu.scheme, pu.netloc, pu.path, pu.params,
-                     urllib.parse.urlencode(qs, doseq=True), pu.fragment))
+                    (pu.scheme, netloc, pu.path, pu.params,
+                     urllib.parse.urlencode(qs, doseq=True), ''))
         except Exception:
             next_url = None
-    return {"source": "instagram-graph-api", "media": media, "next": next_url}
-
-
-def _num_or_none(value, clamp100=False):
-    """Phase 8: missing/galat = None (nakli zero nahi), asal 0 bacha."""
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        v = float(value)
-    except (TypeError, ValueError):
-        return None
-    if not math.isfinite(v) or v < 0:
-        return None
-    return min(v, 100.0) if clamp100 else v
+    return {"source": "instagram-graph-api", "media": cleaned_media, "next": next_url}
 
 
 def normalize_rows(rows, platform):
@@ -400,10 +448,12 @@ def normalize_rows(rows, platform):
     if not isinstance(rows, list):
         return []
     out = []
-    for r in rows:
+    for idx, r in enumerate(rows):
+        if idx >= _MAX_NORMALIZE_ROWS:
+            break
         if not isinstance(r, dict):
             continue
-        plat = _clean_text(platform if platform is not None else r.get("platform"))
+        plat = _clean_text(platform if platform is not None else r.get("platform")).lower().strip()
         channel = _clean_text(r.get("channel"))
         vid = _clean_text(r.get("video") or r.get("id"))
         title = _clean_text(r.get("title") or r.get("caption"))
@@ -430,6 +480,8 @@ def normalize_rows(rows, platform):
                "comments": comments, "shares": shares, "saves": saves,
                "retention": retention, "avg_percentage_viewed": avg,
                "watch_time_hours": wth, "subscribers": subs}
+        if "insights_error" in r:
+            row["insights_error"] = _clean_text(r.get("insights_error"))
         parts = [(views, 1), (shares, 20), (saves, 20), (comments, 5)]
         present = [(v, w) for v, w in parts if v is not None]
         score = round(sum(v * w for v, w in present), 1) if present else None
@@ -441,6 +493,15 @@ def normalize_rows(rows, platform):
     return sorted(out, key=lambda x: -(x["score"] if x["score"] is not None else -1))
 
 
+def _row_identity(r):
+    plat = _clean_text(r.get("platform")).lower().strip()
+    ext = _clean_text(r.get("external_id") or r.get("id"))
+    title = _clean_text(r.get("title")).lower().strip()
+    if plat or ext or title:
+        return (plat, ext, title)
+    return None
+
+
 def winner_flop(rows):
     """#29 self-improvement ka hisaab: upar ke 3 winner angle, neeche
     ke 3 flop (band karne ke liye) — kam data par daava nahi."""
@@ -448,23 +509,42 @@ def winner_flop(rows):
         return {"enough_data": False, "rows": 0,
                 "note": "6 se kam post — winner/flop ka daava nahi, data jama karo"}
     clean = []
+    seen = set()
+    no_id_counter = 0
     for r in rows:
-        if isinstance(r, dict) and r.get("score") is not None:
-            score = _num_or_none(r.get("score"))
-            if score is not None:
-                clean.append((score, r))
+        if not isinstance(r, dict):
+            continue
+        score = _num_or_none(r.get("score"))
+        if score is None:
+            # Purana behaviour barkarar: score na ho toh maujood metric se
+            # wahi wazan jo normalize_rows use karta hai; kuch na ho toh skip
+            # (nakli zero-score nahi).
+            parts = [(_num_or_none(r.get("views")), 1),
+                     (_num_or_none(r.get("shares")), 20),
+                     (_num_or_none(r.get("saves") if r.get("saves") is not None
+                                   else r.get("saved")), 20),
+                     (_num_or_none(r.get("comments")), 5)]
+            present = [(v, w) for v, w in parts if v is not None]
+            if not present:
+                continue
+            score = round(sum(v * w for v, w in present), 1)
+            if not math.isfinite(score):
+                continue
+        ident = _row_identity(r)
+        if ident is None:
+            no_id_counter += 1
+            key = ('__noid__', no_id_counter)
+        else:
+            key = ident
+        if key in seen:
+            continue
+        seen.add(key)
+        clean.append((score, r))
     if len(clean) < 6:
-        plat = ""
-        for r in rows:
-            if isinstance(r, dict) and r.get("platform"):
-                plat = r["platform"]
-                break
-        clean = [(r["score"], r) for r in normalize_rows(rows, plat) if r["score"] is not None]
+        return {"enough_data": False, "rows": len(clean),
+                "note": "6 se kam distinct post — winner/flop ka daava nahi, data jama karo"}
     clean.sort(key=lambda x: -x[0])
     sorted_rows = [r for _, r in clean]
-    if len(sorted_rows) < 6:
-        return {"enough_data": False, "rows": len(sorted_rows),
-                "note": "6 se kam post — winner/flop ka daava nahi, data jama karo"}
     return {"enough_data": True, "winners": sorted_rows[:3],
             "flops": sorted_rows[-3:],
             "note": "winner ke 3 angle naye andaaz mein, flop wala andaaz 14 din band"}
@@ -583,15 +663,18 @@ def instagram_channel_analytics(channel, limit=25, opener=None):
                 if isinstance(data, list):
                     for x in data:
                         if isinstance(x, dict) and isinstance(x.get("name"), str):
-                            vv = 0
+                            name = x["name"]
+                            if name not in _ALLOWED_IG_METRICS:
+                                continue
                             try:
                                 values = x.get("values")
                                 if isinstance(values, list) and values and isinstance(values[0], dict):
-                                    vv = values[0].get("value", 0)
-                                vv = _to_finite_nonneg(vv)
+                                    vv = values[0].get("value")
+                                else:
+                                    vv = None
+                                vals[name] = _num_or_none(vv)
                             except Exception:
-                                vv = 0
-                            vals[x["name"]] = vv
+                                vals[name] = None
         except Exception:
             vals = {}
             m = {**m, "insights_error": "insights failed"}
@@ -613,12 +696,15 @@ def _external_ids(post):
     urls = post.get("posted_urls") if isinstance(post.get("posted_urls"), dict) else {}
     url_items = list(urls.items()) + [("youtube", post.get("posted_url") or "")]
     for plat, raw_url in url_items:
+        plat = str(plat).lower()
         u = raw_url if isinstance(raw_url, str) else str(raw_url or "")
         if not u:
             continue
         try:
             parsed = urllib.parse.urlparse(u)
         except Exception:
+            continue
+        if parsed.username is not None or parsed.password is not None:
             continue
         host = (parsed.hostname or "").lower()
         if plat == "youtube" and host in ("youtube.com", "www.youtube.com",
@@ -642,17 +728,20 @@ def _external_ids(post):
                 continue
             if parts[0] in ("p", "reel", "tv") and len(parts) >= 2 and _good_id(parts[1]):
                 ids.setdefault("instagram", parts[1])
-            elif _good_id(parts[-1]):
-                ids.setdefault("instagram", parts[-1])
     return ids
 
 
 def map_metrics_to_posts(rows, posts):
     """Rows -> {post_id: metrics}. Pehle external id, phir ek-matra title."""
     post_list = []
+    seen_ids = set()
     if isinstance(posts, list):
         for p in posts:
             if isinstance(p, dict) and isinstance(p.get("id"), str) and p["id"]:
+                pid = p["id"]
+                if pid in seen_ids:
+                    continue
+                seen_ids.add(pid)
                 post_list.append(p)
     by_ext, ambiguous_ext = {}, set()
     for p in post_list:
@@ -672,55 +761,61 @@ def map_metrics_to_posts(rows, posts):
         if title:
             by_title.setdefault(title.lower(), []).append(p)
 
-    # Pass 1: har row ko (post, platform, external_id) se map karo.
-    # Ek hi (platform, external_id) ki duplicate rows: aakhri row jeete
-    # (kyunki export chronological hota hai, aakhri sabse naya/corrected data).
     raw = {}  # pid -> {(platform, ext): metrics_dict}
     for r in rows or []:
         if not isinstance(r, dict):
             continue
-        platform = _clean_text(r.get("platform"))
+        platform = _clean_text(r.get("platform")).lower().strip()
         ext = _clean_text(r.get("external_id") or r.get("id"))
+        channel = _clean_text(r.get("channel"))
         p = None
         if platform and _good_id(ext):
-            p = by_ext.get((platform, ext))
+            cand = by_ext.get((platform, ext))
+            if cand is not None:
+                # channel compatibility
+                post_channel = _clean_text(cand.get("channel"))
+                if channel and post_channel and channel != post_channel:
+                    cand = None
+                p = cand
         if p is None:
             title = _clean_text(r.get("title"))
             if title:
                 cand = by_title.get(title.lower(), [])
-                if len(cand) == 1:
-                    p = cand[0]
+                # filter by channel compatibility
+                filtered = []
+                for c in cand:
+                    post_channel = _clean_text(c.get("channel"))
+                    if channel and post_channel and channel != post_channel:
+                        continue
+                    filtered.append(c)
+                if len(filtered) == 1:
+                    p = filtered[0]
         if p is None:
             continue
         pid = p["id"]
         m = {}
-        for k in ("views", "likes", "comments", "shares", "saves",
+        for k in ("views", "reach", "likes", "comments", "shares", "saves",
                   "retention", "avg_percentage_viewed", "watch_time_hours",
                   "subscribers"):
             m[k] = _num_or_none(
                 r.get(k),
                 clamp100=(k in ("retention", "avg_percentage_viewed"))
             )
-        m["platform"] = platform or ""
-        m["channel"] = _clean_text(r.get("channel")) or _clean_text(p.get("channel"))
+        m["platform"] = platform
+        m["channel"] = channel or _clean_text(p.get("channel"))
         m["external_id"] = ext if _good_id(ext) else ""
         key = (m["platform"], m["external_id"])
         raw.setdefault(pid, {})[key] = m
 
-    # Pass 2: platforms merge karo.
     out = {}
     for pid, plat_map in raw.items():
         merged = {}
-        # Count metrics + watch_time_hours: cross-platform sum.
-        # Agar kisi platform ka metric None hai, use skip karo.
-        count_keys = ("views", "likes", "comments", "shares", "saves",
+        count_keys = ("views", "reach", "likes", "comments", "shares", "saves",
                       "subscribers", "watch_time_hours")
         for k in count_keys:
             vals = [m[k] for m in plat_map.values() if m.get(k) is not None]
             merged[k] = sum(vals) if vals else None
 
-        # retention/avg: views-weighted average jab dono ke views hon,
-        # warna maujood wala; dono missing toh None.
         for k in ("retention", "avg_percentage_viewed"):
             entries = [(m[k], m.get("views")) for m in plat_map.values()
                        if m.get(k) is not None]
@@ -732,7 +827,6 @@ def map_metrics_to_posts(rows, posts):
             if len(entries) > 1 and has_all_views and total_v > 0:
                 merged[k] = sum(r * v for r, v in entries) / total_v
             else:
-                # weighted nahi kar sakte: pehla entry jiske paas views ho, warna pehla
                 chosen = None
                 for r, v in entries:
                     if v is not None and v > 0:
@@ -740,7 +834,6 @@ def map_metrics_to_posts(rows, posts):
                         break
                 merged[k] = chosen if chosen is not None else entries[0][0]
 
-        # platform/external_id/channel: pehle wali platform ki info rakho.
         first = next(iter(plat_map.values()))
         merged["platforms"] = list(dict.fromkeys(
             m["platform"] for m in plat_map.values() if m["platform"]))
@@ -756,13 +849,13 @@ def apply_metrics_to_posts(state, metrics_by_post_id):
     if not isinstance(state, dict) or not isinstance(metrics_by_post_id, dict):
         return n
     for p in state.get("posts") or []:
-        if not isinstance(p, dict) or not p.get("id"):
+        if not isinstance(p, dict) or not isinstance(p.get("id"), str) or not p["id"]:
             continue
         m = metrics_by_post_id.get(p["id"])
         if not isinstance(m, dict):
             continue
         updated = False
-        for k in ("views", "likes", "comments", "shares", "saves", "retention",
+        for k in ("views", "reach", "likes", "comments", "shares", "saves", "retention",
                   "avg_percentage_viewed", "watch_time_hours", "subscribers"):
             v = m.get(k)
             if v is None or isinstance(v, bool):
@@ -773,19 +866,19 @@ def apply_metrics_to_posts(state, metrics_by_post_id):
                 continue
             if not math.isfinite(f) or f < 0:
                 continue
-            # retention/avg 0-100 clamp
             if k in ("retention", "avg_percentage_viewed") and f > 100:
-                f = 100.0
+                continue  # invalid metric: nakli clamp-100 nahi, baaki raaston jaisa None/skip
             p[k] = f
             updated = True
         if updated:
-            p["metrics_platform"] = _clean_text(m.get("platform"))
+            plat = _clean_text(m.get("platform"))
+            if plat:
+                p["metrics_platform"] = plat
             p["metrics_external_id"] = _clean_text(m.get("external_id"))
             if p.get("status") == "POSTED":
                 p["status"] = "ANALYSED"
             n += 1
     return n
-
 
 
 def pull_all_channels(days=14, posts=None, opener=None, token_opener=None):
@@ -826,7 +919,8 @@ def pull_all_channels(days=14, posts=None, opener=None, token_opener=None):
         channels[ch] = {"youtube": yt, "instagram": ig}
         rows.extend(yt_rows)
         rows.extend(ig_rows)
-    rows.sort(key=lambda x: -_to_finite_nonneg(x.get("score") if isinstance(x, dict) else None))
+    rows.sort(key=lambda x: -(_num_or_none(x.get("score")) if _num_or_none(x.get("score")) is not None else -1)
+              if isinstance(x, dict) else 0)
     return {"range": [str(start), str(end)], "channels": channels, "rows": rows,
             "metrics_by_post_id": map_metrics_to_posts(rows, posts or []),
             "youtube_videos": {"rows": [r for r in rows if r.get("platform") == "youtube"]},

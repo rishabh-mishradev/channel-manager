@@ -1,7 +1,10 @@
 """Teeno IG channel token ki umar/refresh alag-alag — generic ek-token
 raaste ke upar. Token kabhi print/result/error mein nahi."""
 import os
+import tempfile
 from collections.abc import Mapping
+from datetime import datetime
+
 try:
     from meta_token_refresh import refresh_due, refresh_token, _valid_secret
 except ImportError:  # package import
@@ -10,19 +13,52 @@ except ImportError:  # package import
 
 CHANNELS = ("snap", "ramtech", "editing")
 
+_MISSING = object()
+
+
 def _ch(channel):
     if not isinstance(channel, str) or channel not in CHANNELS:
         return None
     return channel
 
+
+def _env_get(env, key):
+    """Safe env.get that never raises."""
+    try:
+        return env.get(key)
+    except Exception:
+        return _MISSING
+
+
 def _issued(env, channel):
-    per = env.get(f"META_TOKEN_ISSUED_AT_{channel.upper()}")
+    per = _env_get(env, f"META_TOKEN_ISSUED_AT_{channel.upper()}")
+    if per is _MISSING:
+        return _MISSING, None
     if per is not None:
         return per, "per-channel"
-    gen = env.get("META_TOKEN_ISSUED_AT")
+    gen = _env_get(env, "META_TOKEN_ISSUED_AT")
+    if gen is _MISSING:
+        return _MISSING, None
     if gen is not None:
         return gen, "generic-fallback"
     return None, None
+
+
+def _valid_issued(issued):
+    """Validate issued_at as a parseable ISO date/datetime string."""
+    if isinstance(issued, bool) or not isinstance(issued, str):
+        return False
+    if not _valid_secret(issued):
+        return False
+    s = issued.strip()
+    try:
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        datetime.fromisoformat(s)
+    except (ValueError, TypeError):
+        return False
+    return True
+
 
 def channel_status(env=None, now=None):
     if env is None:
@@ -30,21 +66,28 @@ def channel_status(env=None, now=None):
     if not isinstance(env, Mapping):
         return {"ok": False, "error": "env malformed", "channels": {}}
     out = {}
+    valid_tokens = {}
     for ch in CHANNELS:
-        token = env.get(f"IG_TOKEN_{ch.upper()}")
-        present = _valid_secret(token)
+        token = _env_get(env, f"IG_TOKEN_{ch.upper()}")
+        present = _valid_secret(token) if token is not _MISSING else False
         issued, source = _issued(env, ch)
         row = {"channel": ch, "token_present": present,
                "issued_source": source, "due": False, "expired": False,
                "age_days": None, "days_left": None, "ok": False,
                "action": "", "error": None}
-        if not present:
+        if token is _MISSING:
+            row["error"] = "env access failed"
+            row["action"] = "env jaancho"
+        elif not present:
             row["error"] = f"IG_TOKEN_{ch.upper()} missing/invalid"
             row["action"] = "GitHub Secret jaancho"
+        elif issued is _MISSING:
+            row["error"] = "env access failed"
+            row["action"] = "env jaancho"
         elif issued is None:
             row["error"] = f"META_TOKEN_ISSUED_AT_{ch.upper()} missing"
             row["action"] = "issued date secret set karo, umar pata nahi"
-        elif not _valid_secret(issued):
+        elif not _valid_issued(issued):
             row["error"] = "issued date invalid"
             row["action"] = "issued date sudhaaro"
         else:
@@ -52,12 +95,28 @@ def channel_status(env=None, now=None):
                 st = refresh_due(issued, now)
                 row.update(due=st["due"], expired=st["expired"],
                            age_days=st["age_days"], days_left=st["days_left"],
-                           action=st["action"], ok=True)
+                           action=st["action"])
+                if st["expired"]:
+                    row["error"] = "token expired"
+                    row["action"] = "owner re-login karo"
+                else:
+                    row["ok"] = True
             except Exception:
                 row["error"] = "issued date invalid"
                 row["action"] = "issued date sudhaaro"
+        # Collect every present valid token regardless of row ok — so an
+        # expired/misconfigured channel sharing a token is still flagged.
+        if token is not _MISSING and _valid_secret(token):
+            valid_tokens.setdefault(token, []).append(ch)
         out[ch] = row
+    for token, channels in valid_tokens.items():
+        if len(channels) > 1:
+            for ch in channels:
+                out[ch]["ok"] = False
+                out[ch]["error"] = "duplicate token across channels"
+                out[ch]["action"] = "token alag-alag set karo"
     return {"ok": all(r["ok"] for r in out.values()), "channels": out}
+
 
 def refresh_channel(channel, env=None, opener=None, now=None):
     ch = _ch(channel)
@@ -69,25 +128,36 @@ def refresh_channel(channel, env=None, opener=None, now=None):
         return {"ok": False, "channel": ch, "error": "env malformed"}
     st = channel_status(env, now)["channels"][ch]
     if not st["ok"]:
+        # due/expired barkarar: expired ab ok=False hai, par refresh_all
+        # ki expired/due suchi inhi field se banti hai (purana behaviour).
         return {"ok": False, "channel": ch, "refreshed": False,
+                "due": st["due"], "expired": st["expired"],
                 "error": st["error"], "action": st["action"]}
     if st["expired"] or not st["due"]:
         return {"ok": True, "channel": ch, "refreshed": False, **st}
     issued, source = _issued(env, ch)
-    sub = {"IG_ACCESS_TOKEN": env.get(f"IG_TOKEN_{ch.upper()}"),
-           "META_TOKEN_ISSUED_AT": issued}
+    if issued is _MISSING:
+        return {"ok": False, "channel": ch, "refreshed": False,
+                "error": "env access failed", "action": "env jaancho"}
+    token = _env_get(env, f"IG_TOKEN_{ch.upper()}")
+    if token is _MISSING or not _valid_secret(token):
+        return {"ok": False, "channel": ch, "refreshed": False,
+                "error": "env access failed", "action": "env jaancho"}
+    sub = {"IG_ACCESS_TOKEN": token, "META_TOKEN_ISSUED_AT": issued}
     for k in ("META_LOGIN_TYPE", "META_APP_ID", "META_APP_SECRET"):
-        if env.get(k) is not None:
-            sub[k] = env.get(k)
+        v = _env_get(env, k)
+        if v is not _MISSING and v is not None:
+            sub[k] = v
     try:
         r = refresh_token(sub, opener=opener, now=now)
     except Exception:
         return {"ok": False, "channel": ch, "refreshed": False,
-                "error": "refresh fail"}
+                "error": "refresh fail", "action": "refresh dobara try karo"}
     if not isinstance(r, dict) or not r.get("ok"):
         return {"ok": False, "channel": ch, "refreshed": False,
-                "error": (r or {}).get("error", "refresh fail")}
+                "error": "refresh fail", "action": "refresh dobara try karo"}
     return {"channel": ch, "issued_source": source, **r}
+
 
 def refresh_all(env=None, opener=None, now=None):
     results, refreshed, due, expired, errors = {}, [], [], [], {}
@@ -105,34 +175,57 @@ def refresh_all(env=None, opener=None, now=None):
     return {"ok": not errors, "refreshed": refreshed, "due": due,
             "expired": expired, "errors": errors, "results": results}
 
+
 def write_channel_env_file(result, channel, path):
     ch = _ch(channel)
     if ch is None:
         raise ValueError("channel galat")
-    if not isinstance(result, dict) or "_new_token" not in result \
-            or "issued_at" not in result:
+    if not isinstance(result, dict):
+        raise ValueError("result must be a dict")
+    if result.get("channel") != ch:
+        raise ValueError("channel mismatch")
+    if result.get("ok") is not True:
+        raise ValueError("result not ok")
+    if result.get("refreshed") is not True:
+        raise ValueError("result not refreshed")
+    if "_new_token" not in result or "issued_at" not in result:
         raise ValueError("missing token or issued_at")
     token, issued = result["_new_token"], result["issued_at"]
-    if not _valid_secret(token) or not _valid_secret(issued):
+    if not _valid_secret(token) or not _valid_issued(issued):
         raise ValueError("token/issued_at invalid")
+    if not isinstance(path, (str, bytes)):
+        raise ValueError("path invalid")
+    if isinstance(path, bytes):
+        path = os.fsdecode(path)
+    if os.path.isdir(path):
+        raise ValueError("path must not be a directory")
     if os.path.islink(path):
         raise ValueError("path must not be a symlink")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    fd = os.open(path, flags, 0o600)
+    if os.path.exists(path):
+        st = os.stat(path)
+        if st.st_nlink > 1:
+            raise ValueError("path must not be hardlinked")
+    dirname = os.path.dirname(os.path.abspath(path))
+    fd, tmp_path = tempfile.mkstemp(dir=dirname, prefix=".ig_token_",
+                                     suffix=".tmp")
     try:
-        os.fchmod(fd, 0o600) if hasattr(os, "fchmod") else None
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(f"IG_TOKEN_{ch.upper()}={token}\n")
             f.write(f"META_TOKEN_ISSUED_AT_{ch.upper()}={issued}\n")
+            f.flush()
+            if hasattr(os, "fsync"):
+                os.fsync(f.fileno())
+        os.rename(tmp_path, path)
     except Exception:
         try:
-            os.close(fd)
+            os.unlink(tmp_path)
         except OSError:
             pass
         raise
     return path
+
 
 def secret_update_plan(results):
     names = []
@@ -141,7 +234,10 @@ def secret_update_plan(results):
         if isinstance(items, dict):
             for ch in CHANNELS:
                 r = items.get(ch)
-                if isinstance(r, dict) and r.get("refreshed"):
+                if isinstance(r, dict) and r.get("refreshed") is True:
+                    ch_field = r.get("channel")
+                    if ch_field is not None and ch_field != ch:
+                        continue
                     names.append(f"IG_TOKEN_{ch.upper()}")
                     names.append(f"META_TOKEN_ISSUED_AT_{ch.upper()}")
     return names

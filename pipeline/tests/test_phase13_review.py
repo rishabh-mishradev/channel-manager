@@ -20,17 +20,15 @@ def test_snap_weekly_8():
     assert snap_engine.weekly_capacity()["reels_per_week"] == 8
     assert cm.weekly_counts() == {"short_masters": 20, "long_song": 1}
 
-def test_pending_unconditional():
+def test_faisla_15dec_quota_block_hata():
     for ch in ("editing", "ramtech"):
-        for post in ({"channel": ch, "destinations": ["youtube"]},
-                     {"channel": ch, "platform": "youtube"},
-                     {"channel": ch, "platform": "both"},
-                     {"channel": ch}):
-            r = cm.destinations(post)
-            assert not r["ok"] and \
-                r["status"] == "PENDING_OWNER_DECISION", post
-    assert not cm.destinations({"channel": "snap",
-                            "platform": "both"})["ok"]
+        assert cm.destinations({"channel": ch,
+                                "destinations": ["youtube"]})["ok"]
+        assert cm.destinations({"channel": ch,
+                                "platform": "youtube"})["ok"]
+        assert not cm.destinations({"channel": ch,
+                                    "platform": "both"})["ok"]
+        assert not cm.destinations({"channel": ch})["ok"]
 
 def test_novelty_shared_registry():
     st = {"noveltyLedger": []}

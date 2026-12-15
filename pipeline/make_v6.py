@@ -10,7 +10,7 @@ System V6 — do kaam:
    - Peeche bahut halki saaf pad dhun (-28dB ke aas-paas), awaaz par duck hoti hai,
      khamoshi mein halki ubharti hai. Sar-sar bilkul nahi (sine pad, koi noise nahi)
    - Ek hi line, shabd awaaz ke saath judta hai, beech mein centered
-2. Editing channel taaza sample: before-after + process + wedding montage + booking hook,
+2. FrameWala channel taaza sample: before-after + process + wedding montage + booking hook,
    Hinglish voiceover ke saath.
 Output: output/system_v6/
 """
@@ -282,7 +282,7 @@ def render_shayari():
     print(f"OK {out} {os.path.getsize(out)/1048576:.2f} MB {TOTAL:.1f}s", flush=True)
     return out
 
-# ================= EDITING CHANNEL SAMPLE =================
+# ================= FRAMEWALA CHANNEL SAMPLE =================
 HOME = os.path.expanduser("~")
 R1 = os.path.join(HOME, "workspace/your_files/Rishi-Aanchal-Reel1-HD.mp4")
 R5 = os.path.join(HOME, "workspace/your_files/Rishi-Aanchal-Reel5-HD.mp4")

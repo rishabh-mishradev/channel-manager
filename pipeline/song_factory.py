@@ -565,24 +565,24 @@ def ensure_weekly_song_job(state, lyrics_record=None, moment=None) -> dict:
 # Provider route (authoritative ordering)
 # ---------------------------------------------------------------------------
 
-# Why this order? The manifest quota in channel_manifest.py lists
-# ["kaggle", "hf_zerogpu"], but generation_jobs._run_song executes HF routes
-# first and Kaggle last — the manifest order is therefore misleading.
+# Faisla 15 Dec 2026: Kaggle primary, HuggingFace backup.
+# Manifest quota ["kaggle", "hf_zerogpu"] aur generation_jobs._run_song
+# dono ab yahi kram chalate hain.
 #
 # HF official and HF fallback spaces share the *same* ZeroGPU quota pool:
 # if official hits quota, the fallback spaces will hit the same quota. They
 # are distinct providers for routing/fallback order, but grouped for quota
 # accounting.
 #
-# Kaggle's GPU is independent, so it is tried only after HF (official and
-# fallback) is exhausted or cannot be reached — and never before, so we
-# honour the true execution order.
+# Kaggle's GPU is independent and tried first; HF official/fallback
+# run only as backup when Kaggle fails or is not configured.
 #
 # No paid provider ever participates (Rs.0/free only).
+# Faisla 15 Dec 2026 (Rishabh): Kaggle pehle, HuggingFace backup.
 SONG_PROVIDER_ORDER: tuple[str, ...] = (
-    "hf_official",
-    "hf_fallback_spaces",  # same ZeroGPU pool as hf_official
-    "kaggle",              # independent GPU pool
+    "kaggle",              # primary — independent GPU pool
+    "hf_official",         # backup
+    "hf_fallback_spaces",  # backup, same ZeroGPU pool as hf_official
 )
 
 

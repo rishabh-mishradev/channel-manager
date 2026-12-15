@@ -209,7 +209,7 @@ WEEKLY_TOPICS = (
 )
 
 def weekly_seed(state, today=None):
-    """Hafte ke 6 RamTech concept seed — duplicate nahi, sab HOLD
+    """Hafte ke 6 RamTech topic, har platform alag seed (12) — duplicate nahi, sab HOLD
     (concept) jab tak asal demo na jude. Wapas seeded id list."""
     import datetime
 
@@ -229,24 +229,27 @@ def weekly_seed(state, today=None):
             if isinstance(p, dict)}
 
     seeded = []
+    # Faisla 15 Dec 2026: 6 video/week HAR platform par alag —
+    # 6 topic ke YouTube aur Instagram ke alag-alag seed (kul 12).
     for i, (slug, topic, cta) in enumerate(WEEKLY_TOPICS, 1):
-        jid = f"{prefix}{i}-{slug}"
-        if jid in have:
-            continue
-        chk = ledger_check(state, topic=topic, cta=cta)
-        if not chk["ok"]:
-            continue
-        state.setdefault("posts", []).append({
-            "id": jid, "channel": "ramtech",
-            "platform": "PENDING_OWNER_DECISION", "destinations": [],
-            "title": topic, "topic": topic, "cta": cta, "script": "",
-            "description": "", "caption": "", "rights": "green",
-            "status": "IDEA", "generation_status": "hold",
-            "generation_kind": "reel", "reel_kind": "ramtech",
-            "concept_only": True, "visual_source": "mockup_concept",
-            "source": "weekly-6 seed (concept HOLD)",
-            "ledger_ok": True, "requested_at": today.isoformat()})
-        seeded.append(jid)
+        for plat, tag in (("youtube", "yt"), ("instagram", "ig")):
+            jid = f"{prefix}{i}-{slug}-{tag}"
+            if jid in have:
+                continue
+            chk = ledger_check(state, topic=topic, cta=cta)
+            if not chk["ok"]:
+                continue
+            state.setdefault("posts", []).append({
+                "id": jid, "channel": "ramtech",
+                "platform": plat, "destinations": [plat],
+                "title": topic, "topic": topic, "cta": cta, "script": "",
+                "description": "", "caption": "", "rights": "green",
+                "status": "IDEA", "generation_status": "hold",
+                "generation_kind": "reel", "reel_kind": "ramtech",
+                "concept_only": True, "visual_source": "mockup_concept",
+                "source": "weekly-6-per-platform seed (concept HOLD)",
+                "ledger_ok": True, "requested_at": today.isoformat()})
+            seeded.append(jid)
     return seeded
 
 # --- approval (delegated, unchanged) ---

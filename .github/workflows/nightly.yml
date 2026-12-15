@@ -74,7 +74,7 @@ jobs:
           ACE_SONGS_PER_NIGHT: "1"
           ACE_TIMEOUT: "1200"
           # Har nightly prompt ka thumbnail: Snap FLUX bg + Pillow
-          # text, RamTech/Editing brand-rang (AI bg wahan BAN).
+          # text, RamTech/FrameWala brand-rang (AI bg wahan BAN).
           THUMBNAIL_NIGHTLY: "true"
           GENERATION_JOBS_LIMIT: "7"  # manifest: Snap3+FrameWala2+RamTech2
           # Haath se Run workflow = asal MP4 saboot: queue khaali ho

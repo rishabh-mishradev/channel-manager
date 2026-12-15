@@ -1,7 +1,7 @@
 # Channel Manager v2
 
 Sirf teen YouTube channel aur teen Instagram page ka manager:
-**SnapBakchod, RamTech Labs, Editing.** RamTech/Papa ke leads ka data yahan
+**SnapBakchod, RamTech Labs, FrameWala.** RamTech/Papa ke leads ka data yahan
 nahi hai — unke dashboard pehle se alag hain, ek aur dashboard nahi chahiye.
 Baaki duniya se is app ko koi matlab nahi.
 
@@ -9,7 +9,7 @@ Baaki duniya se is app ko koi matlab nahi.
 nahi, phone browser aur laptop dono par chalta hai.
 
 ## Kya karta hai
-- **Aaj (Dashboard)** — aaj ke post, approval, reply aur analysis baaki kitne; hafte ka lakshya 24 post (SnapBakchod 10 + RamTech 7 + Editing 7)
+- **Aaj (Dashboard)** — aaj ke post, approval, reply aur analysis baaki kitne; hafte ka lakshya 24 post (SnapBakchod 10 + RamTech 7 + FrameWala 7)
 - **Channels** — teenon channel alag-alag: har channel ka apna content, apna schedule (YouTube har din ya 2 din mein ek, Instagram daily reel), apna analysis
 - **Schedule** — agle 7 din ka post calendar; auto-post permission tak ek click, permission ke baad khud post
 - **Content Pipeline** — har channel ke liye alag content dhoondhna/idea → script → banana → ready → approved → posted → analysis → sudhaar; title, YouTube description, Instagram caption sab ek jagah, ek click mein copy
@@ -50,7 +50,7 @@ Abhi data har device par alag save hota hai. Dono par wahi data chahiye toh:
 
 ## System v3 — 13 Dec 2026
 - **Generation + SEO tab** — teenon channel ki generation recipe, ek click SEO pack (title/description/caption/hashtag), pipeline mein seedha.
-- **Sample reel** `output/system_v1/` — SnapBakchod shayari, RamTech map demo, Editing before-after. Full HD.
+- **Sample reel** `output/system_v1/` — SnapBakchod shayari, RamTech map demo, FrameWala before-after. Full HD.
 - Chakkar pakka: research → script → generation → approval → ek-click post → roz analysis → sudhaar (3 flop band, winner 3 angle).
 
 - **SnapBakchod content mix (13 Dec sudhaar):** personal space hai — comedy, situation, gaana (Tirchi Tirchi), shayari. Sirf shayari nahi; hafte ka mix: 3 comedy/situation, 2 face, 1 gaana, 1 shayari.

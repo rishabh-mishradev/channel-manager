@@ -34,8 +34,10 @@ t("app: onclick/onerror/style attr/eval zero", () => {
   assert(!/\son[a-z]+\s*=\s*"/i.test(app), "inline handler");
   assert(!/\sstyle\s*=\s*"/i.test(app), "style attr");
   assert(!/\beval\s*\(|new Function\s*\(/.test(app));
-  assert.strictEqual((app.match(/data-media-error="/g) || []).length, 3,
-    "media error delegation 3 jagah");
+  /* 4th jagah human apni video ka session preview player (15 Dec) —
+     wahi delegation, inline onerror phir bhi zero */
+  assert.strictEqual((app.match(/data-media-error="/g) || []).length, 4,
+    "media error delegation 4 jagah");
 });
 t("sw mgmt-v19 + boot precache", () => {
   assert(sw.includes('const CACHE="mgmt-v19";'));

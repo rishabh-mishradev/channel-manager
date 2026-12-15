@@ -2,7 +2,7 @@
 <html lang="hi-Latn">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data: blob:; media-src 'self' https: blob:; connect-src 'self' https://*.supabase.co; font-src 'self' data:; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data: blob:; media-src 'self' https: blob:; connect-src 'self' https://*.supabase.co https://*.workers.dev; font-src 'self' data:; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#faf6f1">
 <meta name="description" content="3 channel, ek jagah.">
@@ -91,7 +91,7 @@
   <form id="postForm" class="card form">
    <h3>Naya content</h3>
    <label>Channel
-    <select name="channel"><option value="snap">SnapBakchod</option><option value="ramtech">RamTech Labs</option><option value="editing">Editing</option></select>
+    <select name="channel"><option value="snap">SnapBakchod</option><option value="ramtech">RamTech Labs</option><option value="editing">FrameWala</option></select>
    </label>
    <label>Platform
     <select name="platform"><option value="both">YouTube + Instagram</option><option value="youtube">YouTube</option><option value="instagram">Instagram</option></select>
@@ -111,12 +111,38 @@
    </div>
    <button class="btn" type="submit">Pipeline mein daalo</button>
   </form>
+  <form id="humanVideoForm" class="card form human-upload">
+   <h3>Apni video daalo — human presence</h3>
+   <p class="hint">Apni .mp4 / .mov video chuno — preview yahi chalega aur entry Pipeline + Approval mein <b>Human presence</b> badge ke saath READY jayegi. <b>File server par upload ya post nahi hoti:</b> sirf file ka naam, size aur SHA-256 pipeline mein save hota hai, preview is device ke is session mein rehta hai. Page reload ke baad approve se pehle wahi file phir chunni hogi. Posting is form se kabhi nahi hogi.</p>
+   <label>Channel
+    <select name="channel"><option value="snap">SnapBakchod</option><option value="ramtech">RamTech Labs</option><option value="editing">FrameWala</option></select>
+   </label>
+   <label>Platform
+    <select name="platform"><option value="both">YouTube + Instagram</option><option value="youtube">YouTube</option><option value="instagram">Instagram</option></select>
+   </label>
+   <label>Title <input name="title" required placeholder="Video ka title"></label>
+   <label>Description <textarea name="description" rows="2" placeholder="Description + hashtag"></textarea></label>
+   <label>Caption <input name="caption" placeholder="Caption + hashtag"></label>
+   <label>Rights
+    <select name="rights"><option value="yellow">Yellow — jaanch baaki</option><option value="green">Green — sab apna / monetize pakka</option><option value="red">Red — monetize nahi</option></select>
+   </label>
+   <div class="form-2col">
+    <label>Tareekh <input name="scheduleDate" type="date"></label>
+    <label>Samay <input name="scheduleTime" type="time" value="19:00"></label>
+   </div>
+   <label>Video file (.mp4 / .mov, zyada se zyada 512 MB)
+    <input id="humanVideoFile" name="video" type="file" accept=".mp4,.mov,video/mp4,video/quicktime" required>
+   </label>
+   <div id="humanVideoPreview" class="media-preview" aria-live="polite"></div>
+   <label class="check"><input name="humanPresence" type="checkbox" required> Ye meri apni video hai aur main khud ismein dikh raha hoon (human presence)</label>
+   <button class="btn" type="submit">Approval mein bhejo — post nahi hoga</button>
+  </form>
   <div id="pipelineBoard"></div>
  </section>
 
  <section id="tab-approval" class="tab">
   <h2>Approval</h2>
-  <p class="hint">Ready — media dekho, phir haan ya na. Approve se post nahi hota, posting backend karega.</p>
+  <p class="hint">Ready — media dekho, phir haan ya na. Approve se post nahi hota, posting backend karega. Human presence wali apni video par preview is session mein hi chalta hai — reload ke baad wahi file phir chuno, tabhi approve hoga.</p>
   <div id="approvalList"></div>
  </section>
 
@@ -126,7 +152,7 @@
   <form id="replyForm" class="card form">
    <h3>Naya comment / DM</h3>
    <label>Channel
-    <select name="channel"><option value="snap">SnapBakchod</option><option value="ramtech">RamTech Labs</option><option value="editing">Editing</option></select>
+    <select name="channel"><option value="snap">SnapBakchod</option><option value="ramtech">RamTech Labs</option><option value="editing">FrameWala</option></select>
    </label>
    <label>Platform
     <select name="platform"><option value="youtube">YouTube</option><option value="instagram">Instagram</option></select>
@@ -151,7 +177,7 @@
   <form id="trendForm" class="card form">
    <h3>Naya trend</h3>
    <label>Channel
-    <select name="channel"><option value="snap">SnapBakchod</option><option value="ramtech">RamTech Labs</option><option value="editing">Editing</option></select>
+    <select name="channel"><option value="snap">SnapBakchod</option><option value="ramtech">RamTech Labs</option><option value="editing">FrameWala</option></select>
    </label>
    <label>Topic <input name="topic" required placeholder="Kya chal raha hai?"></label>
    <label>Kahan dekha <input name="source" placeholder="YouTube / Insta / Google Trends"></label>
@@ -179,11 +205,11 @@
   <div class="grid">
    <div class="card mini"><h3>SnapBakchod</h3><p class="meta">Comedy · situation · gaana · shayari</p></div>
    <div class="card mini"><h3>RamTech</h3><p class="meta">Asal demo, motion-graphics explainer, real B-roll, live demo, mockup clip. Painting nahi.</p></div>
-   <div class="card mini"><h3>Editing</h3><p class="meta">Before / after hi. Fake demo nahi.</p></div>
+   <div class="card mini"><h3>FrameWala</h3><p class="meta">Before / after hi. Fake demo nahi.</p></div>
   </div>
   <form id="seoForm" class="card form">
    <h3>SEO pack <span class="meta">(template draft — behtar SEO nightly AI se)</span></h3>
-   <label>Channel <select name="channel"><option value="snap">SnapBakchod</option><option value="ramtech">RamTech Labs</option><option value="editing">Editing</option></select></label>
+   <label>Channel <select name="channel"><option value="snap">SnapBakchod</option><option value="ramtech">RamTech Labs</option><option value="editing">FrameWala</option></select></label>
    <label>Topic <input name="topic" required placeholder="Reel kis baare mein hai?"></label>
    <button class="btn" type="submit">Title + caption banao</button>
   </form>

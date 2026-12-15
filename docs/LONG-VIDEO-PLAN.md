@@ -22,7 +22,7 @@ videos mahine mein**, jaise Rishabh ne kaha.
   (10 shayari ek saath), comedy/situation lambi kahani
 - **RamTech:** website banane ka poora demo, client case study, AI se business
   ka kaam, rate/package sawal-jawab
-- **Editing:** wedding film poora sample, photo edit process, reel editing
+- **FrameWala:** wedding film poora sample, photo edit process, reel editing
   sikhaya step-by-step, portrait shoot + edit
 
 ## App mein kahan hai

@@ -4,7 +4,10 @@
 Audit ka sahi point: asli IG/YT account par browser bot chalana
 shadowban/ban ka risk hai. Isliye:
 - Google Trends RSS (bina key, official feed)
-- YouTube Data API search.list (YT_API_KEY env ho toh; official)
+- YouTube Data API search.list (YOUTUBE_API_KEY env ho toh, purana
+  YT_API_KEY fallback; official)
+- Competitor watchlist: playlistItems.list (1 unit) uploads playlist se,
+  search.list (100 unit) ki jagah jahan channel pata ho
 - Rishabh ke khud save kiye viral reel link/notes (saved_links.json)
 
 Safety choices:
@@ -74,7 +77,22 @@ _CHANNEL_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
 
 SEARCH_QUOTA_COST = 100
 VIDEOS_LIST_QUOTA_COST = 1
+PLAYLIST_ITEMS_QUOTA_COST = 1
 YOUTUBE_VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos"
+YOUTUBE_PLAYLIST_ITEMS_URL = "https://www.googleapis.com/youtube/v3/playlistItems"
+MAX_WATCHLIST_CHANNELS = 20
+_PLAYLIST_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
+
+
+def _youtube_api_key():
+    """Asal secret naam YOUTUBE_API_KEY hai; purana YT_API_KEY fallback
+    barkarar (dono set hon toh YOUTUBE_API_KEY jeetega). Khaali/space
+    wali value unset maani jayegi. Value kabhi log nahi hoti."""
+    for name in ("YOUTUBE_API_KEY", "YT_API_KEY"):
+        v = os.environ.get(name)
+        if isinstance(v, str) and v.strip():
+            return v.strip()
+    return ""
 
 
 def _clean_text(text):
@@ -111,10 +129,15 @@ def _sanitize_error(exc):
     msg = re.sub(r'(?i)("key"\s*:\s*")[^"]*(")', r'\1[REDACTED]\2', msg)
     # Plain key: ...
     msg = re.sub(r'(?i)(\bkey\s*:\s*)[^\s,}]+', r'\1[REDACTED]', msg)
-    # Direct literal value from env (if present)
-    key = os.environ.get("YT_API_KEY", "")
-    if key and key.strip():
-        msg = msg.replace(key, "[REDACTED]")
+    # Direct literal values from env (primary + purana fallback, dono
+    # redact; lambi value pehle taaki substring wala aadha na bache)
+    vals = []
+    for name in ("YOUTUBE_API_KEY", "YT_API_KEY"):
+        v = os.environ.get(name, "")
+        if isinstance(v, str) and v.strip():
+            vals += [v, v.strip()]
+    for v in sorted(set(vals), key=len, reverse=True):
+        msg = msg.replace(v, "[REDACTED]")
     return msg
 
 
@@ -163,15 +186,25 @@ def google_trends_in(limit=15):
     return out
 
 
-def quota_estimate(num_queries, with_stats=True):
-    """Pure estimate; NOT VERIFIED against live quota. 0 valid."""
+def quota_estimate(num_queries, with_stats=True, competitor_channels=0):
+    """Pure estimate; NOT VERIFIED against live quota. 0 valid.
+    competitor_channels: playlistItems.list route (1 unit/channel,
+    stats ho toh videos.list 1 unit aur) — search.list se 100x sasta."""
     if isinstance(num_queries, bool) or not isinstance(num_queries, int) or num_queries < 0:
         raise ValueError("num_queries must be non-negative int")
+    if isinstance(competitor_channels, bool) \
+            or not isinstance(competitor_channels, int) \
+            or competitor_channels < 0:
+        raise ValueError("competitor_channels must be non-negative int")
     if not isinstance(with_stats, bool):
         raise ValueError("with_stats must be bool")
+    stats_calls = (num_queries + competitor_channels) if with_stats else 0
     return {"search_calls": num_queries,
-            "videos_list_calls": num_queries if with_stats else 0,
-            "units": num_queries * SEARCH_QUOTA_COST + (num_queries * VIDEOS_LIST_QUOTA_COST if with_stats else 0),
+            "playlist_items_calls": competitor_channels,
+            "videos_list_calls": stats_calls,
+            "units": num_queries * SEARCH_QUOTA_COST
+                     + competitor_channels * PLAYLIST_ITEMS_QUOTA_COST
+                     + stats_calls * VIDEOS_LIST_QUOTA_COST,
             "note": "Estimate only; NOT VERIFIED against live quota."}
 
 
@@ -283,9 +316,10 @@ def youtube_search(query, limit=10, *, with_stats=True):
     if not isinstance(with_stats, bool):
         raise ValueError("with_stats must be bool")
     limit = _validated_limit(limit, MAX_YOUTUBE_LIMIT, "youtube_search")
-    key = os.environ.get("YT_API_KEY")
-    if not key or not key.strip():
-        return [{"source": "youtube-data-api", "error": "YT_API_KEY env mein nahi — skip"}]
+    key = _youtube_api_key()
+    if not key:
+        return [{"source": "youtube-data-api",
+                 "error": "YOUTUBE_API_KEY/YT_API_KEY env mein nahi — skip"}]
     q = urllib.parse.urlencode({"part": "snippet", "type": "video", "q": query,
         "maxResults": limit, "regionCode": "IN", "relevanceLanguage": "hi", "key": key})
     data = _request(f"{YOUTUBE_SEARCH_URL}?{q}")
@@ -337,31 +371,175 @@ def youtube_search(query, limit=10, *, with_stats=True):
             "description": desc,
             "views": None, "likes": None, "comments": None,
             "duration_seconds": None, "stats_error": None})
-    ids = [r["video_id"] for r in out if r["video_id"]][:50]
-    if with_stats and ids:
+    if with_stats:
+        _enrich_stats(out, key)
+    return out
+
+
+def _enrich_stats(out, key):
+    """videos.list (1 unit) se views/likes/comments/duration bharo.
+    Fail ho toh rows barkarar, stats_error mein wajah (key redact)."""
+    ids = [r["video_id"] for r in out if r.get("video_id")][:50]
+    if not ids:
+        return out
+    try:
+        sq = urllib.parse.urlencode({"part": "statistics,contentDetails",
+            "id": ",".join(ids), "key": key})
+        sd = json.loads(_request(f"{YOUTUBE_VIDEOS_URL}?{sq}"))
+        if not isinstance(sd, dict) or not isinstance(sd.get("items"), list):
+            raise RuntimeError("videos.list response bad shape")
+        smap = {it["id"]: it for it in sd["items"]
+                if isinstance(it, dict) and isinstance(it.get("id"), str)}
+        for r in out:
+            it = smap.get(r.get("video_id") or "")
+            if it is None:
+                continue
+            st = it.get("statistics") if isinstance(it.get("statistics"), dict) else {}
+            cd = it.get("contentDetails") if isinstance(it.get("contentDetails"), dict) else {}
+            r["views"] = _parse_count(st.get("viewCount"))
+            r["likes"] = _parse_count(st.get("likeCount"))
+            r["comments"] = _parse_count(st.get("commentCount"))
+            r["duration_seconds"] = _parse_duration(cd.get("duration"))
+    except Exception as exc:
+        err = _sanitize_error(exc)[:300]
+        for r in out:
+            if r.get("video_id"):
+                r["stats_error"] = err
+    return out
+
+
+def uploads_playlist_id(channel_id):
+    """UC... channel -> UU... uploads playlist (channels.list ki bhi
+    zaroorat nahi, 0 unit). Galat shape = None (fail-closed)."""
+    if not isinstance(channel_id, str):
+        return None
+    cid = channel_id.strip()
+    if not cid.startswith("UC") or not _CHANNEL_ID_RE.fullmatch(cid):
+        return None
+    return "UU" + cid[2:]
+
+
+def youtube_playlist_items(playlist_id, limit=10, *, with_stats=False):
+    """playlistItems.list — 1 quota unit (search.list ke 100 ke badle).
+    Row shape youtube_search jaisa hi, taaki research loop dono ko
+    ek jaise padhe. Deleted/private video skip."""
+    if not isinstance(playlist_id, str) \
+            or not _PLAYLIST_ID_RE.fullmatch(playlist_id.strip()):
+        raise ValueError("youtube_playlist_items playlist_id galat hai")
+    if not isinstance(with_stats, bool):
+        raise ValueError("with_stats must be bool")
+    limit = _validated_limit(limit, MAX_YOUTUBE_LIMIT,
+                             "youtube_playlist_items")
+    key = _youtube_api_key()
+    if not key:
+        return [{"source": "youtube-playlist-items",
+                 "error": "YOUTUBE_API_KEY/YT_API_KEY env mein nahi — skip"}]
+    q = urllib.parse.urlencode({
+        "part": "snippet,contentDetails",
+        "playlistId": playlist_id.strip(), "maxResults": limit, "key": key})
+    data = _request(f"{YOUTUBE_PLAYLIST_ITEMS_URL}?{q}")
+    try:
+        d = json.loads(data)
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise RuntimeError(_sanitize_error(exc)) from None
+    if not isinstance(d, dict) or not isinstance(d.get("items"), list):
+        raise RuntimeError("youtube_playlist_items response bad shape")
+    out, seen = [], set()
+    for i in d["items"]:
+        if not isinstance(i, dict):
+            continue
+        snip = i.get("snippet") if isinstance(i.get("snippet"), dict) else {}
+        cd = i.get("contentDetails") \
+            if isinstance(i.get("contentDetails"), dict) else {}
+        title = snip.get("title")
+        if not isinstance(title, str):
+            continue
+        title = _clean_text(title).strip()
+        if not title or title in ("Deleted video", "Private video"):
+            continue
+        rid = snip.get("resourceId") \
+            if isinstance(snip.get("resourceId"), dict) else {}
+        vid = cd.get("videoId") or rid.get("videoId")
+        vid = vid if isinstance(vid, str) and _VIDEO_ID_RE.fullmatch(vid) \
+            else None
+        if vid is None or vid in seen:
+            continue
+        seen.add(vid)
+        chan = snip.get("videoOwnerChannelTitle") \
+            or snip.get("channelTitle") or ""
+        chan = _clean_text(chan).strip() if isinstance(chan, str) else ""
+        cid = snip.get("videoOwnerChannelId") or snip.get("channelId")
+        cid = cid.strip() if isinstance(cid, str) \
+            and _CHANNEL_ID_RE.fullmatch(cid.strip()) else None
+        # snippet.publishedAt = playlist mein judne ka samay;
+        # asal video tareekh contentDetails.videoPublishedAt hai.
+        pub = _parse_published_at(cd.get("videoPublishedAt")) \
+            or _parse_published_at(snip.get("publishedAt"))
+        desc = snip.get("description")
+        if isinstance(desc, str):
+            desc = _clean_text(_scrub_secrets(desc)).strip()
+            desc = desc[:500] if desc else None
+        else:
+            desc = None
+        out.append({"source": "youtube-playlist-items", "topic": title,
+            "title": title, "channel": chan, "channel_id": cid,
+            "video_id": vid, "published_at": pub, "description": desc,
+            "views": None, "likes": None, "comments": None,
+            "duration_seconds": None, "stats_error": None,
+            "quota_cost": PLAYLIST_ITEMS_QUOTA_COST})
+    if with_stats:
+        _enrich_stats(out, key)
+    return out
+
+
+def competitor_watchlist_ids(env=None):
+    """COMPETITOR_CHANNEL_IDS env (comma list, UC... id) -> saaf list.
+    Galat id chup-chaap skip, dedupe, cap MAX_WATCHLIST_CHANNELS."""
+    src = os.environ if env is None else env
+    raw = src.get("COMPETITOR_CHANNEL_IDS", "") \
+        if hasattr(src, "get") else ""
+    if not isinstance(raw, str):
+        return []
+    out = []
+    for part in raw.split(","):
+        cid = part.strip()
+        if uploads_playlist_id(cid) and cid not in out:
+            out.append(cid)
+        if len(out) >= MAX_WATCHLIST_CHANNELS:
+            break
+    return out
+
+
+def competitor_latest(channel_ids=None, limit=5, *, with_stats=True):
+    """Watchlist ke har channel ke latest uploads — playlistItems.list
+    1 unit/channel (+stats ho toh videos.list 1 unit aur), search.list
+    ke 100 unit ki jagah. channel_ids None = COMPETITOR_CHANNEL_IDS
+    env. Ek channel fail ho toh baaki chalte hain, error row aati hai."""
+    if channel_ids is None:
+        channel_ids = competitor_watchlist_ids()
+    if isinstance(channel_ids, str):
+        channel_ids = [channel_ids]
+    if not isinstance(channel_ids, (list, tuple)):
+        return [{"source": "youtube-playlist-items",
+                 "error": "channel_ids list hona chahiye"}]
+    out = []
+    seen_cid = set()
+    for cid in list(channel_ids)[:MAX_WATCHLIST_CHANNELS]:
+        pid = uploads_playlist_id(cid)
+        if pid is None:
+            out.append({"source": "youtube-playlist-items",
+                        "error": "competitor channel_id galat (UC... chahiye)"})
+            continue
+        if cid.strip() in seen_cid:
+            continue
+        seen_cid.add(cid.strip())
         try:
-            sq = urllib.parse.urlencode({"part": "statistics,contentDetails",
-                "id": ",".join(ids), "key": key})
-            sd = json.loads(_request(f"{YOUTUBE_VIDEOS_URL}?{sq}"))
-            if not isinstance(sd, dict) or not isinstance(sd.get("items"), list):
-                raise RuntimeError("videos.list response bad shape")
-            smap = {it["id"]: it for it in sd["items"]
-                    if isinstance(it, dict) and isinstance(it.get("id"), str)}
-            for r in out:
-                it = smap.get(r["video_id"] or "")
-                if it is None:
-                    continue
-                st = it.get("statistics") if isinstance(it.get("statistics"), dict) else {}
-                cd = it.get("contentDetails") if isinstance(it.get("contentDetails"), dict) else {}
-                r["views"] = _parse_count(st.get("viewCount"))
-                r["likes"] = _parse_count(st.get("likeCount"))
-                r["comments"] = _parse_count(st.get("commentCount"))
-                r["duration_seconds"] = _parse_duration(cd.get("duration"))
-        except Exception as exc:
-            err = _sanitize_error(exc)[:300]
-            for r in out:
-                if r["video_id"]:
-                    r["stats_error"] = err
+            out += youtube_playlist_items(pid, limit=limit,
+                                          with_stats=with_stats)
+        except Exception as e:
+            out.append({"source": "youtube-playlist-items",
+                        "channel_id": cid.strip(),
+                        "error": _sanitize_error(e)})
     return out
 
 
@@ -489,6 +667,16 @@ def collect(queries=("hindi shayari reel", "cafe qr ordering", "wedding editing 
             out += youtube_search(q)
         except Exception as e:
             out.append({"source": "youtube-data-api", "error": _sanitize_error(e)})
+
+    # Competitor watchlist (env set ho tabhi): playlistItems.list
+    # 1 unit/channel — in channels ke liye search.list kabhi nahi.
+    _watch = competitor_watchlist_ids()
+    if _watch:
+        try:
+            out += competitor_latest(_watch)
+        except Exception as e:
+            out.append({"source": "youtube-playlist-items",
+                        "error": _sanitize_error(e)})
 
     try:
         out += saved_links()

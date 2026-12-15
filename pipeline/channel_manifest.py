@@ -21,12 +21,17 @@ MANIFEST = {
         "snap": {"name": "SnapBakchod", "handle": "@snapbakchod",
                  "weekly": {"shayari": 3, "comedy": 4, "song_teaser_ig": 1,
                             "song_long_yt": 1}, "jobs_per_night": 3},
+        # Faisla 15 Dec 2026: FrameWala final; har channel 6 video/week
+        # HAR platform par alag (YouTube 6 + Instagram 6 = 12 post,
+        # 6 master). Quota block hata diya gaya hai.
         "editing": {"name": "FrameWala", "handle": "@framewala.editing",
-                    "weekly": {"reels": 6}, "jobs_per_night": 2,
-                    "distribution": "PENDING_OWNER_DECISION"},
+                    "weekly": {"reels": 6, "reels_per_platform": 6},
+                    "jobs_per_night": 2,
+                    "distribution": "per_platform_separate"},
         "ramtech": {"name": "RamTech Labs", "handle": "@ramtechlabs",
-                    "weekly": {"reels": 6}, "jobs_per_night": 2,
-                    "distribution": "PENDING_OWNER_DECISION"},
+                    "weekly": {"reels": 6, "reels_per_platform": 6},
+                    "jobs_per_night": 2,
+                    "distribution": "per_platform_separate"},
     },
     "novelty_cooldown": 60,
     "quota": {  # free routes; khatm = wait, paid kabhi nahi
@@ -158,9 +163,10 @@ def schedule_due(post, now=None):
 
 
 def destinations(post):
-    """Post kahan jayega — sirf saaf likha hua. FrameWala/RamTech
-    6-total ya 6-per-platform Rishabh ka faisla baaki hai:
-    PENDING_OWNER_DECISION par 'both' maan kar post nahi hoga.
+    """Post kahan jayega — sirf saaf likha hua. Faisla 15 Dec 2026:
+    FrameWala/RamTech har platform par 6/week alag; quota block nahi.
+    Phir bhi 'both' maan kar post nahi hoga — explicit destinations
+    ya ek platform saaf likhna hoga (suraksha).
 
     Hardened: post non-dict -> ok False. channel non-str/unhashable
     -> ok False. destinations must be non-empty list of str, no
@@ -173,11 +179,6 @@ def destinations(post):
     if not isinstance(ch, str) or ch not in CHANNELS:
         return {"ok": False, "destinations": [],
                 "wajah": f"channel galat: {_scrub(ch)}"}
-    if MANIFEST["channels"][ch].get("distribution") == "PENDING_OWNER_DECISION":
-        return {"ok": False, "destinations": [],
-                "status": "PENDING_OWNER_DECISION",
-                "wajah": "PENDING_OWNER_DECISION: 6 kul ya 6 har platform — "
-                         "Rishabh ka faisla baaki, post band"}
     ds = post.get("destinations")
     if isinstance(ds, (list, tuple)):
         if len(ds) > 20:
@@ -234,6 +235,8 @@ def weekly_counts():
         for wk, v in weekly.items():
             if not isinstance(v, (int, float)) or isinstance(v, bool):
                 continue
+            if wk == "reels_per_platform":
+                continue  # wahi 6 master, har platform par alag post
             if wk == "song_long_yt":
                 long_ += int(v)
             else:

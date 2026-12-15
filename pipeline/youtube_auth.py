@@ -48,7 +48,7 @@ SCOPES = [
 CHANNELS = {
     "snap": "SnapBakchod (snapbakchod@gmail.com)",
     "ramtech": "RamTech Labs (ramtechlabsupport@gmail.com)",
-    "editing": "FrameWala Editing (framewala.editing@gmail.com)",
+    "editing": "FrameWala (framewala.editing@gmail.com)",
 }
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"

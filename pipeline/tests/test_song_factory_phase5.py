@@ -213,7 +213,7 @@ class TestProviderRoute(NetworkGuardedCase):
         avail = {"hf_official": True, "hf_fallback_spaces": False, "kaggle": True}
         r = song_factory.song_provider_route(avail)
         self.assertEqual(r["status"], "proceed")
-        self.assertEqual(r["routes"], ["hf_official", "kaggle"])
+        self.assertEqual(r["routes"], ["kaggle", "hf_official"])  # 15 Dec: Kaggle pehle
 
     def test_unknown_never_tried(self):
         avail = {"hf_official": None, "kaggle": False}

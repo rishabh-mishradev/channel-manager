@@ -17,31 +17,29 @@ def test_ist_date_taala():
     assert not cm.posting_allowed(cm.ist_today(now2), env)[0]
     assert cm.posting_allowed(cm.ist_today(now), env)[0]
 
-def test_pending_decision_fail_closed():
+def test_faisla_15dec_per_platform_separate():
+    # Faisla 15 Dec 2026: FrameWala final, 6/week har platform alag,
+    # quota block hata. Explicit destination phir bhi lazmi hai.
     for ch in ("editing", "ramtech"):
         assert cm.MANIFEST["channels"][ch]["distribution"] == \
-            "PENDING_OWNER_DECISION"
-        r = cm.destinations({"channel": ch, "platform": "both"})
-        assert not r["ok"] and r["status"] == "PENDING_OWNER_DECISION"
-        r2 = cm.destinations({"channel": ch})
-        assert not r2["ok"]
-        # Phase1.3: pending unconditional — explicit bhi band
-        assert not cm.destinations({"channel": ch,
+            "per_platform_separate"
+        assert cm.MANIFEST["channels"][ch]["weekly"]["reels_per_platform"] == 6
+        assert cm.destinations({"channel": ch,
                                 "destinations": ["youtube"]})["ok"]
-        assert not cm.destinations({"channel": ch,
+        assert cm.destinations({"channel": ch,
                                 "platform": "instagram"})["ok"]
-    assert not cm.destinations({"channel": "snap",
-                            "platform": "both"})["ok"]
+        assert not cm.destinations({"channel": ch, "platform": "both"})["ok"]
+        assert not cm.destinations({"channel": ch})["ok"]
+    assert cm.MANIFEST["channels"]["editing"]["name"] == "FrameWala"
     assert cm.destinations({"channel": "snap", "destinations":
         ["youtube", "instagram"]})["destinations"] == \
         ["youtube", "instagram"]
-    assert not cm.destinations({"channel": "galat",
-                                "platform": "both"})["ok"]
     import ramtech_p0
     st = {"posts": []}
     ramtech_p0.weekly_seed(st, datetime.date(2026, 12, 14))
-    assert all(p["platform"] == "PENDING_OWNER_DECISION"
-               and p["destinations"] == [] for p in st["posts"])
+    assert len(st["posts"]) == 12
+    assert {p["platform"] for p in st["posts"]} == {"youtube", "instagram"}
+    assert all(p["destinations"] == [p["platform"]] for p in st["posts"])
 
 def test_novelty_unknown_missing_ledger_block():
     assert not cm.novelty_gate({}, "snap", script="x")["ok"]

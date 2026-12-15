@@ -22,7 +22,7 @@ abhi kuch post/change nahi (16 Dec taala).
 - Category: Software / IT Services
 
 ## 3. FrameWala (@framewala.editing / YouTube FrameWala)
-- Naam: FrameWala Editing
+- Naam: FrameWala
 - Bio (IG): Wedding | Portrait | Reel editing 🎬
   Before → After, har frame mein jaadu
   DM "EDIT" 👇

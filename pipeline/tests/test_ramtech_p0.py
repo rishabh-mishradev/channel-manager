@@ -28,7 +28,7 @@ def main():
     assert rp.ledger_check(st, topic="naya")["ok"]
     # weekly 6 seed, duplicate nahi, sab HOLD concept
     st={"posts":[]}; seeded=rp.weekly_seed(st, datetime.date(2026,12,14))
-    assert len(seeded)==6 and rp.weekly_seed(st, datetime.date(2026,12,14))==[]
+    assert len(seeded)==12  # 6 topic x 2 platform alag (15 Dec faisla) and rp.weekly_seed(st, datetime.date(2026,12,14))==[]
     assert all(p["generation_status"]=="hold" and p["concept_only"] for p in st["posts"])
     assert len({p["topic"] for p in st["posts"]})==6
     # approval fingerprint

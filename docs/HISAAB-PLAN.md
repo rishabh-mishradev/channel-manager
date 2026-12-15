@@ -16,7 +16,7 @@ Andaaz: relatable student-life comedy, trending topic par bakchodi, Snapchat fil
 - Instagram: 7 din post; hafte mein 1-2 reel — YouTube wali bhi chalegi,
   Instagram ke liye alag special bhi ban sakti hai.
 
-## Editing channel
+## FrameWala channel (Instagram @framewala.editing)
 - YouTube + Instagram: reel aur post dono, alag-alag shot.
 - Bade creators ko analyse karke unki video apne tarike se banana.
 - Portrait natural, editing software ki jankari, photo-related reel — dono jagah.

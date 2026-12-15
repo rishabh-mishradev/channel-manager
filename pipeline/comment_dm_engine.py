@@ -63,7 +63,7 @@ DRAFTS = {
                 "praise": "Dhanyavaad! Aapke business ke liye bhi aisa system ban sakta hai — DEMO comment karo",
                 "question": "Achha sawaal hai. Sahi jawab ke liye aapka business type batao, main yahi samjha dunga — rate ka pakka hisaab Rishabh se confirm karke dunga, andaza nahi.",
                 "general": "Dhanyavaad! Demo dekhna ho toh DEMO comment karo"},
-    "editing": {"keyword_lead": "Dhanyavaad! Editing ki jaankari main aapko yahi comment ke jawab mein bhej raha hoon.",
+    "editing": {"keyword_lead": "Dhanyavaad! FrameWala ki jaankari main aapko yahi comment ke jawab mein bhej raha hoon.",
                 "praise": "Dhanyavaad! Aisi editing apne video ke liye chahiye toh EDIT comment karo",
                 "question": "Achha sawaal hai — settings agle video mein khol kar dikhaunga. Apna video type batao?",
                 "general": "Dhanyavaad! Before/after aur dekhna ho toh EDIT comment karo"},

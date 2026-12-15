@@ -19,7 +19,7 @@
 | | `backup_codes` | text[] | encrypted |
 | `channel` | `id` | uuid PK | |
 | | `key` | `ChannelKey` | unique |
-| | `name` | text | RamTech Labs, SnapBakchod, Editing |
+| | `name` | text | RamTech Labs, SnapBakchod, FrameWala |
 | | `weekly_target` | int | sum = 24 |
 | `reel` | `id` | uuid PK | client-generated |
 | | `channel_id` | fk | |
@@ -99,7 +99,7 @@ IDEA -> SCRIPT -> MAKING -> READY -> APPROVED -> POSTED -> ANALYSED -> IMPROVE
 | Channel | Target/Week | Rationale |
 | :--- | :--- | :--- |
 | SnapBakchod | 12 | Reach & identity |
-| Editing | 6 | Booking/advance viral cuts |
+| FrameWala | 6 | Booking/advance viral cuts |
 | RamTech Labs | 6 | Authority/lead gen |
 | **Total** | **24** | |
 
@@ -111,7 +111,7 @@ IDEA -> SCRIPT -> MAKING -> READY -> APPROVED -> POSTED -> ANALYSED -> IMPROVE
 | Script drafting | Gemini Flash | Groq | OpenRouter (GPT-4o mini) | None |
 | Shayari Hinglish refinement | Gemini | GLM-4 | Groq | None |
 | Caption + hashtags | Groq | Gemini | OpenRouter | None |
-| Editing cut suggestions | NVIDIA NIM | OpenRouter | Groq | None (media only) |
+| FrameWala cut suggestions | NVIDIA NIM | OpenRouter | Groq | None (media only) |
 | Reel analytics review | Mercury (until 28-Dec-2026) | Gemini | GLM-4 | None |
 | Lead email drafting | **HEURISTIC ONLY** | N/A | N/A | Blocks any online call if PII present |
 

@@ -947,16 +947,143 @@ def _yt_send_bytes(session, path, size, transport, chunk_size, max_retries,
     return None, {"error": "upload adhura reh gaya — final jawab nahi mila"}
 
 
+YT_THUMBNAIL_URL = ("https://www.googleapis.com/upload/youtube/v3/"
+                    "thumbnails/set")
+MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024   # YouTube ki 2 MB seema
+_THUMBNAIL_MIME = {".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                   ".png": "image/png", ".gif": "image/gif"}
+_VIDEO_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
+
+
+def _thumbnail_plan(thumbnail_path):
+    """Thumbnail jaanch bina network ke: file, size (<=2MB), format.
+    Wapas {status: planned|error, bytes, content_type, error?}."""
+    if thumbnail_path is None:
+        return None
+    if not isinstance(thumbnail_path, str) or not thumbnail_path:
+        return {"status": "error",
+                "error": "thumbnail_path string hona chahiye"}
+    ext = os.path.splitext(thumbnail_path)[1].lower()
+    mime = _THUMBNAIL_MIME.get(ext)
+    if mime is None:
+        return {"status": "error",
+                "error": "thumbnail format sirf jpg/png/gif chalega"}
+    if not os.path.isfile(thumbnail_path):
+        return {"status": "error",
+                "error": f"thumbnail file nahi mili: {thumbnail_path}"}
+    try:
+        size = os.path.getsize(thumbnail_path)
+    except OSError:
+        return {"status": "error", "error": "thumbnail size nahi mila"}
+    if size == 0:
+        return {"status": "error", "error": "thumbnail file khaali hai"}
+    if size > MAX_THUMBNAIL_BYTES:
+        return {"status": "error", "bytes": size,
+                "error": f"thumbnail 2 MB se bada hai ({size} bytes)"}
+    return {"status": "planned", "bytes": size, "content_type": mime,
+            "path": thumbnail_path}
+
+
+def _yt_set_thumbnail(access_token, video_id, thumbnail_path, transport):
+    """thumbnails/set asal call. Kabhi raise nahi karta — thumbnail
+    fail ho toh bhi video upload safal hi rehta hai, wajah yahan aati
+    hai. Token/body detail log mein kabhi nahi."""
+    plan = _thumbnail_plan(thumbnail_path)
+    if plan is None:
+        return {"status": "skipped", "error": "thumbnail_path nahi diya"}
+    if plan["status"] != "planned":
+        return plan
+    if not isinstance(video_id, str) or not _VIDEO_ID_RE.fullmatch(video_id):
+        return {"status": "error", "error": "video_id galat hai"}
+    if not isinstance(access_token, str) or not access_token.strip():
+        return {"status": "error", "error": "access_token khaali hai"}
+    try:
+        with open(thumbnail_path, "rb") as f:
+            body = f.read(MAX_THUMBNAIL_BYTES + 1)
+    except OSError:
+        return {"status": "error", "error": "thumbnail file nahi khuli"}
+    if len(body) > MAX_THUMBNAIL_BYTES:
+        return {"status": "error", "error": "thumbnail 2 MB se bada hai"}
+    url = YT_THUMBNAIL_URL + "?videoId=" + urllib.parse.quote(video_id)
+    headers = {"Authorization": f"Bearer {access_token}",
+               "Content-Type": plan["content_type"],
+               "Content-Length": str(len(body))}
+    try:
+        res = transport("POST", url, headers, body)
+    except Exception:
+        return {"status": "error",
+                "error": "thumbnail upload transport fail"}
+    if not isinstance(res, tuple) or len(res) < 3:
+        return {"status": "error",
+                "error": "thumbnail upload malformed return"}
+    status, _hdrs, resp_body = res
+    if status == 200:
+        return {"status": "ok", "bytes": len(body),
+                "content_type": plan["content_type"]}
+    msg = f"thumbnail upload fail (HTTP {status})"
+    if resp_body:
+        txt = resp_body[:300].decode("utf-8", "replace") \
+            if isinstance(resp_body, (bytes, bytearray)) \
+            else str(resp_body)[:300]
+        low = txt.lower()
+        if any(w in low for w in ("token", "secret", "authorization")):
+            msg += " — detail suppress (sensitive)"
+        else:
+            msg += " — " + _posting_redact(txt, [access_token])
+    return {"status": "error", "error": msg}
+
+
+def yt_set_thumbnail(channel, video_id, thumbnail_path, opener=None,
+                     transport=None, today=None, state=None):
+    """Alag se custom thumbnail lagao (thumbnails/set). Dono taale
+    (POSTING_ENABLED/final OK + 17 Dec 2026) band hon toh dry-run
+    plan, network bilkul nahi — token bhi nahi manga jata."""
+    _check_channel(channel)
+    plan = _thumbnail_plan(thumbnail_path)
+    if plan is None:
+        return {"error": "thumbnail_path chahiye"}
+    if not isinstance(video_id, str) or not _VIDEO_ID_RE.fullmatch(video_id):
+        return {"error": "video_id galat hai"}
+    pb = _pending_block(channel, "youtube")
+    if pb:
+        pb["thumbnail"] = plan
+        pb["video_id"] = video_id
+        return pb
+    allowed, why = posting_gate(today=today, state=state)
+    if not allowed:
+        return {"dry_run": True, "platform": "youtube",
+                "channel": channel, "video_id": video_id,
+                "thumbnail": plan, "note": why}
+    if plan["status"] != "planned":
+        return {"dry_run": False, "platform": "youtube",
+                "channel": channel, "video_id": video_id,
+                "thumbnail": plan, "error": plan["error"]}
+    tok = yt_access_token(channel, opener=opener)
+    if "error" in tok:
+        return {"dry_run": False, "platform": "youtube",
+                "channel": channel, "video_id": video_id, **tok}
+    thumb = _yt_set_thumbnail(tok["access_token"], video_id,
+                              thumbnail_path, transport or _raw_request)
+    out = {"dry_run": False, "platform": "youtube", "channel": channel,
+           "video_id": video_id, "thumbnail": thumb}
+    if thumb["status"] != "ok":
+        out["error"] = thumb.get("error", "thumbnail fail")
+    return out
+
+
 def yt_upload(channel, title, description, tags, video_url=None,
               video_path=None, privacy="private", opener=None, transport=None,
               chunk_size=_CHUNK, max_retries=3, sleep=time.sleep,
-              progress=None, today=None, state=None):
+              progress=None, today=None, state=None, thumbnail_path=None):
     """Resumable upload poora: session init -> media bytes chunk mein ->
     video id. Dry-run (koi bhi taala band) mein network BILKUL nahi —
     token bhi nahi manga jata, sirf payload + plan wapas milta hai.
     video_path na ho toh sirf session banta hai (runner bytes bhejega);
     session URI sensitive hai, log/chat mein kabhi nahi.
-    privacy default private; public Rishabh ki haan (gate) ke baad hi."""
+    privacy default private; public sirf gate khula ho tabhi (17 Dec
+    2026 + final OK) — gate band ho toh public maanga bhi jaye toh
+    payload private hi jayega. thumbnail_path diya ho toh video ke
+    baad thumbnails/set; thumbnail fail = video phir bhi safal."""
     _check_channel(channel)
 
     # --- programmer galtiyan (ValueError) ---
@@ -984,6 +1111,8 @@ def yt_upload(channel, title, description, tags, video_url=None,
     for t in tags:
         if not isinstance(t, str):
             return {"error": "har tag string hona chahiye"}
+    # YouTube tags mein '#' nahi chalta (hashtag caption ki cheez hai)
+    tags = [t.replace("#", "").strip() for t in tags]
     if isinstance(max_retries, bool) or not isinstance(max_retries, int) \
             or max_retries < 0:
         return {"error": "max_retries non-negative integer hona chahiye"}
@@ -1021,20 +1150,27 @@ def yt_upload(channel, title, description, tags, video_url=None,
                                    title, description, tags)
     if _merr:
         return _merr
+    # Aakhri taala: gate band (17 Dec se pehle / final OK nahi) toh
+    # public maanga bhi jaye toh payload private hi jayega.
+    allowed, why = posting_gate(today=today, state=state)
+    effective_privacy = privacy if allowed or privacy != "public" \
+        else "private"
+    thumb_plan = _thumbnail_plan(thumbnail_path)
     payload = {"snippet": {"title": _clean.get("title") or title.strip(),
                            "description": _clean.get("description") or "",
                            "tags": _clean.get("tags") or [],
                            "categoryId": "22"},
-               "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False}}
+               "status": {"privacyStatus": effective_privacy, "selfDeclaredMadeForKids": False}}
 
     pb = _pending_block(channel, "youtube")
     if pb:
         pb["payload"] = payload
+        if thumb_plan is not None:
+            pb["thumbnail"] = thumb_plan
         if video_problem:
             pb["note"] = (pb.get("note") or "") + " | " + video_problem
         return pb
 
-    allowed, why = posting_gate(today=today, state=state)
     if not allowed:
         out = {"dry_run": True, "platform": "youtube", "channel": channel,
                 "payload": payload, "video_url": video_url,
@@ -1042,6 +1178,9 @@ def yt_upload(channel, title, description, tags, video_url=None,
                 "upload_plan": "resumable: POST session -> PUT chunks "
                                f"({chunk_size} bytes) -> video id",
                 "note": why}
+        if thumb_plan is not None:
+            out["thumbnail"] = thumb_plan
+            out["upload_plan"] += " -> thumbnails/set"
         if video_problem:
             out["note"] += " | " + video_problem
         return out
@@ -1057,10 +1196,15 @@ def yt_upload(channel, title, description, tags, video_url=None,
                                         "video/mp4", transport or _raw_request)
         if err:
             return err
-        return {"dry_run": False, "platform": "youtube", "channel": channel,
+        out = {"dry_run": False, "platform": "youtube", "channel": channel,
                 "upload_session": session, "video_url": video_url,
                 "note": "session ban gaya — bytes yahan download nahi hote; "
                         "media bytes bhejo (URI log mat karo)"}
+        if thumb_plan is not None:
+            out["thumbnail"] = {"status": "skipped",
+                                "error": "video_id abhi nahi — bytes ke "
+                                         "baad yt_set_thumbnail chalao"}
+        return out
 
     mime = (mimetypes.guess_type(video_path)[0] if video_path else None) or "video/mp4"
     tok = yt_access_token(channel, opener=opener)
@@ -1078,10 +1222,17 @@ def yt_upload(channel, title, description, tags, video_url=None,
     if not isinstance(video, dict) or not video.get("id"):
         return {"dry_run": False, "platform": "youtube", "channel": channel,
                 "error": "video id nahi mila"}
-    return {"dry_run": False, "platform": "youtube", "channel": channel,
-            "video_id": video["id"], "privacy": privacy,
+    out = {"dry_run": False, "platform": "youtube", "channel": channel,
+            "video_id": video["id"], "privacy": effective_privacy,
             "video_bytes": size,
             "url": f"https://youtu.be/{video['id']}"}
+    if thumbnail_path is not None:
+        # Thumbnail fail ho toh video safal hi rehta hai — wajah
+        # out["thumbnail"] mein, top-level error nahi.
+        out["thumbnail"] = _yt_set_thumbnail(
+            tok["access_token"], video["id"], thumbnail_path,
+            transport or _raw_request)
+    return out
 
 
 def yt_analytics(channel, start, end, opener=None):

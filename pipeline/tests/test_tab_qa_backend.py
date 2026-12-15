@@ -256,7 +256,7 @@ def main():
         by_id = {j["id"]: j for j in jobs}
         check("song waiting: Kaggle wajah",
               by_id["g1"]["generation_status"] == "WAITING_FOR_FREE_GPU"
-              and "KAGGLE" in by_id["g1"]["error"])
+              and "kaggle" in by_id["g1"]["error"].lower())  # 15 Dec: Kaggle pehle
         check("image blocked: photo key wajah, painting route nahi",
               by_id["g2"]["generation_status"] == "blocked"
               and "painting" in by_id["g2"]["error"])
@@ -342,11 +342,11 @@ def main():
             merged, today=datetime.date(2026, 12, 14))
     finally:
         posting._request = old_request
-    # FrameWala distribution PENDING_OWNER_DECISION (Phase 1.2):
-    # APPROVED ho tab bhi 'both' maan kar plan/post nahi, network zero.
-    check("APPROVED editing post pending faisle par blocked",
+    # Faisla 15 Dec: quota block hata, par p3 mein platform/destinations
+    # saaf nahi aur posting taala band hai — plan blocked, network zero.
+    check("APPROVED editing post platform/taala par blocked (quota block nahi)",
           len(plans) == 1 and plans[0]["status"] == "blocked"
-          and "PENDING_OWNER_DECISION" in plans[0]["error"])
+          and "PENDING_OWNER_DECISION" not in plans[0]["error"])
 
     # ---- Supabase client: nakli opener, secret print nahi ----
     calls = []

@@ -12,7 +12,7 @@ const CHANNELS = {
  ramtech: { name:"RamTech Labs", icon:"", yt:"RamTech Labs channel", insta:"RamTech Labs page",
  content:"Professional: website/app/QR-ordering/booking/billing/CRM/lab software, NFC review card, SEO — Tab ki site ke asal project demo (cafe, guest house, lab, Bagga Pay, B2B)",
  ytCadence:"Hafte mein kam se kam 5 reel (YouTube)", instaCadence:"Hafte mein kam se kam 5 reel (Instagram, alag se)", target:10, longTarget:4, longCadence:"Mahine mein 4 long video (monetize ke liye)" },
- editing: { name:"Editing", icon:"", yt:"Editing channel", insta:"Editing page",
+ editing: { name:"FrameWala", icon:"", yt:"FrameWala", insta:"@framewala.editing",
  content:"Wedding/portrait editing, pehle-baad, natural portrait, editing software jankari, photo-related reel — bade creator analyse karke apne tarike se, alag-alag shot",
  ytCadence:"YouTube reel + post (alag shot, bade creator ke andaaz se seekh kar)", instaCadence:"Instagram reel + post (dono jagah alag)", target:7, longTarget:4, longCadence:"Mahine mein 4 long video (monetize ke liye)" },
 };
@@ -25,7 +25,7 @@ const CHANNELS = {
  system complete song video + title/description/tags sab formality karke
  upload taiyaar karega (uska kaam sirf gaakar voice dena);
  Instagram: 7 din post + hafte mein 1-2 reel (YouTube wali ya Insta-special).
- Editing: YouTube+Insta reel/post, alag shot, bade creator analyse karke
+ FrameWala: YouTube+Insta reel/post, alag shot, bade creator analyse karke
  apne tarike se, portrait natural, software jankari, photo reel dono jagah.
  RamTech: hafte mein kam se kam 5 reel YouTube + 5 reel Insta separately,
  professional work, Tab ki site ke asal services/project par.
@@ -55,17 +55,17 @@ const LONG_PLAN = {
 /* Real-life niyam (Rishabh 14 Dec pakka): har photo ekdum asal —
  ladka/ladki, janwar, ped-paudhe, car/bus kuch bhi ho.
  Painting/anime/cartoon/illustration/CGI sab BAN. RamTech = asal demo,
- Editing = asal before/after. */
+ FrameWala = asal before/after. */
 const FORMAT_RULES = {
  snap: {rule:"Har line ki ekdum real-life photo — asal insaan/janwar/ped-paudhe/car/bus, painting/anime/cartoon BAN", banned:["painting","anime","cartoon","illustration","cgi","stock"], allowed:["real-life photo","asal photo","live shoot"]},
  ramtech: {rule:"Asal demo/screen-record, motion-graphics explainer, Pexels/Pixabay real B-roll, live demo aur mockup clip chalega — painting/anime/cartoon phir bhi BAN", banned:["painting","anime","cartoon","illustration","cgi","ai visual"], allowed:["motion-graphics explainer","motion graphics explainer","pexels real b-roll","pixabay real b-roll","real b-roll","live demo","mockup clip","screen-record","screen record"]},
  editing: {rule:"Asal before/after split-screen hi chalega — fake AI demo BAN", banned:["fake ai","ai demo","painting","anime","cartoon","illustration","cgi"], allowed:["before/after","split-screen","asal kaam"]},
 };
-const PLATFORM_HI = { youtube:"YouTube", instagram:"Instagram", both:"+ Dono" };
+const PLATFORM_HI = { youtube:"YouTube", instagram:"Instagram", both:"YouTube + Instagram" };
 const STAGES = ["IDEA","SCRIPT","MAKING","READY","APPROVED","POSTED","ANALYSED","IMPROVE"];
 const STAGE_HI = {IDEA:"Idea",SCRIPT:"Script",MAKING:"Ban rahi",READY:"Ready",APPROVED:"Approved",POSTED:"Posted",ANALYSED:"Analysis",IMPROVE:"Sudhaar"};
 /* Text route asal code (dynamic_prompt_engine._llm) se mila hua:
- Groq -> Gemini -> NVIDIA Nemotron. GLM/OpenRouter ka asal route/key
+ NVIDIA Nemotron -> Groq -> Gemini. GLM/OpenRouter ka asal route/key
  nahi hai, isliye naam bhi nahi dikhega — route bane toh naam judega. */
 const AI_ROUTING = [
  ["Har channel ke liye content/trend dhoondhna","Groq","Gemini","NVIDIA Nemotron"],
@@ -177,7 +177,7 @@ function _cleanScheduleTime(v){ const s=String(v||"").trim();
 function _cleanPost(x){
  if(!x||typeof x!=="object") return null;
  const _ch=String(x.channel||"").toLowerCase(); const ch=CHANNELS[_ch]?_ch:"snap";
- return {id:cleanId(x.id),channel:ch,platform:["youtube","instagram"].includes(x.platform)?x.platform:"",
+ return {id:cleanId(x.id),channel:ch,platform:["youtube","instagram","both"].includes(x.platform)?x.platform:"",
  title:String(x.title||"Bina title"),script:String(x.script||""),description:String(x.description||""),caption:String(x.caption||""),
  source:String(x.source||""),musicSource:String(x.musicSource||""),rights:["green","yellow","red"].includes(String(x.rights||"").toLowerCase())?String(x.rights).toLowerCase():"yellow",
  status:STAGES.includes(String(x.status||"").toUpperCase())?String(x.status).toUpperCase():"IDEA",scheduleDate:_cleanScheduleDate(x.scheduleDate),scheduleTime:_cleanScheduleTime(x.scheduleTime),
@@ -212,7 +212,15 @@ function _cleanPost(x){
  audio_report:(x.audio_report&&typeof x.audio_report==="object")?x.audio_report:null,
  song_wait_status:String(x.song_wait_status||""),audio_sha256:String(x.audio_sha256||""),
  media_sha256:String(x.media_sha256||""),media_bytes:+x.media_bytes||0,remote_verified:x.remote_verified===true,
- approval_pending:(x.approval_pending&&typeof x.approval_pending==="object"&&!Array.isArray(x.approval_pending))?x.approval_pending:null};
+ approval_pending:(x.approval_pending&&typeof x.approval_pending==="object"&&!Array.isArray(x.approval_pending))?x.approval_pending:null,
+ /* Human apni video: file khud sync nahi hoti (blob URL mar jata hai),
+    sirf pehchan + SHA bachta hai — preview session ka hai. */
+ human_presence:x.human_presence===true,
+ source_type:x.source_type==="human_upload"?"human_upload":String(x.source_type||""),
+ human_file_name:String(x.human_file_name||"").slice(0,180),
+ human_file_type:String(x.human_file_type||"").slice(0,80),
+ human_file_size:+x.human_file_size||0,
+ human_file_last_modified:+x.human_file_last_modified||0};
 }
 /* Media URL sirf http(s)/relative/blob — javascript: jaisi cheez player mein nahi jayegi */
 function safeMediaUrl(u){ const v=String(u||"").trim();
@@ -231,7 +239,100 @@ function postMedia(p){ if(!p) return {};
   audio:audio||(/\.(mp3|m4a|ogg|wav)(\?|#|$)/i.test(media)?media:""),
   thumb:safeMediaUrl(p.thumbnail_url)||jm("thumbnail_url"),
   generic:(!video&&!audio)?media:""}; }
-function hasMedia(p){ const m=postMedia(p); return !!(m.video||m.audio||m.thumb||m.generic); }
+/* Human video preview sirf is session ka blob hai — db/sync mein kabhi
+   nahi jayega (dusre device par mara hua link jhooth hoga), aur
+   approval fingerprint mein bhi nahi (blob har session badalta hai,
+   SHA hi asal pehchan hai). */
+const _humanPreview=new Map();
+const humanPreviewUrl=p=>_humanPreview.get(p&&p.id)||"";
+const isHumanPost=p=>!!p&&(p.human_presence===true||p.source_type==="human_upload");
+function hasMedia(p){ if(humanPreviewUrl(p)) return true;
+ const m=postMedia(p); return !!(m.video||m.audio||m.thumb||m.generic); }
+const HUMAN_VIDEO_MAX_BYTES=512*1024*1024;
+function validateHumanVideoFile(file){
+ if(!file||!file.name) return {ok:false,error:"Video file chuno — .mp4 ya .mov"};
+ const name=String(file.name);
+ if(!/\.(mp4|mov)$/i.test(name)) return {ok:false,error:"Sirf .mp4 / .mov video chalegi — ye file nahi chali: "+name};
+ const type=String(file.type||"").toLowerCase();
+ if(type&&!["video/mp4","video/quicktime","application/octet-stream"].includes(type))
+  return {ok:false,error:"File ka type video nahi lagta ("+type+") — .mp4 / .mov chuno"};
+ const size=+file.size||0;
+ if(size<=0) return {ok:false,error:"File khaali hai — asal video chuno"};
+ if(size>HUMAN_VIDEO_MAX_BYTES) return {ok:false,error:"File 512 MB se badi hai — chhoti copy chuno, preview/SHA yahi device par banta hai"};
+ return {ok:true,error:""}; }
+async function humanFileSha256(file){
+ try{ const subtle=globalThis.crypto&&globalThis.crypto.subtle;
+  if(!subtle||!file||typeof file.arrayBuffer!=="function") return "";
+  const buf=await file.arrayBuffer();
+  const digest=await subtle.digest("SHA-256",buf);
+  return [...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,"0")).join("");
+ }catch{ return ""; } }
+function humanFileSizeText(n){ const v=+n||0; if(!v)return "";
+ if(v<1024)return v+" B"; if(v<1024*1024)return (v/1024).toFixed(1)+" KB";
+ if(v<1024*1024*1024)return (v/1024/1024).toFixed(1)+" MB";
+ return (v/1024/1024/1024).toFixed(2)+" GB"; }
+function humanTag(p){ return isHumanPost(p)
+ ? `<span class="tag human-tag">Human presence — apni video</span>`:""; }
+function humanMetaHTML(p){ if(!isHumanPost(p)) return "";
+ const hasPreview=!!humanPreviewUrl(p);
+ return `<div class="meta human-meta">${humanTag(p)}`
+  +(p.human_file_name?` File: <b>${esc(p.human_file_name)}</b>`:"")
+  +(p.human_file_size?` • ${esc(humanFileSizeText(p.human_file_size))}`:"")
+  +`<br>${hasPreview?"Preview is session mein chal raha hai.":"Preview ke liye wahi file phir chuno — file server par upload nahi hui thi, isliye reload ke baad preview khud nahi aata."}`
+  +(p.asset_sha256||p.media_sha256?"":`<br>SHA nahi bana hai — approve band rahega, surakshit (HTTPS) page par file phir chuno.`)
+  +` Posting isse nahi hogi.</div>`
+  +(hasPreview?"":`<div class="actions"><label class="btn ghost small file">Wahi file phir chuno<input type="file" accept=".mp4,.mov,video/mp4,video/quicktime" hidden data-human-file="${esc(p.id)}"></label></div>`); }
+/* Apni video Pipeline -> Approval (READY). Koi server upload, koi
+   posting nahi: blob preview + naam/size/SHA hi record hai. */
+async function addHumanVideoPost(fields,file){
+ const v=validateHumanVideoFile(file);
+ if(!v.ok){ toast(v.error); return null; }
+ if(!fields||fields.humanPresence!==true){
+  toast("Human presence wala tick lazmi hai — apni video, khud dikh rahe ho, tabhi aage badhega"); return null; }
+ const platform=["youtube","instagram","both"].includes(fields.platform)?fields.platform:"both";
+ const sha=await humanFileSha256(file);
+ const post=addPipelineItem({channel:fields.channel,platform,
+  destinations:platform==="both"?["youtube","instagram"]:[platform],
+  title:String(fields.title||"").trim()||String(file.name).replace(/\.(mp4|mov)$/i,""),
+  script:"",description:fields.description||"",caption:fields.caption||"",
+  source:"Apni human video (khud chuni)",musicSource:fields.musicSource||"",
+  rights:["green","yellow","red"].includes(fields.rights)?fields.rights:"yellow",
+  status:"READY",scheduleDate:fields.scheduleDate||"",scheduleTime:fields.scheduleTime||"",
+  human_presence:true,source_type:"human_upload",
+  human_file_name:String(file.name).slice(0,180),
+  human_file_type:String(file.type||""),human_file_size:+file.size||0,
+  human_file_last_modified:+file.lastModified||0,
+  media_url:"",video_url:"",audio_url:"",thumbnail_url:"",
+  asset_sha256:sha,media_sha256:sha,media_bytes:+file.size||0});
+ if(!post) return null;
+ try{ _humanPreview.set(post.id,URL.createObjectURL(file)); }catch{}
+ save(); renderAll();
+ toast(sha?"Apni video Approval mein READY hai — preview dekho, approve tumse, post yahan se nahi hoga"
+  :"Apni video Approval mein hai, par is browser mein SHA nahi bana — approve band rahega, surakshit (HTTPS) page se phir chuno");
+ return post; }
+window.addHumanVideoPost=addHumanVideoPost;
+/* Reload ke baad wahi file phir jodna: SHA mila toh hi preview,
+   dusri file chup-chaap purani ki jagah nahi legi. */
+async function attachHumanVideoFile(postId,file){
+ const p=(db.posts||[]).find(x=>x.id===postId);
+ if(!p||!isHumanPost(p)){ toast("Human video entry nahi mili"); return null; }
+ const v=validateHumanVideoFile(file);
+ if(!v.ok){ toast(v.error); return null; }
+ const sha=await humanFileSha256(file);
+ const stored=String(p.asset_sha256||p.media_sha256||"").toLowerCase().replace(/^sha256[-:]/,"");
+ if(stored&&sha&&stored!==sha){
+  toast("Ye dusri file hai — SHA purani file se nahi mila, preview nahi juda. Wahi file chuno jo pehle chuni thi"); return null; }
+ if(stored&&!sha){ toast("Is browser mein SHA jaanch nahi hui — preview nahi juda"); return null; }
+ if(!stored&&sha){ p.asset_sha256=sha; p.media_sha256=sha; }
+ p.human_file_name=String(file.name).slice(0,180);
+ p.human_file_type=String(file.type||""); p.human_file_size=+file.size||0;
+ p.human_file_last_modified=+file.lastModified||0; p.media_bytes=+file.size||0;
+ const old=_humanPreview.get(p.id);
+ try{ _humanPreview.set(p.id,URL.createObjectURL(file)); }catch{}
+ if(old&&old!==_humanPreview.get(p.id)){ try{ URL.revokeObjectURL(old); }catch{} }
+ save(); renderAll(); toast("Preview jud gaya — ab video dekh kar approve kar sakte ho, post yahan se nahi hoga");
+ return p; }
+window.attachHumanVideoFile=attachHumanVideoFile;
 /* Generation lifecycle — ek hi sach har jagah: Queued -> Running ->
    Rendered (file bani, upload baaki) -> Uploaded (cloud par) ->
    Ready (Approval player) / Blocked (wajah).
@@ -272,12 +373,16 @@ function playerCheckedFor(p,fp){ return !!p&&!!fp&&_playerPlayed.get(p.id)===fp;
 function notePlayerPlayed(id){ const p=(db.posts||[]).find(x=>x.id===id); if(!p)return;
  const fp=approvalFingerprint(p); if(fp)_playerPlayed.set(p.id,fp); }
 /* Approval tab ka player — media ho toh asal preview, na ho toh saaf khaali haal */
-function mediaPlayerHTML(p){ const m=postMedia(p); let h="";
+function mediaPlayerHTML(p){ const hp=humanPreviewUrl(p);
+ if(hp) return `<div class="media-preview"><video controls preload="metadata" playsinline data-player-post="${esc(p.id||"")}" src="${esc(hp)}" data-media-error="Video load nahi hua — file phir chuno"></video><div class="meta">Apni human video — preview sirf is session mein hai, file kahin upload/post nahi hui.</div></div>`
+  +(p.asset_sha256?`<div class="meta">SHA: ${esc(p.asset_sha256)}</div>`:"");
+ const m=postMedia(p); let h="";
  if(m.video) h+=`<div class="media-preview"><video controls preload="metadata" playsinline data-player-post="${esc(p.id||"")}" src="${esc(m.video)}"${m.thumb?` poster="${esc(m.thumb)}"`:""} data-media-error="Video load nahi hua — net ya file jaancho"></video><div class="meta"><a href="${esc(m.video)}" target="_blank" rel="noopener">Video kholo / download</a></div></div>`;
  if(m.audio) h+=`<div class="media-preview">${m.thumb&&!m.video?`<img class="media-thumb" src="${esc(m.thumb)}" alt="Thumbnail preview">`:""}<audio controls preload="metadata" data-player-post="${esc(p.id||"")}" src="${esc(m.audio)}" data-media-error="Audio load nahi hua — net ya file jaancho"></audio><div class="meta"><a href="${esc(m.audio)}" target="_blank" rel="noopener">Gaana kholo / download</a></div></div>`;
  if(h) return h+(p.asset_sha256?`<div class="meta">SHA: ${esc(p.asset_sha256)}</div>`:"");
  if(m.thumb) return `<div class="media-preview"><img class="media-thumb" src="${esc(m.thumb)}" alt="Thumbnail preview"></div>`;
  if(m.generic) return `<div class="media-preview"><a href="${esc(m.generic)}" target="_blank" rel="noopener">Media kholo (preview nahi ban paya)</a></div>`;
+ if(isHumanPost(p)) return `<div class="media-empty">Apni video ka preview is session mein nahi hai — wahi .mp4/.mov file phir chuno, preview yahi chalega. Bina dekhe approve band hai.</div>`;
  return `<div class="media-empty">Media abhi nahi aaya — video/audio/thumbnail backend se aane par yahi dikhega. Bina dekhe approve karna hai toh warning par haan karna hoga.</div>`; }
 
 /* ---------- Format guard: HAR pipeline push isi ek darwaze se ---------- */
@@ -301,6 +406,9 @@ function addPipelineItem(item,opts){ opts=opts||{};
  const post={id:uid(),platform:"",description:"",caption:"",source:"",musicSource:"Pixabay / library",
   rights:"green",status:"IDEA",scheduleDate:"",scheduleTime:"",views:0,likes:0,comments:0,shares:0,
   saves:0,retention:0,flops:0,analysisNote:"",created:today(),...item};
+ if(!Array.isArray(post.destinations)||!post.destinations.length)
+  post.destinations=post.platform==="both"?["youtube","instagram"]
+   :["youtube","instagram"].includes(post.platform)?[post.platform]:[];
  post.id=cleanId(post.id);
  post.scheduleDate=_cleanScheduleDate(post.scheduleDate); post.scheduleTime=_cleanScheduleTime(post.scheduleTime);
  db.posts.push(post); return post; }
@@ -395,7 +503,13 @@ function rightsTag(r){
  : r==="yellow" ? `<span class="tag yellow">Rights jaanch baaki</span>`
  : `<span class="tag red">Rights red — monetize nahi</span>`;
 }
-const postLine = p => `<b>${esc(p.title)}</b> — ${CHANNELS[p.channel].name} • ${PLATFORM_HI[p.platform]||""}${p.scheduleDate?` • ${esc(p.scheduleDate)} ${esc(p.scheduleTime||"")}`:""} • ${STAGE_HI[p.status]}`;
+/* Khaali platform par "• •" double bullet banta tha — sirf bhare
+   hisse bullet se jodo, khaali hissa bullet ke saath nahi. */
+const metaHead = p => [CHANNELS[p.channel]?CHANNELS[p.channel].name:"",
+ PLATFORM_HI[p.platform]||"",
+ p.scheduleDate?esc(p.scheduleDate)+(p.scheduleTime?" "+esc(p.scheduleTime):""):""]
+ .filter(Boolean).join(" • ");
+const postLine = p => `<b>${esc(p.title)}</b> — ${metaHead(p)} • ${STAGE_HI[p.status]}`;
 
 /* ---------- Dashboard ---------- */
 /* Strict CSP: progress width inline style ki jagah data-pct + CSSOM (style-src se block nahi) */
@@ -625,8 +739,9 @@ function renderPipeline(){
  return `<div class="stage-col"><h3>${STAGE_HI[st]} <span class="count">${items.length}</span></h3>` +
  (items.length ? items.map(p=>`
  <div class="item"><h3>${esc(p.title)}</h3>
- <div class="meta">${CHANNELS[p.channel].name} • ${PLATFORM_HI[p.platform]||""}${p.scheduleDate?` • ${esc(p.scheduleDate)} ${esc(p.scheduleTime||"")}`:""}<br>
+ <div class="meta">${metaHead(p)}<br>
  Script: ${esc(p.script||"—")}<br>Views: ${p.views||0} • Flop: ${p.flops||0}/3${p.generation_status?`<br>Generation: ${esc(genLifecycle(p,p)||p.generation_status)} (${esc(p.generation_status)})${p.requested_at?" • manga: "+esc(String(p.requested_at).slice(0,16).replace("T"," ")):""}${p.generation_error?" — "+esc(p.generation_error):""}${p.media_url?` — <a href="${esc(safeMediaUrl(p.media_url))}" target="_blank" rel="noopener">media kholo</a>`:""}${p.generation_status==="queued"?" (nightly/backend job uthayega)":""}`:""}${p.approved_at?`<br>Approved: ${esc(String(p.approved_at).slice(0,16).replace("T"," "))} — posting backend karega`:""}${p.posted_url?`<br>Posted: <a href="${esc(p.posted_url)}" target="_blank" rel="noopener">${esc(p.posted_url)}</a>${p.posted_at?" • "+esc(String(p.posted_at).slice(0,16).replace("T"," ")):""}`:""}</div>
+ ${humanMetaHTML(p)}${isHumanPost(p)?mediaPlayerHTML(p):""}
  <div class="mt-6">${rightsTag(p.rights)}</div>
  <div class="actions">
  ${STAGES.indexOf(st)>0?`<button class="btn ghost small" type="button" data-action="stepPost" data-id="${esc(p.id)}" data-arg="-1">Peeche</button>`:""}
@@ -646,7 +761,7 @@ window.stepPost=(id,d)=>{ const p=db.posts.find(x=>x.id===id); if(!p)return; con
  if(STAGES[i]==="POSTED" && !(p.posted_url||p.posted_at)){toast("POSTED haath se nahi hoga — sirf backend confirmation (posted_url/posted_at) aane par hoga. Abhi ye approved/queue mein hi rahega.");return;}
  if(STAGES[i]==="APPROVED" && !markApproved(p)){toast("Approval band — media/SHA nahi hai");return;}
  p.status=STAGES[i]; save(); renderAll(); };
-window.delPost=id=>{ const p=db.posts.find(x=>x.id===id); if(!p)return; if(!confirm('Pakka? "'+p.title+'"delete kar dein?'))return; db.posts=db.posts.filter(x=>x.id!==id); save(); renderAll(); toast('Delete ho gaya'); };
+window.delPost=id=>{ const p=db.posts.find(x=>x.id===id); if(!p)return; if(!confirm('Pakka? "'+p.title+'"delete kar dein?'))return; const hp=_humanPreview.get(id); if(hp){ try{ URL.revokeObjectURL(hp); }catch{} _humanPreview.delete(id); } db.posts=db.posts.filter(x=>x.id!==id); save(); renderAll(); toast('Delete ho gaya'); };
 window.copyPostPack=async id=>{ const p=db.posts.find(x=>x.id===id); if(!p)return;
  const txt=`TITLE: ${p.title}\n\nDESCRIPTION:\n${p.description||""}\n\nCAPTION:\n${p.caption||""}`;
  try{ await navigator.clipboard.writeText(txt); toast("Title+Description+Caption copy ho gaya — post karte samay chipka do"); }
@@ -658,6 +773,46 @@ withSubmitGuard("postForm",e=>{
  rights:f.get("rights"),status:"IDEA",scheduleDate:f.get("scheduleDate")||"",scheduleTime:f.get("scheduleTime")||""});
  if(!added) return; /* wajah toast mein aa gayi */
  save(); renderAll(); e.target.reset(); toast("Content pipeline mein aa gaya");
+});
+/* Human video form: file chunte hi preview, submit par Approval
+   entry. Server upload/posting yahan bilkul nahi hai. */
+let _humanFormPreviewUrl="";
+const _humanFileInput=document.getElementById("humanVideoFile");
+if(_humanFileInput&&_humanFileInput.addEventListener)
+ _humanFileInput.addEventListener("change",()=>{
+  const box=document.getElementById("humanVideoPreview");
+  const file=_humanFileInput.files&&_humanFileInput.files[0];
+  if(_humanFormPreviewUrl){ try{ URL.revokeObjectURL(_humanFormPreviewUrl); }catch{} _humanFormPreviewUrl=""; }
+  if(!box) return;
+  if(!file){ box.innerHTML=""; return; }
+  const v=validateHumanVideoFile(file);
+  if(!v.ok){ box.innerHTML=`<div class="media-empty">${esc(v.error)}</div>`; return; }
+  try{ _humanFormPreviewUrl=URL.createObjectURL(file); }catch{}
+  box.innerHTML=_humanFormPreviewUrl
+   ? `<video controls preload="metadata" playsinline src="${esc(_humanFormPreviewUrl)}"></video><div class="meta">${esc(file.name)} • ${esc(humanFileSizeText(file.size))} — preview sirf yahi chal raha hai, file kahin upload nahi hui.</div>`
+   : `<div class="media-empty">Preview nahi ban paya — file phir chuno.</div>`;
+ });
+withSubmitGuard("humanVideoForm",async e=>{
+ e.preventDefault(); const f=new FormData(e.target);
+ const input=document.getElementById("humanVideoFile");
+ const file=input&&input.files&&input.files[0];
+ const added=await addHumanVideoPost({channel:f.get("channel"),platform:f.get("platform"),
+  title:f.get("title"),description:f.get("description"),caption:f.get("caption"),
+  rights:f.get("rights"),scheduleDate:f.get("scheduleDate")||"",
+  scheduleTime:f.get("scheduleTime")||"",
+  humanPresence:f.get("humanPresence")==="on"||f.get("humanPresence")===true},file);
+ if(!added) return;
+ if(_humanFormPreviewUrl){ try{ URL.revokeObjectURL(_humanFormPreviewUrl); }catch{} _humanFormPreviewUrl=""; }
+ const box=document.getElementById("humanVideoPreview"); if(box) box.innerHTML="";
+ e.target.reset(); goTab("approval");
+});
+/* Pipeline/Approval card se wahi file phir jodna (reload ke baad) */
+document.addEventListener("change",e=>{
+ const t=e.target;
+ const id=t&&t.dataset&&t.dataset.humanFile;
+ if(!id) return;
+ const file=t.files&&t.files[0];
+ if(file) attachHumanVideoFile(id,file);
 });
 
 /* ---------- Approval ---------- */
@@ -682,6 +837,7 @@ function songPackageHTML(p){
  </div>`; }
 function postDestinations(p){ const ds=Array.isArray(p.destinations)?p.destinations.filter(d=>["youtube","instagram"].includes(d)):[];
  const out=[...new Set(ds)]; if(out.length)return out;
+ if(p.platform==="both") return ["youtube","instagram"];
  return ["youtube","instagram"].includes(p.platform)?[p.platform]:[]; }
 function destinationRowsHTML(p){ const fp=approvalFingerprint(p); const recs=p.approval_records||{};
  const dests=postDestinations(p);
@@ -702,6 +858,7 @@ function refreshApprovalStatus(p){ const fp=approvalFingerprint(p);
  p.status="READY"; p.approval_status=""; return false; }
 window.approveDestination=(id,platform)=>{ const p=db.posts.find(x=>x.id===id); if(!p)return;
  if(p.rights==="red"){toast("Rights red hai, post band hai");return;}
+ if(isHumanPost(p)&&!humanPreviewUrl(p)){toast("Apni video ka preview is session mein nahi hai — wahi file phir chuno, dekh kar hi approve hoga");return;}
  if(!postDestinations(p).includes(platform)){toast("Destination galat hai");return;}
  const fp=approvalFingerprint(p);
  if(!hasMedia(p)||!fp||!songPackageReady(p)){toast("Approval band — media ka exact SHA nahi hai. Pehle media aane do, bina dekhe approve nahi hoga.");return;}
@@ -723,8 +880,9 @@ function renderApproval(){
  const list = db.posts.filter(p=>p.status==="READY");
  document.getElementById("approvalList").innerHTML = list.length ? list.map(p=>`
  <div class="item"><h3>${esc(p.title)}</h3>
- <div class="meta">${CHANNELS[p.channel].name} • ${PLATFORM_HI[p.platform]||""}${p.scheduleDate?` • ${esc(p.scheduleDate)} ${esc(p.scheduleTime||"")}`:""}<br>
+ <div class="meta">${metaHead(p)}<br>
  Script: ${esc(p.script||"—")}<br>Description: ${esc(p.description||"—")}<br>Caption: ${esc(p.caption||"—")}<br>Music: ${esc(p.musicSource||"—")}${p.generation_status?`<br>Generation: <b>${esc(genLifecycle(p,p)||p.generation_status)}</b>${p.generation_error?" — "+esc(p.generation_error):""}`:""}</div>
+ ${humanMetaHTML(p)}
  ${mediaPlayerHTML(p)}
  ${songPackageHTML(p)}
  <div class="mt-8">${rightsTag(p.rights)}</div>
@@ -810,6 +968,7 @@ function approvalStale(p){ const stored=String((p&&p.approval_fingerprint)||"");
  if(!stored) return false;
  return approvalFingerprint(p)!==stored; }
 function markApproved(p){ const fp=approvalFingerprint(p);
+ if(isHumanPost(p)&&!humanPreviewUrl(p))return false;
  if(!hasMedia(p)||!fp||!songPackageReady(p))return false;
  /* SEV-3/MED-8: pehle wala fingerprint badla ho toh chup-chaap re-approve nahi */
  if(p.approval_fingerprint&&p.approval_fingerprint!==fp)return false;
@@ -988,7 +1147,7 @@ function renderAnalysis(){
  const list = db.posts.filter(p=>["POSTED","ANALYSED","IMPROVE"].includes(p.status));
  document.getElementById("analysisList").innerHTML = nightlyAnalyticsCard() + learningCard() + (list.length ? list.map(p=>`
  <div class="item"><h3>${esc(p.title)}</h3>
- <div class="meta">${CHANNELS[p.channel].name} • ${PLATFORM_HI[p.platform]||""} • ${STAGE_HI[p.status]}<br>
+ <div class="meta">${metaHead(p)} • ${STAGE_HI[p.status]}<br>
  Views ${p.views||0} • Like ${p.likes||0} • Comment ${p.comments||0} • Share ${p.shares||0} • Save ${p.saves||0} • Retention ${p.retention||0}% • Flop ${p.flops||0}/3${p.watch_time_hours?` • Watch time ${p.watch_time_hours} ghante`:""}${p.avg_percentage_viewed?` • Avg % viewed ${p.avg_percentage_viewed}%`:""}${p.impressions?` • Impressions ${p.impressions}`:""}${p.ctr?` • CTR ${p.ctr}%`:""}${p.subscribers?` • Subscribers ${p.subscribers}`:""}${p.revenue?` • Revenue ${p.revenue}`:""}${p.posted_url?`<br>Posted: <a href="${esc(p.posted_url)}" target="_blank" rel="noopener">${esc(p.posted_url)}</a>`:""}<br>
  <b>${verdict(p)}</b>${p.analysisNote?`<br>Note: ${esc(p.analysisNote)}`:""}</div>
  <div class="actions">
@@ -1876,7 +2035,7 @@ document.getElementById("resetBtn").addEventListener("click",()=>{
 const SEO={
  snap:{tags:"#comedy #situation #studentlife #shayari #gaana #snapbakchod #reels #shorts",desc:"SnapBakchod — comedy, situation, gaana aur shayari, sab apne andaaz mein. Roz nayi reel — follow karo."},
  ramtech:{tags:"#ramtechlabs #website #smallbusiness #webdesign #india #reels #shorts",desc:"RamTech Labs — dukaan/business ke liye website aur system. Demo chahiye toh comment karo DEMO."},
- editing:{tags:"#videoediting #weddingreel #beforeafter #reels #shorts #editing",desc:"Raw photo/video se aisi reel. Editing booking ke liye comment karo EDIT."}};
+ editing:{tags:"#videoediting #weddingreel #beforeafter #reels #shorts #editing",desc:"Raw photo/video se aisi reel. FrameWala booking ke liye comment karo EDIT."}};
 withSubmitGuard("seoForm",async e=>{ e.preventDefault(); const f=new FormData(e.target);
  const ch=f.get("channel"), topic=f.get("topic").trim(), c=CHANNELS[ch], pack=SEO[ch];
  /* Nightly pack mein is channel ka asal dynamic title/desc/caption ho toh wahi,
@@ -2564,7 +2723,7 @@ function ansChecklist(){
 }
 function ansQueueList(){
  const q=loadQueue(), pending=q.filter(x=>x.status!=="done"), done=q.filter(x=>x.status==="done");
- if(!q.length) return "Queue bilkul khaali hai. Koi kaam likh do — jaise “Editing ki reel ka thumbnail badlo” — main laga dunga, duplicate khud rok dunga.";
+ if(!q.length) return "Queue bilkul khaali hai. Koi kaam likh do — jaise “FrameWala ki reel ka thumbnail badlo” — main laga dunga, duplicate khud rok dunga.";
  return `Queue hisaab: ${pending.length} baaki, ${done.length} ho gaya.\n`+
  (pending.length?`\nBaaki:\n`+pending.map((x,i)=>`${i+1}. ${x.text} (${x.when||""})${x.plan?` — plan pakka, priority ${x.plan.priority}/100`:""}`).join("\n"):"")+
  (done.length?`\n\nHo gaya:\n`+done.map(x=>` ${x.text}`).join("\n"):"")+
@@ -2592,7 +2751,7 @@ function ansPowers(){
  `Nahi kar sakta, aur kyun:\n`+
  `• Khud code nahi badalta — naya feature Muse banayega, main plan+queue pakka karta hoon.\n`+
  `• Bina tumhari haan post/upload/reply/delete nahi karta. Key nahi maangta, nahi deta.\n`+
- `• Bada AI (Groq → Gemini → NVIDIA Nemotron) backend/nightly se chalega. Backend ${backendOn?"juda hai":"abhi juda nahi — mushkil sawal nightly queue mein jata hai, jawab raat ke pack se aata hai"}. Key GitHub Secrets/backend mein, browser/chat mein kabhi nahi.`;
+ `• Bada AI (NVIDIA Nemotron → Groq → Gemini) backend/nightly se chalega. Backend ${backendOn?"juda hai":"abhi juda nahi — mushkil sawal nightly queue mein jata hai, jawab raat ke pack se aata hai"}. Key GitHub Secrets/backend mein, browser/chat mein kabhi nahi.`;
 }
 function ansSearchPost(t){
  const words=normText(t).split(" ").filter(w=>w.length>2&&!["reel","video","wali","wala","kahan","hai","kya","stage","post","batao","kaunsi","meri"].includes(w));
@@ -2683,9 +2842,9 @@ function destructiveGuard(t){
 /* Asal text route dynamic_prompt_engine._llm wala hi hai. ACE-Step sirf
  gaana generation hai, text ka fallback bilkul nahi. */
 const AI_ROUTER_CHAIN=[
- {name:"Groq",role:"sabse tez, roz ke mushkil sawal (gpt-oss-120b)",where:"GitHub Secrets / backend"},
- {name:"Gemini",role:"gehra jawab, script/writing (2.5 Flash)",where:"GitHub Secrets / backend"},
- {name:"NVIDIA Nemotron",role:"backup free raasta, pehle do band hon toh (Nemotron 120B)",where:"GitHub Secrets / backend"},
+ {name:"NVIDIA Nemotron",role:"pehla dimaag, sabse powerful free (Nemotron 120B)",where:"Worker secret / GitHub Secrets"},
+ {name:"Groq",role:"dusra, sabse tez (gpt-oss-120b)",where:"Worker secret / GitHub Secrets"},
+ {name:"Gemini",role:"teesra, gehri Hindi/planning ke liye bachakar (2.5 Flash)",where:"Worker secret / GitHub Secrets"},
  {name:"ACE-Step 1.5 Turbo",role:"sirf gaana generation — lyrics se gaya gaana, Hindi (text fallback nahi)",where:"HF token GitHub Secrets mein, ace-song workflow"},
 ];
 const AI_QUEUE_KEY="mgmtAIQueue";
@@ -2777,7 +2936,8 @@ function aiRouterAsk(question){
  ki haan ke bina nahi hoga — tab tak ye rasta flag/URL ke bina band hai. */
  const ctrl=(typeof AbortController!=="undefined")?new AbortController():null;
  const timer=ctrl?setTimeout(()=>ctrl.abort(),20000):null;
- fetch(cfg.url,{method:"POST",headers:{"Content-Type":"application/json"},
+ const _auth=(typeof authCfg==="function"&&authCfg()&&authCfg().access_token)?authCfg().access_token:"";
+ fetch(cfg.url,{method:"POST",headers:{"Content-Type":"application/json",...(_auth?{Authorization:"Bearer "+_auth}:{})},
  body:JSON.stringify({question,source:"channel-manager-chotu",evidence:chotuEvidence()}),
  ...(ctrl?{signal:ctrl.signal}:{})})
  .then(r=>{ if(!r.ok) throw new Error("backend "+r.status); return r.json(); })
@@ -2795,11 +2955,11 @@ function aiRouterAsk(question){
  chatAdd(`Backend AI se jawab nahi aaya (${err.message}). Sawal AI queue mein surakshit hai — raat ke nightly pack se jawab aayega, jhootha jawab main nahi bana raha.`,"bot");
  });
  return `Ye sawal mere local data se pakka nahi banta, isliye smart AI router ko bhej diya hai:\n“${question}”\n\n`+
- `Kram: Groq → Gemini → NVIDIA Nemotron (sab free, key backend/GitHub Secrets mein, browser mein nahi). Jawab aate hi yahi suna dunga.`;
+ `Kram: NVIDIA Nemotron → Groq → Gemini (sab free, key backend/GitHub Secrets mein, browser mein nahi). Jawab aate hi yahi suna dunga.`;
  }
  return `Ye baat app ke data mein nahi hai, isliye andaze se jawab nahi dunga.\n\n`+
  `Mushkil sawal AI queue mein laga diya hai (${loadAIQueue().filter(x=>x.status!=="answered").length} intezaar mein):\n“${question}”\n\n`+
- `Router kram: Groq → Gemini → NVIDIA Nemotron. Key browser mein nahi hai (suraksha pakki), isliye jawab raat ke nightly pack se aayega — pack import karte hi main suna dunga. `+
+ `Router kram: NVIDIA Nemotron → Groq → Gemini. Key browser mein nahi hai (suraksha pakki), isliye jawab raat ke nightly pack se aayega — pack import karte hi main suna dunga. `+
  `Backend endpoint Settings mein jod do toh jawab turant wahi se aayega.\n\n`+
  `Tab tak app ki baat puchho — “briefing do”, “sabse zaroori kaam”, “approval kitne”.`;
 }
@@ -2819,7 +2979,7 @@ function renderAIBackendState(){
  const el=document.getElementById("aiBackendState"); if(!el) return;
  const cfg=aiBackendCfg();
  el.textContent=validBackendUrl(cfg.url)
- ?`Backend juda hai: ${cfg.url} — mushkil sawal Groq → Gemini → NVIDIA Nemotron kram se, evidence saar ke saath wahi jayega. Key backend mein hai, yahan sirf URL hai.`
+ ?`Backend juda hai: ${cfg.url} — mushkil sawal NVIDIA Nemotron → Groq → Gemini kram se, evidence saar ke saath wahi jayega. Key backend mein hai, yahan sirf URL hai.`
  :"Backend abhi nahi juda — mushkil sawal nightly-pack AI queue mein jata hai. Backend bane toh uska HTTPS URL yahan daalo, API key yahan kabhi mat daalo.";
 }
 (function wireAIBackendForm(){
@@ -3548,7 +3708,7 @@ function titleCheck(title,channel,script){
  if(channel==="ramtech"&&!/website|app|demo|business|dukaan|qr|booking|billing|crm|seo|software|order/.test(low)){
   score-=10; kami.push("RamTech ka kaam title mein saaf nahi — website/app/demo jaisa shabd jodo"); }
  if(channel==="editing"&&!/edit|wedding|shaadi|photo|portrait|reel|before|after|pehle/.test(low)){
-  score-=10; kami.push("Editing ka kaam title mein saaf nahi — wedding/photo/edit jaisa shabd jodo"); }
+  score-=10; kami.push("FrameWala ka kaam title mein saaf nahi — wedding/photo/edit jaisa shabd jodo"); }
  if(script!==undefined&&script!==null){
   if(/hook/i.test(String(script))){ score+=6; achha.push("script mein hook likha hai"); }
   else { score-=8; kami.push("script mein pehle 3 second ka hook likha nahi hai"); } }

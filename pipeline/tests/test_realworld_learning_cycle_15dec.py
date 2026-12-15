@@ -23,7 +23,12 @@ class TestRealworldLearningCycle(unittest.TestCase):
     """Test cases for the cycle function."""
 
     def setUp(self):
-        """Base valid configuration."""
+        """Base valid configuration.
+
+        Hardening 15 Dec: COMPLETED ab asal saboot (valid records) bina
+        nahi; budget poori ikai (int) hi; max_cycles hard cap 6.
+        Purane dheele test yahi sakht karke rakhe hain, gate dheela nahi.
+        """
         self.valid_config = {
             "budget": 10,
             "quota": 10,
@@ -31,6 +36,11 @@ class TestRealworldLearningCycle(unittest.TestCase):
             "novelty": True,
             "publishing_permission": False,
             "max_cycles": 3,
+            "records": [
+                {"id": "r1", "source": "youtube", "views": 100},
+                {"id": "r2", "source": "instagram", "reach": 50},
+                {"id": "r3", "source": "youtube", "views": 0},
+            ],
         }
 
     # --- Successful cycle ---
@@ -43,7 +53,7 @@ class TestRealworldLearningCycle(unittest.TestCase):
     def test_budget_stop_runtime(self):
         """Budget exhaustion during cycles should yield STOPPED_BY_BUDGET."""
         config = self.valid_config.copy()
-        config["budget"] = 1  # only enough for one cycle
+        config["budget"] = 1  # 3 records ke liye budget kam
         config["max_cycles"] = 5
         result = realworld_learning_cycle(config)
         self.assertEqual(result, STOPPED_BY_BUDGET)
@@ -52,7 +62,11 @@ class TestRealworldLearningCycle(unittest.TestCase):
     def test_quota_stop_competitor_records(self):
         """Quota exhaustion while processing records should yield STOPPED_BY_BUDGET."""
         config = self.valid_config.copy()
-        config["records"] = [{"id": i} for i in range(5)]
+        config["records"] = [
+            {"id": f"r{i}", "source": "youtube", "views": i}
+            for i in range(5)
+        ]
+        config["max_cycles"] = 5
         config["quota"] = 3  # only 3 records can be processed
         result = realworld_learning_cycle(config)
         self.assertEqual(result, STOPPED_BY_BUDGET)
@@ -124,15 +138,20 @@ class TestRealworldLearningCycle(unittest.TestCase):
             self.assertEqual(realworld_learning_cycle(config), BLOCKED)
 
     def test_exact_boundary_and_float_budget(self):
+        # Sakht: float budget (ceil semantics) ab BLOCKED, khaali records
+        # par COMPLETED nahi — saboot bina learning poori nahi.
         config = self.valid_config.copy()
         config.update(budget=3, quota=3, max_cycles=3)
         self.assertEqual(realworld_learning_cycle(config), COMPLETED)
-        config.update(budget=2.5, quota=3, max_cycles=3)  # ceil(2.5)=3 cycles
-        self.assertEqual(realworld_learning_cycle(config), COMPLETED)
-        config.update(budget=2.0, max_cycles=3)
+        config.update(budget=2.5, quota=3, max_cycles=3)
+        self.assertEqual(realworld_learning_cycle(config), BLOCKED)
+        config.update(budget=2, max_cycles=3)  # 3 records, budget 2
         self.assertEqual(realworld_learning_cycle(config), STOPPED_BY_BUDGET)
-        config.update(budget=0, quota=0, records=[])  # no work -> completed
-        self.assertEqual(realworld_learning_cycle(config), COMPLETED)
+        config.update(budget=0, quota=0, records=[])
+        self.assertEqual(realworld_learning_cycle(config), BLOCKED)
+        config = self.valid_config.copy()
+        del config["records"]  # records gayab -> BLOCKED
+        self.assertEqual(realworld_learning_cycle(config), BLOCKED)
 
     def test_forbidden_imports_absent(self):
         source = (Path(__file__).resolve().parents[1]

@@ -39,7 +39,7 @@ Video C,3000,1200,150,30,15,40,0.7,0.8
             "platform": "youtube",
             "source_id": "src1",
             "file_name": "test.csv",
-            "file_sha256": "abc123",
+            "file_sha256": "a" * 64,
             "export_start": "2025-11-01",
             "export_end": "2025-11-30",
             "imported_at": "2025-12-01T00:00:00",
@@ -270,7 +270,7 @@ class TestApplyLaneFixes15Dec(unittest.TestCase):
         self.kwargs = {
             "channel": "snapbakchod", "platform": "youtube",
             "source_id": "src1", "file_name": "test.csv",
-            "file_sha256": "abc123", "export_start": "2025-11-01",
+            "file_sha256": "a" * 64, "export_start": "2025-11-01",
             "export_end": "2025-11-30", "imported_at": "2025-12-01T00:00:00",
         }
         self.header = ("title,views,reach,likes,comments,shares,saves,"

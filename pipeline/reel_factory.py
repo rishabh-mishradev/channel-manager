@@ -1231,7 +1231,7 @@ def _borrowed_hero(job, out_dir):
 
 def _real_input_images(env_name, *default_dirs):
     """Asal input photo/screenshot folder se (env ya output/inputs/...).
-    RamTech = asal software screenshot, Editing = before/after jodi
+    RamTech = asal software screenshot, FrameWala = before/after jodi
     (before-1.jpg/after-1.jpg ...). Na mile toh khaali list."""
     dirs = [os.environ.get(env_name)] + list(default_dirs)
     for d in dirs:
@@ -1979,7 +1979,7 @@ def make_music_bed(kind, durations, out_wav, gain=1.0, seed=None):
 
 # ------------------------------------------------------------- voiceover
 # Shayari/bakchodi mein asal awaaz; gaana ACE-Step ka hai, RamTech/
-# Editing abhi bed par hain. REEL_FACTORY_NO_VOICE=1 se band.
+# FrameWala abhi bed par hai. REEL_FACTORY_NO_VOICE=1 se band.
 VOICE_PROFILES = {
     "shayari": {"voice": "hi-IN-SwaraNeural", "rate": "-8%",
                 "pitch": "+2Hz"},

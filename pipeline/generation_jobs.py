@@ -13,7 +13,7 @@ item uthata hai aur yahan bhejta hai:
                  draft route yahan kabhi nahi, Rishabh ka niyam)
   kind thumbnail -> FLUX (Cloudflare/Zhipu, 1280x720) background +
                  thumbnail_engine Pillow text A/B/C variant. FLUX bg
-                 sirf Snap par (RamTech/Editing par AI visual BAN —
+                 sirf Snap par (RamTech/FrameWala par AI visual BAN —
                  wahan asal screenshot/before-after bg_path se aayega,
                  warna brand-rang Pillow variant, note mein saaf).
   kind reel/video (default) -> reel_factory.render_with_meta
@@ -323,22 +323,24 @@ def _run_song(item, out_dir, env):
         style=item.get("style") or item.get("ace_style"), env=env)
     route = str(env.get("ACE_ROUTE") or item.get("ace_route")
                 or "auto").strip().lower()
-    if route not in ("auto", "official", "fallback"):
+    if route not in ("auto", "kaggle", "official", "fallback"):
         return _blocked(f"ACE_ROUTE samajh nahi aaya: {route!r} — "
-                        "auto/official/fallback mein se do")
+                        "auto/kaggle/official/fallback mein se do")
     hf_ok = bool(env.get("HF_TOKEN")) or env.get("ACE_ANONYMOUS") == "true"
+    # Faisla 15 Dec 2026: Kaggle pehle, HuggingFace backup.
+    # auto = Kaggle -> HF official -> HF fallback.
+    # Explicit route par sirf wahi chalega.
     available = {
+        "kaggle": route in ("auto", "kaggle"),
         "hf_official": hf_ok and route in ("auto", "official"),
         "hf_fallback_spaces": hf_ok and route in ("auto", "fallback"),
-        # Explicit HF route par Kaggle kabhi nahi (purana bug sudhra)
-        "kaggle": route == "auto",
     }
     routed = song_factory.song_provider_route(available)
     attempts = []
     if not hf_ok:
-        attempts.append("HF_TOKEN nahi — seedha Kaggle"
-                        if route == "auto" else
-                        "HF_TOKEN nahi aur route explicit hai — Kaggle band")
+        attempts.append("HF_TOKEN nahi — HF backup band, Kaggle pehle chalega"
+                        if route in ("auto", "kaggle") else
+                        "HF_TOKEN nahi aur route explicit HF hai")
     if routed.get("status") != "proceed":
         return _waiting(routed.get("final_state") or "WAITING_FOR_FREE_GPU",
                         "ACE provider uplabdh nahi: "
@@ -370,6 +372,51 @@ def _run_song(item, out_dir, env):
                       "attempts": attempts})
 
     quota_hit = False
+
+    def _try_kaggle():
+        """Kaggle primary. (done_dict ya None, kaggle_file ya '')"""
+        import kaggle_api
+        if not kaggle_api.configured(env):
+            attempts.append("kaggle: credentials nahi — HF backup par jao")
+            return None, ""
+        kjob = {"id": str(item.get("id") or "ace-song"),
+                "lyrics": payload["lyrics"], "style": payload["style"],
+                "bpm": payload["bpm"], "duration": payload["duration"],
+                "vocal_language": payload.get("vocal_language", "hi"),
+                "seed": -1}
+        try:
+            kres = kaggle_api.run_song_job(kjob, out_dir, env=env)
+        except Exception as e:
+            attempts.append(f"kaggle: exception: {str(e)[:160]}")
+            kres = {}
+        if not isinstance(kres, dict):
+            attempts.append(f"kaggle: invalid result {repr(kres)[:160]}")
+            kres = {}
+        else:
+            attempts.append(f"kaggle: {kres.get('status')}")
+        if kres.get("status") == "audio-ready" and \
+                rf.is_audio_file(kres.get("audio_file") or ""):
+            return _audio_done(kres["audio_file"], "ace-step-kaggle-api",
+                               f"Kaggle API gaana (primary), {len(lines)} line"), ""
+        return None, _kaggle_jobs_file(item, payload, out_dir) or ""
+
+    kaggle_file = ""
+    if route in ("auto", "kaggle"):
+        done, kaggle_file = _try_kaggle()
+        if done is not None:
+            return done
+        if route == "kaggle":
+            out = _waiting("WAITING_FOR_FREE_GPU",
+                           "ACE-Step Kaggle fail: " + " | ".join(attempts)
+                           + " — explicit kaggle route, HF nahi chalaya")
+            if kaggle_file:
+                out["artifact"] = os.path.basename(kaggle_file)
+                out["file"] = kaggle_file
+            out["route"] = "ace-step-kaggle"
+            out["attempts"] = attempts
+            return out
+        attempts.append("Kaggle nahi bana — HuggingFace backup chal raha hai")
+
     order = [n for n in ("official", "fallback")
              if (n == "official" and available["hf_official"])
              or (n == "fallback" and available["hf_fallback_spaces"])]
@@ -391,7 +438,7 @@ def _run_song(item, out_dir, env):
         if job.get("status") == "audio-ready" and \
                 rf.is_audio_file(job.get("audio_file") or ""):
             return _audio_done(job["audio_file"], f"ace-step-{name}",
-                               f"ACE {name} route, {len(lines)} line lyrics")
+                               f"ACE {name} backup route, {len(lines)} line lyrics")
         err = job.get("error") or job.get("status") or "anjaan fail"
         attempts[-1] += f" ({str(err)[:160]})"
         if song_factory.classify_song_failure(str(err)) == \
@@ -400,42 +447,14 @@ def _run_song(item, out_dir, env):
             attempts.append("quota khatm — fallback nahi chalaya")
             break
 
-    if route != "auto":
-        return _waiting(
-            "WAITING_FOR_FREE_QUOTA" if quota_hit else "WAITING_FOR_FREE_GPU",
-            "ACE-Step fail: " + " | ".join(attempts)
-            + " — explicit route, Kaggle nahi chalaya")
-
-    import kaggle_api
-    kjob = {"id": str(item.get("id") or "ace-song"),
-            "lyrics": payload["lyrics"], "style": payload["style"],
-            "bpm": payload["bpm"], "duration": payload["duration"],
-            "vocal_language": payload.get("vocal_language", "hi"),
-            "seed": -1}
-    try:
-        kres = kaggle_api.run_song_job(kjob, out_dir, env=env)
-    except Exception as e:
-        attempts.append(f"kaggle: exception: {str(e)[:160]}")
-        kres = {}
-    else:
-        if not isinstance(kres, dict):
-            attempts.append(f"kaggle: invalid result {repr(kres)[:160]}")
-            kres = {}
-        else:
-            attempts.append(f"kaggle: {kres.get('status')}")
-    if kres.get("status") == "audio-ready" and \
-            rf.is_audio_file(kres.get("audio_file") or ""):
-        return _audio_done(kres["audio_file"], "ace-step-kaggle-api",
-                           f"Kaggle API gaana, {len(lines)} line")
-    kaggle = _kaggle_jobs_file(item, payload, out_dir)
     out = _waiting("WAITING_FOR_FREE_QUOTA" if quota_hit else "WAITING_FOR_FREE_GPU",
-                   "ACE-Step fail: " + " | ".join(attempts)
-                   + " — " + str(kres.get("error") or "")[:200]
+                   "ACE-Step fail (Kaggle pehle, HF backup): "
+                   + " | ".join(attempts)
                    + ("; jobs file artifact mein surakshit hai"
-                      if kaggle else ""))
-    if kaggle:
-        out["artifact"] = os.path.basename(kaggle)
-        out["file"] = kaggle
+                      if kaggle_file else ""))
+    if kaggle_file:
+        out["artifact"] = os.path.basename(kaggle_file)
+        out["file"] = kaggle_file
     out["route"] = "ace-step-" + route
     out["attempts"] = attempts
     return out
@@ -2887,13 +2906,63 @@ def _call_poster(fn, *a, state=None, **k):
     import inspect
     try:
         params = inspect.signature(fn).parameters
-        if "state" in params or any(
-                v.kind == inspect.Parameter.VAR_KEYWORD
-                for v in params.values()):
+        has_var_kw = any(v.kind == inspect.Parameter.VAR_KEYWORD
+                         for v in params.values())
+        if "state" in params or has_var_kw:
             k["state"] = state
+        # thumbnail_path naya optional kwarg hai — purana stub jo use
+        # nahi leta, use zabardasti mat do (asal posting.py leta hai)
+        if "thumbnail_path" in k and not has_var_kw \
+                and "thumbnail_path" not in params:
+            del k["thumbnail_path"]
     except (TypeError, ValueError):
         k["state"] = state
     return fn(*a, **k)
+
+def _yt_tags_from_caption(caption):
+    """Caption ke #hashtag -> YouTube tags bina '#' ke (tags mein #
+    galat hai, woh description/caption ki cheez hai). Dedupe
+    case-insensitive, khaali '#' akela skip, kram barkarar."""
+    if not isinstance(caption, str):
+        return []
+    out, seen = [], set()
+    for tok in caption.split():
+        if not tok.startswith("#"):
+            continue
+        tag = tok.lstrip("#").strip(".,!?;:\"'()[]{}")
+        if not tag or tag.lower() in seen:
+            continue
+        seen.add(tag.lower())
+        out.append(tag)
+    return out
+
+
+def _resolve_yt_privacy(post, gate_allowed, publish_allowed):
+    """YouTube privacy hardcode nahi — gate/approval se aati hai:
+    - posting gate band (17 Dec 2026 se pehle ya final OK nahi)
+      ya per-destination publish_decision pass nahi -> 'private',
+      public kabhi nahi (dry-run payload mein bhi nahi).
+    - dono khule + post APPROVED -> post ki desired privacy
+      (youtube_privacy/privacy/visibility field), na ho toh 'public'
+      (approval ka matlab hi public karna hai).
+    - desired value galat/garbage -> fail-closed 'private'."""
+    if gate_allowed is not True or publish_allowed is not True:
+        return "private"
+    if not isinstance(post, dict) or post.get("status") != "APPROVED":
+        return "private"
+    desired = None
+    for field in ("youtube_privacy", "privacy", "visibility"):
+        v = post.get(field)
+        if isinstance(v, str) and v.strip():
+            desired = v.strip().lower()
+            break
+        if v is not None and not isinstance(v, str):
+            return "private"
+    if desired is None:
+        return "public"
+    return desired if desired in ("public", "private", "unlisted") \
+        else "private"
+
 
 def posting_plans(state, local_files=None, today=None, poster=None, persist=None):
     """APPROVED post (schedule aaj ya pehle) ke liye posting.py chalao.
@@ -3138,13 +3207,27 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
                     _cap = post.get("caption") or ""
                     if not isinstance(_cap, str):
                         _cap = str(_cap)
+                    # Privacy gate/approval se: gate band = private
+                    # (public kabhi nahi); gate khula aur yahan tak
+                    # pahunche matlab publish_decision bhi pass
+                    # (fail hota toh entry["youtube"] pehle se blocked
+                    # hota aur ye branch chalti hi nahi).
+                    _yt_privacy = _resolve_yt_privacy(
+                        post, gate_allowed=allowed,
+                        publish_allowed=allowed and "youtube" not in entry)
+                    entry["youtube_privacy"] = _yt_privacy
+                    _thumb = local_files.get(str(_pid) + ":thumbnail") \
+                        or post.get("thumbnail_path")
+                    if not (isinstance(_thumb, str) and _thumb
+                            and os.path.isfile(_thumb)):
+                        _thumb = None
                     entry["youtube"] = _call_poster(yt,
                         channel, str(post.get("title") or ""),
                         str(post.get("description") or ""),
-                        [t for t in _cap.split()
-                         if t.startswith("#")],
+                        _yt_tags_from_caption(_cap),
                         video_url=media_url or None, video_path=yt_path,
-                        privacy="private", today=today, state=state)
+                        privacy=_yt_privacy, thumbnail_path=_thumb,
+                        today=today, state=state)
                 except Exception as e:
                     entry["youtube"] = {"status": "blocked",
                                         "error": _redact(e)}
