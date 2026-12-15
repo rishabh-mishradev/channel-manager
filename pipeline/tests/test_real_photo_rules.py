@@ -43,7 +43,16 @@ class RealPhotoRules(unittest.TestCase):
         seen = {}
         def fake_route(prompt, seed=42):
             seen["prompt"] = prompt
-            return b"\xff\xd8\xff" + b"x" * 6000
+            from PIL import Image
+            import io, random
+            rnd = random.Random(1)
+            img = Image.new("RGB", (270, 480))
+            img.putdata([(rnd.randrange(256), rnd.randrange(256),
+                          rnd.randrange(256))
+                         for _ in range(270 * 480)])
+            buf = io.BytesIO()
+            img.save(buf, "JPEG", quality=95)
+            return buf.getvalue()
         old = gen_images.ROUTES
         gen_images.ROUTES = [("fake", fake_route)]
         try:
@@ -73,7 +82,8 @@ class RealPhotoRules(unittest.TestCase):
         from PIL import Image
         imgs = [Image.effect_noise((1080, 1920), 60).convert("RGB")
                 for _ in range(4)]
-        meta = {"voice": True, "mix_peak": 0.9, "bed_peak_dbfs": -26}
+        meta = {"voice": True, "mix_peak": 0.9, "bed_peak_dbfs": -26,
+                "voice_line_durations": [2.0, 2.0, 2.0, 2.0]}
         for src in ("per-line photo: drawn-fallback x4",
                     "hero-painting via pollinations",
                     "anime visual x4", "stock photo x4"):
@@ -115,7 +125,8 @@ class DraftRouteGate(unittest.TestCase):
         import reel_factory as rf
         from PIL import Image
         imgs = [Image.effect_noise((576, 1024), 60).convert("RGB")] * 4
-        meta = {"voice": True, "mix_peak": 0.7, "bed_peak_dbfs": -26}
+        meta = {"voice": True, "mix_peak": 0.7, "bed_peak_dbfs": -26,
+                "voice_line_durations": [2.0, 2.0, 2.0, 2.0]}
         for src in ("per-line photo: generated-line-photo via pollinations x4",
                     "per-line photo: generated-line-photo via ovh-sdxl x4",
                     "per-line photo: cached-line-photo via route-unknown x4"):

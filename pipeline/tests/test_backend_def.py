@@ -175,19 +175,19 @@ class Remotion(Base):
 class Telegram(Base):
     def test_alert_fail_token_redact_exception_nahi(self):
         env = {"TELEGRAM_ALERTS_ENABLED": "true",
-               "TELEGRAM_BOT_TOKEN": "SECRETTOKEN",
+               "TELEGRAM_BOT_TOKEN": "123456789:AAEfake-token_1234567890abcd",
                "TELEGRAM_CHAT_ID": "123"}
 
         def opener(url, payload):
             raise OSError(f"fail {url}")
         r = ta.send_alert("x", env=env, opener=opener)
         self.assertFalse(r["dry_run"])
-        self.assertNotIn("SECRETTOKEN", r["error"])
+        self.assertNotIn("123456789:AAEfake-token_1234567890abcd", r["error"])
 
     def test_alert_429_dobara(self):
         import urllib.error
         env = {"TELEGRAM_ALERTS_ENABLED": "true",
-               "TELEGRAM_BOT_TOKEN": "t", "TELEGRAM_CHAT_ID": "1"}
+               "TELEGRAM_BOT_TOKEN": "123456789:AAEfake-token_1234567890abcd", "TELEGRAM_CHAT_ID": "1"}
         calls = []
 
         def opener(url, payload):
@@ -327,19 +327,26 @@ class IgPosting(Base):
 class TempHostWiring(Base):
     def _state(self):
         import channel_manifest as cm
-        with open("/tmp/x.mp4", "wb") as fh:
+        with open(os.path.join(tempfile.gettempdir(), "x.mp4"), "wb") as fh:
             fh.write(b"video-bytes")
         post = {"id": "p1", "channel": "snap", "platform": "", "destinations": ["youtube", "instagram"], "status": "APPROVED",
-                "scheduleDate": "2026-12-15", "scheduleTime": "19:00", "title": "T",
+                "scheduleDate": "2026-12-17", "scheduleTime": "19:00", "title": "T",
                 "caption": "cap #tag", "media_url": "",
                 "asset_sha256": cm.asset_sha(b"video-bytes")}
         post["approval_fingerprint"] = cm.approval_sha(post)
-        return {"posts": [post]}
+        post["approval_records"] = {
+            "snap:youtube": {"approved": True,
+                             "fingerprint": post["approval_fingerprint"]},
+            "snap:instagram": {"approved": True,
+                               "fingerprint": post["approval_fingerprint"]}}
+        return {"posts": [post], "postingFinalOk": True}
 
     def test_dry_run_host_upload_nahi(self):
         # taale band (default): host/ig/yt network bilkul nahi
+        _st = self._state()
+        _st["posts"][0]["scheduleDate"] = "2026-12-15"
         plans = gj.posting_plans(
-            self._state(), local_files={"p1": "/tmp/x.mp4"},
+            _st, local_files={"p1": os.path.join(tempfile.gettempdir(), "x.mp4")},
             today=datetime.date(2026, 12, 15),
             poster={"host": boom, "ig": lambda *a, **k: {"dry_run": True},
                     "yt": lambda *a, **k: {"dry_run": True}})
@@ -359,7 +366,7 @@ class TempHostWiring(Base):
             seen["ig_url"] = url
             return {"dry_run": False, "media_id": "m1"}
         plans = gj.posting_plans(
-            self._state(), local_files={"p1": "/tmp/x.mp4"},
+            self._state(), local_files={"p1": os.path.join(tempfile.gettempdir(), "x.mp4")},
             today=datetime.date(2026, 12, 17),
             poster={"host": host, "ig": ig,
                     "yt": lambda *a, **k: {"dry_run": False,
@@ -376,7 +383,7 @@ class TempHostWiring(Base):
         def host(path):
             raise RuntimeError("litterbox down")
         plans = gj.posting_plans(
-            self._state(), local_files={"p1": "/tmp/x.mp4"},
+            self._state(), local_files={"p1": os.path.join(tempfile.gettempdir(), "x.mp4")},
             today=datetime.date(2026, 12, 17),
             poster={"host": host, "ig": boom,
                     "yt": lambda *a, **k: {"dry_run": False,
@@ -396,9 +403,9 @@ class TemplateJob(Base):
                         "template": "ken_burns", "image": img,
                         "seconds": 1, "channel": "snap"},
                        self.p("job"), env={})
-        self.assertEqual(r["generation_status"], "done")
-        self.assertIn("archive", r)          # route-only hisaab, network nahi
-        self.assertIn("route-only", r["archive"]["status"])
+        self.assertEqual(r["generation_status"], "waiting")
+        self.assertEqual(r["qa"]["final_or_intermediate"],
+                         "intermediate")
 
     def test_template_file_nahi_blocked(self):
         r = gj.run_job({"id": "t2", "kind": "before_after",

@@ -9,6 +9,9 @@ Shayari reel V5 — Rishabh feedback sudhaar:
 - Awaaz saaf, background mein sar-sar/music kuch nahi.
 Output: output/system_v5/snapbakchod_shayari_v5.mp4
 """
+import os as _os_guard
+from legacy_guard import require_legacy_optin as _require_legacy_optin
+_require_legacy_optin(_os_guard.path.basename(__file__))
 import os, subprocess, sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageEnhance

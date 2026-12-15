@@ -39,7 +39,7 @@ check("expire token par sync pehle refresh karta hai, naya refresh_token save ho
  const fetchStub=async(url,o)=>{calls.push(url);
   if(String(url).includes("grant_type=refresh_token"))
    return{ok:true,status:200,json:async()=>({access_token:"new",refresh_token:"ref2",expires_in:3600})};
-  if(o&&o.method==="POST")return{ok:true,status:201,json:async()=>[]};
+  if(o&&o.method==="POST")return{ok:true,status:201,json:async()=>[{id:"rishabh",data:{},updated_at:"2026-12-15T00:00:00.000Z"}]};
   return{ok:true,status:200,json:async()=>[]};};
  const{t,store}=loadApp({...cloud,mgmtAuth:auth(Date.now()-1000)},fetchStub);
  await t.syncNow();
@@ -55,7 +55,7 @@ check("ek saath 3 sync = refresh sirf 1 baar (purana token dobara nahi jata)",as
  const fetchStub=async(url,o)=>{await new Promise(r=>setTimeout(r,20));
   if(String(url).includes("grant_type=refresh_token")){refreshes++;
    return{ok:true,status:200,json:async()=>({access_token:"new",refresh_token:"ref2",expires_in:3600})};}
-  if(o&&o.method==="POST")return{ok:true,status:201,json:async()=>[]};
+  if(o&&o.method==="POST")return{ok:true,status:201,json:async()=>[{id:"rishabh",data:{},updated_at:"2026-12-15T00:00:00.000Z"}]};
   return{ok:true,status:200,json:async()=>[]};};
  const{t}=loadApp({...cloud,mgmtAuth:auth(Date.now()-1000)},fetchStub);
  await Promise.all([t.syncNow(),t.syncNow(),t.syncNow()]);
@@ -67,7 +67,7 @@ check("REST 401 par force-refresh karke ek retry, sync ho jata hai",async()=>{
  const fetchStub=async(url,o)=>{
   if(String(url).includes("grant_type=refresh_token")){refreshes++;
    return{ok:true,status:200,json:async()=>({access_token:"new",refresh_token:"ref2",expires_in:3600})};}
-  if(o&&o.method==="POST")return{ok:true,status:201,json:async()=>[]};
+  if(o&&o.method==="POST")return{ok:true,status:201,json:async()=>[{id:"rishabh",data:{},updated_at:"2026-12-15T00:00:00.000Z"}]};
   gets++;return gets===1?{ok:false,status:401,json:async()=>[]}
    :{ok:true,status:200,json:async()=>[]};};
  const{t,els}=loadApp({...cloud,mgmtAuth:auth(Date.now()+3600000)},fetchStub);

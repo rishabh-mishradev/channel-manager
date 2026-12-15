@@ -13,6 +13,9 @@ Chalao:
   python3 make_snapbakchod_sample.py --out /path/reel.mp4   # shayari neeche LINES mein badlo
 Assets output ke paas assets/ mein cache hote hain (dobara chalane par download nahi).
 """
+import os as _os_guard
+from legacy_guard import require_legacy_optin as _require_legacy_optin
+_require_legacy_optin(_os_guard.path.basename(__file__))
 import argparse, math, os, subprocess, sys, urllib.parse, urllib.request
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageEnhance, ImageFilter
@@ -43,14 +46,8 @@ def ease(t): t = clamp(t); return t * t * (3 - 2 * t)
 def font(p, s): return ImageFont.truetype(p, s)
 
 def fetch(url, path, min_size=5000):
-    if os.path.exists(path) and os.path.getsize(path) > min_size:
-        return path
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    data = urllib.request.urlopen(req, timeout=60).read()
-    if len(data) <= min_size:
-        raise RuntimeError(f"download chhota aaya: {url} ({len(data)} bytes)")
-    open(path, "wb").write(data)
-    return path
+    from legacy_guard import safe_fetch
+    return safe_fetch(url, path, min_size=min_size)
 
 def tts_hi(text, path):
     """gTTS wala free endpoint; pitch natural rakha hai, koi shift nahi."""

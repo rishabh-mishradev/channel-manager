@@ -39,7 +39,11 @@ for i in range(2):
     bgs.append(img)
 
 lines = ["Abhi shok ke liye likhta hu", "Kabhi jarurat ban jayegi"]
-job = {"id": "test-song", "channel": "snap", "kind": "song"}
+job = {"id": "test-song", "channel": "snap", "kind": "song",
+       # jaanch fixture — asal pipeline mein ye flags
+       # generation_jobs._verify_song_vocals ki asal jaanch se aate hain
+       "voice": True, "vocal_verified": True,
+       "lyric_alignment_verified": True}
 
 # --- segment hisaab: teaser pehle 30s hi, line kata hua
 segs, total = sv._segments_for(lines, 60.0, 30.0)
@@ -84,10 +88,13 @@ assert not bad2["ok"], bad2
 print("probe fail-closed PASS")
 
 # --- queue wiring: song_reel job -> dono MP4, dono upload, dono asset
+gj._verify_song_vocals = lambda audio_path, lines, env, **k: {
+    "voice": True, "vocal_verified": True,
+    "lyric_alignment_verified": True, "reason": ""}
 gj._run_song = lambda item, out_dir, env: {
     "generation_status": "done", "file": audio, "artifact": "gaana.mp3"}
 import song_video as _sv
-_sv.render_song_outputs = lambda job_, lines_, out_dir, audio_path: meta
+_sv.render_song_outputs = lambda job_, lines_, out_dir, audio_path, **k: meta
 state = {"posts": [{"id": "song-post", "channel": "snap",
                     "generation_kind": "song_reel",
                     "generation_status": "queued", "status": "SCRIPT",
@@ -113,7 +120,7 @@ assert so["teaser"]["media_url"].endswith("-teaser.mp4")
 assert len(uploads) == 2, uploads
 reg = state.get("assetRegistry") or []
 types = sorted(e.get("content_type") for e in reg)
-assert types == ["song_long", "song_teaser"], reg
+assert types == ["song_long", "song_master_audio", "song_teaser"], reg
 assert all(e.get("audio_sha") for e in reg), reg
 post = state["posts"][0]
 assert post["status"] == "READY", post

@@ -51,8 +51,12 @@ check("Generate gaana: lyrics bina queue nahi, lyrics ke saath job mein lyrics",
 check("Lifecycle naam: Running/Generated/Ready/Blocked",()=>{
  const {t}=loadApp();
  assert.strictEqual(t.genLifecycle({generation_status:"running"}),"Running");
- assert.strictEqual(t.genLifecycle({generation_status:"done"},{status:"MAKING"}),"Generated");
- assert.strictEqual(t.genLifecycle({generation_status:"done"},{status:"READY"}),"Ready");
+ assert.strictEqual(t.genLifecycle({generation_status:"done",media_url:"https://x.test/a.mp4"},{status:"MAKING"}),"Generated");
+ assert.strictEqual(t.genLifecycle({generation_status:"done",media_url:"https://x.test/a.mp4"},{status:"READY"}),"Ready");
+ assert.strictEqual(t.genLifecycle({generation_status:"done"},{status:"READY"}),"QAFailed");
+ assert.strictEqual(t.genLifecycle({generation_status:"WAITING_FOR_FREE_QUOTA"}),"WaitingFreeQuota");
+ assert.strictEqual(t.genLifecycle({generation_status:"waiting"}),"Waiting");
+ assert.strictEqual(t.genLifecycle({generation_status:"hold"}),"Hold");
  assert.strictEqual(t.genLifecycle({generation_status:"blocked"}),"Blocked");
 });
 check("Approval player: post par media na ho, job par ho toh video chalta hai",()=>{

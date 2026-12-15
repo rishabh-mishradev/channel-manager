@@ -2,6 +2,9 @@
 """Dusri awaaz ko gaane jaisa polish karo: saaf awaaz aage, halki goonj,
 piano+pad+bass instrument peeche duck hota hua. Asal autotune nahi —
 sur zabardasti nahi badla, awaaz saaf/gehri ki hai."""
+import os as _os_guard
+from legacy_guard import require_legacy_optin as _require_legacy_optin
+_require_legacy_optin(_os_guard.path.basename(__file__))
 import os, subprocess
 import numpy as np
 SR=44100; TOTAL=35.2; N=int(TOTAL*SR)

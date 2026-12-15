@@ -6,8 +6,12 @@ progress bar, daahine like/comment/share rail. Element box is module
 se validate ho tabhi render/publish aage badhe — niyam yaad par nahi,
 code par lock.
 """
+import math
+import os
+import tempfile
+
 # (x, y, w, h) 1080x1920 par
-ZONES_9X16 = {
+_DEFAULT_ZONES_9X16 = {
     "canvas": (0, 0, 1080, 1920),
     "top_ui": (0, 0, 1080, 220),          # profile / search / camera
     "right_rail": (920, 900, 160, 760),   # like/comment/share/save
@@ -17,62 +21,179 @@ ZONES_9X16 = {
     "hook_title": (60, 280, 820, 300),
     "cta": (60, 1040, 820, 160),
 }
-# YT long thumbnail 1280x720: neeche-daahine duration badge
-ZONES_THUMB = {
+_DEFAULT_ZONES_THUMB = {
     "canvas": (0, 0, 1280, 720),
     "duration_badge": (1080, 620, 200, 100),
     "safe": (40, 40, 1200, 640),
     "title": (40, 120, 760, 480),
 }
+
+ZONES_9X16 = dict(_DEFAULT_ZONES_9X16)
+ZONES_THUMB = dict(_DEFAULT_ZONES_THUMB)
 FORBIDDEN_9X16 = ("top_ui", "right_rail", "bottom_ui")
 
+# Internal canonical copies used by all functions (tamper-proof).
+_ZONES_9X16 = {k: tuple(v) for k, v in _DEFAULT_ZONES_9X16.items()}
+_ZONES_THUMB = {k: tuple(v) for k, v in _DEFAULT_ZONES_THUMB.items()}
+_FORBIDDEN_9X16 = tuple(FORBIDDEN_9X16)
+
+
+def _is_finite_number(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+def _validate_box(box):
+    """Return (x,y,w,h) after strict validation."""
+    if not isinstance(box, (tuple, list)):
+        raise ValueError("box format galat hai")
+    if len(box) != 4:
+        raise ValueError("box maap galat hai")
+    x, y, w, h = box
+    if not all(_is_finite_number(v) for v in (x, y, w, h)):
+        raise ValueError("box mein galat number hai")
+    if w <= 0 or h <= 0:
+        raise ValueError("box ki width/height positive honi chahiye")
+    return x, y, w, h
+
+
+def _inside_canvas(box, canvas):
+    x, y, w, h = box
+    cx, cy, cw, ch = canvas
+    return x >= cx and y >= cy and x + w <= cx + cw and y + h <= cy + ch
+
+
+def _inside_zone(box, zone):
+    x, y, w, h = box
+    zx, zy, zw, zh = zone
+    return x >= zx and y >= zy and x + w <= zx + zw and y + h <= zy + zh
+
+
 def _overlap(a, b):
-    ax, ay, aw, ah = a; bx, by, bw, bh = b
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
     return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
+
 
 def check_box(box, kind="9x16"):
     """box=(x,y,w,h) -> {ok, violations:[zone...]}"""
+    if kind not in ("9x16", "thumb"):
+        raise ValueError("kind sirf '9x16' ya 'thumb' ho sakta hai")
+    x, y, w, h = _validate_box(box)
+
     if kind == "thumb":
-        bad = ["duration_badge"] if _overlap(box, ZONES_THUMB["duration_badge"]) else []
-        return {"ok": not bad, "violations": bad}
-    bad = [z for z in FORBIDDEN_9X16 if _overlap(box, ZONES_9X16[z])]
-    return {"ok": not bad, "violations": bad}
+        canvas = _ZONES_THUMB["canvas"]
+        safe = _ZONES_THUMB["safe"]
+        badge = _ZONES_THUMB["duration_badge"]
+    else:
+        canvas = _ZONES_9X16["canvas"]
+        safe = _ZONES_9X16["safe"]
+        badge = None
+
+    if not _inside_canvas((x, y, w, h), canvas):
+        raise ValueError("box canvas ke bahar hai")
+
+    violations = []
+    if kind == "9x16":
+        for z in _FORBIDDEN_9X16:
+            if _overlap((x, y, w, h), _ZONES_9X16[z]):
+                violations.append(z)
+        if not _inside_zone((x, y, w, h), safe) and not violations:
+            violations.append("outside_safe")
+    else:
+        if _overlap((x, y, w, h), badge):
+            violations.append("duration_badge")
+        if not _inside_zone((x, y, w, h), safe) and "duration_badge" not in violations:
+            violations.append("outside_safe")
+
+    return {"ok": not violations, "violations": violations}
+
 
 def check_layout(elements, kind="9x16"):
     """elements: {naam: box}. Saare pass tabhi ok."""
-    results = {name: check_box(box, kind) for name, box in elements.items()}
+    if kind not in ("9x16", "thumb"):
+        raise ValueError("kind sirf '9x16' ya 'thumb' ho sakta hai")
+    if not isinstance(elements, dict) or not elements:
+        raise ValueError("elements dict hona chahiye aur khaali nahi")
+    results = {}
+    for name, box in elements.items():
+        if not isinstance(name, str) or not name:
+            raise ValueError("element naam galat hai")
+        if len(name) > 100 or any(ord(c) < 32 for c in name):
+            raise ValueError("element naam galat hai")
+        results[name] = check_box(box, kind)
     return {"ok": all(r["ok"] for r in results.values()), "elements": results}
+
 
 def caption_ass_margins():
     """ASS caption ke liye MarginV/MarginL/MarginR (clip_engine ke saath).
     Caption zone ka neeche kinara bottom_ui se upar pakka."""
-    x, y, w, h = ZONES_9X16["caption"]
-    return {"margin_l": x, "margin_r": 1080 - (x + w),
-            "margin_v": 1920 - (y + h), "fontsize": 72, "alignment": 2}
+    x, y, w, h = _ZONES_9X16["caption"]
+    canvas_w, canvas_h = _ZONES_9X16["canvas"][2], _ZONES_9X16["canvas"][3]
+    return {"margin_l": x, "margin_r": canvas_w - (x + w),
+            "margin_v": canvas_h - (y + h), "fontsize": 72, "alignment": 2}
+
 
 def ffmpeg_safe_overlay_filter():
     """Preview par laal patti dikhane ka drawbox filter (jaanch ke liye,
     final render mein nahi)."""
     parts = []
-    for z in FORBIDDEN_9X16:
-        x, y, w, h = ZONES_9X16[z]
+    for z in _FORBIDDEN_9X16:
+        x, y, w, h = _ZONES_9X16[z]
         parts.append(f"drawbox=x={x}:y={y}:w={w}:h={h}:color=red@0.35:t=fill")
-    x, y, w, h = ZONES_9X16["safe"]
+    x, y, w, h = _ZONES_9X16["safe"]
     parts.append(f"drawbox=x={x}:y={y}:w={w}:h={h}:color=green@0.9:t=6")
     return ",".join(parts)
 
+
 def render_overlay_png(out_path, size=(1080, 1920)):
     """Safe-zone lock template PNG — kisi bhi frame par chipka kar dekho."""
+    if isinstance(size, bool) or not isinstance(size, (tuple, list)) or len(size) != 2:
+        raise ValueError("size tuple/list aur 2 numbers hone chahiye")
+    w, h = size
+    if isinstance(w, bool) or isinstance(h, bool) or not isinstance(w, int) or not isinstance(h, int):
+        raise ValueError("size integers hone chahiye")
+    if not (16 <= w <= 4096 and 16 <= h <= 4096):
+        raise ValueError("size 16 se 4096 ke beech hona chahiye")
+
+    if not isinstance(out_path, (str, os.PathLike)):
+        raise ValueError("out_path galat hai")
+    dest = os.fspath(out_path)
+    if not dest:
+        raise ValueError("out_path khaali nahi ho sakta")
+    if not dest.lower().endswith(".png"):
+        raise ValueError("out_path .png hona chahiye")
+
+    parent = os.path.dirname(os.path.abspath(dest))
+    if not os.path.isdir(parent):
+        raise ValueError("parent directory exist nahi karti")
+    if os.path.islink(parent):
+        raise ValueError("parent directory symlink nahi ho sakti")
+    if os.path.islink(dest):
+        raise ValueError("out_path symlink nahi ho sakta")
+    if os.path.exists(dest) and os.path.isdir(dest):
+        raise ValueError("out_path directory nahi ho sakti")
+
     from PIL import Image, ImageDraw
-    img = Image.new("RGBA", size, (0, 0, 0, 0))
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    sx, sy = size[0] / 1080, size[1] / 1920
-    for z in FORBIDDEN_9X16:
-        x, y, w, h = ZONES_9X16[z]
-        d.rectangle([x*sx, y*sy, (x+w)*sx, (y+h)*sy], fill=(255, 0, 0, 90))
-        d.text((x*sx + 12, y*sy + 12), z, fill=(255, 255, 255, 255))
-    x, y, w, h = ZONES_9X16["safe"]
-    d.rectangle([x*sx, y*sy, (x+w)*sx, (y+h)*sy], outline=(0, 255, 120, 255), width=6)
-    d.text((x*sx + 12, y*sy + 12), "SAFE", fill=(0, 255, 120, 255))
-    img.save(out_path)
+    sx, sy = w / 1080, h / 1920
+    for z in _FORBIDDEN_9X16:
+        x, y, zw, zh = _ZONES_9X16[z]
+        d.rectangle([x * sx, y * sy, (x + zw) * sx, (y + zh) * sy], fill=(255, 0, 0, 90))
+        d.text((x * sx + 12, y * sy + 12), z, fill=(255, 255, 255, 255))
+    x, y, zw, zh = _ZONES_9X16["safe"]
+    d.rectangle([x * sx, y * sy, (x + zw) * sx, (y + zh) * sy], outline=(0, 255, 120, 255), width=6)
+    d.text((x * sx + 12, y * sy + 12), "SAFE", fill=(0, 255, 120, 255))
+
+    fd, tmp_path = tempfile.mkstemp(prefix=".overlay_", suffix=".png", dir=parent)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            img.save(f, format="PNG")
+        os.replace(tmp_path, dest)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
     return out_path

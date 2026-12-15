@@ -47,21 +47,22 @@ class TelegramDryRun(unittest.TestCase):
             os.environ.pop(k, None)
 
     def test_dry_run_no_network(self):
-        with patch.object(ta.urllib.request, "urlopen",
+        with patch.object(ta, "_build_opener",
                           side_effect=AssertionError("network nahi hona chahiye")):
             r = ta.send_alert("approval chahiye", "approval")
         self.assertTrue(r["dry_run"])
         self.assertIn("approval chahiye", r["payload"]["text"])
 
     def test_missing_chat_id_stays_dry(self):
-        os.environ.update(TELEGRAM_ALERTS_ENABLED="true", TELEGRAM_BOT_TOKEN="t")
+        os.environ.update(TELEGRAM_ALERTS_ENABLED="true", TELEGRAM_BOT_TOKEN="123456789:AAEfake-token_1234567890abcd")
         self.assertTrue(ta.send_alert("x")["dry_run"])
 
     def test_enabled_sends(self):
         os.environ.update(TELEGRAM_ALERTS_ENABLED="true",
-                          TELEGRAM_BOT_TOKEN="t", TELEGRAM_CHAT_ID="123")
-        with patch.object(ta.urllib.request, "urlopen",
-                          lambda req, timeout=30: fake_resp({"ok": True})):
+                          TELEGRAM_BOT_TOKEN="123456789:AAEfake-token_1234567890abcd", TELEGRAM_CHAT_ID="123")
+        fake_opener = MagicMock()
+        fake_opener.open = lambda req, timeout=30: fake_resp({"ok": True})
+        with patch.object(ta, "_build_opener", return_value=fake_opener):
             r = ta.send_alert("ho gaya")
         self.assertFalse(r["dry_run"])
         self.assertTrue(r["result"]["ok"])

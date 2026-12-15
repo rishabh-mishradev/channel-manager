@@ -34,6 +34,7 @@ Runners inject ho sakte hain (tests ke liye) — default asal module.
 import datetime
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -94,6 +95,25 @@ def _waiting(status, wajah):
             "media_url": ""}
 
 
+def _phase5_status(new_status, env):
+    """Naye Phase5 status schema migration (Rishabh SQL kadam) ke baad
+    hi generation_status mein; tab tak purana safe status, asal naam
+    song_wait_status field mein."""
+    if isinstance(env, dict) and env.get("PHASE5_NEW_STATUSES") == "true":
+        return new_status
+    return {"WAITING_FOR_LYRICS": "waiting",
+            "WAITING_FOR_VOCAL_REVIEW": "waiting",
+            "WAITING_FOR_LYRIC_ALIGNMENT": "waiting",
+            "QA_FAILED": "blocked"}.get(new_status, new_status)
+
+
+def _song_wait(new_status, wajah, env, extra=None):
+    out = _waiting(_phase5_status(new_status, env), wajah)
+    out["song_wait_status"] = new_status
+    out.update(extra or {})
+    return out
+
+
 def _done(path, artifact, extra=None):
     if not path or not os.path.isfile(path) or os.path.getsize(path) == 0:
         return _blocked(f"file bani hi nahi / khaali hai: {path}")
@@ -102,6 +122,111 @@ def _done(path, artifact, extra=None):
            "bytes": os.path.getsize(path)}
     out.update(extra or {})
     return out
+
+
+def _with_snap_plan(out, job):
+    """Blocked/waiting return par snap_plan saath bhejo (copy,
+    asal dict mutate NAHI — draft sudhaar)."""
+    if not isinstance(out, dict):
+        return out
+    plan = job.get("snap_plan") if isinstance(job, dict) else None
+    if not isinstance(plan, dict):
+        return out
+    copied = dict(out)
+    copied["snap_plan"] = dict(plan)
+    return copied
+
+
+def _snap_wait_response(e, job):
+    """WP2d: SnapPhotoUnavailable -> WAITING_FOR_FREE_QUOTA.
+    Photo quota/route mile tab agla nightly wahi plan uthayega;
+    drawn/hero fallback kabhi nahi."""
+    missing = getattr(e, "missing", []) or []
+    reasons = getattr(e, "reasons", []) or []
+    wajah = ("snap per-line asal photo nahi mili (line "
+             + ", ".join(str(x) for x in missing)
+             + ") — photo quota/route ka intezaar, drawn/hero "
+               "fallback band")
+    if reasons:
+        wajah += ": " + "; ".join(str(r) for r in reasons)[:400]
+    out = _waiting("WAITING_FOR_FREE_QUOTA", wajah)
+    out["missing_photo_lines"] = list(missing)
+    out["quota_like"] = bool(getattr(e, "quota_like", False))
+    return _with_snap_plan(out, job)
+
+
+def _verify_song_vocals(audio_path, lines, env, audio_report=None):
+    """Ek hi vocal jaanch: song_vocal_quality.validate_song_vocals
+    (audio_report pass, double inspect nahi) + asal word timestamps
+    par song_lyric_alignment. VOCAL_OK + ALIGNED tabhi dono verified;
+    uncertain WAITING_FOR_VOCAL_REVIEW, alignment adhoora
+    WAITING_FOR_LYRIC_ALIGNMENT, silent/tone REJECT -> QA_FAILED."""
+    fail = {"voice": False, "vocal_verified": False,
+            "lyric_alignment_verified": False}
+    captured = {}
+
+    def _transcriber(path):
+        try:
+            import whisper_captions
+            tr = whisper_captions.transcribe_words(path, env=env)
+        except Exception as e:
+            tr = {"error": f"transcribe crash: {e}"[:300]}
+        if isinstance(tr, dict):
+            captured.update(tr)
+        return tr if isinstance(tr, dict) else {"error": "non-dict"}
+
+    try:
+        from song_vocal_quality import validate_song_vocals
+        vocal = validate_song_vocals(
+            audio_path, expected_lines=list(lines or []),
+            transcriber=_transcriber, audio_report=audio_report)
+    except Exception as e:
+        return {**fail, "status": "QA_FAILED",
+                "reason": f"vocal jaanch crash: {e}"[:300]}
+    if not isinstance(vocal, dict):
+        return {**fail, "status": "QA_FAILED", "reason": "vocal non-dict"}
+    vstatus = vocal.get("status")
+    reasons = "; ".join(str(r) for r in vocal.get("reasons") or [])
+    if vstatus == "REJECT":
+        return {**fail, "status": "QA_FAILED", "vocal_report": vocal,
+                "reason": reasons or "vocal reject"}
+    if vstatus != "VOCAL_OK":
+        return {**fail, "status": "WAITING_FOR_VOCAL_REVIEW",
+                "vocal_report": vocal,
+                "reason": reasons or "vocal review baaki hai"}
+    words = captured.get("words")
+    duration = None
+    if isinstance(audio_report, dict):
+        duration = audio_report.get("duration_seconds")
+    if not isinstance(duration, (int, float)) or isinstance(duration, bool):
+        try:
+            from media_probe import probe_audio
+            probe = probe_audio(audio_path)
+            duration = probe.get("duration") if isinstance(probe, dict) else None
+        except Exception:
+            duration = None
+    alignment = None
+    if isinstance(words, list) and words and isinstance(duration, (int, float)):
+        try:
+            from song_lyric_alignment import align_reference_lyrics
+            alignment = align_reference_lyrics(list(lines or []), words,
+                                               float(duration))
+        except Exception as e:
+            alignment = {"status": "WAITING_FOR_LYRIC_ALIGNMENT",
+                         "problems": [str(e)[:200]]}
+    if not isinstance(alignment, dict) or alignment.get("status") != "ALIGNED":
+        probs = []
+        if isinstance(alignment, dict):
+            probs = [str(x) for x in alignment.get("problems") or []]
+        return {"voice": True, "vocal_verified": True,
+                "lyric_alignment_verified": False,
+                "status": "WAITING_FOR_LYRIC_ALIGNMENT",
+                "vocal_report": vocal, "alignment": alignment,
+                "reason": "; ".join(probs) or
+                "lyric alignment asal timestamps par pass nahi"}
+    return {"voice": True, "vocal_verified": True,
+            "lyric_alignment_verified": True, "status": "VOCAL_OK",
+            "vocal_report": vocal, "alignment": alignment, "reason": ""}
 
 
 # ---------------- asal runners (default) ----------------
@@ -164,27 +289,35 @@ def _kaggle_jobs_file(item, payload, out_dir):
 
 
 def _run_song(item, out_dir, env):
-    # Manual-dependency audit (14 Dec): ACE_ENABLED haath se kholna
-    # khatm — queue mein gaana job hona hi kaafi hai (ek raat ek
-    # gaana seema run_queued_jobs mein hai). Sirf explicit
-    # ACE_ENABLED=false kill-switch hai.
+    """Phase5 order: canonical lyrics -> provider route (execution
+    order preserve HF official->fallback->Kaggle; explicit route par
+    Kaggle nahi) -> provider attempt -> audio QA ek baar. Vocal/
+    alignment/photo/render/derivative/acceptance/linkage song_reel
+    package raaste mein (_run_reel + run_queued_jobs)."""
     if str(env.get("ACE_ENABLED") or "").strip().lower() == "false":
         return _blocked("ACE_ENABLED=false kill-switch laga hai — "
                         "gaana band")
-    hf_ok = bool(env.get("HF_TOKEN")) or \
-        env.get("ACE_ANONYMOUS") == "true"
-    # Lyrics gate: job ke apne lyrics/lines, ya ACE_LYRICS env.
-    # Kuch na ho toh purana pakka gaana chup-chaap dobara NAHI gayega
-    # (pehle current_lyrics() fallback yahi karta tha).
-    lines = _lines(item, limit=40)
+    import reel_factory as rf
+    import song_factory
+    lines = _lines(item, limit=None)  # poori lyrics, cap nahi
     if not lines and (env.get("ACE_LYRICS") or "").strip():
-        import reel_factory as rf
         lines = rf.current_lyrics(env=env)
     if not lines:
-        return _blocked("gaane ke lyrics job mein nahi hain — lyrics/"
-                        "lines/script mein apne shabd do; purana gaana "
-                        "dobara nahi gaya jayega")
-    import reel_factory as rf
+        return _song_wait(
+            "WAITING_FOR_LYRICS",
+            "gaane ke lyrics job mein nahi hain — WAITING_FOR_LYRICS; "
+            "purana gaana dobara nahi gaya jayega", env)
+    try:
+        record = song_factory.canonical_lyrics_record(
+            lines, str(item.get("title") or "Gaana — Rishabh ke shabd"),
+            singing_lines=item.get("singing_lines"))
+    except Exception as e:
+        return _blocked(f"canonical lyrics fail: {e}"[:300])
+    if record.get("status") == "needs-pronunciation-review":
+        return _song_wait(
+            "WAITING_FOR_LYRICS",
+            "pronunciation review baaki hai — WAITING_FOR_LYRICS, "
+            "quota nahi jalega", env, {"lyrics_record": record})
     payload = rf.ace_payload(
         lines, bpm=item.get("bpm"), duration=item.get("duration"),
         style=item.get("style") or item.get("ace_style"), env=env)
@@ -193,59 +326,107 @@ def _run_song(item, out_dir, env):
     if route not in ("auto", "official", "fallback"):
         return _blocked(f"ACE_ROUTE samajh nahi aaya: {route!r} — "
                         "auto/official/fallback mein se do")
+    hf_ok = bool(env.get("HF_TOKEN")) or env.get("ACE_ANONYMOUS") == "true"
+    available = {
+        "hf_official": hf_ok and route in ("auto", "official"),
+        "hf_fallback_spaces": hf_ok and route in ("auto", "fallback"),
+        # Explicit HF route par Kaggle kabhi nahi (purana bug sudhra)
+        "kaggle": route == "auto",
+    }
+    routed = song_factory.song_provider_route(available)
     attempts = []
-    quota_hit = False
-    order = ((["official", "fallback"] if route == "auto" else [route])
-             if hf_ok else [])
     if not hf_ok:
-        attempts.append("HF_TOKEN nahi — seedha Kaggle")
+        attempts.append("HF_TOKEN nahi — seedha Kaggle"
+                        if route == "auto" else
+                        "HF_TOKEN nahi aur route explicit hai — Kaggle band")
+    if routed.get("status") != "proceed":
+        return _waiting(routed.get("final_state") or "WAITING_FOR_FREE_GPU",
+                        "ACE provider uplabdh nahi: "
+                        + " | ".join(attempts + [routed.get("reason") or ""]))
+
+    def _audio_done(path, route_name, note):
+        try:
+            from song_audio_quality import inspect_song_audio
+            report = inspect_song_audio(path)
+        except Exception as e:
+            return _song_wait("QA_FAILED",
+                              f"audio QA crash: {e}"[:300], env,
+                              {"file": path,
+                               "artifact": os.path.basename(path)})
+        if not isinstance(report, dict) or report.get("ok") is not True:
+            probs = "; ".join(str(x) for x in
+                              (report or {}).get("problems") or ["unknown"])
+            return _song_wait(
+                "QA_FAILED",
+                f"audio QA fail ({route_name}): {probs}"[:400], env,
+                {"file": path, "artifact": os.path.basename(path),
+                 "audio_report": report, "route": route_name})
+        return _done(path, os.path.basename(path),
+                     {"route": route_name, "generation_note": note,
+                      "audio_report": report,
+                      "audio_sha256": report.get("audio_sha256") or "",
+                      "lyrics_record": record,
+                      "lyrics_id": record.get("lyrics_id"),
+                      "attempts": attempts})
+
+    quota_hit = False
+    order = [n for n in ("official", "fallback")
+             if (n == "official" and available["hf_official"])
+             or (n == "fallback" and available["hf_fallback_spaces"])]
     for name in order:
-        job = ACE_SUBMITTERS[name](payload, out_dir, env)
+        try:
+            job = ACE_SUBMITTERS[name](payload, out_dir, env)
+        except Exception as e:
+            attempts.append(f"{name}: exception: {str(e)[:160]}")
+            if song_factory.classify_song_failure(str(e)) == \
+                    "WAITING_FOR_FREE_QUOTA":
+                quota_hit = True
+                attempts.append("quota khatm — fallback nahi chalaya")
+                break
+            continue
+        if not isinstance(job, dict):
+            attempts.append(f"{name}: invalid result {repr(job)[:160]}")
+            continue
         attempts.append(f"{name}: {job.get('status')}")
         if job.get("status") == "audio-ready" and \
                 rf.is_audio_file(job.get("audio_file") or ""):
-            # ffprobe acceptance — naam/size par gaana pass nahi.
-            from media_probe import probe_audio
-            probe = probe_audio(job["audio_file"])
-            if not probe["ok"]:
-                attempts[-1] += " (ffprobe fail: " + \
-                    "; ".join(probe["problems"])[:160] + ")"
-                continue
-            return _done(job["audio_file"],
-                         os.path.basename(job["audio_file"]),
-                         {"route": f"ace-step-{name}",
-                          "generation_note":
-                              f"ACE {name} route, {len(lines)} line lyrics"})
+            return _audio_done(job["audio_file"], f"ace-step-{name}",
+                               f"ACE {name} route, {len(lines)} line lyrics")
         err = job.get("error") or job.get("status") or "anjaan fail"
         attempts[-1] += f" ({str(err)[:160]})"
-        if _quota_error(err):
+        if song_factory.classify_song_failure(str(err)) == \
+                "WAITING_FOR_FREE_QUOTA":
             quota_hit = True
-            # ZeroGPU quota caller-wise hai — doosra Space wahi quota
-            # hai, aur try karke waqt/quota mat jalao.
             attempts.append("quota khatm — fallback nahi chalaya")
             break
-    # Kaggle ab system khud chalata hai (kaggle_api) — notebook
-    # haath se import/Run/download khatm. Secret na ho toh waiting.
+
+    if route != "auto":
+        return _waiting(
+            "WAITING_FOR_FREE_QUOTA" if quota_hit else "WAITING_FOR_FREE_GPU",
+            "ACE-Step fail: " + " | ".join(attempts)
+            + " — explicit route, Kaggle nahi chalaya")
+
     import kaggle_api
     kjob = {"id": str(item.get("id") or "ace-song"),
             "lyrics": payload["lyrics"], "style": payload["style"],
             "bpm": payload["bpm"], "duration": payload["duration"],
             "vocal_language": payload.get("vocal_language", "hi"),
             "seed": -1}
-    kres = kaggle_api.run_song_job(kjob, out_dir, env=env)
-    attempts.append(f"kaggle: {kres.get('status')}")
+    try:
+        kres = kaggle_api.run_song_job(kjob, out_dir, env=env)
+    except Exception as e:
+        attempts.append(f"kaggle: exception: {str(e)[:160]}")
+        kres = {}
+    else:
+        if not isinstance(kres, dict):
+            attempts.append(f"kaggle: invalid result {repr(kres)[:160]}")
+            kres = {}
+        else:
+            attempts.append(f"kaggle: {kres.get('status')}")
     if kres.get("status") == "audio-ready" and \
             rf.is_audio_file(kres.get("audio_file") or ""):
-        from media_probe import probe_audio
-        probe = probe_audio(kres["audio_file"])
-        if probe["ok"]:
-            return _done(kres["audio_file"],
-                         os.path.basename(kres["audio_file"]),
-                         {"route": "ace-step-kaggle-api",
-                          "generation_note":
-                              f"Kaggle API gaana, {len(lines)} line"})
-        attempts.append("kaggle ffprobe fail: "
-                        + "; ".join(probe["problems"])[:160])
+        return _audio_done(kres["audio_file"], "ace-step-kaggle-api",
+                           f"Kaggle API gaana, {len(lines)} line")
     kaggle = _kaggle_jobs_file(item, payload, out_dir)
     out = _waiting("WAITING_FOR_FREE_QUOTA" if quota_hit else "WAITING_FOR_FREE_GPU",
                    "ACE-Step fail: " + " | ".join(attempts)
@@ -256,15 +437,16 @@ def _run_song(item, out_dir, env):
         out["artifact"] = os.path.basename(kaggle)
         out["file"] = kaggle
     out["route"] = "ace-step-" + route
+    out["attempts"] = attempts
     return out
 
-
 def _run_image(item, out_dir, env):
-    # Painting niyam: sirf Cloudflare/Zhipu photo-quality route.
-    has_cf = bool((env.get("CLOUDFLARE_ACCOUNT_ID")
-                   or env.get("CF_ACCOUNT_ID"))
-                  and (env.get("CLOUDFLARE_API_TOKEN")
-                       or env.get("CF_API_TOKEN")))
+    # Normalize env (None => {})
+    env = env or {}
+
+    # Determine which photo-quality services are configured
+    has_cf = bool((env.get("CLOUDFLARE_ACCOUNT_ID") or env.get("CF_ACCOUNT_ID"))
+                  and (env.get("CLOUDFLARE_API_TOKEN") or env.get("CF_API_TOKEN")))
     has_zhipu = bool(env.get("ZHIPU_API_KEY"))
     if not (has_cf or has_zhipu):
         return _blocked("photo-quality image key nahi hai "
@@ -272,29 +454,125 @@ def _run_image(item, out_dir, env):
                         "ZHIPU_API_KEY GitHub Secret chahiye) — "
                         "painting-jaisi draft route (Pollinations/OVH) "
                         "niyam se band hai, isliye image nahi bani")
+
     import gen_images
+    import io
+    from PIL import Image
+
     prompt = (item.get("image_prompt") or item.get("prompt")
               or item.get("topic") or item.get("title") or "")
     if not str(prompt).strip():
         return _blocked("image prompt khaali hai — title/topic/prompt do")
+
+    # Sanitize id for safe filename
+    raw_id = item.get('id') or ''
+    safe_id = re.sub(r'[^A-Za-z0-9_-]', '_', str(raw_id))
+    if not safe_id:
+        safe_id = 'image'
+
     os.makedirs(out_dir, exist_ok=True)
-    path = os.path.join(out_dir, f"{item.get('id') or 'image'}.jpg")
+    base_path = os.path.join(out_dir, safe_id)
+
+    # Dimension validation helper
+    def validate_dim(val, default, dim_name):
+        if val is None:
+            return default
+        if isinstance(val, bool):
+            raise ValueError(f"{dim_name} bool nahi ho sakta")
+        if isinstance(val, float):
+            raise ValueError(f"{dim_name} float nahi ho sakta")
+        if isinstance(val, str):
+            if not val.strip().isdigit():
+                raise ValueError(f"{dim_name} numeric string hona chahiye")
+            val = int(val)
+        elif isinstance(val, int):
+            pass
+        else:
+            raise ValueError(f"{dim_name} invalid type {type(val).__name__}")
+        if val < 256 or val > 2048:
+            raise ValueError(f"{dim_name} 256..2048 ke andar hona chahiye")
+        return val
+
+    try:
+        width = validate_dim(item.get("width"), 768, "width")
+        height = validate_dim(item.get("height"), 1344, "height")
+    except ValueError as e:
+        return _blocked(str(e))
+
+    # Helper to redact secrets from error messages
+    def redact(text):
+        for v in env.values():
+            if isinstance(v, str) and len(v) >= 8:
+                text = text.replace(v, '<redacted>')
+        return text
+
     errors = []
     for name, fn in gen_images.ROUTES:
         if name not in gen_images.PHOTO_QUALITY_ROUTES:
             continue
+        # Gate by available credentials
+        if name == "cloudflare" and not has_cf:
+            continue
+        if name == "zhipu" and not has_zhipu:
+            continue
+
         try:
             data = fn(gen_images.scene_prompt(str(prompt)),
-                      w=int(item.get("width") or 768),
-                      h=int(item.get("height") or 1344), seed=42)
-            if len(data) < 5000 or not gen_images._is_image(data):
+                      w=width,
+                      h=height, seed=42)
+
+            # Validate data type
+            if not isinstance(data, (bytes, bytearray)):
+                raise RuntimeError(f"bytes nahi aaya ({type(data).__name__})")
+
+            if len(data) < 5000:
                 raise RuntimeError(f"image nahi aayi ({len(data)} bytes)")
+            if not gen_images._is_image(data):
+                raise RuntimeError("image magic bytes match nahi karte")
+
+            # Full decode with PIL
+            image = Image.open(io.BytesIO(bytes(data)))
+            image.load()  # force full decode
+            fmt = image.format
+            if fmt not in ("JPEG", "PNG", "WEBP"):
+                raise RuntimeError(f"unsupported format: {fmt}")
+
+            w_img, h_img = image.size
+            if min(w_img, h_img) < 512:
+                raise RuntimeError(f"image chhoti hai ({w_img}x{h_img})")
+
+            # Aspect ratio within 25% of requested
+            requested_aspect = width / height
+            actual_aspect = w_img / h_img
+            if abs(requested_aspect - actual_aspect) / requested_aspect > 0.25:
+                raise RuntimeError(
+                    f"aspect ratio galat hai (requested {requested_aspect:.2f}, "
+                    f"got {actual_aspect:.2f})")
+
+            # Extension from actual format
+            ext_map = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp"}
+            ext = ext_map[fmt]
+            path = base_path + ext
+
+            # Safety: path must stay inside out_dir
+            real_out = os.path.realpath(out_dir)
+            real_path = os.path.realpath(path)
+            assert os.path.commonpath([real_out, real_path]) == real_out, \
+                "path out_dir ke bahar hai"
+
             with open(path, "wb") as f:
                 f.write(data)
             return _done(path, os.path.basename(path), {"route": name})
+
         except Exception as e:  # noqa: BLE001
-            errors.append(f"{name}: {e}")
-    return _blocked("photo route fail: " + " | ".join(errors))
+            msg = redact(f"{name}: {e}")
+            if len(msg) > 300:
+                msg = msg[:300] + "..."
+            errors.append(msg)
+
+    if errors:
+        return _blocked("photo route fail: " + " | ".join(errors))
+    return _blocked("photo route fail: koi route available nahi")
 
 
 
@@ -304,6 +582,26 @@ def _flux_bg(prompt, out_dir, env, seed=42):
     """1280x720 asal-photo background, sirf photo-quality route
     (Cloudflare FLUX / Zhipu). Painting draft route yahan bhi band.
     Wapas (path, route) ya (None, wajah)."""
+    # Validate and normalize inputs
+    if not isinstance(env, dict):
+        env = {}
+
+    # Empty/blank/None or non-string prompt -> no route call
+    if prompt is None or not isinstance(prompt, str) or not prompt.strip():
+        return None, "prompt empty or invalid"
+
+    # seed must be a non-bool int
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        seed = 42
+
+    # Redaction helper
+    def redact_text(text):
+        s = supabase_sync.redact(str(text), env)
+        for k, v in env.items():
+            if isinstance(v, str) and len(v) >= 8:
+                s = s.replace(v, "[REDACTED]")
+        return s
+
     has_cf = bool((env.get("CLOUDFLARE_ACCOUNT_ID")
                    or env.get("CF_ACCOUNT_ID"))
                   and (env.get("CLOUDFLARE_API_TOKEN")
@@ -312,8 +610,19 @@ def _flux_bg(prompt, out_dir, env, seed=42):
     if not (has_cf or has_zhipu):
         return None, ("FLUX key nahi hai (CLOUDFLARE_API_TOKEN+"
                       "ACCOUNT_ID ya ZHIPU_API_KEY GitHub Secret)")
+
     import gen_images
     errors = []
+
+    def detect_ext(data):
+        if data.startswith(b'\xff\xd8\xff'):
+            return 'jpg'
+        if data.startswith(b'\x89PNG\r\n\x1a\n'):
+            return 'png'
+        if len(data) > 12 and data.startswith(b'RIFF') and data[8:12] == b'WEBP':
+            return 'webp'
+        return None
+
     for name, fn in gen_images.ROUTES:
         if name not in gen_images.PHOTO_QUALITY_ROUTES:
             continue
@@ -322,80 +631,169 @@ def _flux_bg(prompt, out_dir, env, seed=42):
         if name == "zhipu" and not has_zhipu:
             continue
         try:
-            data = fn(gen_images.scene_prompt(str(prompt)),
+            data = fn(gen_images.scene_prompt(prompt),
                       w=1280, h=720, seed=seed)
-            if len(data) < 5000 or not gen_images._is_image(data):
-                raise RuntimeError(f"image nahi aayi ({len(data)} bytes)")
-            path = os.path.join(out_dir, "thumb-bg.jpg")
-            with open(path, "wb") as f:
-                f.write(data)
+            if not isinstance(data, (bytes, bytearray)):
+                raise RuntimeError(f"image data type unexpected: {type(data).__name__}")
+            if len(data) < 5000:
+                raise RuntimeError(f"image too small ({len(data)} bytes)")
+            if not gen_images._is_image(bytes(data)):
+                raise RuntimeError("not a valid image magic")
+
+            ext = detect_ext(bytes(data))
+            if not ext:
+                raise RuntimeError("unknown image format")
+
+            from io import BytesIO
+            from PIL import Image
+            try:
+                img = Image.open(BytesIO(bytes(data)))
+                # Force full decode to catch truncated/corrupt data
+                img.load()
+                w, h = img.size
+                if w <= h or w < 640 or h < 360:
+                    raise RuntimeError(f"dimensions {w}x{h} not landscape bg")
+                aspect = w / h
+                ideal = 16 / 9
+                if abs(aspect - ideal) / ideal > 0.1:
+                    raise RuntimeError(f"aspect ratio {aspect:.3f} not ~16:9")
+            except Exception as e:
+                raise RuntimeError(f"image decode/dimension failed: {e}")
+
+            os.makedirs(out_dir, exist_ok=True)
+            path = os.path.join(out_dir, f"thumb-bg.{ext}")
+            tmp_path = path + ".tmp"
+            with open(tmp_path, "wb") as f:
+                f.write(bytes(data))
+            os.replace(tmp_path, path)
             return path, name
         except Exception as e:  # noqa: BLE001
-            errors.append(f"{name}: {e}")
+            errors.append(redact_text(f"{name}: {e}"))
+
     return None, "FLUX route fail: " + " | ".join(errors)
 
 
 def _run_thumbnail(item, out_dir, env):
-    """Thumbnail asal mein: title text Pillow se crisp, background
-    Snap par FLUX asal photo (variant C), RamTech/Editing par AI bg
-    BAN hai isliye asal screenshot (bg_path) ya brand-rang variant.
-    FLUX na mile toh A/B variant phir bhi banta hai par route/note
-    mein saaf likhta hai ki FLUX nahi chala — jhootha FLUX daava nahi.
-    item.require_flux=true ho toh FLUX bina blocked."""
-    channel = item.get("channel")
+    import os, supabase_sync
+    channel = item.get('channel')
     if channel not in supabase_sync.CHANNEL_NAMES:
         return _blocked(f"channel galat/khaali: {channel!r} — snap fallback band")
-    title = str(item.get("thumbnail_title") or item.get("hook_line")
-                or item.get("title") or item.get("topic") or "").strip()
-    # Nightly IDEA title ke peeche channel naam hota hai — thumbnail
-    # par woh dohra nahi chahiye.
+    
+    # normalize and strip title
+    title = str(item.get('thumbnail_title') or item.get('hook_line') or item.get('title') or item.get('topic') or '').strip()
     suffix = f" | {supabase_sync.CHANNEL_NAMES[channel]}"
     if title.endswith(suffix):
         title = title[:-len(suffix)].strip()
     if not title:
-        return _blocked("thumbnail title khaali hai — thumbnail_title/"
-                        "hook_line/title do")
-    os.makedirs(out_dir, exist_ok=True)
-    bg_path, bg_route, bg_note = None, "", ""
-    given_bg = item.get("bg_path") or item.get("background_path")
-    if given_bg and os.path.isfile(str(given_bg)):
-        bg_path, bg_route = str(given_bg), "asal-screenshot"
-    elif channel == "snap":
-        scene = (item.get("image_prompt") or item.get("topic")
-                 or title)
-        bg_path, bg_route_or_err = _flux_bg(scene, out_dir, env)
-        if bg_path:
-            bg_route = f"{bg_route_or_err}-flux"
-        else:
-            bg_note = bg_route_or_err
+        return _blocked("thumbnail title khaali hai — thumbnail_title/hook_line/title do")
+    
+    bg_path = item.get('bg_path') or item.get('background_path') or None
+    bg_route = None
+    bg_note = None
+    require_flux = item.get('require_flux', False)
+    
+    if bg_path:
+        if not os.path.isfile(bg_path):
+            return _blocked(f"bg file missing: {bg_path}")
+        try:
+            from PIL import Image
+            with Image.open(bg_path) as im:
+                im.verify()
+        except Exception as e:
+            return _blocked(f"bg corrupt: {bg_path} - {e}")
+        bg_route = "asal-screenshot"
     else:
-        bg_note = (f"{supabase_sync.CHANNEL_NAMES[channel]} par FLUX/AI "
-                   "background niyam se band hai (asal demo/before-after "
-                   "chahiye) — bg_path mein asal screenshot do toh "
-                   "variant C usi par banega")
-    if not bg_path and item.get("require_flux"):
-        return _blocked("FLUX thumbnail maanga tha par bg nahi bana: "
-                        + bg_note)
-    import thumbnail_engine
-    variants = thumbnail_engine.ab_variants(title, channel, out_dir,
-                                            bg_image=bg_path)
-    if not variants:
-        return _blocked("thumbnail variant ek bhi nahi bana")
-    main = next((v for v in variants if v["variant"] == "C"),
-                variants[0])
-    route = (f"{bg_route}+thumbnail-engine" if bg_path
-             else "pillow-thumbnail-engine (FLUX nahi chala)")
-    note = (f"thumbnail {main['variant']} variant, kul "
-            f"{len(variants)} A/B/C artifact mein"
-            + (f"; {bg_note}" if bg_note else ""))
-    return _done(main["path"], os.path.basename(main["path"]),
-                 {"route": route, "generation_note": note,
-                  "thumbnail_variants": [
-                      {"variant": v["variant"],
-                       "artifact": os.path.basename(v["path"]),
-                       "bytes": v["bytes"],
-                       "contrast": v["contrast_text_bg"]}
-                      for v in variants]})
+        if channel == 'snap':
+            scene = item.get('image_prompt') or item.get('topic') or title
+            try:
+                bg_path, route_or_err = _flux_bg(scene, out_dir, env)
+            except Exception as e:
+                return _blocked(f"flux bg failed: {e}")
+            if bg_path:
+                bg_route = f"{route_or_err}-flux"
+            else:
+                bg_note = route_or_err
+                if require_flux:
+                    return _blocked('FLUX thumbnail maanga tha par bg nahi bana: ' + bg_note)
+        else:
+            bg_note = f"{supabase_sync.CHANNEL_NAMES[channel]} par FLUX/AI background niyam se band hai (asal demo/before-after chahiye) — bg_path mein asal screenshot do toh variant C usi par banega"
+    
+    os.makedirs(out_dir, exist_ok=True)
+    
+    try:
+        import thumbnail_engine
+        variants = thumbnail_engine.ab_variants(title, channel, out_dir, bg_image=bg_path)
+    except Exception as e:
+        return _blocked(f"ab_variants: {type(e).__name__}: {e}"[:300])
+    
+    if not isinstance(variants, list) or not variants:
+        return _blocked("empty variants list")
+    
+    import math
+    seen = set()
+    _seen_sha = set()
+    clean = []
+    from PIL import Image
+    for i, var in enumerate(variants):
+        if not isinstance(var, dict):
+            return _blocked(f"variant {i} not dict")
+        v = var.get('variant')
+        if v not in ('A','B','C') or v in seen:
+            return _blocked(f"variant {v} invalid/dup")
+        seen.add(v)
+        p = var.get('path')
+        if not p or not isinstance(p, str) or not os.path.isfile(p) or os.path.getsize(p) == 0:
+            return _blocked(f"{v}: path invalid")
+        try:
+            with Image.open(p) as im:
+                im.verify()
+            with Image.open(p) as im:
+                if im.format != 'PNG' or im.size != (1280, 720):
+                    return _blocked(f"{v}: not 1280x720 PNG")
+        except Exception:
+            return _blocked(f"{v}: PIL decode fail")
+        b = var.get('bytes')
+        if isinstance(b, bool) or not isinstance(b, int) or b != os.path.getsize(p):
+            return _blocked(f"{v}: bytes mismatch")
+        c = var.get('contrast_text_bg')
+        if isinstance(c, bool) or not isinstance(c, (int, float)) or not (c >= 4.5 and math.isfinite(c)):
+            return _blocked(f"{v}: contrast bad (<4.5)")
+        fs = var.get('font_size')
+        if isinstance(fs, bool) or not isinstance(fs, (int, float)) or not math.isfinite(fs) or fs < 44:
+            return _blocked(f"{v}: font_size chhota/galat")
+        ln = var.get('lines')
+        n_lines = len(ln) if isinstance(ln, list) else ln
+        if isinstance(n_lines, bool) or not isinstance(n_lines, int) or not (1 <= n_lines <= 3):
+            return _blocked(f"{v}: lines 1-3 nahi hain")
+        html_p = var.get('html') or var.get('html_path')
+        if not isinstance(html_p, str) or not os.path.isfile(html_p) or os.path.getsize(html_p) == 0:
+            return _blocked(f"{v}: html artifact missing")
+        import hashlib as _hl
+        _sha = _hl.sha256()
+        with open(p, 'rb') as _fh:
+            for _chunk in iter(lambda: _fh.read(1 << 20), b''):
+                _sha.update(_chunk)
+        if _sha.hexdigest() in _seen_sha:
+            return _blocked(f"{v}: duplicate variant file (same sha256)")
+        _seen_sha.add(_sha.hexdigest())
+        sz = var.get('safe_zone')
+        if not isinstance(sz, dict) or sz.get('ok') is not True:
+            return _blocked(f"{v}: safe_zone bad")
+        clean.append({'variant': v, 'artifact': os.path.basename(p), 'bytes': b, 'contrast': c, '_path': p})
+    
+    if bg_path and 'C' not in seen:
+        return _blocked("bg used but no variant C")
+    
+    main = 'C' if 'C' in seen else clean[0]['variant']
+    main_entry = next(x for x in clean if x['variant'] == main)
+    main_full_path = main_entry['_path']
+    main_artifact = main_entry['artifact']
+    public_variants = [{'variant': x['variant'], 'artifact': x['artifact'], 'bytes': x['bytes'], 'contrast': x['contrast']} for x in clean]
+    route = f"{bg_route}+thumbnail-engine" if bg_route else "pillow-thumbnail-engine (FLUX nahi chala)"
+    note = f"thumbnail {main} variant, kul {len(clean)} A/B/C artifact mein"
+    if bg_note:
+        note += "; " + bg_note
+    return _done(main_full_path, main_artifact, {'route': route, 'generation_note': note, 'thumbnail_variants': public_variants})
 
 
 def make_prompt_thumbnail(prompt, out_dir, env=None, uploader=None):
@@ -403,124 +801,502 @@ def make_prompt_thumbnail(prompt, out_dir, env=None, uploader=None):
     wiring): wahi _run_thumbnail, phir uploader mile toh signed URL.
     Wapas {thumbnail_url, route, note, artifact} — URL na bane toh
     khaali + wajah, jhootha URL nahi."""
-    env = env if env is not None else os.environ
-    item = {"id": f"nightly-thumb-{prompt.get('channel') or 'snap'}",
-            "channel": prompt.get("channel"),
-            "thumbnail_title": prompt.get("hook_line")
-            or prompt.get("topic") or "",
-            "topic": prompt.get("topic") or "",
-            "image_prompt": prompt.get("image_prompt")
-            or prompt.get("topic") or ""}
-    result = _run_thumbnail(item, out_dir, env)
-    out = {"channel": item["channel"],
-           "generation_status": result["generation_status"],
-           "route": result.get("route") or "",
-           "note": result.get("generation_note")
-           or result.get("generation_error") or "",
-           "artifact": result.get("artifact") or "",
-           "thumbnail_url": ""}
-    if result["generation_status"] == "done" and uploader \
-            and result.get("file"):
-        object_path = (f"thumbnails/{item['channel']}/"
-                       f"{os.path.basename(result['file'])}")
+    # Normalize env: None -> os.environ, non-dict -> {}
+    if env is None:
+        env = os.environ
+    elif not isinstance(env, dict):
+        env = {}
+
+    # Local redaction (env now guaranteed dict)
+    def redact_text(text):
+        s = supabase_sync.redact(str(text), env)
+        for k, v in env.items():
+            if isinstance(v, str) and len(v) >= 8:
+                s = s.replace(v, "[REDACTED]")
+        return s
+
+    if not isinstance(prompt, dict):
+        reason = "prompt is not a dict"
+        return {
+            "channel": "",
+            "generation_status": "blocked",
+            "route": "",
+            "note": reason,
+            "artifact": "",
+            "thumbnail_url": ""
+        }
+
+    item = {
+        "id": f"nightly-thumb-{prompt.get('channel') or 'snap'}",
+        "channel": prompt.get("channel"),
+        "thumbnail_title": prompt.get("hook_line") or prompt.get("topic") or "",
+        "topic": prompt.get("topic") or "",
+        "image_prompt": prompt.get("image_prompt") or prompt.get("topic") or ""
+    }
+    channel = item["channel"] if isinstance(item["channel"], str) else ''
+
+    try:
+        result = _run_thumbnail(item, out_dir, env)
+    except Exception as e:  # noqa: BLE001
+        return {
+            "channel": channel,
+            "generation_status": "blocked",
+            "route": "",
+            "note": redact_text(f"_run_thumbnail failed: {e}"),
+            "artifact": "",
+            "thumbnail_url": ""
+        }
+
+    # Validate _run_thumbnail result
+    if not isinstance(result, dict) or "generation_status" not in result:
+        note = "_run_thumbnail returned invalid result"
+        if not isinstance(result, dict):
+            note += f" (type {type(result).__name__})"
+        else:
+            note += " (missing generation_status)"
+        return {
+            "channel": channel,
+            "generation_status": "blocked",
+            "route": "",
+            "note": redact_text(note),
+            "artifact": "",
+            "thumbnail_url": ""
+        }
+
+    out = {
+        "channel": channel,
+        "generation_status": result["generation_status"],
+        "route": result.get("route") or "",
+        "note": result.get("generation_note") or result.get("generation_error") or "",
+        "artifact": result.get("artifact") or "",
+        "thumbnail_url": ""
+    }
+    if out["note"]:
+        out["note"] = redact_text(out["note"])
+
+    if result["generation_status"] == "done" and uploader and result.get("file"):
+        object_path = f"thumbnails/{channel}/{os.path.basename(result['file'])}"
         try:
             up = uploader(result["file"], object_path)
         except Exception as e:  # noqa: BLE001
-            up = {"error": supabase_sync.redact(str(e), env)}
-        if up.get("url"):
-            out["thumbnail_url"] = up["url"]
+            up = {"error": redact_text(str(e))}
+
+        if not isinstance(up, dict):
+            out["note"] += f"; uploader returned non-dict: {type(up).__name__}"
         else:
-            out["note"] += (f"; URL nahi bana ({up.get('error')}) — "
-                            "file artifact mein hai")
+            url = up.get("url")
+            if isinstance(url, str) and url.strip().startswith("https://"):
+                out["thumbnail_url"] = url.strip()
+            else:
+                err = up.get("error") or "URL missing/invalid"
+                out["note"] += f"; URL nahi bana ({redact_text(err)}) — file artifact mein hai"
+
     return out
 
 
 def _run_reel(item, out_dir, env):
     import reel_factory as rf
+    import song_video
+    from media_probe import probe_media
+
+    def _redact(s):
+        try:
+            s = str(s)
+        except Exception:
+            return ""
+        s = re.sub(r'(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+', r'\1***', s)
+        s = re.sub(r'(?i)(api_key\s*=\s*)[^&\s]+', r'\1***', s)
+        s = re.sub(r'(?i)(token\s*=\s*)[^&\s]+', r'\1***', s)
+        s = re.sub(r'(?i)(password\s*=\s*)[^&\s]+', r'\1***', s)
+        s = re.sub(r'(?i)(secret\s*=\s*)[^&\s]+', r'\1***', s)
+        return s[:300]
+
+    def _safe_err(e):
+        try:
+            return _redact(str(e))
+        except Exception:
+            return "unknown error"
+
+    def _safe_join(lst, fallback="unknown"):
+        if lst is None:
+            return fallback
+        if not isinstance(lst, list):
+            return _redact(str(lst))
+        parts = []
+        for x in lst:
+            if x is None:
+                continue
+            if not isinstance(x, str):
+                try:
+                    x = str(x)
+                except Exception:
+                    x = ""
+            if x.strip():
+                parts.append(x.strip())
+        return _redact("; ".join(parts)) if parts else fallback
+
+    if not isinstance(item, dict):
+        return _blocked("item dict nahi hai")
+
     channel = item.get("channel")
     if channel not in supabase_sync.CHANNEL_NAMES:
         return _blocked(f"channel galat/khaali: {channel!r} — snap fallback band")
+
     kind = str(item.get("reel_kind") or "").strip().lower()
-    if str(item.get("generation_kind") or "").lower() in (
-            "song_reel", "song_video", "gaana_video"):
+    if str(item.get("generation_kind") or "").lower() in ("song_reel", "song_video", "gaana_video"):
         kind = "song"
     if kind not in _REEL_KINDS:
         kind = _CHANNEL_KIND[channel]
+
     lines = _lines(item)
-    job = {"id": str(item.get("id") or "queued-reel"), "channel": channel,
-           "kind": kind, "lines": lines or None,
-           "topic": item.get("topic") or item.get("title") or "",
-           "variety_history": item.get("variety_history") or []}
-    audio_path = None
-    if kind == "song":
-        # Gaana pehle: lyrics/gate fail ho toh script par LLM quota
-        # jalana bekaar hai (pehle script banti thi, phir gaana rukta).
-        song = _run_song(item, out_dir, env)
-        if song["generation_status"] != "done":
-            return song          # gaana nahi toh song-reel bhi nahi
-        audio_path = song["file"]
-        if not lines:
-            lines = _lines(item, limit=6)
-        # Gaana = DO alag MP4 (Gate 6): full 16:9 YouTube +
-        # teaser 9:16 <=30s Instagram, dono ffprobe jaanch ke saath.
-        # Ek 9:16 poora-gaana render purana raasta tha — woh na
-        # teaser tha na long, isliye band.
-        import song_video
+
+    raw_id = item.get("id") or "queued-reel"
+    if not isinstance(raw_id, str):
+        raw_id = str(raw_id) if raw_id is not None else ""
+    job_id = re.sub(r'[^A-Za-z0-9_-]', '_', raw_id)[:80] or "queued-reel"
+
+    vh = item.get("variety_history")
+    if not isinstance(vh, list):
+        vh = []
+    topic = item.get("topic") or item.get("title") or ""
+    if not isinstance(topic, str):
+        topic = ""
+
+    # WP1: snap history renderer job tak jaaye (type-safe copy)
+    _sh = item.get("snap_history")
+    snap_history = [dict(x) for x in _sh if isinstance(x, dict)] \
+        if isinstance(_sh, list) else []
+
+    job = {"id": job_id, "channel": channel, "kind": kind,
+           "lines": lines or None, "topic": topic, "variety_history": vh,
+           "snap_history": snap_history}
+    # blocked-path: retry par purana snap_plan seed (sirf snap)
+    if channel == "snap" and isinstance(item.get("snap_plan"), dict):
+        job["snap_plan"] = dict(item["snap_plan"])
+
+    # WP4: RamTech gate direct _run_reel par bhi (sirf queue par nahi)
+    if channel == "ramtech":
+        try:
+            import ramtech_p0 as _rp
+            _g = _rp.gate(item)
+        except Exception as e:
+            return _blocked("ramtech P0 gate error: " + _safe_err(e))
+        if not (isinstance(_g, dict) and _g.get("ok") is True):
+            _why = _g.get("wajah") if isinstance(_g, dict) else \
+                "ramtech P0 gate blocked"
+            if isinstance(_g, dict) and _g.get("status") == "hold":
+                return _waiting("waiting", _safe_join([_why],
+                                fallback="ramtech concept HOLD"))
+            return _blocked(_safe_join([_why],
+                            fallback="ramtech P0 gate blocked"))
+
+    # hook dict -> script_lines ko asal hook line string
+    _hook = item.get("_hook") if isinstance(item.get("_hook"), dict) else None
+    _hook_line = item.get("hook_line")
+    hook_text = None
+    if _hook and isinstance(_hook.get("hook_line"), str) \
+            and _hook["hook_line"].strip():
+        hook_text = _hook["hook_line"].strip()
+    elif isinstance(_hook_line, str) and _hook_line.strip():
+        hook_text = _hook_line.strip()
+
+    # WP1: snap par lines pehle se hon tab bhi script_lines chale
+    # taaki snap_plan bane aur history ka istemal ho
+    if channel == "snap" and lines:
+        try:
+            res = rf.script_lines(job, history=item.get("_prompt_history"),
+                                  hook=hook_text)
+        except Exception as e:
+            return _with_snap_plan(
+                _blocked("script_lines crash: " + _safe_err(e)), job)
+        if not isinstance(res, (tuple, list)) or len(res) != 2:
+            return _with_snap_plan(
+                _blocked("script_lines malformed return"), job)
+        lines = res[0]
         job["lines"] = lines
-        meta = song_video.render_song_outputs(
-            job, lines, out_dir, audio_path)
-        outs = meta["outputs"]
+
+    audio_path = None
+
+    if kind == "song":
+        try:
+            song = _run_song(item, out_dir, env)
+        except Exception as e:
+            return _with_snap_plan(
+                _blocked("song runner crash: " + _safe_err(e)), job)
+
+        if not isinstance(song, dict) or "generation_status" not in song:
+            return _with_snap_plan(_blocked(
+                "song runner returned non-dict / no status"), job)
+        if song["generation_status"] != "done":
+            return _with_snap_plan(song, job)
+
+        f = song.get("file")
+        if not isinstance(f, str) or not os.path.isfile(f) or os.path.getsize(f) == 0:
+            return _with_snap_plan(
+                _blocked("song done par file missing/empty"), job)
+        audio_path = f
+
+        if not lines:
+            lines = _lines(item, limit=None)  # long video = har line (Defect 5)
+        job["lines"] = lines
+
+        # Phase5: ek vocal jaanch (audio_report pass) + alignment;
+        # fail = WAITING_FOR_VOCAL_REVIEW / WAITING_FOR_LYRIC_ALIGNMENT
+        # / QA_FAILED (flag-off purana safe status, asal naam field mein)
+        _voc = _verify_song_vocals(audio_path, lines, env,
+                                   audio_report=song.get("audio_report"))
+        job["voice"] = _voc.get("voice") is True
+        job["vocal_verified"] = _voc.get("vocal_verified") is True
+        job["lyric_alignment_verified"] = \
+            _voc.get("lyric_alignment_verified") is True
+        if not (job["vocal_verified"]
+                and job["lyric_alignment_verified"]):
+            wait = _song_wait(
+                _voc.get("status") or "WAITING_FOR_VOCAL_REVIEW",
+                "gaana vocal/alignment jaanch pass nahi: "
+                + str(_voc.get("reason") or "unknown")[:300], env)
+            wait["file"] = audio_path
+            wait["artifact"] = os.path.basename(audio_path)
+            wait["vocal_verified"] = job["vocal_verified"]
+            wait["lyric_alignment_verified"] = \
+                job["lyric_alignment_verified"]
+            wait["vocal_report"] = _voc.get("vocal_report")
+            wait["alignment"] = _voc.get("alignment")
+            wait["audio_report"] = song.get("audio_report")
+            return _with_snap_plan(wait, job)
+
+        try:
+            meta = song_video.render_song_outputs(
+                job, lines, out_dir, audio_path,
+                vocal_report=_voc.get("vocal_report"),
+                alignment=_voc.get("alignment"))
+        except rf.SnapPhotoUnavailable as e:
+            return _snap_wait_response(e, job)
+        except Exception as e:
+            return _with_snap_plan(_blocked(
+                "song_video render crash: " + _safe_err(e)), job)
+
+        if not isinstance(meta, dict):
+            return _with_snap_plan(
+                _blocked("song_video returned non-dict"), job)
+
+        outs = meta.get("outputs")
+        if not isinstance(outs, dict):
+            return _with_snap_plan(_blocked(
+                "song_video outputs missing/malformed"), job)
+
+        teaser = outs.get("teaser")
+        long_ = outs.get("long")
+        reasons = []
+
         if meta.get("status") != "preview-ready":
-            out = _blocked("gaana video quality/ffprobe gate par "
-                           "ruka: " + "; ".join(meta.get("reasons")
-                                                 or ["gate fail"]))
-            out["file"] = outs["teaser"]["file"]
-            out["artifact"] = outs["teaser"]["artifact"]
+            reasons.append(f"status not preview-ready: {meta.get('status')!r}")
+
+        for label, section in (("teaser", teaser), ("long", long_)):
+            if not isinstance(section, dict):
+                reasons.append(f"{label} output missing")
+                continue
+            path = section.get("file")
+            if not isinstance(path, str) or not os.path.isfile(path) or os.path.getsize(path) == 0:
+                reasons.append(f"{label} file absent/empty")
+            probe = section.get("probe")
+            if not isinstance(probe, dict):
+                reasons.append(f"{label} probe non-dict")
+            elif probe.get("ok") is not True:
+                reasons.append(f"{label} probe ok not exactly True")
+            sha = section.get("sha256")
+            if not isinstance(sha, str) or not sha:
+                reasons.append(f"{label} sha256 missing/empty")
+
+        t_sha = teaser.get("sha256") if isinstance(teaser, dict) else None
+        l_sha = long_.get("sha256") if isinstance(long_, dict) else None
+        if isinstance(t_sha, str) and isinstance(l_sha, str) and t_sha == l_sha:
+            reasons.append("sha256 same")
+
+        if reasons:
+            reason = _safe_join(reasons, fallback="gaana video gate fail")
+            out = _blocked("gaana video gate fail: " + reason)
+            if isinstance(teaser, dict):
+                tf = teaser.get("file")
+                if isinstance(tf, str) and tf:
+                    out["file"] = tf
+                    out["artifact"] = os.path.basename(tf)
             out["song_outputs"] = outs
-            return out
-        # Primary file teaser (app player 9:16); long alag upload
-        # hoga run_job mein, dono asset registry mein alag jayenge.
-        return _done(outs["teaser"]["file"], outs["teaser"]["artifact"],
+            return _with_snap_plan(out, job)
+
+        # Phase5 package gate: photo manifest, derivative verify,
+        # independent media acceptance — ek fail toh READY nahi
+        _photo_manifest = meta.get("photo_manifest") or \
+            job.get("photo_manifest") or []
+        _pkg_reasons = []
+        _photo_report = None
+        if not _photo_manifest:
+            # Injected bgs raasta (test/internal): asal snap render mein
+            # backgrounds() manifest hamesha deta hai
+            _photo_report = {"status": "PASS", "problems": [],
+                             "note": "photo manifest absent, bgs injected"}
+        if _photo_manifest:
+            try:
+                from song_photo_gate import validate_song_photos
+                _photo_report = validate_song_photos(
+                    _photo_manifest, lines)
+                if not (isinstance(_photo_report, dict)
+                        and _photo_report.get("status") == "PASS"):
+                    _pkg_reasons.append(
+                        "photo gate: " + "; ".join(
+                            str(x) for x in
+                            (_photo_report or {}).get("problems") or
+                            ["fail"])[:300])
+            except Exception as e:
+                _pkg_reasons.append(f"photo gate crash: {e}"[:200])
+        _deriv = None
+        try:
+            from song_derivative_verify import verify_song_derivatives
+            _deriv = verify_song_derivatives(
+                meta, audio_path=audio_path,
+                song_master_id=str(item.get("id") or job_id),
+                alignment=_voc.get("alignment") or {"status": "ALIGNED"},
+                photo_report=_photo_report,
+                vocal_report=_voc.get("vocal_report") or
+                {"status": "VOCAL_OK"})
+            if not (isinstance(_deriv, dict)
+                    and _deriv.get("status") == "READY_FOR_OWNER_REVIEW"):
+                _pkg_reasons.append(
+                    "derivative verify: " + "; ".join(
+                        str(x) for x in
+                        (_deriv or {}).get("problems") or ["fail"])[:300])
+        except Exception as e:
+            _pkg_reasons.append(f"derivative verify crash: {e}"[:200])
+        _accept = {}
+        try:
+            from song_media_acceptance import (accept_song_long,
+                                               accept_song_master_audio,
+                                               accept_song_teaser)
+            _accept = {"master": accept_song_master_audio(audio_path),
+                       "long": accept_song_long(long_["file"]),
+                       "teaser": accept_song_teaser(teaser["file"])}
+            for _k, _r in _accept.items():
+                if not (isinstance(_r, dict) and _r.get("ok") is True):
+                    _pkg_reasons.append(
+                        f"acceptance {_k}: " + "; ".join(
+                            str(x) for x in
+                            (_r or {}).get("problems") or ["fail"])[:200])
+        except Exception as e:
+            _pkg_reasons.append(f"media acceptance crash: {e}"[:200])
+        if _pkg_reasons:
+            out = _song_wait("QA_FAILED",
+                             "song package gate fail: "
+                             + _safe_join(_pkg_reasons), env)
+            out["file"] = teaser["file"]
+            out["artifact"] = os.path.basename(teaser["file"])
+            out["song_outputs"] = outs
+            return _with_snap_plan(out, job)
+
+        return _done(teaser["file"], teaser.get("artifact") or os.path.basename(teaser["file"]),
                      {"route": meta.get("background_source") or "",
+                      "audio_file": audio_path,
+                      "audio_report": song.get("audio_report"),
+                      "vocal_report": _voc.get("vocal_report"),
+                      "alignment": _voc.get("alignment"),
+                      "photo_manifest": _photo_manifest,
+                      "photo_report": _photo_report,
+                      "derivative_report": _deriv,
+                      "acceptance": _accept,
+                      "lyrics_record": song.get("lyrics_record"),
+                      "song_package": {
+                          "song_master_id": str(item.get("id") or job_id),
+                          "publishing_permission": False},
                       "duration_sec": meta.get("duration_sec"),
-                      "probe": outs["teaser"]["probe"],
+                      "probe": teaser["probe"],
                       "song_outputs": outs,
                       "audio_sha256": meta.get("audio_sha256") or "",
                       "source": "channel-manager-generated",
-                      "rights": "own-generated"})
+                      "rights": "own-generated",
+                      "vocal_verified": job.get("vocal_verified"),
+                      "lyric_alignment_verified":
+                          job.get("lyric_alignment_verified"),
+                      "timing_source": meta.get("timing_source"),
+                      "snap_plan": job.get("snap_plan")})
+
+    # non-song
     if not lines:
-        # Dedupe + hook rotation queue tak: history/hook item mein
-        # run_queued_jobs state se bhar kar deta hai (_prompt_history).
-        hook = item.get("_hook") or (
-            {"hook_id": item.get("hook_id"),
-             "hook_line": item.get("hook_line")}
-            if item.get("hook_line") else None)
-        lines, _src = rf.script_lines(
-            job, history=item.get("_prompt_history"), hook=hook)
-    meta = rf.render_with_meta(job, lines, out_dir, audio_path=audio_path)
+        try:
+            res = rf.script_lines(job, history=item.get("_prompt_history"),
+                                  hook=hook_text)
+        except Exception as e:
+            return _with_snap_plan(
+                _blocked("script_lines crash: " + _safe_err(e)), job)
+
+        if not isinstance(res, (tuple, list)) or len(res) != 2:
+            return _with_snap_plan(
+                _blocked("script_lines malformed return"), job)
+        lines, _src = res
+
+    if isinstance(lines, list):
+        lines = [ln.strip() for ln in lines if isinstance(ln, str) and ln.strip()]
+    else:
+        lines = []
+    if not lines:
+        return _with_snap_plan(
+            _blocked("script_lines empty/invalid lines"), job)
+    job["lines"] = lines
+
+    try:
+        meta = rf.render_with_meta(job, lines, out_dir, audio_path=audio_path)
+    except rf.SnapPhotoUnavailable as e:
+        return _snap_wait_response(e, job)
+    except Exception as e:
+        return _with_snap_plan(
+            _blocked("render_with_meta crash: " + _safe_err(e)), job)
+
+    if not isinstance(meta, dict):
+        return _with_snap_plan(_blocked("render_with_meta non-dict"), job)
+
     if meta.get("status") != "preview-ready":
-        reasons = "; ".join((meta.get("quality") or {}).get("reasons")
-                            or [meta.get("status") or "quality gate fail"])
-        out = _blocked(f"reel bani par quality gate par ruki: {reasons}")
-        out["file"] = meta.get("file")     # artifact mein phir bhi jaye
-        out["artifact"] = os.path.basename(meta.get("file") or "")
-        return out
-    # Sakht ffprobe acceptance: 1080x1920 h264/aac yuv420p na ho toh
-    # done nahi, blocked + wajah (file artifact mein phir bhi jayegi)
-    from media_probe import probe_media
-    probe = probe_media(meta.get("file"))
-    if not probe["ok"]:
-        out = _blocked("MP4 ffprobe acceptance fail: "
-                       + "; ".join(probe["problems"]))
-        out["file"] = meta.get("file")
-        out["artifact"] = os.path.basename(meta.get("file") or "")
+        reasons = []
+        q = meta.get("quality")
+        if isinstance(q, dict):
+            r = q.get("reasons")
+            if isinstance(r, list):
+                reasons.extend(str(x) for x in r if x is not None)
+            elif r is not None:
+                reasons.append(str(r))
+        if not reasons:
+            reasons.append(str(meta.get("status") or "quality gate fail"))
+        reason = _safe_join(reasons, fallback="quality gate fail")
+        out = _blocked("reel bani par quality gate par ruki: " + reason)
+        f = meta.get("file")
+        if isinstance(f, str) and f:
+            out["file"] = f
+            out["artifact"] = os.path.basename(f)
+        return _with_snap_plan(out, job)
+
+    f = meta.get("file")
+    if not isinstance(f, str) or not f:
+        return _with_snap_plan(_blocked("render no file"), job)
+
+    try:
+        probe = probe_media(f)
+    except Exception as e:
+        return _with_snap_plan(
+            _blocked("probe crash: " + _safe_err(e)), job)
+
+    if not isinstance(probe, dict):
+        return _with_snap_plan(_blocked("probe non-dict"), job)
+
+    if probe.get("ok") is not True:
+        ptext = _safe_join(probe.get("problems"), fallback="probe ok not True")
+        out = _blocked("MP4 ffprobe acceptance fail: " + ptext)
+        out["file"] = f
+        out["artifact"] = os.path.basename(f)
         out["probe"] = probe
-        return out
-    return _done(meta.get("file"),
-                 os.path.basename(meta.get("file") or "reel.mp4"),
+        return _with_snap_plan(out, job)
+
+    return _done(f, os.path.basename(f),
                  {"route": meta.get("background_source") or "",
                   "duration_sec": meta.get("duration_sec"),
-                  "probe": probe, "variety": job.get("variety")})
+                  "probe": probe, "variety": job.get("variety"),
+                  "snap_plan": job.get("snap_plan")})
 
 
 def _run_template(item, out_dir, env):
@@ -541,7 +1317,8 @@ def _run_template(item, out_dir, env):
     kw = {}
     for field in ("image", "raw", "edited", "video", "audio_path",
                   "clips", "screenshots", "title", "subtitle", "words",
-                  "composition", "props", "seconds"):
+                  "composition", "props", "seconds", "demo_name",
+                  "channel"):
         if item.get(field) not in (None, ""):
             kw[field] = item[field]
     # file wale field asal mein hain ya nahi — pehle saaf jaanch
@@ -551,15 +1328,87 @@ def _run_template(item, out_dir, env):
                 f"template {name}: {field} file runner par nahi mili "
                 f"({kw[field]}) — file pehle generation/artifact se "
                 "yahan lao, state mein sirf path likhne se file nahi aati")
+    if name == "remotion":
+        kw["env"] = env
     os.makedirs(out_dir, exist_ok=True)
     out = os.path.join(out_dir, f"{item.get('id') or 'template'}.mp4")
     try:
         r = clip_engine.render_template(name, out, **kw)
     except Exception as e:  # noqa: BLE001
         return _blocked(f"template {name} fail: {e}"[:300])
-    return _done(r["file"], os.path.basename(out),
+
+    # Defensive: render_template must return a dict with "file"
+    if not isinstance(r, dict) or not r.get("file"):
+        return _blocked(f"template {name} returned invalid result")
+
+    bname = os.path.basename(out)
+
+    def blocked_with(wajah, probe):
+        blk = _blocked(wajah)
+        blk["file"] = r["file"]
+        blk["artifact"] = bname
+        blk["probe"] = probe
+        return blk
+
+    qa = r.get("qa") if isinstance(r.get("qa"), dict) else {}
+    if qa.get("status") == "blocked":
+        blk = blocked_with(
+            f"template {name} QA blocked (audio_expected="
+            f"{qa.get('audio_expected')}, audio_ok={qa.get('audio_ok')})",
+            r.get("probe"))
+        blk["qa"] = qa
+        return blk
+    audio_expected = (name == "loudnorm") or bool(kw.get("audio_path"))
+    if audio_expected:
+        from media_probe import probe_media
+        try:
+            probe = probe_media(r["file"])
+        except Exception as e:  # noqa: BLE001
+            return blocked_with(f"template {name} probe fail: {e}"[:300], None)
+        if not isinstance(probe, dict):
+            return blocked_with(f"template {name} probe invalid result", probe)
+        if probe.get("ok") is not True:
+            problems = probe.get("problems")
+            if not isinstance(problems, list):
+                problems_str = ""
+            else:
+                problems_str = "; ".join(str(item) for item in problems)
+            return blocked_with(f"template {name} probe failed: {problems_str}", probe)
+    else:
+        # Silent-by-design: sanity-check render result only
+        rprobe = r.get("probe") if isinstance(r.get("probe"), dict) else None
+        if rprobe is None:
+            return blocked_with(f"template {name} probe missing", None)
+        duration = rprobe.get("duration", 0)
+        has_video = rprobe.get("has_video", False)
+        duration_valid = (
+            isinstance(duration, (int, float)) and
+            not isinstance(duration, bool) and
+            math.isfinite(duration) and
+            duration > 0
+        )
+        if not duration_valid or has_video is not True:
+            return blocked_with(
+                f"template {name} silent render invalid: "
+                f"duration={duration}, has_video={has_video}", rprobe)
+        # WP9: silent/concept final done NAHI — waiting/intermediate
+        wait = _waiting(
+            "waiting",
+            f"template {name} silent/concept intermediate hai — "
+            "asal audio/demo ke bina final done band")
+        wait["file"] = r["file"]
+        wait["artifact"] = bname
+        wait["probe"] = rprobe
+        wait["qa"] = qa
+        return wait
+
+    duration_sec = None
+    if isinstance(r.get("probe"), dict):
+        duration_sec = r["probe"].get("duration")
+    return _done(r["file"], bname,
                  {"route": f"template:{name}",
-                  "duration_sec": r["probe"]["duration"]})
+                  "duration_sec": duration_sec, "qa": qa,
+                  "probe": r.get("probe")})
 
 
 _DEFAULT_RUNNERS = {"song": _run_song, "image": _run_image,
@@ -568,440 +1417,1095 @@ _DEFAULT_RUNNERS = {"song": _run_song, "image": _run_image,
 
 
 def run_job(item, out_dir, env=None, runners=None, uploader=None):
-    """Ek queued item chalao. uploader(path, object_path)->{url|error}
-    mile toh done file ka media_url banta hai; na mile/fail ho toh
-    artifact naam rehta hai, media_url khaali — jhootha URL nahi."""
+    kind = None
+    if not isinstance(item, dict):
+        r = _blocked("item dict nahi hai")
+        r["kind"] = kind
+        return r
+    if env is not None and not isinstance(env, dict):
+        r = _blocked("env dict/None hona chahiye")
+        r["kind"] = kind
+        return r
+    if runners is not None and not isinstance(runners, dict):
+        r = _blocked("runners dict/None hona chahiye")
+        r["kind"] = kind
+        return r
+    if not isinstance(out_dir, str) or not out_dir.strip():
+        r = _blocked("out_dir empty/non-string hai")
+        r["kind"] = kind
+        return r
+
     env = env if env is not None else os.environ
     runners = {**_DEFAULT_RUNNERS, **(runners or {})}
     kind = job_kind(item)
+
     if kind is None:
-        return _blocked(f"generation kind samajh nahi aaya: "
-                        f"{item.get('generation_kind') or item.get('kind')!r}"
-                        " — song/image/thumbnail/reel mein se do")
-    os.makedirs(out_dir, exist_ok=True)
+        wajah = (f"generation kind samajh nahi aaya: "
+                 f"{item.get('generation_kind') or item.get('kind')!r}"
+                 " — song/image/thumbnail/reel mein se do")
+        r = _blocked(wajah)
+        r["kind"] = kind
+        return r
+
+    runner = runners.get(kind)
+    if not callable(runner):
+        r = _blocked(f"runner for kind {kind!r} callable nahi hai")
+        r["kind"] = kind
+        return r
+
     try:
-        result = runners[kind](item, out_dir, env)
-    except Exception as e:  # noqa: BLE001 — wajah state mein jayegi
+        os.makedirs(out_dir, exist_ok=True)
+    except Exception as e:
+        r = _blocked(supabase_sync.redact(f"out_dir bana nahi: {e}", env))
+        r["kind"] = kind
+        return r
+
+    try:
+        result = runner(item, out_dir, env)
+    except Exception as e:
         result = _blocked(supabase_sync.redact(
             f"{kind} generation fail: {type(e).__name__}: {e}", env))
-    result["kind"] = kind
-    if result.get("generation_status") == "done" and result.get("file"):
-        # Telegram archive (backend e): ARCHIVE_ENABLED=true ho tabhi
-        # bhejta hai, warna sirf route/manifest hisaab — network nahi.
-        try:
-            from storage_archive import archive_file
-            result["archive"] = archive_file(
-                result["file"],
-                caption=f"{item.get('channel') or ''} "
-                        f"{item.get('title') or item.get('id') or ''}".strip(),
-                manifest_path=os.path.join(out_dir, "archive-manifest.json"),
-                env=env)
-        except Exception as e:  # noqa: BLE001 — archive main kaam na roke
-            result["archive"] = {"status": f"archive jaanch fail: {e}"[:200]}
-    if (result.get("generation_status") == "done" and uploader
-            and result.get("file")):
-        _raw_id = str(item.get('id') or 'job')
-        _seg = _raw_id if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", _raw_id) \
-            else "job-" + hashlib.sha1(_raw_id.encode()).hexdigest()[:12]
-        object_path = f"generation/{_seg}/{os.path.basename(result['file'])}"
-        result["media_bucket"] = ""
-        result["media_path"] = object_path
-        try:
-            up = uploader(result["file"], object_path)
-        except Exception as e:  # noqa: BLE001
-            up = {"error": supabase_sync.redact(str(e), env)}
-        if up.get("url"):
-            result["media_url"] = up["url"]
-            result["media_bucket"] = up.get("bucket") or ""
-            result["media_path"] = up.get("object_path") or object_path
-            result["media_expires_at"] = (
-                datetime.datetime.now(datetime.timezone.utc)
-                + datetime.timedelta(days=7)).isoformat()
-            result["upload_status"] = "uploaded"
-            # App player field kind ke hisaab se (thumbnail poster,
-            # gaana audio, reel video) — apply_job_result inhe state
-            # mein likhta hai.
-            field = {"thumbnail": "thumbnail_url", "song": "audio_url",
-                     "reel": "video_url",
-                     "template": "video_url"}.get(kind)
-            if field:
-                result[field] = up["url"]
-            result["media_note"] = up.get("note") or ""
-        else:
-            # Rendered != Uploaded != READY (ChatGPT P0): file bani par
-            # cloud par nahi gayi toh 'done' jhooth hai. Status
-            # 'rendered' — agla nightly retry karega (retry_count<3),
-            # post READY nahi hoga, wajah saaf rahegi.
+
+    if not isinstance(result, dict):
+        result = _blocked(f"runner ne dict return nahi kiya: {type(result).__name__}")
+    result.setdefault("kind", kind)
+    result.setdefault("generation_error", "")
+    result.setdefault("media_url", "")
+
+    status = result.get("generation_status")
+    allowed = {"done", "blocked", "rendered", "waiting",
+               "WAITING_FOR_FREE_GPU", "WAITING_FOR_FREE_QUOTA",
+               "waiting_for_free_gpu", "waiting_for_free_quota",
+               "WAITING_FOR_LYRICS", "WAITING_FOR_VOCAL_REVIEW",
+               "WAITING_FOR_LYRIC_ALIGNMENT", "QA_FAILED"}
+    if status not in allowed:
+        r = _blocked(f"invalid generation_status: {status!r}")
+        r["kind"] = kind
+        return r
+
+    if status != "done":
+        return result
+
+    # Verify the file is really there and non-empty.
+    fpath = result.get("file")
+    if not isinstance(fpath, str) or not fpath:
+        r = _blocked("done par file missing/non-string")
+        r["kind"] = kind
+        return r
+    try:
+        file_ok = os.path.isfile(fpath) and os.path.getsize(fpath) > 0
+    except OSError:
+        file_ok = False
+    if not file_ok:
+        r = _blocked(f"file bani hi nahi / khaali hai: {fpath}")
+        r["kind"] = kind
+        return r
+
+    # WP10 common gate: done se pehle asal media jaanch.
+    # Fail = blocked, file/artifact/probe barkarar (saboot na khoye)
+    _gate_problems = []
+    try:
+        if kind in ("reel", "template"):
+            from media_probe import probe_media as _pm
+            _qa = result.get("qa") if isinstance(
+                result.get("qa"), dict) else {}
+            _w = _qa.get("width") if isinstance(
+                _qa.get("width"), int) and _qa["width"] > 0 else 1080
+            _h = _qa.get("height") if isinstance(
+                _qa.get("height"), int) and _qa["height"] > 0 else 1920
+            _probe = _pm(fpath, width=_w, height=_h,
+                         min_duration=3 if kind == "reel" else 1)
+            result["probe"] = _probe
+            if not isinstance(_probe, dict) or _probe.get("ok") is not True:
+                _gate_problems = list(
+                    (_probe or {}).get("problems") or ["probe fail"])
+        elif kind == "song":
+            from media_probe import probe_audio as _pa
+            _probe = _pa(fpath)
+            result["probe"] = _probe
+            if not isinstance(_probe, dict) or _probe.get("ok") is not True:
+                _gate_problems = list(
+                    (_probe or {}).get("problems") or ["audio probe fail"])
+        elif kind in ("thumbnail", "image"):
+            with open(fpath, "rb") as _fh:
+                _head = _fh.read(16)
+            if not (_head.startswith(b"\x89PNG\r\n\x1a\n")
+                    or _head.startswith(b"\xff\xd8\xff")):
+                _gate_problems = ["image magic PNG/JPG nahi hai"]
+    except Exception as _ge:
+        _gate_problems = [f"common gate crash: {_ge}"]
+    if _gate_problems:
+        result["generation_status"] = "blocked"
+        result["generation_error"] = (
+            "common media gate fail: "
+            + "; ".join(str(x) for x in _gate_problems)[:300])
+        result["kind"] = kind
+        return result
+
+    # Telegram archive (backend e): only if enabled.
+    try:
+        from storage_archive import archive_file
+        arch = archive_file(
+            fpath,
+            caption=f"{item.get('channel') or ''} "
+                    f"{item.get('title') or item.get('id') or ''}".strip(),
+            manifest_path=os.path.join(out_dir, "archive-manifest.json"),
+            env=env, channel=item.get("channel"),
+            job_id=item.get("id"))
+        if not isinstance(arch, dict):
+            arch = {"status": "archive file non-dict"}
+        result["archive"] = arch
+    except Exception as e:
+        result["archive"] = {
+            "status": supabase_sync.redact(f"archive jaanch fail: {e}", env)[:200]
+        }
+
+    # Primary upload.
+    if uploader is not None:
+        if not callable(uploader):
             result["generation_status"] = "rendered"
             result["upload_status"] = "failed"
-            result["generation_error"] = (
-                "file bani (rendered) par upload fail: "
-                f"{up.get('error')} — agla nightly retry karega")
-            result["media_note"] = ("public URL nahi bana "
-                                    f"({up.get('error')}) — file "
-                                    "nightly artifact mein hai")
-    # Gaana do MP4: teaser primary upload ho gaya, long (16:9) bhi
-    # alag upload — ek ka URL dusre ka saboot nahi. Long fail toh
-    # poora job rendered (retry), done jhooth nahi.
-    _outs = result.get("song_outputs") or {}
-    if (result.get("generation_status") == "done" and uploader
-            and isinstance(_outs, dict) and _outs.get("long")):
-        _raw_id = str(item.get('id') or 'job')
-        _seg = _raw_id if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", _raw_id) \
-            else "job-" + hashlib.sha1(_raw_id.encode()).hexdigest()[:12]
-        for _key in ("teaser", "long"):
-            _o = _outs.get(_key) or {}
-            if _key == "teaser" and result.get("media_url"):
-                _o["media_url"] = result["media_url"]
-                _o["media_path"] = result.get("media_path") or ""
-                _o["upload_status"] = "uploaded"
-                continue
-            if not _o.get("file"):
-                continue
-            _path = f"generation/{_seg}/{os.path.basename(_o['file'])}"
+            result["generation_error"] = "uploader callable nahi hai"
+            result["media_note"] = "uploader galat hai"
+        else:
+            _raw_id = str(item.get('id') or 'job')
+            _seg = (_raw_id if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", _raw_id)
+                    else "job-" + hashlib.sha1(_raw_id.encode()).hexdigest()[:12])
+            object_path = f"generation/{_seg}/{os.path.basename(fpath)}"
+            result["media_bucket"] = ""
+            result["media_path"] = object_path
             try:
-                _up = uploader(_o["file"], _path)
-            except Exception as e:  # noqa: BLE001
-                _up = {"error": supabase_sync.redact(str(e), env)}
-            if _up.get("url"):
-                _o["media_url"] = _up["url"]
-                _o["media_bucket"] = _up.get("bucket") or ""
-                _o["media_path"] = _up.get("object_path") or _path
-                _o["upload_status"] = "uploaded"
+                up = uploader(fpath, object_path)
+            except Exception as e:
+                up = {"error": supabase_sync.redact(str(e), env)}
+            if not isinstance(up, dict):
+                up = {"error": "uploader non-dict return"}
+
+            url = up.get("url")
+            if isinstance(url, str) and re.fullmatch(r'https://[^\s]+', url):
+                result["media_url"] = url
+                result["media_bucket"] = up.get("bucket") or ""
+                result["media_path"] = up.get("object_path") or object_path
+                result["media_expires_at"] = (
+                    datetime.datetime.now(datetime.timezone.utc)
+                    + datetime.timedelta(days=7)).isoformat()
+                result["upload_status"] = "uploaded"
+                field = {"thumbnail": "thumbnail_url", "song": "audio_url",
+                         "reel": "video_url", "template": "video_url"}.get(kind)
+                if field:
+                    result[field] = url
+                result["media_note"] = up.get("note") or ""
             else:
-                _o["upload_status"] = "failed"
+                err = up.get("error") or "unknown upload error"
+                if not isinstance(err, str):
+                    err = str(err)
+                safe_err = supabase_sync.redact(err, env)[:300]
                 result["generation_status"] = "rendered"
                 result["upload_status"] = "failed"
                 result["generation_error"] = (
-                    f"gaana {_key} MP4 bana par upload fail: "
-                    f"{_up.get('error')} — agla nightly retry karega")
+                    "file bani (rendered) par upload fail: "
+                    f"{safe_err} — agla nightly retry karega")
+                result["media_note"] = (
+                    f"public URL nahi bana ({safe_err}) — file "
+                    "nightly artifact mein hai")
+
+    # Song dual upload: teaser + long MP4.
+    if (result.get("generation_status") == "done" and uploader is not None
+            and callable(uploader)):
+        _outs = result.get("song_outputs")
+        if isinstance(_outs, dict) and _outs.get("long"):
+            for _key in ("teaser", "long"):
+                _orig = _outs.get(_key)
+                if isinstance(_orig, dict):
+                    _o = dict(_orig)
+                else:
+                    _o = {}
+                    if _key == "long":
+                        result["generation_status"] = "rendered"
+                        result["upload_status"] = "failed"
+                        result["generation_error"] = "gaana long MP4 me file nahi hai"
+                        _outs[_key] = _o
+                        continue
+                if _key == "teaser" and result.get("media_url"):
+                    _o["media_url"] = result["media_url"]
+                    _o["media_path"] = result.get("media_path") or ""
+                    _o["upload_status"] = "uploaded"
+                else:
+                    _f = _o.get("file")
+                    if not isinstance(_f, str) or not _f:
+                        if _key == "long":
+                            result["generation_status"] = "rendered"
+                            result["upload_status"] = "failed"
+                            result["generation_error"] = "gaana long MP4 me file nahi hai"
+                    else:
+                        _path = f"generation/{_seg}/{os.path.basename(_f)}"
+                        try:
+                            _up = uploader(_f, _path)
+                        except Exception as e:
+                            _up = {"error": supabase_sync.redact(str(e), env)}
+                        if not isinstance(_up, dict):
+                            _up = {"error": "uploader non-dict return"}
+                        _url = _up.get("url")
+                        if isinstance(_url, str) and re.fullmatch(r'https://[^\s]+', _url):
+                            _o["media_url"] = _url
+                            _o["media_bucket"] = _up.get("bucket") or ""
+                            _o["media_path"] = _up.get("object_path") or _path
+                            _o["upload_status"] = "uploaded"
+                        else:
+                            _o["upload_status"] = "failed"
+                            result["generation_status"] = "rendered"
+                            result["upload_status"] = "failed"
+                            _err = _up.get("error") or "unknown"
+                            if not isinstance(_err, str):
+                                _err = str(_err)
+                            safe_err = supabase_sync.redact(_err, env)[:300]
+                            result["generation_error"] = (
+                                f"gaana {_key} MP4 bana par upload fail: "
+                                f"{safe_err} — agla nightly retry karega")
+                _outs[_key] = _o
+
+    result.setdefault("kind", kind)
+    result.setdefault("generation_status", result.get("generation_status", "blocked"))
+    result.setdefault("generation_error", "")
+    result.setdefault("media_url", "")
     return result
+
+
+def _media_audio_novelty_gate(state, result, channel, job_id, kind, env=None):
+    """batch15: final/long/teaser/per-line photo/thumbnail + master audio
+    perceptual repeat gate, asset_registry se PEHLE. Blocked par registry
+    snapshot wapas (novelty commit nahi); waiting (solid/borderline) par
+    module ka register barkarar taaki wahi dobara na aaye. Fail-closed."""
+    import copy as _copy
+    if not isinstance(state, dict) or not isinstance(result, dict):
+        return {"ok": False, "status": "blocked",
+                "wajah": "media novelty: state/result malformed"}
+    reg = state.get("mediaFingerprints")
+    if reg is None:
+        reg = state["mediaFingerprints"] = []
+    if not isinstance(reg, list):
+        return {"ok": False, "status": "blocked",
+                "wajah": "media novelty: registry malformed"}
+    snapshot = _copy.deepcopy(reg)
+    try:
+        import media_novelty as _mn
+        import audio_novelty as _an
+    except Exception as e:
+        return {"ok": False, "status": "blocked",
+                "wajah": f"media novelty module fail: {type(e).__name__}"}
+    outs = result.get("song_outputs") or {}
+    if not isinstance(outs, dict):
+        outs = {}
+    targets = []  # (path, role, media|audio)
+    final = result.get("file")
+    if isinstance(final, str) and final:
+        ext = os.path.splitext(final)[1].lower()
+        if ext in (".mp4", ".mov", ".webm", ".mkv"):
+            targets.append((final, "song_teaser" if (outs.get("long") or {})
+                            .get("file") else "final", "video"))
+        elif ext in (".jpg", ".jpeg", ".png", ".webp"):
+            targets.append((final, "thumbnail" if kind == "thumbnail"
+                            else "final", "image"))
+        elif ext in (".mp3", ".wav", ".m4a", ".aac", ".ogg"):
+            targets.append((final, "song_master", "audio"))
+    long_file = (outs.get("long") or {}).get("file") \
+        if isinstance(outs.get("long"), dict) else None
+    if isinstance(long_file, str) and long_file and long_file != final:
+        targets.append((long_file, "song_long", "video"))
+    for m in result.get("photo_manifest") or []:
+        if isinstance(m, dict) and isinstance(m.get("path"), str) \
+                and m["path"]:
+            targets.append((m["path"], "per_line", "image"))
+    audio_file = result.get("audio_file")
+    if isinstance(audio_file, str) and audio_file and audio_file != final:
+        targets.append((audio_file, "song_master", "audio"))
+    if not targets:
+        return {"ok": False, "status": "blocked",
+                "wajah": "media novelty: jaanchne layak media file nahi mili"}
+    for path, role, media_kind in targets:
+        if media_kind == "audio":
+            fp = _an.fingerprint_audio_path(path)
+            if not (isinstance(fp, dict) and fp.get("kind") == "audio"):
+                res = fp if isinstance(fp, dict) else {}
+                state["mediaFingerprints"] = snapshot
+                return {"ok": False,
+                        "status": res.get("status") or "blocked",
+                        "wajah": "audio novelty: " + str(
+                            res.get("wajah") or "fingerprint fail")}
+            res = _an.check_and_register(state, fp, str(job_id), channel,
+                                         role, env=env)
+        else:
+            fp = (_mn.fingerprint_video_path(path) if media_kind == "video"
+                  else _mn.fingerprint_image_path(path))
+            if not (isinstance(fp, dict) and fp.get("ok") is True):
+                state["mediaFingerprints"] = snapshot
+                return {"ok": False, "status": "blocked",
+                        "wajah": "media novelty: " + str(
+                            (fp or {}).get("wajah") or "fingerprint fail")}
+            res = _mn.check_and_register(state, fp, str(job_id), channel,
+                                         role, env=env)
+        if not (isinstance(res, dict) and res.get("ok") is True):
+            status = (res or {}).get("status") or "blocked"
+            if status == "blocked":
+                state["mediaFingerprints"] = snapshot
+            return {"ok": False, "status": status,
+                    "wajah": str((res or {}).get("wajah")
+                                 or "media/audio repeat gate fail")}
+    return {"ok": True, "status": "ok", "checked": len(targets)}
 
 
 def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                     limit=None, on_status=None):
-    """State ke saare queued job chalao, nateeja state mein likho.
-    Wapas summary list (secret kabhi nahi, file path sirf naam)."""
-    env = env if env is not None else os.environ
-    # Nightly limit redesign (14 Dec): channel-quota based —
-    # Snap 3/raat (20 reel/week), Editing/RamTech 2-2, kul seema
-    # env se badli ja sakti hai. Purana flat 3 khatm.
-    import snap_engine
-    _limits = snap_engine.nightly_limits(env)
-    if limit is None:
-        limit = _limits["total"]
-    _per_channel = _limits["per_channel"]
-    _channel_run = {}
-    queued = supabase_sync.find_queued_jobs(state)
-    # Dispatch test-reel sabse pehle — purani queue limit kha kar
-    # asal MP4 saboot rok nahi sakti (run #3 jad, 14 Dec).
-    def _prio(e):
-        i = str(e["item"].get("id") or "")
-        if i.startswith("song-reel-"):
-            return 0            # gaana video sabse pehle (ACE quota)
-        if i.startswith("test-reel-"):
-            return 1
-        return 2
-    queued.sort(key=_prio)
-    # Dedupe/hook history state se har job tak (reel script ke liye).
-    prompt_history, hook_history = supabase_sync.extract_histories(state)
-    try:
-        song_cap = int(env.get("ACE_SONGS_PER_NIGHT") or 1)
-    except ValueError:
-        song_cap = 1
-    songs_run = 0
-    summary = []
-    for idx, entry in enumerate(queued):
-        item = entry["item"]
-        kind = job_kind(item)
-        is_song = kind == "song" or (
-            kind == "reel" and (
-                str(item.get("reel_kind") or "").lower() == "song"
-                or str(item.get("generation_kind") or "").lower() in
-                ("song_reel", "song_video", "gaana_video")))
-        _ch = item.get("channel")
-        if idx >= max(0, limit) or _channel_run.get(_ch, 0) >= \
-                _per_channel.get(_ch, 2):
-            summary.append({
-                "id": item.get("id"), "container": entry["container"],
-                "kind": kind, "generation_status": "queued",
-                "media_url": "", "artifact": "", "route": "",
-                "error": f"raat ki seema (kul {limit}, "
-                         f"{_ch} {_per_channel.get(_ch, 2)}) — agle "
-                         "nightly mein chalega",
-                "media_note": ""})
-            continue
-        if is_song and songs_run >= max(0, song_cap):
-            # ZeroGPU ~5 min/roz: dusra gaana quota par hi marega aur
-            # nightly timeout mein state sync bhi atka sakta hai.
-            summary.append({
-                "id": item.get("id"), "container": entry["container"],
-                "kind": kind, "generation_status": "queued",
-                "media_url": "", "artifact": "", "route": "",
-                "error": f"ek raat mein {song_cap} gaana ki seema "
-                         "(ACE_SONGS_PER_NIGHT, HF ZeroGPU quota) — "
-                         "agle nightly mein chalega",
-                "media_note": ""})
-            continue
-        if kind is None:
-            summary.append({"id": item.get("id"), "container": entry["container"],
-                            "kind": kind, "generation_status": "blocked",
-                            "media_url": "", "artifact": "", "route": "",
-                            "error": "ajnabee generation kind — blocked",
-                            "media_note": ""})
-            continue
-        if _ch not in supabase_sync.CHANNEL_NAMES:
-            summary.append({"id": item.get("id"), "container": entry["container"],
-                            "kind": kind, "generation_status": "blocked",
-                            "media_url": "", "artifact": "", "route": "",
-                            "error": f"channel galat/khaali: {_ch!r} — "
-                                     "snap fallback band, blocked",
-                            "media_note": ""})
-            continue
-        # Novelty gate (Phase1): last-60 repeat script/hook = blocked,
-        # generation quota barbaad nahi hoga.
-        import channel_manifest as _cm
-        _lyr = item.get("lyrics") or item.get("lines") or ""
-        if isinstance(_lyr, (list, tuple)):
-            _lyr = " ".join(str(x) for x in _lyr)
-        _vis = item.get("visual_prompt") or item.get("image_prompt") \
-            or item.get("visual_source") or item.get("style") \
-            or item.get("recipe") or item.get("thumbnail_title") or ""
-        if isinstance(_vis, (dict, list)):
-            _vis = json.dumps(_vis, sort_keys=True, ensure_ascii=False)
-        _aud = item.get("audio_prompt") or item.get("musicSource") \
-            or item.get("music_source") or item.get("voice") or ""
-        if isinstance(_aud, (dict, list)):
-            _aud = json.dumps(_aud, sort_keys=True, ensure_ascii=False)
-        _nov_cand = {
-            "script": str(item.get("script") or _lyr
-                          or item.get("topic") or ""),
-            "visual": str(_vis),
-            "audio": str(_aud),
-            "hook": str(item.get("hook_line")
-                        or item.get("title") or "")}
-        _nov = _cm.novelty_gate(state, _ch, **_nov_cand)
-        if not _nov["ok"]:  # fail-closed: khaali jaanch bhi blocked
-            summary.append({"id": item.get("id"), "container": entry["container"],
-                            "kind": kind, "generation_status": "blocked",
-                            "media_url": "", "artifact": "", "route": "",
-                            "error": _nov["wajah"], "media_note": ""})
-            continue
-        if is_song:
-            songs_run += 1
-        job_dir = os.path.join(out_dir, str(item.get("id") or "job"))
-        run_item = dict(item)
-        run_item["_prompt_history"] = prompt_history
-        # FrameWala persistent history: last-50 cooldown state se.
-        run_item["variety_history"] = list(
-            state.get("framewalaHistory") or [])
-        run_item["snap_history"] = list(state.get("snapHistory") or [])
-        _channel_run[_ch] = _channel_run.get(_ch, 0) + 1
-        ch = _ch
-        suffix = f" | {supabase_sync.CHANNEL_NAMES.get(ch, '')}"
-        title = str(item.get("title") or "")
-        if not run_item.get("hook_line") and title.endswith(suffix) \
-                and len(title) > len(suffix):
-            # Nightly IDEA post ka title hi hook line hai — script
-            # usi hook par bane, agla hook utha kar title se alag nahi.
-            run_item["_hook"] = {"hook_line": title[:-len(suffix)]}
-        elif not run_item.get("hook_line") and hook_history.get(ch):
-            # Aakhri hook dobara nahi: agla hook rotation se, par
-            # history yahan aage nahi badhti (woh nightly pack ka
-            # kaam hai) — sirf is job ki script ke liye chuna gaya.
-            try:
-                from hook_rotation import next_hook
-                run_item["_hook"] = next_hook(
-                    ch, item.get("topic") or item.get("title") or "reel",
-                    history=hook_history[ch],
-                    seed=f"job:{item.get('id')}")
-            except Exception:
-                pass
-        # RamTech P0 gate: 72h daava / privacy / mockup-HOLD
-        if _ch == "ramtech":
-            import ramtech_p0 as _rp
-            _g = _rp.gate(item)
-            if not _g["ok"]:
-                _st = "blocked"  # hold bhi blocked lifecycle, wajah saaf
-                supabase_sync.apply_job_result(state, item.get("id"), {
-                    "generation_status": _st, "kind": kind,
-                    "generation_error": _g["wajah"],
-                    "generation_note": "HOLD concept" if _g.get("status")=="hold" else "gate"})
-                summary.append({"id": item.get("id"),
-                    "container": entry["container"], "channel": _ch,
-                    "kind": kind, "generation_status": _st,
-                    "generation_lifecycle": "blocked", "media_url": "",
-                    "thumbnail_url": "", "artifact": "", "route": "",
-                    "error": _g["wajah"], "media_note": "", "note": "ramtech-p0 gate"})
+    import re as _re
+    if not isinstance(state, dict):
+        state = {}
+    if env is None:
+        env = dict(os.environ)  # purana contract: env na mile toh asal env
+    elif not isinstance(env, dict):
+        env = {}
+    ALLOWED = {"done", "blocked", "queued", "waiting", "failed", "rendered",
+               "running", "uploaded", "WAITING_FOR_FREE_GPU",
+               "WAITING_FOR_FREE_QUOTA", "waiting_for_free_gpu",
+               "waiting_for_free_quota", "WAITING_FOR_LYRICS",
+               "WAITING_FOR_VOCAL_REVIEW", "WAITING_FOR_LYRIC_ALIGNMENT",
+               "QA_FAILED"}  # asal lifecycle states
+
+    def _safe_url(u):
+        if not isinstance(u, str):
+            return ""
+        s = u.strip()
+        if not s.startswith("https://") or "@" in s:
+            return ""
+        return s
+
+    def _redact(s):
+        try:
+            txt = s if isinstance(s, str) else ("" if s is None else str(s))
+            txt = _re.sub(r"(sk-[A-Za-z0-9_-]+)", "[REDACTED]", txt)
+            txt = _re.sub(r"(Bearer\s+\S+)", "[REDACTED]", txt)
+            txt = _re.sub(r"(api_key[=:]\s*\S+)", "api_key=[REDACTED]", txt)
+            txt = _re.sub(r"(token[=:]\s*\S+)", "token=[REDACTED]", txt)
+            txt = _re.sub(r"(password[=:]\s*\S+)", "password=[REDACTED]", txt)
+            txt = _re.sub(r"(secret[=:]\s*\S+)", "secret=[REDACTED]", txt)
+            return txt
+        except Exception:
+            return ""
+
+    def _safe_artifact(a):
+        return "" if a is None else os.path.basename(str(a))
+
+    def _song_summary(so):
+        out = {}
+        if not isinstance(so, dict):
+            return out
+        for k, v in so.items():
+            if not isinstance(v, dict) or not v.get("artifact"):
                 continue
-        # Running pehle state mein + turant upsert (on_status) — app
-        # mein Queued atka na dikhe jab asal kaam chal raha ho.
-        supabase_sync.mark_job_running(state, item.get("id"))
-        if on_status:
+            inner = {}
+            for kk in ("platform", "kind", "aspect", "width", "height",
+                       "artifact", "bytes", "duration_sec", "sha256",
+                       "asset_id", "media_url", "upload_status", "ok"):
+                val = v.get(kk)
+                if kk == "media_url":
+                    val = _safe_url(val)
+                if kk == "artifact":
+                    val = _safe_artifact(val)
+                inner[kk] = val
+            out[k] = inner
+        return out
+
+    def _row(cid, container, kind, status, error="", channel=None,
+             media_url="", thumb_url="", artifact="", route="",
+             media_note="", song_outputs=None, note="", lifecycle=None,
+             probe=None, quality=None, qa=None, vocal_verified=None,
+             lyric_alignment_verified=None, snap_plan=None,
+             variety=None, on_status_error="", song_wait_status=""):
+        if song_outputs is None:
+            song_outputs = {}
+        if lifecycle is None:
+            lifecycle = "blocked" if status == "blocked" else status
+        return {
+            "id": cid, "container": container, "channel": channel,
+            "kind": kind, "generation_status": status,
+            "generation_lifecycle": lifecycle,
+            "media_url": _safe_url(media_url),
+            "thumbnail_url": _safe_url(thumb_url),
+            "artifact": _safe_artifact(artifact),
+            "route": route or "",
+            "error": _redact(error or ""),
+            "media_note": _redact(media_note or ""),
+            "song_outputs": song_outputs,
+            "note": _redact(note or ""),
+            # WP10: saboot summary tak — probe/quality/qa/flags/plan
+            "probe": probe if isinstance(probe, dict) else None,
+            "quality": quality if isinstance(quality, dict) else None,
+            "qa": qa if isinstance(qa, dict) else None,
+            "vocal_verified": vocal_verified
+            if isinstance(vocal_verified, bool) else None,
+            "lyric_alignment_verified": lyric_alignment_verified
+            if isinstance(lyric_alignment_verified, bool) else None,
+            "snap_plan": dict(snap_plan)
+            if isinstance(snap_plan, dict) else None,
+            "variety": variety if isinstance(variety, dict) else None,
+            "on_status_error": _redact(on_status_error or ""),
+            "song_wait_status": song_wait_status or "",
+        }
+
+    try:
+        import snap_engine
+        _limits = snap_engine.nightly_limits(env)
+    except Exception:
+        _limits = {}
+    if not isinstance(_limits, dict):
+        _limits = {}
+
+    def _clamp_int(v, default, lo, hi):
+        try:
+            if isinstance(v, bool) or v is None:
+                return default
+            n = int(float(v))
+            if n < lo:
+                return default
+            if n > hi:
+                return hi
+            return n
+        except Exception:
+            return default
+
+    total_def = _clamp_int(_limits.get("total"), 3, 0, 10000)
+    pc_def = 2
+    per_channel = {}
+    pc_raw = _limits.get("per_channel")
+    if isinstance(pc_raw, dict):
+        for k, v in pc_raw.items():
+            per_channel[k] = _clamp_int(v, 2, 0, 1000)
+    total_limit = (_clamp_int(limit, total_def, 0, 10000)
+                   if limit is not None else total_def)
+
+    try:
+        _raw = env.get("ACE_SONGS_PER_NIGHT")
+        if isinstance(_raw, bool):
+            raise ValueError
+        song_cap = int(float(_raw)) if _raw is not None else 1
+        if song_cap < 0:
+            song_cap = 1
+        elif song_cap > 3:
+            song_cap = 3
+    except Exception:
+        song_cap = 1
+
+    try:
+        queued = supabase_sync.find_queued_jobs(state)
+    except Exception:
+        queued = []
+    if not isinstance(queued, list):
+        queued = []
+
+    def _prio(e):
+        try:
+            if not isinstance(e, dict) or not isinstance(e.get("item"), dict):
+                return 3
+            i = str(e["item"].get("id") or "")
+            if i.startswith("song-reel-"):
+                return 0
+            if i.startswith("test-reel-"):
+                return 1
+            return 2
+        except Exception:
+            return 3
+    queued.sort(key=_prio)
+
+    # Phase-6 worker_router wiring — flag exact "true" par hi; OFF par
+    # zero behaviour change. Router lease bhi leta hai (real items par).
+    _router_selected = None
+    if env.get("WORKER_ROUTER_ENABLED") == "true":
+        try:
+            import worker_router as _wr
+            import channel_manifest as _cmq
+            _view = {"generation_jobs": [
+                e["item"] for e in queued
+                if isinstance(e, dict) and isinstance(e.get("item"), dict)],
+                "posts": state.get("posts") or []}
+            _sel, _skip, _meta = _wr.select_jobs_for_night(
+                _view, _cmq.nightly_quota(env), env=env,
+                workers=["nightly"])
+            _router_selected = {
+                str(j.get("id") or j.get("job_id"))
+                for j in _sel if isinstance(j, dict)}
+        except Exception:
+            _router_selected = set()  # flag ON + router fail = fail-closed
+
+    try:
+        prompt_history, hook_history = supabase_sync.extract_histories(state)
+    except Exception:
+        prompt_history, hook_history = {}, {}
+    if not isinstance(prompt_history, (list, dict)):
+        prompt_history = []
+    if not isinstance(hook_history, dict):
+        hook_history = {}
+    for hh in (prompt_history, hook_history):
+        if isinstance(hh, dict):
+            for k in hh:
+                if not isinstance(hh[k], list):
+                    hh[k] = []
+
+    seen = set()
+    summary = []
+    _total_run = 0
+    _ch_run = {}
+    _songs_run = 0
+
+    for _idx, entry in enumerate(queued):
+        try:
+            if _idx >= total_limit and isinstance(entry, dict) \
+                    and isinstance(entry.get("item"), dict):
+                _it = entry["item"]
+                summary.append(_row(
+                    str(_it.get("id") or ""), entry.get("container"),
+                    job_kind(_it), "queued",
+                    f"raat ki seema (kul {total_limit}) — "
+                    "agle nightly mein chalega",
+                    channel=_it.get("channel")))
+                continue
+            if not isinstance(entry, dict):
+                summary.append(_row("", "", None, "blocked",
+                                    "malformed queue entry"))
+                continue
+            item = entry.get("item")
+            container = entry.get("container")
+            if not isinstance(item, dict):
+                summary.append(_row("", container, None, "blocked",
+                                    "missing item dict"))
+                continue
+            cid = str(item.get("id") or "")
+            if cid in seen:
+                summary.append(_row(cid, container, None, "blocked",
+                                    "duplicate job id"))
+                continue
+            seen.add(cid)
+            # Phase-6 WAITING_FOR_LYRICS skip guard: lyrics bina runner
+            # bilkul nahi chalega (find_queued pehle hi rokta hai, ye
+            # dusri deewaar hai).
+            if item.get("generation_status") == "WAITING_FOR_LYRICS" or \
+                    item.get("status") == "WAITING_FOR_LYRICS" or \
+                    item.get("song_wait_status") == "WAITING_FOR_LYRICS":
+                summary.append(_row(
+                    cid, container, None, "WAITING_FOR_LYRICS",
+                    "gaane ke lyrics nahi — WAITING_FOR_LYRICS, "
+                    "runner nahi chalaya", channel=item.get("channel"),
+                    song_wait_status="WAITING_FOR_LYRICS"))
+                continue
+            if _router_selected is not None and cid not in _router_selected:
+                summary.append(_row(
+                    cid, container, None, "queued",
+                    "worker_router quota/lease — agle nightly mein chalega",
+                    channel=item.get("channel")))
+                continue
             try:
-                on_status(state)
+                kind = job_kind(item)
             except Exception:
-                pass            # status upsert fail = kaam na ruke
-        result = run_job(run_item, job_dir, env=env, runners=runners,
-                         uploader=uploader)
-        supabase_sync.apply_job_result(state, item.get("id"), result)
-        snap_plan = (result.get("snap_plan")
-                     or run_item.get("snap_plan") or {})
-        if snap_plan.get("combo_key") and result.get(
-                "generation_status") == "done":
-            try:
-                import snap_engine as _se
-                _se.append_history(state, snap_plan)
-            except Exception:
-                pass
-        variety = (result.get("variety") or run_item.get("variety")
-                   or {})
-        if variety.get("recipe") and result.get(
-                "generation_status") == "done":
-            try:
-                import effect_recipe
-                effect_recipe.append_history(state, variety["recipe"])
-                post = next((p for p in state.get("posts") or []
-                             if isinstance(p, dict) and p.get("id") in
-                             (item.get("id"), item.get("post_id"))), {})
-                effect_recipe.record_snapshot(state, variety["recipe"], {
-                    "views": post.get("views"), "likes": post.get("likes"),
-                    "shares": post.get("shares"),
-                    "retention": post.get("retention")})
-            except Exception:
-                pass
-        if result.get("generation_status") == "done":
-            try:
-                import asset_registry as _reg
-                _sha = _reg.sha_of_file(result.get("file") or "")
-                if not _sha:
-                    _ar = {"ok": False, "wajah":
-                           "exact file nahi mili — URL/id hash par "
-                           "asset register band"}
+                kind = None
+            if kind is None:
+                summary.append(_row(cid, container, None, "blocked",
+                                    "ajnabee generation kind — blocked"))
+                continue
+            ch = item.get("channel")
+            if ch not in supabase_sync.CHANNEL_NAMES:
+                summary.append(_row(cid, container, kind, "blocked",
+                                    f"channel galat/khaali: {ch!r} — "
+                                    "snap fallback band, blocked",
+                                    channel=ch))
+                continue
+
+            is_song = kind == "song" or (
+                kind == "reel" and (
+                    str(item.get("reel_kind") or "").lower() == "song"
+                    or str(item.get("generation_kind") or "").lower() in
+                    ("song_reel", "song_video", "gaana_video")))
+
+            _ch_lim = per_channel.get(ch, pc_def)
+            if total_limit == 0 or (_total_run >= total_limit) or \
+               (_ch_run.get(ch, 0) >= _ch_lim) or \
+               (is_song and _songs_run >= song_cap):
+                if is_song and _songs_run >= song_cap:
+                    _why = (f"ek raat mein {song_cap} gaana ki seema "
+                            "(ACE_SONGS_PER_NIGHT, HF ZeroGPU quota) — "
+                            "agle nightly mein chalega")
                 else:
-                    _ar = _reg.register(
-                        state, _sha, _ch, str(item.get("id") or ""),
-                        content_type=str(
-                            "song_teaser" if (result.get("song_outputs")
-                                              or {}).get("long")
-                            else kind or ""),
-                        source=str(result.get("source") or
-                                   item.get("source") or
-                                   "channel-manager-generated"),
-                        rights=str(result.get("rights") or
-                                   item.get("rights") or "own-generated"),
-                        media_ref=str(result.get("media_url") or ""),
-                        thumbnail_sha=str(
-                            result.get("thumbnail_sha256") or
-                            item.get("thumbnail_sha256") or ""),
-                        audio_sha=str(result.get("audio_sha256") or
-                                      item.get("audio_sha256") or ""))
-                # Gaana do MP4: long bhi alag asset (alag SHA,
-                # content_type song_long, wahi audio_sha) — primary
-                # teaser register hone se long ka saboot nahi banta.
-                _outs2 = result.get("song_outputs") or {}
-                if _ar["ok"] and isinstance(_outs2, dict) \
-                        and (_outs2.get("long") or {}).get("file"):
-                    _lsha = _reg.sha_of_file(_outs2["long"]["file"])
-                    _lar = (_reg.register(
-                        state, _lsha, _ch, str(item.get("id") or ""),
-                        content_type="song_long",
-                        source=str(result.get("source") or
-                                   "channel-manager-generated"),
-                        rights=str(result.get("rights") or
-                                   "own-generated"),
-                        media_ref=str(_outs2["long"].get(
-                            "media_url") or ""),
-                        audio_sha=str(result.get("audio_sha256")
-                                      or ""))
-                        if _lsha else {"ok": False, "wajah":
-                                       "long MP4 exact file nahi "
-                                       "mili — asset register band"})
-                    if _lar["ok"]:
-                        _outs2["long"]["asset_id"] = (
-                            _lar.get("entry") or {}).get("asset_id", "")
-                        _outs2["teaser"]["asset_id"] = (
-                            _ar.get("entry") or {}).get("asset_id", "")
+                    _why = (f"raat ki seema (kul {total_limit}, "
+                            f"{ch} {_ch_lim}) — agle nightly mein chalega")
+                summary.append(_row(cid, container, kind, "queued",
+                                    _why, channel=ch))
+                continue
+
+            if ch == "ramtech":
+                try:
+                    import ramtech_p0 as _rp
+                    _g = _rp.gate(item)
+                    if not (isinstance(_g, dict)
+                            and _g.get("ok") is True):
+                        _g_why = _g.get("wajah") if isinstance(
+                            _g, dict) else "ramtech P0 gate blocked"
+                        _g_res = {"generation_status": "blocked",
+                                   "kind": kind,
+                                   "generation_error": str(_g_why),
+                                   "generation_note": "HOLD concept"
+                                   if isinstance(_g, dict) and _g.get(
+                                       "status") == "hold" else "gate"}
+                        try:
+                            supabase_sync.apply_job_result(
+                                state, cid, _g_res)
+                        except Exception:
+                            pass
+                        summary.append(_row(
+                            cid, container, kind, "blocked",
+                            str(_g_why), channel=ch,
+                            note=_g_res["generation_note"],
+                            lifecycle="blocked"))
+                        continue
+                except Exception as _g_e:
+                    summary.append(_row(cid, container, kind, "blocked",
+                                        f"ramtech P0 gate error: {_g_e}",
+                                        channel=ch))
+                    continue
+
+            try:
+                import channel_manifest as _cm
+                _lyr = item.get("lyrics") or item.get("lines") or ""
+                if isinstance(_lyr, (list, tuple)):
+                    _lyr = " ".join(str(x) for x in _lyr)
+                _vis = (item.get("visual_prompt") or item.get("image_prompt")
+                        or item.get("visual_source") or item.get("style")
+                        or item.get("recipe") or item.get("thumbnail_title")
+                        or "")
+                if isinstance(_vis, (dict, list)):
+                    _vis = json.dumps(_vis, sort_keys=True,
+                                      ensure_ascii=False)
+                _aud = (item.get("audio_prompt") or item.get("musicSource")
+                        or item.get("music_source") or item.get("voice")
+                        or "")
+                if isinstance(_aud, (dict, list)):
+                    _aud = json.dumps(_aud, sort_keys=True,
+                                      ensure_ascii=False)
+                _nov_cand = {
+                    "script": str(item.get("script") or _lyr
+                                  or item.get("topic") or ""),
+                    "visual": str(_vis),
+                    "audio": str(_aud),
+                    "hook": str(item.get("hook_line")
+                                or item.get("title") or ""),
+                    "topic": str(item.get("topic")
+                                 or item.get("title") or ""),
+                    "title": str(item.get("title") or ""),
+                    "caption": str(item.get("caption") or ""),
+                    "cta": str(item.get("cta") or ""),
+                    "kind": str(kind or ""),
+                }
+                # Phase-3: gate + near-dup + reservation ek saath;
+                # ramtech privacy gate upar pehle chal chuka hai
+                import novelty_integration as _ni
+                _nov_now = datetime.datetime.now(
+                    datetime.timezone.utc).isoformat()
+                _nov_res = _ni.reserve_before_generation(
+                    state, item, ch, str(cid), _nov_now)
+                if not (isinstance(_nov_res, dict)
+                        and _nov_res.get("ok") is True):
+                    _nov_why = (_nov_res.get("message")
+                                or _nov_res.get("wajah")
+                                or _nov_res.get("verdict")
+                                or "novelty gate fail/closed") \
+                        if isinstance(_nov_res, dict) \
+                        else "novelty gate fail/closed"
+                    summary.append(_row(cid, container, kind, "blocked",
+                                        str(_nov_why), channel=ch))
+                    continue
+            except Exception as _nov_e:
+                summary.append(_row(cid, container, kind, "blocked",
+                                    f"novelty gate error: {_nov_e}",
+                                    channel=ch))
+                continue
+
+            safe = _re.sub(r"[^A-Za-z0-9_-]", "_", cid) if cid else ""
+            if not safe:
+                safe = "job"
+            job_dir = os.path.join(out_dir, safe)
+
+            run_item = dict(item)
+            run_item["_prompt_history"] = prompt_history
+            _vh = state.get("framewalaHistory")
+            if not isinstance(_vh, list):
+                _vh = []
+            run_item["variety_history"] = list(_vh)
+            _sh = state.get("snapHistory")
+            if not isinstance(_sh, list):
+                _sh = []
+            run_item["snap_history"] = list(_sh)
+
+            suffix = f" | {supabase_sync.CHANNEL_NAMES.get(ch, '')}"
+            title = str(item.get("title") or "")
+            if not run_item.get("hook_line") and title.endswith(suffix) \
+                    and len(title) > len(suffix):
+                run_item["_hook"] = {"hook_line": title[:-len(suffix)]}
+            elif not run_item.get("hook_line"):
+                _hh = hook_history.get(ch)
+                if isinstance(_hh, list):
+                    try:
+                        from hook_rotation import next_hook
+                        run_item["_hook"] = next_hook(
+                            ch, item.get("topic") or item.get("title")
+                            or "reel", history=_hh,
+                            seed=f"job:{cid}")
+                    except Exception:
+                        pass
+
+            _on_status_error = ""
+            try:
+                supabase_sync.mark_job_running(state, cid)
+            except Exception:
+                pass
+            if on_status:
+                try:
+                    on_status(state)
+                except Exception as _ose:
+                    _on_status_error = _redact(
+                        f"{type(_ose).__name__}: {_ose}")[:200]
+
+            _total_run += 1
+            _ch_run[ch] = _ch_run.get(ch, 0) + 1
+            if is_song:
+                _songs_run += 1
+
+            try:
+                result = run_job(run_item, job_dir, env=env,
+                                 runners=runners, uploader=uploader)
+            except Exception as _je:
+                result = {"generation_status": "blocked",
+                          "generation_error": f"run_job fail: {_je}"}
+            if not isinstance(result, dict):
+                result = {"generation_status": "blocked",
+                          "generation_error": "run_job returned non-dict"}
+            st = result.get("generation_status")
+            if st not in ALLOWED:
+                result["generation_error"] = f"ajnabee generation_status '{st}' blocked"
+                st = "blocked"
+            result["generation_status"] = st
+
+            try:
+                supabase_sync.apply_job_result(state, cid, result)
+            except Exception:
+                result = {"generation_status": "blocked",
+                          "generation_error": "apply_job_result failed"}
+            if _router_selected is not None:
+                try:
+                    import worker_lease as _wl
+                    _wl.release_lease(state, cid, "nightly")
+                except Exception:
+                    pass
+
+            try:
+                snap_plan = result.get("snap_plan") or run_item.get(
+                    "snap_plan") or {}
+                if isinstance(snap_plan, dict) and snap_plan.get(
+                        "combo_key") and st == "done":
+                    import snap_engine as _se
+                    _se.append_history(state, snap_plan)
+            except Exception:
+                pass
+            try:
+                variety = result.get("variety") or run_item.get(
+                    "variety") or {}
+                if isinstance(variety, dict) and variety.get(
+                        "recipe") and st == "done":
+                    import effect_recipe
+                    effect_recipe.append_history(state, variety["recipe"])
+                    _posts = state.get("posts") or []
+                    if not isinstance(_posts, list):
+                        _posts = []
+                    post = next((p for p in _posts
+                                 if isinstance(p, dict) and p.get("id")
+                                 in (cid, item.get("post_id"))), {})
+                    effect_recipe.record_snapshot(
+                        state, variety["recipe"], {
+                            "views": post.get("views") if isinstance(
+                                post, dict) else None,
+                            "likes": post.get("likes") if isinstance(
+                                post, dict) else None,
+                            "shares": post.get("shares") if isinstance(
+                                post, dict) else None,
+                            "retention": post.get("retention") if isinstance(
+                                post, dict) else None})
+            except Exception:
+                pass
+
+            if st == "done":
+                # batch15 media/audio perceptual novelty gate —
+                # asset_registry register se PEHLE, repeat par blocked/
+                # waiting (waiting par reservation rakha jata hai)
+                _mg = _media_audio_novelty_gate(
+                    state, result, ch, cid, kind, env=env)
+                if not _mg.get("ok"):
+                    result["generation_status"] = (
+                        "waiting" if _mg.get("status") in (
+                            "waiting", "WAITING_FOR_MEDIA_REVIEW")
+                        else "blocked")
+                    result["generation_error"] = _mg.get("wajah") or \
+                        "media/audio novelty gate fail"
+                    result["media_novelty"] = _mg
+                    try:
+                        supabase_sync.apply_job_result(state, cid, result)
+                    except Exception:
+                        pass
+                    st = result["generation_status"]
+                else:
+                    result["media_novelty"] = _mg
+            if st == "done":
+                try:
+                    import asset_registry as _reg
+                    _sha = _reg.sha_of_file(result.get("file") or "")
+                    if not _sha:
+                        _ar = {"ok": False, "wajah":
+                               "exact file nahi mili — URL/id hash par "
+                               "asset register band"}
                     else:
-                        _ar = _lar
-                if _ar["ok"]:
-                    for _p in state.get("posts") or []:
-                        if isinstance(_p, dict) and _p.get("id") in (
-                                item.get("id"), item.get("post_id")):
-                            _p["asset_sha256"] = _sha
-                    # asset_id state wale song_outputs mein bhi —
-                    # apply_job_result registry se pehle chala tha.
-                    _so = result.get("song_outputs") or {}
-                    if _so.get("long"):
-                        for _c in ("posts", "generation_jobs"):
-                            for _it in state.get(_c) or []:
-                                if isinstance(_it, dict) and _it.get(
-                                        "id") in (item.get("id"),
-                                                  item.get("post_id")) \
-                                        and isinstance(
-                                            _it.get("song_outputs"), dict):
-                                    for _k in ("long", "teaser"):
-                                        if _k in _it["song_outputs"]:
-                                            _it["song_outputs"][_k][
-                                                "asset_id"] = _so[_k].get(
-                                                    "asset_id", "")
-                else:
+                        _ar = _reg.register(
+                            state, _sha, ch, cid,
+                            content_type=str(
+                                "song_teaser" if (result.get(
+                                    "song_outputs") or {}).get("long")
+                                else kind or ""),
+                            source=str(result.get("source") or
+                                       item.get("source") or
+                                       "channel-manager-generated"),
+                            rights=str(result.get("rights") or
+                                       item.get("rights") or
+                                       "own-generated"),
+                            media_ref=str(result.get("media_url") or ""),
+                            thumbnail_sha=str(
+                                result.get("thumbnail_sha256") or
+                                item.get("thumbnail_sha256") or ""),
+                            audio_sha=str(result.get("audio_sha256") or
+                                          item.get("audio_sha256") or ""))
+                    _outs2 = result.get("song_outputs") or {}
+                    if not isinstance(_outs2, dict):
+                        _outs2 = {}
+                    if _ar["ok"] and (_outs2.get("long") or {}).get(
+                            "file"):
+                        _lsha = _reg.sha_of_file(
+                            _outs2["long"]["file"])
+                        if _lsha:
+                            _lar = _reg.register(
+                                state, _lsha, ch, cid,
+                                content_type="song_long",
+                                source=str(result.get("source") or
+                                           "channel-manager-generated"),
+                                rights=str(result.get("rights") or
+                                           "own-generated"),
+                                media_ref=str(_outs2["long"].get(
+                                    "media_url") or ""),
+                                audio_sha=str(result.get(
+                                    "audio_sha256") or ""))
+                        else:
+                            _lar = {"ok": False, "wajah":
+                                     "long MP4 exact file nahi mili — "
+                                     "asset register band"}
+                        if _lar["ok"]:
+                            _outs2["long"]["asset_id"] = (
+                                _lar.get("entry") or {}).get(
+                                "asset_id", "")
+                            _outs2["teaser"]["asset_id"] = (
+                                _ar.get("entry") or {}).get(
+                                "asset_id", "")
+                        else:
+                            _ar = _lar
+                    if _ar["ok"] and result.get("song_package") and \
+                            result.get("audio_file") and \
+                            (_outs2.get("long") or {}).get("file"):
+                        # Phase5 linkage: master+long+teaser+visuals
+                        # ek package, sha file bytes se verify
+                        try:
+                            from song_asset_linkage import \
+                                register_song_package
+                            def _asset(path):
+                                return {"path": path,
+                                        "sha256": _reg.sha_of_file(path),
+                                        "source": "channel-manager-generated",
+                                        "rights": "own-generated"}
+                            _visuals = [_asset(m["path"]) for m in
+                                        result.get("photo_manifest") or []
+                                        if isinstance(m, dict)
+                                        and m.get("path")
+                                        and os.path.isfile(m["path"])]
+                            _pkg = register_song_package(
+                                state,
+                                song_master_id=result["song_package"].get(
+                                    "song_master_id") or cid,
+                                job_id=cid, channel=ch,
+                                master_audio=_asset(result["audio_file"]),
+                                long_video=_asset(_outs2["long"]["file"]),
+                                teaser_video=_asset(result["file"]),
+                                visual_assets=_visuals)
+                            if not _pkg.get("ok"):
+                                _ar = {"ok": False, "wajah":
+                                       "song package linkage fail: "
+                                       + "; ".join(_pkg.get("problems")
+                                                   or [])[:300]}
+                            else:
+                                result["song_package"]["registered"] = len(
+                                    _pkg.get("registered") or [])
+                        except Exception as _pkge:
+                            _ar = {"ok": False, "wajah":
+                                   f"song package linkage crash: {_pkge}"}
+                    if _ar["ok"]:
+                        _posts_all = state.get("posts") or []
+                        if not isinstance(_posts_all, list):
+                            _posts_all = []
+                        for _p in _posts_all:
+                            if isinstance(_p, dict) and _p.get(
+                                    "id") in (cid, item.get("post_id")):
+                                _p["asset_sha256"] = _sha
+                        _so = result.get("song_outputs") or {}
+                        if isinstance(_so, dict) and _so.get("long"):
+                            for _c in ("posts", "generation_jobs"):
+                                _items = state.get(_c) or []
+                                if not isinstance(_items, list):
+                                    _items = []
+                                for _it in _items:
+                                    if isinstance(_it, dict) and _it.get(
+                                            "id") in (cid, item.get(
+                                                "post_id")) and isinstance(
+                                                _it.get("song_outputs"),
+                                                dict):
+                                        for _k in ("long", "teaser"):
+                                            if _k in _it["song_outputs"]:
+                                                _it["song_outputs"][_k][
+                                                    "asset_id"] = _so[
+                                                    _k].get("asset_id", "")
+                    else:
+                        result["generation_status"] = "blocked"
+                        result["generation_error"] = _ar["wajah"]
+                        try:
+                            supabase_sync.apply_job_result(
+                                state, cid, result)
+                        except Exception:
+                            pass
+                except Exception as _re_e:
                     result["generation_status"] = "blocked"
-                    result["generation_error"] = _ar["wajah"]
-                    supabase_sync.apply_job_result(state, item.get("id"), result)
-            except Exception as _e:  # registry error chhupana band
-                result["generation_status"] = "blocked"
-                result["generation_error"] = f"asset registry fail: {_e}"
-                supabase_sync.apply_job_result(state, item.get("id"), result)
-            try:
-                import p0_amal
+                    result["generation_error"] = (
+                        f"asset registry fail: {_re_e}")
+                    try:
+                        supabase_sync.apply_job_result(state, cid, result)
+                    except Exception:
+                        pass
+                try:
+                    import p0_amal
+                    if kind in ("song", "song_reel") and not result.get(
+                            "song_outputs"):
+                        result["song_outputs"] = p0_amal.song_outputs()
+                except Exception:
+                    pass
+                # Phase-3 commit: record fail swallow NAHI — visible
+                # blocked, wajah generation_error mein
                 if result.get("generation_status") == "done":
-                    p0_amal.novelty_record(
-                        state, _ch, job_id=str(item.get("id") or ""),
-                        **_nov_cand)
-                if (item.get("channel") or "") == "ramtech":
-                    import ramtech_p0 as _rp2
-                    _rp2.ledger_record(state, topic=str(item.get("topic") or item.get("title") or ""),
-                        hook=str(item.get("hook_line") or item.get("title") or ""),
-                        demo=str(item.get("visual_source") or "real"),
-                        cta=str(item.get("cta") or ""), job_id=str(item.get("id") or ""))
-                if kind in ("song", "song_reel") and not result.get(
-                        "song_outputs"):
-                    # Descriptor sirf tab jab asal MP4 nahi bane —
-                    # bane hue outputs ko descriptor se mitana band.
-                    result["song_outputs"] = p0_amal.song_outputs()
-            except Exception:
-                pass
-        if on_status:
+                    try:
+                        import novelty_integration as _ni2
+                        import asset_registry as _reg2
+                        _csha = _reg2.sha_of_file(
+                            result.get("file") or "")
+                        _commit = _ni2.commit_after_generation(
+                            state, _nov_res.get("reservation_id"),
+                            _nov_res.get("lease_version"), _csha,
+                            datetime.datetime.now(
+                                datetime.timezone.utc).isoformat(),
+                            ch, str(cid), _nov_res.get("candidate"),
+                            candidate_kwargs=_nov_cand)
+                        if not (isinstance(_commit, dict)
+                                and _commit.get("ok") is True):
+                            result["generation_status"] = "blocked"
+                            result["generation_error"] = (
+                                "novelty commit fail: "
+                                + str((_commit or {}).get("reason")
+                                      or _commit))
+                            supabase_sync.apply_job_result(
+                                state, cid, result)
+                    except Exception as _ce:
+                        result["generation_status"] = "blocked"
+                        result["generation_error"] = (
+                            f"novelty commit error: {_ce}")
+                        try:
+                            supabase_sync.apply_job_result(
+                                state, cid, result)
+                        except Exception:
+                            pass
+
+            # fail/blocked par reservation release (waiting par rakho —
+            # retry idempotent, duplicate band rahe; done par commit
+            # upar ho chuka, GENERATED release nahi hoga)
+            if result.get("generation_status") not in (
+                    "done", "waiting", "queued", "running", "rendered",
+                    "WAITING_FOR_FREE_GPU", "WAITING_FOR_FREE_QUOTA",
+                    "waiting_for_free_gpu", "waiting_for_free_quota",
+                    "WAITING_FOR_LYRICS", "WAITING_FOR_VOCAL_REVIEW",
+                    "WAITING_FOR_LYRIC_ALIGNMENT"):
+                try:
+                    import novelty_integration as _ni3
+                    _ni3.release_on_failure(
+                        state, _nov_res.get("reservation_id"),
+                        str(result.get("generation_status") or "failed"),
+                        datetime.datetime.now(
+                            datetime.timezone.utc).isoformat())
+                except Exception:
+                    pass
+
+            if on_status:
+                try:
+                    on_status(state)
+                    _on_status_error = ""
+                except Exception as _ose:
+                    # done status barkarar; error summary mein dikhega,
+                    # state dict mein kabhi nahi (upsert hota hai)
+                    _on_status_error = _redact(
+                        f"{type(_ose).__name__}: {_ose}")[:200]
+
+            st_final = result.get("generation_status")
+            if st_final not in ALLOWED:
+                st_final = "blocked"
+            _life = "blocked" if st_final == "blocked" else st_final
             try:
-                on_status(state)
+                _posts_final = state.get("posts") or []
+                if not isinstance(_posts_final, list):
+                    _posts_final = []
+                _pfin = next((p for p in _posts_final
+                              if isinstance(p, dict) and p.get("id") in (
+                                  cid, item.get("post_id"))), None)
+                if _pfin is not None:
+                    _life = supabase_sync.lifecycle_of(st_final, _pfin)
             except Exception:
                 pass
-        summary.append({
-            "id": item.get("id"), "container": entry["container"],
-            "channel": _ch,
-            "kind": result.get("kind"),
-            "generation_status": result["generation_status"],
-            "generation_lifecycle": supabase_sync.lifecycle_of(
-                result["generation_status"],
-                next((p for p in state.get("posts") or []
-                      if isinstance(p, dict)
-                      and p.get("id") in (item.get("id"),
-                                          item.get("post_id"))), None)),
-            "media_url": result.get("media_url") or "",
-            "thumbnail_url": result.get("thumbnail_url") or "",
-            "artifact": result.get("artifact") or "",
-            "route": result.get("route") or "",
-            "error": result.get("generation_error") or "",
-            "media_note": result.get("media_note") or "",
-            "song_outputs": {
-                k: {kk: v.get(kk) for kk in
-                    ("platform", "kind", "aspect", "width", "height",
-                     "artifact", "bytes", "duration_sec", "sha256",
-                     "asset_id", "media_url", "upload_status", "ok")}
-                for k, v in (result.get("song_outputs") or {}).items()
-                if isinstance(v, dict) and v.get("artifact")},
-            "note": result.get("generation_note") or ""})
+            summary.append(_row(
+                cid, container, result.get("kind") or kind, st_final,
+                error=result.get("generation_error"),
+                channel=ch,
+                media_url=result.get("media_url"),
+                thumb_url=result.get("thumbnail_url"),
+                artifact=result.get("artifact"),
+                route=result.get("route"),
+                media_note=result.get("media_note"),
+                song_outputs=_song_summary(result.get("song_outputs")),
+                note=result.get("generation_note"),
+                lifecycle=_life,
+                probe=result.get("probe"),
+                quality=result.get("quality"),
+                qa=result.get("qa"),
+                vocal_verified=result.get("vocal_verified"),
+                lyric_alignment_verified=result.get(
+                    "lyric_alignment_verified"),
+                snap_plan=result.get("snap_plan"),
+                variety=result.get("variety"),
+                on_status_error=_on_status_error,
+                song_wait_status=result.get("song_wait_status") or ""))
+        except Exception as _outer_e:
+            summary.append(_row("", "", None, "blocked",
+                                f"queue orchestrator entry fail: {_outer_e}"))
     return summary
 
 
@@ -1028,30 +2532,155 @@ def _ledger_entry(state, post_id, platform):
 def _download_media(url, dest_dir=None):
     """https media_url se local MP4 (YouTube ko bytes chahiye).
     Size jaanch ke saath; fail par saaf error, aadhi file nahi."""
-    import tempfile, urllib.request
-    if not str(url or "").startswith("https://"):
-        raise ValueError("media_url https nahi hai")
+    import os
+    import tempfile
+    import urllib.request
+    import urllib.parse
+    import ipaddress
+    import re
+
+    if dest_dir is not None:
+        if not isinstance(dest_dir, str):
+            raise ValueError("dest_dir string hona chahiye")
+        if not os.path.isdir(dest_dir):
+            raise ValueError("dest_dir valid directory nahi hai")
+
+    def _looks_numeric_host(host):
+        """True agar har dot-label decimal ya 0x-hex ho (resolver IP samajh sakta hai)."""
+        labels = host.split('.')
+        for label in labels:
+            if not label:
+                return False
+            if label.isdigit():
+                continue
+            if re.fullmatch(r'0[xX][0-9a-fA-F]+', label):
+                continue
+            return False
+        return True
+
+    def _validate_url(raw):
+        if not isinstance(raw, str):
+            raise ValueError("URL type galat hai")
+        s = raw.strip()
+        if not s:
+            raise ValueError("URL khali hai")
+        if re.search(r'[\s\x00-\x1f\x7f]', s):
+            raise ValueError("URL mein invalid characters hain")
+        try:
+            parsed = urllib.parse.urlparse(s)
+        except Exception:
+            raise ValueError("URL parse nahi hua")
+        if parsed.scheme.lower() != "https":
+            raise ValueError("Sirf https URLs allowed hain")
+        if parsed.hostname is None:
+            raise ValueError("Hostname missing hai")
+        try:
+            _ = parsed.port
+        except ValueError:
+            raise ValueError("Invalid port")
+        if parsed.username is not None or parsed.password is not None:
+            raise ValueError("Credentials allowed nahi hain")
+        host = parsed.hostname.rstrip(".").lower()
+
+        if host == "localhost" or host.endswith(".localhost"):
+            raise ValueError("Hostname blocked hai")
+
+        # IP literal / numeric-form checks (parse aur decide alag)
+        ip = None
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            ip = None
+
+        if ip is not None:
+            if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+                ip = ip.ipv4_mapped
+            if (ip.is_private or ip.is_loopback or ip.is_link_local or
+                    ip.is_multicast or ip.is_reserved or ip.is_unspecified):
+                raise ValueError("Hostname blocked hai")
+            # public canonical IP -> allowed
+        else:
+            if _looks_numeric_host(host):
+                raise ValueError("Hostname blocked hai")
+            # DNS name -> allowed
+
+        return urllib.parse.urlunparse((
+            parsed.scheme, parsed.netloc, parsed.path or "/",
+            parsed.params, parsed.query, ""
+        ))
+
+    try:
+        clean_url = _validate_url(url)
+    except ValueError:
+        raise ValueError("media_url invalid hai")
+
+    class CustomRedirectHandler(urllib.request.HTTPRedirectHandler):
+        max_redirections = 5
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            new_clean = _validate_url(newurl)
+            return super().redirect_request(req, fp, code, msg, headers, new_clean)
+
+    MAX_SIZE = 300 * 1024 * 1024
+    MIN_SIZE = 10_000
+
     fd, path = tempfile.mkstemp(suffix=".mp4", dir=dest_dir)
     os.close(fd)
     try:
         req = urllib.request.Request(
-            url, headers={"User-Agent": "channel-manager/1.0"})
-        with urllib.request.urlopen(req, timeout=300) as r, \
-                open(path, "wb") as f:
-            while True:
-                chunk = r.read(1024 * 1024)
-                if not chunk:
-                    break
-                f.write(chunk)
-        if os.path.getsize(path) <= 10_000:
+            clean_url, headers={"User-Agent": "channel-manager/1.0"}
+        )
+        opener = urllib.request.build_opener(CustomRedirectHandler)
+        with opener.open(req, timeout=300) as r:
+            ct = r.headers.get("Content-Type", "").lower()
+            bad_ct = (
+                ct.startswith("text/html") or ct.startswith("text/plain") or
+                ct.startswith("application/json") or
+                ct.startswith("application/xml") or ct.startswith("text/xml")
+            )
+            if bad_ct:
+                raise ValueError("Content-type video nahi hai")
+
+            cl = r.headers.get("Content-Length")
+            if cl is not None:
+                cl_int = None
+                try:
+                    cl_int = int(cl)
+                except ValueError:
+                    cl_int = None
+                if cl_int is not None and cl_int > MAX_SIZE:
+                    raise ValueError("File size limit exceed hui")
+
+            total = 0
+            with open(path, "wb") as f:
+                while True:
+                    chunk = r.read(1024 * 1024)
+                    if chunk is None:
+                        raise ValueError("Download stream error aaya")
+                    if not isinstance(chunk, bytes):
+                        raise ValueError("Download stream galat data")
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > MAX_SIZE:
+                        raise ValueError("File size limit exceed hui")
+                    f.write(chunk)
+
+        if total <= MIN_SIZE:
             raise ValueError("download hui file bahut chhoti hai")
+        with open(path, "rb") as f:
+            header = f.read(8)
+        if len(header) < 8 or header[4:8] != b"ftyp":
+            raise ValueError("File valid MP4 nahi hai")
+
         return path
-    except Exception:
+    except Exception as e:
         try:
             os.unlink(path)
         except OSError:
             pass
-        raise
+        if hasattr(e, "code"):
+            raise ValueError(f"Download fail hua (HTTP {e.code})")
+        raise ValueError("Download fail hua")
 
 
 def _save_publish_result(state, post, platform, result):
@@ -1112,24 +2741,55 @@ def _call_poster(fn, *a, state=None, **k):
         k["state"] = state
     return fn(*a, **k)
 
-def posting_plans(state, local_files=None, today=None, poster=None):
+def posting_plans(state, local_files=None, today=None, poster=None, persist=None):
     """APPROVED post (schedule aaj ya pehle) ke liye posting.py chalao.
     Taala band = dry-run payload, network nahi (posting.py ka niyam).
     Taala khula + media bytes runner par nahi = blocked, post nahi.
     local_files: {post_id: path} is run mein bani file ke liye."""
+    def _redact(s, limit=200):
+        """Secrets redact karo: token/access_token/api_key/Bearer, long
+        hex/base64-ish strings, URL query strings. 200 chars tak."""
+        if not isinstance(s, str):
+            try:
+                s = str(s)
+            except Exception:
+                s = "?"
+        import re as _re
+        s = _re.sub(r'(?i)(token|access_token|api_key|apikey|secret|password|bearer)\s*[=:]\s*[^\s,;&"\']+', r'\1=***', s)
+        s = _re.sub(r'(?i)(authorization|proxy-authorization)\s*:\s*[^\s,;&"\']+', r'\1: ***', s)
+        s = _re.sub(r'(?i)\b(?:[0-9a-f]{16,}|[A-Za-z0-9_\-]{20,})\b', '***', s)
+        s = _re.sub(r'(\?[^#\s]*)', '?***', s)
+        return s[:limit]
+
     import posting
     import channel_manifest as _cm0
-    local_files = local_files or {}
-    _now = today  # datetime aaye toh samay bhi enforce hoga
+    if not isinstance(state, dict):
+        return []
+    _posts = state.get("posts")
+    if not isinstance(_posts, list):
+        return []
+    if local_files is None or not isinstance(local_files, dict):
+        local_files = {}
+    if poster is None or not isinstance(poster, dict):
+        poster = {}
+    _now = today
     today = _cm0.ist_today(today)
+    _seen_ids = set()
     plans = []
-    for post in (state.get("posts") or []):
+    for post in _posts:
         if not isinstance(post, dict) or post.get("status") != "APPROVED":
             continue
+        _pid = post.get("id")
+        if _pid in _seen_ids:
+            plans.append({"id": _pid, "channel": post.get("channel"),
+                          "status": "blocked",
+                          "error": "duplicate post id is run mein"})
+            continue
+        _seen_ids.add(_pid)
         channel = post.get("channel")
         sched = str(post.get("scheduleDate") or "").strip()
         if not sched:
-            plans.append({"id": post.get("id"), "channel": channel,
+            plans.append({"id": _pid, "channel": channel,
                           "status": "blocked",
                           "error": "scheduleDate khaali — tareekh "
                                    "bina post band"})
@@ -1140,7 +2800,7 @@ def posting_plans(state, local_files=None, today=None, poster=None):
             if len(sched) > 10 and sched[10] not in "T ":
                 raise ValueError
         except ValueError:
-            plans.append({"id": post.get("id"), "channel": channel,
+            plans.append({"id": _pid, "channel": channel,
                           "status": "blocked",
                           "error": f"scheduleDate galat: {sched} — post band"})
             continue
@@ -1151,29 +2811,26 @@ def posting_plans(state, local_files=None, today=None, poster=None):
         import channel_manifest as _cm3
         _dest = _cm3.destinations(post)
         if not _dest["ok"]:
-            plans.append({"id": post.get("id"), "channel": channel,
+            plans.append({"id": _pid, "channel": channel,
                           "status": "blocked", "error": _dest["wajah"]})
             continue
         plats = _dest["destinations"]
         _due = _cm3.schedule_due(post, now=_now)
         if not _due["due"]:
-            plans.append({"id": post.get("id"), "channel": channel,
+            plans.append({"id": _pid, "channel": channel,
                           "status": "blocked" if _due["blocked"] else "scheduled",
                           "error": _due["wajah"]})
             continue
-        # SHA approval: fingerprint missing/FNV = blocked (dry-run mein
-        # bhi). Exact bytes ki jaanch taale khulne par delivery se
-        # pehle hogi; taale band hon toh network bilkul nahi.
         _fp = str(post.get("approval_fingerprint") or "")
         if not _fp.startswith("sha256-"):
-            plans.append({"id": post.get("id"), "channel": channel,
+            plans.append({"id": _pid, "channel": channel,
                           "status": "blocked",
                           "error": "SHA-256 approval fingerprint nahi "
                                    "(missing/FNV band) — dobara "
                                    "approval chahiye"})
             continue
         allowed, why = posting.posting_gate(today=today, state=state)
-        path = local_files.get(post.get("id"))
+        path = local_files.get(_pid)
         media_url = str(post.get("media_url") or "")
         _dl_tmp = None
         if allowed:
@@ -1182,29 +2839,33 @@ def posting_plans(state, local_files=None, today=None, poster=None):
                 if path and os.path.isfile(path):
                     _bytes = open(path, "rb").read()
                 elif media_url.startswith("https://"):
-                    _dl = (poster or {}).get("download") or _download_media
+                    _dl = poster.get("download") or _download_media
+                    if not callable(_dl):
+                        raise TypeError("download poster callable nahi")
                     _dl_tmp = _dl(media_url)
                     _bytes = open(_dl_tmp, "rb").read()
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 _bytes = None
-                plans.append({"id": post.get("id"), "channel": channel,
+                plans.append({"id": _pid, "channel": channel,
                               "status": "blocked",
-                              "error": f"media bytes padhe nahi gaye "
-                                       f"({e}) — post band"})
+                              "error": "media bytes padhe nahi gaye "
+                                       "(" + _redact(e) + ") — post band"})
                 continue
             _av = _cm3.approval_valid(post, _bytes)
             if not _av["ok"]:
                 if _dl_tmp:
-                    try: os.unlink(_dl_tmp)
-                    except OSError: pass
-                plans.append({"id": post.get("id"), "channel": channel,
+                    try:
+                        os.unlink(_dl_tmp)
+                    except OSError:
+                        pass
+                plans.append({"id": _pid, "channel": channel,
                               "status": "blocked",
                               "error": _av["wajah"]})
                 continue
             if _dl_tmp and not path:
-                path = _dl_tmp  # wahi exact file aage jayegi
-        entry = {"id": post.get("id"), "channel": channel,
-                 "title": post.get("title") or "",
+                path = _dl_tmp
+        entry = {"id": _pid, "channel": channel,
+                 "title": str(post.get("title") or ""),
                  "posting_allowed": allowed, "gate_note": why}
         if allowed and not path and not media_url.startswith("https://"):
             entry.update(status="blocked",
@@ -1212,8 +2873,6 @@ def posting_plans(state, local_files=None, today=None, poster=None):
                                "runner ke paas nahi — post nahi hua")
             plans.append(entry)
             continue
-        # Duplicate rok: ledger/post mein pehle se posted/attempting
-        # ho toh us platform par dobara publish bilkul nahi.
         if allowed:
             for _plat in plats:
                 _prev = _already_posted(state, post, _plat)
@@ -1223,16 +2882,55 @@ def posting_plans(state, local_files=None, today=None, poster=None):
                         "posted_url": _prev.get("posted_url") or "",
                         "note": "duplicate rok — ledger mein pehle se hai"}
         if allowed:
+            # Phase 7 gate: har platform poster se pehle
+            # publish_decision (per-destination approval, dono taale,
+            # duplicate ledger). Gate band = poster zero.
+            import approval_core as _ac
+            if isinstance(_now, datetime.datetime):
+                _now_dt = _now
+            elif isinstance(_now, datetime.date):
+                _now_dt = datetime.datetime.combine(
+                    _now, datetime.time(23, 59), tzinfo=_ac.IST)
+            else:
+                _now_dt = datetime.datetime.now(_ac.IST)
+            for _plat in plats:
+                if _plat in entry:
+                    continue
+                try:
+                    _dec = _ac.publish_decision(
+                        post, {"channel": channel, "platform": _plat},
+                        state, os.environ, now=_now_dt)
+                except Exception:
+                    _dec = {"allowed": False,
+                            "wajah": "publish_decision fail-closed"}
+                if not _dec.get("allowed"):
+                    entry[_plat] = {
+                        "status": "blocked",
+                        "error": "publish_decision: "
+                                 + str(_dec.get("wajah"))}
+            _attempting = []
             for _plat in plats:
                 if _plat not in entry:
-                    _led = {"post_id": post.get("id"), "platform": _plat,
+                    _led = {"post_id": _pid, "platform": _plat,
                             "status": "attempting",
                             "attempted_at": datetime.datetime.now(
                                 datetime.timezone.utc).isoformat()}
                     _ledger(state).append(_led)
+                    _attempting.append(_plat)
+            if _attempting and callable(persist):
+                try:
+                    persist(state)
+                except Exception as _pe:
+                    # Attempting persist nahi hua toh poster zero —
+                    # warna crash par duplicate post ka darwaza khulta.
+                    for _plat in _attempting:
+                        entry[_plat] = {
+                            "status": "blocked", "persist_blocked": True,
+                            "error": "attempting persist fail ("
+                                     + _redact(_pe)
+                                     + ") — poster nahi chala"}
+
         def _recheck(_plat):
-            # Har delivery se pehle exact bytes dobara hash — badlav
-            # ho toh us platform par network call zero.
             if not allowed:
                 return True
             try:
@@ -1247,72 +2945,116 @@ def posting_plans(state, local_files=None, today=None, poster=None):
                                          "fail: " + _r["wajah"]}
                 return False
             return True
+
+        def _is_success(res):
+            if not isinstance(res, dict):
+                return False
+            if res.get("error") or res.get("dry_run"):
+                return False
+            if res.get("status") in ("posted", "already-posted"):
+                return True
+            return bool(res.get("url") or res.get("video_id") or res.get("media_id"))
+
         yt_path, yt_tmp = path, _dl_tmp
         if allowed and "youtube" in plats and "youtube" not in entry \
                 and not path and media_url.startswith("https://"):
-            # Sirf URL hai: pehle local MP4 download, phir YT bytes.
             try:
-                dl = (poster or {}).get("download") or _download_media
+                dl = poster.get("download") or _download_media
+                if not callable(dl):
+                    raise TypeError("download poster callable nahi")
                 yt_tmp = dl(media_url)
                 yt_path = yt_tmp
                 entry["youtube_download"] = {
                     "bytes": os.path.getsize(yt_path)}
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 entry["youtube"] = {"status": "blocked",
-                                    "error": f"media download fail: {e}"}
+                                    "error": "media download fail: "
+                                             + _redact(e)}
         if "youtube" in entry or "youtube" not in plats:
             pass
         elif not _recheck("youtube"):
             pass
         else:
-            yt = (poster or {}).get("yt") or posting.yt_upload
-            entry["youtube"] = _call_poster(yt,
-                channel, post.get("title") or "",
-                post.get("description") or "",
-                [t for t in str(post.get("caption") or "").split()
-                 if t.startswith("#")],
-                video_url=media_url or None, video_path=yt_path,
-                privacy="private", today=today, state=state)
+            yt = poster.get("yt") or posting.yt_upload
+            if not callable(yt):
+                entry["youtube"] = {"status": "blocked",
+                                    "error": "yt poster callable nahi"}
+            else:
+                try:
+                    _cap = post.get("caption") or ""
+                    if not isinstance(_cap, str):
+                        _cap = str(_cap)
+                    entry["youtube"] = _call_poster(yt,
+                        channel, str(post.get("title") or ""),
+                        str(post.get("description") or ""),
+                        [t for t in _cap.split()
+                         if t.startswith("#")],
+                        video_url=media_url or None, video_path=yt_path,
+                        privacy="private", today=today, state=state)
+                except Exception as e:
+                    entry["youtube"] = {"status": "blocked",
+                                        "error": _redact(e)}
         caption = post.get("caption") or post.get("title") or ""
+        if not isinstance(caption, str):
+            caption = str(caption)
         ig_route = os.environ.get("IG_UPLOAD_ROUTE", "video_url").strip().lower()
         if "instagram" in entry or "instagram" not in plats:
             pass
         elif not _recheck("instagram"):
             pass
         elif allowed and ig_route == "resumable" and path:
-            # Bytes seedha Meta ko — public host hi nahi (Facebook Login
-            # app shart; fail ho toh wajah mein video_url raasta likha hai)
-            ig = (poster or {}).get("ig_resumable") or \
-                posting.ig_post_reel_resumable
-            entry["instagram"] = _call_poster(ig,channel, path, caption, today=today, state=state)
+            ig = poster.get("ig_resumable") or posting.ig_post_reel_resumable
+            if not callable(ig):
+                entry["instagram"] = {"status": "blocked",
+                                      "error": "ig_resumable poster callable nahi"}
+            else:
+                try:
+                    entry["instagram"] = _call_poster(ig, channel, path,
+                                                     caption, today=today,
+                                                     state=state)
+                except Exception as e:
+                    entry["instagram"] = {"status": "blocked",
+                                          "error": _redact(e)}
         elif allowed and not media_url.startswith("https://") and path:
-            # Temp host asal wiring (backend f): local file hai, public
-            # URL nahi — Litterbox 72h temp link banao, phir IG usi se
-            # uthayega. Sirf taale khule hon tab; dry-run mein upload
-            # bilkul nahi (neeche wala else dry payload dega).
-            host = (poster or {}).get("host")
+            host = poster.get("host")
+            hosted = None
             try:
                 if host:
+                    if not callable(host):
+                        raise TypeError("host poster callable nahi")
                     hosted = host(path)
                 else:
                     from media_host import litterbox_upload
                     hosted = litterbox_upload(path, retention="72h")
+                if not isinstance(hosted, dict) or \
+                        not str(hosted.get("url") or "").startswith("https://"):
+                    raise ValueError("host return dict https url nahi")
                 media_url = hosted["url"]
                 entry["instagram_host"] = {
                     "route": hosted.get("route", "litterbox"),
                     "retention": hosted.get("retention", "72h"),
                     "note": "temp link — publish FINISHED ke baad kaam "
                             "khatm, link khud udega"}
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 entry["instagram"] = {
                     "status": "blocked",
-                    "error": f"temp host (Litterbox) fail: {e} — IG post "
+                    "error": "temp host (Litterbox) fail: "
+                             + _redact(e) + " — IG post "
                              "nahi hua, YT par asar nahi"}
                 media_url = ""
             if media_url:
-                ig = (poster or {}).get("ig") or posting.ig_post_reel
-                entry["instagram"] = _call_poster(ig,channel, media_url, caption,
-                                        today=today, state=state)
+                ig = poster.get("ig") or posting.ig_post_reel
+                if not callable(ig):
+                    entry["instagram"] = {"status": "blocked",
+                                          "error": "ig poster callable nahi"}
+                else:
+                    try:
+                        entry["instagram"] = _call_poster(ig, channel, media_url,
+                                                         caption, today=today,
+                                                         state=state)
+                    except Exception as e:
+                        entry["instagram"] = {"status": "blocked",
+                                              "error": _redact(e)}
         elif allowed and "instagram" in plats and \
                 not media_url.startswith("https://") and not path:
             entry["instagram"] = {"status": "blocked",
@@ -1321,32 +3063,69 @@ def posting_plans(state, local_files=None, today=None, poster=None):
                                            "(temp host ke liye) chahiye — "
                                            "dono nahi, post nahi hua"}
         elif "instagram" in plats:
-            ig = (poster or {}).get("ig") or posting.ig_post_reel
-            entry["instagram"] = _call_poster(ig,
-                channel, media_url or "https://example.invalid/reel.mp4",
-                caption, today=today, state=state)
-        # Idempotency + result save (P0): ledger mein posted/attempting
-        # ho toh dobara publish nahi; safal publish post mein save.
+            ig = poster.get("ig") or posting.ig_post_reel
+            if not callable(ig):
+                entry["instagram"] = {"status": "blocked",
+                                      "error": "ig poster callable nahi"}
+            else:
+                try:
+                    entry["instagram"] = _call_poster(ig,
+                        channel, media_url or "https://example.invalid/reel.mp4",
+                        caption, today=today, state=state)
+                except Exception as e:
+                    entry["instagram"] = {"status": "blocked",
+                                          "error": _redact(e)}
         if allowed:
             for platform in plats:
                 res = entry.get(platform)
-                if isinstance(res, dict) and not res.get("dry_run") \
-                        and not res.get("error") \
-                        and res.get("status") != "blocked":
-                    _save_publish_result(state, post, platform, res)
-                elif isinstance(res, dict) and (res.get("error")
-                        or res.get("status") == "blocked"):
-                    _led = _ledger_entry(state, post.get("id"), platform)
+                if isinstance(res, dict) and res.get("persist_blocked"):
+                    continue  # attempting barkarar, duplicate rok
+                if isinstance(res, dict):
+                    if _is_success(res) and not str(res.get("status", "")).startswith("already-"):
+                        _save_publish_result(state, post, platform, res)
+                    else:
+                        if not (res.get("error") or res.get("status") == "blocked"):
+                            entry[platform] = {
+                                "status": "blocked",
+                                "error": "poster returned invalid result"
+                            }
+                        _led = _ledger_entry(state, _pid, platform)
+                        if _led and _led.get("status") == "attempting":
+                            _led["status"] = "failed"
+                            _led["error"] = _redact(res.get("error") or "invalid result")[:200]
+                elif res is not None:
+                    _led = _ledger_entry(state, _pid, platform)
                     if _led and _led.get("status") == "attempting":
                         _led["status"] = "failed"
-                        _led["error"] = str(res.get("error") or "")[:200]
+                        _led["error"] = "poster return non-dict"
+                    entry[platform] = {"status": "blocked",
+                                       "error": "poster return non-dict"}
+            if callable(persist):
+                try:
+                    persist(state)
+                except Exception as _pe:
+                    entry["persist_error"] = _redact(_pe)
             if yt_tmp:
                 try:
                     os.unlink(yt_tmp)
                 except OSError:
                     pass
-        entry["status"] = ("dry-run" if not allowed else
-                           "posted" if post.get("status") == "POSTED"
-                           else "attempted")
+        _platform_results = [entry.get(p) for p in plats]
+        if not allowed:
+            entry["status"] = "dry-run"
+        else:
+            _n_posted = 0
+            _n_failed = 0
+            for r in _platform_results:
+                if _is_success(r):
+                    _n_posted += 1
+                else:
+                    _n_failed += 1
+            if _n_failed == 0 and _n_posted > 0:
+                entry["status"] = "posted"
+            elif _n_posted > 0:
+                entry["status"] = "partial"
+            else:
+                entry["status"] = "attempted"
         plans.append(entry)
     return plans

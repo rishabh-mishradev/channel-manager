@@ -8,6 +8,9 @@ Tirchi Tirchi reel V5 — Rishabh feedback sudhaar:
   asal mahaul, anime bilkul nahi. Sharp Full HD.
 Output: output/system_v5/tirchi_tirchi_real_reel.mp4
 """
+import os as _os_guard
+from legacy_guard import require_legacy_optin as _require_legacy_optin
+_require_legacy_optin(_os_guard.path.basename(__file__))
 import math, os, subprocess, sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageEnhance

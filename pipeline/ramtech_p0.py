@@ -1,4 +1,4 @@
-"""RamTech P0 (14 Dec ChatGPT audit amal):
+"""RamTech P0 (hardened):
 - 72 ghante wala daava BAND (samay ka jhootha vaada nahi)
 - Mockup = sirf CONCEPT, HOLD — asal screenshot/demo bina READY nahi
 - Privacy masking gate: phone/email/UPI/password/GSTIN dikhe toh rok
@@ -6,117 +6,236 @@
 - Weekly 6 seed (alag topic, concept HOLD jab tak asal demo na mile)
 - Approval fingerprint: approve ke baad badlav = approval bekaar
 """
-import hashlib, re
+import hashlib, os, re, unicodedata
 
 COOLDOWN = 60
-CLAIM_72 = re.compile(r"72\s*(ghante|hours?|hrs?|hour)", re.I)
+
+# --- normalization helpers ---
+_ZERO_WIDTH = r"[\u200b-\u200f\ufeff]"
+_WS = r"\s+"
+_DEVANAGARI_DIGITS = str.maketrans('०१२३४५६७८९', '0123456789')
+
+def _norm(text):
+    """NFKC, zero-width removal, whitespace collapse, Devanagari digits -> ASCII."""
+    if not isinstance(text, str):
+        return ""
+    t = unicodedata.normalize('NFKC', text)
+    t = re.sub(_ZERO_WIDTH, "", t)
+    t = re.sub(_WS, " ", t).strip()
+    t = t.translate(_DEVANAGARI_DIGITS)
+    return t
+
+def _canon(s):
+    """Canonical form for exact string comparisons (case/space/fullwidth/zero-width)."""
+    return re.sub(_WS, "", _norm(s)).casefold()
+
+def _flatten(value, depth=0):
+    """Recursively yield strings from nested dict/list (bounded depth)."""
+    if depth > 5:
+        return
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from _flatten(v, depth + 1)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from _flatten(v, depth + 1)
+
+def _nonempty_str_list(val):
+    """Only non-empty string or list with at least one non-empty string."""
+    if isinstance(val, str):
+        return bool(val.strip())
+    if isinstance(val, (list, tuple)):
+        return any(isinstance(x, str) and x.strip() for x in val)
+    return False
+
+# --- anti-spectacular claims ---
+# Matches 72 hours / three days etc. after normalization (fullwidth/zero-width/digits).
+CLAIM_72 = re.compile(
+    r"(?<![\w\d])(?:[0-9]{1,2}|seventy[- ]?two|bahattar|three)"
+    r"[-.]?\s*(?:ghante|ghanta|hours?|hrs?|hour|din)(?![\w\d])",
+    re.I,
+)
+
+def strip_72_claim(text):
+    """72h daava hata kar imaandaar line."""
+    if text is None:
+        return ""
+    t = _norm(str(text))
+    t = CLAIM_72.sub("jaldi", t)
+    return t.replace("jaldi mein site live", "site live, demo dekho") \
+            .replace("jaldi mein live", "live demo dekho")
+
+# --- PII patterns (work on normalized input) ---
 _PII = [
-    ("phone", re.compile(r"(?<!\d)(?:\+91[\s-]?)?[6-9]\d{9}(?!\d)")),
+    ("phone", re.compile(r"(?<!\d)(?:\+91[\s-]?)?[6-9](?:[\s.-]?\d){9}(?!\d)")),
     ("email", re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")),
     ("upi", re.compile(r"[\w.-]+@(?:upi|ok\w+|paytm|ybl|ibl|axl)\b", re.I)),
-    ("gstin", re.compile(r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z\d]{2}\b")),
+    ("gstin", re.compile(r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z\d]{2}\b", re.I)),
+    ("pan", re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b")),
+    ("aadhaar", re.compile(r"\b\d{4}[ -]\d{4}[ -]\d{4}\b")),
+    ("card", re.compile(r"\b(?:\d[ -]?){16}\b")),
     ("secret", re.compile(r"(password|passwd|api[_-]?key|token|otp)\s*[:=]\s*\S+", re.I)),
+    ("secret_phrase", re.compile(r"\b(password|passwd|api[_-]?key|token|otp)\s+is\s+\S+", re.I)),
 ]
-WEEKLY_TOPICS = [
+
+def privacy_scan(text):
+    t = _norm(str(text or ""))
+    hits = [name for name, rx in _PII if rx.search(t)]
+    return {"ok": not hits, "hits": hits}
+
+def mask_text(text):
+    t = _norm(str(text or ""))
+    for _n, rx in _PII:
+        t = rx.sub("•••masked•••", t)
+    return t
+
+# --- gate ---
+def gate(item):
+    """RamTech job chalega ya HOLD. Wapas {ok, status, wajah}."""
+    if not isinstance(item, dict):
+        return {"ok": False, "status": "blocked", "wajah": "item must be dict"}
+
+    ch = item.get("channel")
+    if not isinstance(ch, str):
+        return {"ok": False, "status": "blocked", "wajah": "channel missing/blank"}
+    if _canon(ch) != "ramtech":
+        return {"ok": True}
+
+    _SCAN = ("title", "script", "caption", "description", "topic",
+             "hook_line", "cta", "thumbnail_title", "on_screen_text",
+             "lyrics", "lines", "visual_prompt", "image_prompt")
+
+    def _field(k):
+        return " ".join(_flatten(item.get(k)))
+
+    blob = _norm(" ".join(_field(k) for k in _SCAN))
+    if CLAIM_72.search(blob):
+        return {"ok": False, "status": "blocked",
+                "wajah": "72 ghante ka daava band hai — line badlo"}
+
+    hits = []
+    for k in _SCAN:
+        r = privacy_scan(_field(k))
+        hits.extend(f"{k}:{h}" for h in r["hits"])
+    if hits:
+        return {"ok": False, "status": "blocked",
+                "wajah": "privacy masking gate: " + ",".join(hits)
+                         + " dikh raha hai — asal text mask karo"}
+
+    # real demo validation (WP4): asal screenshot/screen-record file
+    # lazmi — real_demo flag ya visual_source label akela saboot nahi
+    def _asal_file(val):
+        vals = val if isinstance(val, (list, tuple)) else [val]
+        return any(isinstance(v, str) and v.strip() and
+                   os.path.isfile(v) and os.path.getsize(v) > 0
+                   for v in vals)
+    real = _asal_file(item.get("screenshot")) or \
+        _asal_file(item.get("screen_record"))
+
+    if not real:
+        return {"ok": False, "status": "hold",
+                "wajah": "mockup sirf CONCEPT hai — HOLD, asal "
+                         "screenshot/screen-record mile tabhi READY"}
+
+    return {"ok": True}
+
+# --- signature helpers ---
+def _norm_sig(s):
+    """Canonical string for signatures: casefold + whitespace collapse + length-prefix."""
+    t = _norm(str(s or ""))
+    t = "".join(t.lower().split())  # collapse all whitespace
+    return f"{len(t)}|{t}"
+
+def _sig_legacy(*p):
+    """Batch-5 se pehle wala sig — purane persisted ledger record
+    se repeat pakadne ke liye (hash badla, purana match na toote)."""
+    return hashlib.sha256("|".join(str(x) for x in p).encode()).hexdigest()[:16]
+
+def _sig(*p):
+    parts = (_norm_sig(x) for x in p)
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
+
+# --- ledger ---
+def _ledger(state):
+    """Validate state, merge old ramtechLedger into noveltyLedger."""
+    if not isinstance(state, dict):
+        raise ValueError("state must be a dict")
+
+    if "noveltyLedger" in state and not isinstance(state["noveltyLedger"], list):
+        raise ValueError("noveltyLedger must be a list")
+    if "ramtechLedger" in state and not isinstance(state["ramtechLedger"], list):
+        raise ValueError("ramtechLedger must be a list")
+
+    led = state.setdefault("noveltyLedger", [])
+    old = state.pop("ramtechLedger", [])
+    for e in old:
+        if isinstance(e, dict) and e not in led:
+            led.append({"channel": "ramtech", **e})
+
+    return [e for e in led
+            if isinstance(e, dict) and _canon(e.get("channel")) == "ramtech"][-COOLDOWN:]
+
+def _novelty_integration():
+    try:
+        import novelty_integration
+    except ImportError:
+        from pipeline import novelty_integration
+    return novelty_integration
+
+
+def ledger_check(state, topic="", hook="", demo="", cta=""):
+    """Phase-3 canonical gate delegate (per-field _sig wiring
+    novelty_integration mein). gate()/weekly_seed untouched."""
+    return _novelty_integration().ramtech_ledger_check(
+        state, topic=topic, hook=hook, demo=demo, cta=cta)
+
+
+def ledger_record(state, topic="", hook="", demo="", cta="", job_id=""):
+    return _novelty_integration().ramtech_ledger_record(
+        state, topic=topic, hook=hook, demo=demo, cta=cta,
+        job_id=job_id)
+
+
+# --- weekly seeds ---
+WEEKLY_TOPICS = (
     ("cafe-qr", "Cafe QR ordering demo", "Comment DEMO"),
     ("billing", "Billing/POS parchi se system tak", "Comment BILLING"),
     ("website", "Chhote business ki website demo", "Comment WEBSITE"),
     ("crm", "Customer follow-up CRM demo", "Comment CRM"),
     ("clinic", "Clinic/lab appointment demo", "Comment CLINIC"),
     ("guesthouse", "Guest house booking demo", "Comment BOOKING"),
-]
-
-def _sig(*p):
-    return hashlib.sha256("|".join(str(x) for x in p).encode()).hexdigest()[:16]
-
-def strip_72_claim(text):
-    """72h daava hata kar imaandaar line."""
-    t = CLAIM_72.sub("jaldi", str(text or ""))
-    return t.replace("jaldi mein site live", "site live, demo dekho") \
-            .replace("jaldi mein live", "live demo dekho")
-
-def privacy_scan(text):
-    hits = [name for name, rx in _PII if rx.search(str(text or ""))]
-    return {"ok": not hits, "hits": hits}
-
-def mask_text(text):
-    t = str(text or "")
-    for _n, rx in _PII:
-        t = rx.sub("•••masked•••", t)
-    return t
-
-def gate(item):
-    """RamTech job chalega ya HOLD. Wapas {ok, status, wajah}."""
-    if (item.get("channel") or "") != "ramtech":
-        return {"ok": True}
-    blob = " ".join(str(item.get(k) or "") for k in
-                    ("title", "script", "caption", "description", "topic"))
-    if CLAIM_72.search(blob):
-        return {"ok": False, "status": "blocked",
-                "wajah": "72 ghante ka daava band hai — line badlo"}
-    scan = privacy_scan(blob)
-    if not scan["ok"] and not item.get("privacy_masked"):
-        return {"ok": False, "status": "blocked",
-                "wajah": "privacy masking gate: " + ",".join(scan["hits"])
-                         + " dikh raha hai — mask karke privacy_masked=true karo"}
-    real = bool(item.get("real_demo") or item.get("screenshot")
-                or item.get("screen_record")
-                or str(item.get("visual_source") or "").lower()
-                in ("real", "screenshot", "screen_record", "live_demo"))
-    if not real:
-        return {"ok": False, "status": "hold",
-                "wajah": "mockup sirf CONCEPT hai — HOLD, asal "
-                         "screenshot/screen-record mile tabhi READY"}
-    return {"ok": True}
-
-def _ledger(state):
-    """Ek hi ledger: noveltyLedger (channel=ramtech). Purana
-    ramtechLedger yahin mil jata hai, alag ledger nahi rehta."""
-    led = state.get("noveltyLedger")
-    if not isinstance(led, list):
-        led = []
-        state["noveltyLedger"] = led
-    for e in state.pop("ramtechLedger", []) or []:
-        if isinstance(e, dict) and e not in led:
-            led.append({"channel": "ramtech", **e})
-    return [e for e in led if isinstance(e, dict)
-            and e.get("channel") == "ramtech"][-COOLDOWN:]
-
-def ledger_check(state, topic="", hook="", demo="", cta=""):
-    led = _ledger(state)
-    cand = {"topic_sig": _sig(topic), "hook_sig": _sig(hook),
-            "demo_sig": _sig(demo), "cta_sig": _sig(cta)}
-    filled = [k for k, v in (("topic_sig", topic), ("hook_sig", hook),
-              ("demo_sig", demo), ("cta_sig", cta)) if v]
-    for e in led:
-        if any(e.get(k) == cand[k] for k in filled):
-            return {"ok": False, "wajah": "RamTech last-60 repeat", "sig": cand}
-    return {"ok": True, "sig": cand}
-
-def ledger_record(state, topic="", hook="", demo="", cta="", job_id=""):
-    r = ledger_check(state, topic, hook, demo, cta)
-    led = state["noveltyLedger"]
-    if not any(e.get("job_id") == job_id and job_id for e in led
-               if isinstance(e, dict)):
-        led.append({"channel": "ramtech", "job_id": job_id, **r["sig"]})
-    del led[:-2000]
-    return r
+)
 
 def weekly_seed(state, today=None):
     """Hafte ke 6 RamTech concept seed — duplicate nahi, sab HOLD
     (concept) jab tak asal demo na jude. Wapas seeded id list."""
     import datetime
-    today = today or datetime.date.today()
+
+    if not isinstance(state, dict):
+        raise ValueError("state must be a dict")
+    if "posts" in state and not isinstance(state["posts"], list):
+        raise ValueError("posts must be a list")
+
+    if today is None:
+        today = datetime.date.today()
+    if not isinstance(today, (datetime.date, datetime.datetime)):
+        raise ValueError("today must be a date or datetime")
+
     iso = today.isocalendar()
     prefix = f"ramtech-{iso[0]}w{iso[1]:02d}-"
     have = {p.get("id") for p in state.get("posts") or []
             if isinstance(p, dict)}
+
     seeded = []
     for i, (slug, topic, cta) in enumerate(WEEKLY_TOPICS, 1):
         jid = f"{prefix}{i}-{slug}"
         if jid in have:
             continue
         chk = ledger_check(state, topic=topic, cta=cta)
+        if not chk["ok"]:
+            continue
         state.setdefault("posts", []).append({
             "id": jid, "channel": "ramtech",
             "platform": "PENDING_OWNER_DECISION", "destinations": [],
@@ -126,12 +245,12 @@ def weekly_seed(state, today=None):
             "generation_kind": "reel", "reel_kind": "ramtech",
             "concept_only": True, "visual_source": "mockup_concept",
             "source": "weekly-6 seed (concept HOLD)",
-            "ledger_ok": chk["ok"], "requested_at": today.isoformat()})
+            "ledger_ok": True, "requested_at": today.isoformat()})
         seeded.append(jid)
     return seeded
 
+# --- approval (delegated, unchanged) ---
 def approval_fingerprint(post, media_bytes=None):
-    # SHA-256 hi chalega (Phase 1.2) — purana FNV band.
     import channel_manifest
     return channel_manifest.approval_sha(post, media_bytes)
 

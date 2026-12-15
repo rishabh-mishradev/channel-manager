@@ -17,6 +17,7 @@ us hisse mein aati hai wahi dikhegi, samay jhootha nahi kheenchta.
 """
 import hashlib
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -29,8 +30,35 @@ TEASER_PROBE_MAX_SEC = 30.5
 LONG_MAX_SEC = 900.0
 XFADE = 0.30
 
+# Hardening / safety limits
+MAX_LINES = 2000
+MAX_LABEL_LEN = 200
+MAX_STEM_LEN = 80
+MAX_FILE_SIZE = 1 << 30          # 1 GiB
+MAX_IMAGE_PIXELS = 50_000_000    # 50 MP
+MAX_BG_COUNT = 100
+MAX_BG_SOURCE_LEN = 200
+
+
+def _regular_file_size(path):
+    """Return size of a regular, non-symlink file, or raise ValueError."""
+    if not isinstance(path, str) or not path:
+        raise ValueError("path must be a non-empty string")
+    if os.path.islink(path):
+        raise ValueError("symlink not allowed")
+    try:
+        st = os.stat(path)
+    except OSError:
+        raise ValueError("file unreadable")
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError("not a regular file")
+    if st.st_size < 0 or st.st_size > MAX_FILE_SIZE:
+        raise ValueError("file too large")
+    return st.st_size
+
 
 def _sha256_file(path):
+    _regular_file_size(path)
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
@@ -39,10 +67,21 @@ def _sha256_file(path):
 
 
 def _cover(img, w, h):
+    """Cover-crop image to (w,h) with Lanczos downscale/upscale."""
     from PIL import Image
+
+    if isinstance(w, bool) or isinstance(h, bool):
+        raise ValueError("dimensions must be ints")
+    if not isinstance(w, int) or not isinstance(h, int):
+        raise ValueError("dimensions must be ints")
+    if w <= 0 or h <= 0:
+        raise ValueError("dimensions must be positive")
+    if not hasattr(img, "width") or not hasattr(img, "height"):
+        raise ValueError("image object malformed")
     scale = max(w / img.width, h / img.height)
     big = img.resize((int(img.width * scale) + 1,
-                      int(img.height * scale) + 1), Image.LANCZOS)
+                      int(img.height * scale) + 1),
+                     Image.LANCZOS)
     x = (big.width - w) // 2
     y = (big.height - h) // 2
     return big.crop((x, y, x + w, y + h))
@@ -53,7 +92,19 @@ def _frame(img, w, h):
     blurred fill + beech mein poori photo; 9:16 mein seedha cover.
     Neeche dark scrim taaki lyrics padhe jayein."""
     from PIL import Image, ImageDraw, ImageFilter, ImageOps
-    img = ImageOps.exif_transpose(img).convert("RGB")  # EXIF ghumav sahi
+
+    if not isinstance(w, int) or not isinstance(h, int) or w <= 0 or h <= 0:
+        raise ValueError("frame dimensions invalid")
+    if not hasattr(img, "width") or not hasattr(img, "height"):
+        raise ValueError("image object malformed")
+    if img.width * img.height > MAX_IMAGE_PIXELS:
+        raise ValueError("image too large")
+
+    try:
+        img = ImageOps.exif_transpose(img).convert("RGB")
+    except Exception:
+        raise ValueError("EXIF processing failed")
+
     if w > h and img.height > img.width:
         bg = _cover(img, w, h).filter(ImageFilter.GaussianBlur(48))
         fg_h = h
@@ -63,6 +114,7 @@ def _frame(img, w, h):
         frame = bg
     else:
         frame = _cover(img, w, h)
+
     # scrim: neeche ka hissa gehra (lyrics zone), upar halka
     overlay = Image.new("L", (1, h), 0)
     px = overlay.load()
@@ -76,9 +128,24 @@ def _frame(img, w, h):
     return frame
 
 
+def _validate_label_safe(label, field="label"):
+    if not isinstance(label, str):
+        raise ValueError(f"{field} must be string")
+    if len(label) > MAX_LABEL_LEN:
+        raise ValueError(f"{field} too long")
+    if any(ord(c) < 32 and c not in "\n\t" for c in label):
+        raise ValueError(f"{field} contains control characters")
+    return label
+
+
 def _pill(frame, label):
     import reel_factory as rf
     from PIL import ImageDraw, ImageFont
+
+    label = _validate_label_safe(label, "pill label")
+    if not hasattr(frame, "width") or not hasattr(frame, "height"):
+        raise ValueError("frame malformed")
+
     d = ImageDraw.Draw(frame, "RGBA")
     size = 40 if frame.height > frame.width else 36
     font = ImageFont.truetype(rf.SANS, size)
@@ -98,15 +165,32 @@ def _word_layout(line, w, h):
     Returns (boxes, fontsize); box = {word,x,y}."""
     import reel_factory as rf
     from PIL import Image, ImageDraw, ImageFont
+
+    if not isinstance(line, str) or not line.strip():
+        raise ValueError("empty lyrics line")
+    _validate_label_safe(line.strip(), "lyrics line")
+    if isinstance(w, bool) or isinstance(h, bool):
+        raise ValueError("layout dimensions invalid")
+    if not isinstance(w, int) or not isinstance(h, int) or w <= 0 or h <= 0:
+        raise ValueError("layout dimensions invalid")
+
     probe = ImageDraw.Draw(Image.new("RGB", (10, 10)))
     max_w = int(w * 0.86)
     base = 82 if h > w else 64
+
+    words = line.split()
+    if not words:
+        raise ValueError("empty lyrics line")
+
     for size in range(base, 40, -4):
         font = ImageFont.truetype(rf.SERIF, size)
         space = probe.textlength(" ", font=font)
         rows, cur, cur_w = [], [], 0.0
-        for word in line.split():
+        ok = True
+        for word in words:
             ww = probe.textlength(word, font=font)
+            if ww > max_w:
+                raise ValueError("word too long for frame")
             add = ww if not cur else cur_w + space + ww
             if cur and add > max_w:
                 rows.append((cur, cur_w))
@@ -117,6 +201,7 @@ def _word_layout(line, w, h):
         rows.append((cur, cur_w))
         if len(rows) <= 2:
             break
+
     line_h = int(size * 1.32)
     y = int(h * 0.76) - line_h * len(rows) // 2
     boxes = []
@@ -144,13 +229,51 @@ def _ff_path(path, base):
 def _drawtext_chain(line, duration, tmp, w, h):
     """Shabd-dar-shabd: current sunehra, pehle wale cream."""
     import reel_factory as rf
+    import uuid
+
+    if isinstance(duration, bool) or not isinstance(duration, (int, float)):
+        raise ValueError("invalid duration for drawtext")
+    duration = float(duration)
+    if not (duration > 0 and duration < float("inf")):
+        raise ValueError("invalid duration for drawtext")
+    if isinstance(w, bool) or isinstance(h, bool):
+        raise ValueError("drawtext dimensions invalid")
+    if not isinstance(w, int) or not isinstance(h, int) or w <= 0 or h <= 0:
+        raise ValueError("drawtext dimensions invalid")
+
     boxes, size = _word_layout(line, w, h)
     timings = rf.word_timings(line, duration)
+
+    if not isinstance(timings, list) or len(timings) != len(boxes):
+        raise ValueError("word timings mismatch")
+    for idx, tm in enumerate(timings):
+        if not isinstance(tm, dict):
+            raise ValueError("word timing malformed")
+        start, end = tm.get("start"), tm.get("end")
+        if (isinstance(start, bool) or isinstance(end, bool)
+                or not isinstance(start, (int, float))
+                or not isinstance(end, (int, float))):
+            raise ValueError("word timing non-numeric")
+        start_f, end_f = float(start), float(end)
+        if not (start_f >= 0 and end_f >= 0
+                and start_f <= duration and end_f <= duration
+                and start_f <= end_f):
+            raise ValueError("word timing out of bounds")
+
+    # Unique run identifier to avoid collisions across segments
+    uid = uuid.uuid4().hex
     parts = []
     for i, (box, tm) in enumerate(zip(boxes, timings)):
-        tf = os.path.join(tmp, f"w{w}x{h}_{i}.txt")
-        with open(tf, "w", encoding="utf-8") as f:
-            f.write(box["word"])
+        tf = os.path.join(tmp, f"w{w}x{h}_{uid}_{i}.txt")
+        try:
+            fd = os.open(tf, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(box["word"])
+        except OSError:
+            raise ValueError("textfile creation failed")
+
+        _regular_file_size(tf)
+
         base = (f"drawtext=fontfile={_ff_path(rf.SERIF, tmp)}"
                 f":textfile={_ff_path(tf, tmp)}"
                 f":fontsize={size}:x={box['x']}:y={box['y']}"
@@ -167,102 +290,389 @@ def _drawtext_chain(line, duration, tmp, w, h):
     return ",".join(parts)
 
 
-def _segments_for(lines, audio_dur, window_sec):
+def _segments_for(lines, audio_dur, window_sec, strict_all=False):
     """(line_idx, duration) list window ke andar. Line ka hissa
-    window se bahar ho toh kata hua hissa hi chalega."""
-    each = audio_dur / max(len(lines), 1)
+    window se bahar ho toh kata hua hissa hi chalega.
+
+    strict_all=True is used for the long video: every lyric line must
+    appear even if its computed segment is shorter than 0.4s. In that
+    case we raise instead of silently dropping the line.
+    """
+    if not isinstance(lines, list) or not lines:
+        raise ValueError("lines must be a non-empty list")
+    if not isinstance(audio_dur, (int, float)) or isinstance(audio_dur, bool):
+        raise ValueError("audio duration must be numeric")
+    audio_dur = float(audio_dur)
+    if not (audio_dur > 0 and audio_dur < float("inf")):
+        raise ValueError("audio duration must be finite positive")
+    if not isinstance(window_sec, (int, float)) or isinstance(window_sec, bool):
+        raise ValueError("window must be numeric")
+    window_sec = float(window_sec)
+    if not (window_sec > 0 and window_sec < float("inf")):
+        raise ValueError("window must be finite positive")
+
+    each = audio_dur / len(lines)
     segs, acc = [], 0.0
     for i in range(len(lines)):
         start, end = i * each, (i + 1) * each
         if start >= window_sec:
             break
         dur = min(end, window_sec) - start
+        if strict_all and dur <= 0.4:
+            raise ValueError("lyrics line segment too short for long video")
         if dur > 0.4:
             segs.append((i, round(dur, 3)))
             acc += dur
     return segs, round(acc, 3)
 
 
+def _safe_stem(raw):
+    s = str(raw)
+    s = s.replace("..", "").replace("/", "_").replace("\\", "_")
+    s = "".join(ch for ch in s if ch.isalnum() or ch in "-_.")
+    s = s[:MAX_STEM_LEN].strip(".")
+    return s or "song"
+
+
+def _validate_bgs(bgs):
+    from PIL import Image
+
+    if not isinstance(bgs, list):
+        raise ValueError("backgrounds must be a list")
+    if not bgs or len(bgs) > MAX_BG_COUNT:
+        raise ValueError("background count invalid")
+
+    validated = []
+    for item in bgs:
+        if isinstance(item, str):
+            if not item:
+                raise ValueError("background path invalid")
+            _regular_file_size(item)
+            try:
+                img = Image.open(item)
+                img.load()
+            except Exception:
+                raise ValueError("background image corrupt or unreadable")
+        elif hasattr(item, "width") and hasattr(item, "height"):
+            img = item
+            try:
+                img.load()
+            except Exception:
+                raise ValueError("background image object unreadable")
+        else:
+            raise ValueError("background must be PIL Image or path string")
+
+        if img.width <= 0 or img.height <= 0:
+            raise ValueError("background image size invalid")
+        if img.width * img.height > MAX_IMAGE_PIXELS:
+            raise ValueError("background image too large")
+        validated.append(img)
+    return validated
+
+
+def _validate_bg_source(src):
+    if src is None:
+        src = ""
+    if not isinstance(src, str):
+        raise ValueError("background_source must be a string")
+    if len(src) > MAX_BG_SOURCE_LEN:
+        raise ValueError("background_source too long")
+    if any(ord(c) < 32 and c not in "\t" for c in src):
+        raise ValueError("background_source contains control characters")
+    _validate_label_safe(src, "background_source")
+    return src
+
+
+def _open_image_strict(path):
+    from PIL import Image
+
+    if not isinstance(path, str) or not path:
+        raise ValueError("image path invalid")
+    if os.path.islink(path) or not os.path.isfile(path):
+        raise ValueError("image path must be regular file")
+    try:
+        img = Image.open(path)
+        img.load()
+    except Exception:
+        raise ValueError("image corrupt or unreadable")
+    if img.width <= 0 or img.height <= 0:
+        raise ValueError("image size invalid")
+    if img.width * img.height > MAX_IMAGE_PIXELS:
+        raise ValueError("image too large")
+    return img
+
+
+def _cleanup_partial_files(out_dir, stem):
+    """Remove any MP4/PNG artifacts for both long and teaser.
+    Only regular, non-symlink files are removed."""
+    for key in ("long", "teaser"):
+        mp4 = os.path.join(out_dir, f"{stem}-{key}.mp4")
+        try:
+            st = os.lstat(mp4)
+        except FileNotFoundError:
+            st = None
+        if st is not None and stat.S_ISREG(st.st_mode):
+            try:
+                os.remove(mp4)
+            except OSError:
+                pass
+
+        try:
+            for entry in os.listdir(out_dir):
+                starts = (entry.startswith(f"{stem}-{key}-")
+                          or entry.startswith(f".{stem}-{key}-"))
+                if starts and (entry.endswith(".png") or entry.endswith(".mp4")):
+                    full = os.path.join(out_dir, entry)
+                    try:
+                        st = os.lstat(full)
+                    except FileNotFoundError:
+                        continue
+                    if stat.S_ISREG(st.st_mode):
+                        try:
+                            os.remove(full)
+                        except OSError:
+                            pass
+        except OSError:
+            pass
+
+
 def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
                 audio_dur, label):
-    w, h = int(spec["w"]), int(spec["h"])
+    # Real spec key -> expected exact spec values.
+    expected_kinds = {"long": "song_long", "teaser": "song_teaser"}
+    expected_dims = {"long": (1920, 1080), "teaser": (1080, 1920)}
+    expected_platforms = {"long": "youtube", "teaser": "instagram"}
+    expected_aspects = {"long": "16:9", "teaser": "9:16"}
+
+    if spec_key not in expected_kinds:
+        raise ValueError("unknown spec key")
+    if not isinstance(spec, dict):
+        raise ValueError("spec must be dict")
+
+    for key in ("w", "h"):
+        val = spec.get(key)
+        if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
+            raise ValueError("spec dimension invalid")
+    w, h = spec["w"], spec["h"]
+    if (w, h) != expected_dims[spec_key]:
+        raise ValueError("spec dimension mismatch")
+
+    for key in ("platform", "kind", "aspect"):
+        val = spec.get(key)
+        if not isinstance(val, str) or not val:
+            raise ValueError("spec string field invalid")
+
+    if spec["kind"] != expected_kinds[spec_key]:
+        raise ValueError("spec kind mismatch")
+    if spec["platform"] != expected_platforms[spec_key]:
+        raise ValueError("spec platform mismatch")
+    if spec["aspect"] != expected_aspects[spec_key]:
+        raise ValueError("spec aspect mismatch")
+    if spec_key == "teaser" and spec.get("max_sec") != TEASER_MAX_SEC:
+        raise ValueError("teaser max_sec mismatch")
+
+    if isinstance(audio_dur, bool) or not isinstance(audio_dur, (int, float)):
+        raise ValueError("audio duration invalid")
+    audio_dur = float(audio_dur)
+    if not (audio_dur > 0 and audio_dur < float("inf")):
+        raise ValueError("audio duration invalid")
+
     window = (min(TEASER_MAX_SEC, audio_dur) if spec_key == "teaser"
               else audio_dur)
-    segs, total = _segments_for(lines, audio_dur, window)
+    segs, total = _segments_for(lines, audio_dur, window,
+                                strict_all=(spec_key == "long"))
     if not segs or total < 3:
         raise ValueError(f"{spec_key}: gaana bahut chhota "
                          f"({audio_dur}s) — MP4 nahi banega")
-    tmp = tempfile.mkdtemp(prefix=f"song_{spec_key}_")
-    seg_files, durations = [], []
-    for n, (idx, dur) in enumerate(segs):
-        frame = _pill(_frame(bgs[idx % len(bgs)], w, h), label)
-        # Ken Burns pan: frame 1.1x bada rakho, crop khidki dheere
-        # sarke — zoompan har frame lanczos resize karke nightly ko
-        # dugna samay khata tha (naapa hua), pan wahi motion deta hai.
-        from PIL import Image
-        big = frame.resize((int(w * 1.1), int(h * 1.1)),
-                           Image.LANCZOS)
-        png = os.path.join(out_dir, f"{stem}-{spec_key}-{idx}.png")
-        big.save(png)
-        seg = os.path.join(tmp, f"seg{n}.mp4")
-        pan = "(iw-ow)*t/{d}" if n % 2 == 0 else "(iw-ow)*(1-t/{d})"
-        vf = (f"crop={w}:{h}:x='{pan.format(d=dur)}':y='(ih-oh)/2',"
-              + _drawtext_chain(lines[idx], dur, tmp, w, h)
-              + ",unsharp=5:5:0.55:5:5:0.0,"
-                "eq=saturation=1.06:contrast=1.02,format=yuv420p")
-        subprocess.run(
-            ["ffmpeg", "-y", "-v", "error", "-loop", "1",
-             "-framerate", "24", "-t", str(dur), "-i", png, "-vf", vf,
-             "-c:v", "libx264", "-crf", "17",
-             "-preset", "superfast", seg], check=True, cwd=tmp)
-        seg_files.append(seg)
-        durations.append(dur)
-    # crossfade chain (reel_factory jaisa fadeblack dip)
-    if len(seg_files) > 1:
-        total = round(sum(durations) - XFADE * (len(durations) - 1), 3)
-    inputs = []
-    for s in seg_files:
-        inputs += ["-i", s]
-    if len(seg_files) == 1:
-        filt = "[0:v]format=yuv420p[vout]"
-        prev = "0:v"
-    else:
-        parts, prev, offset = [], "0:v", 0.0
-        for i in range(1, len(seg_files)):
-            offset += durations[i - 1] - XFADE
-            out = f"vx{i}"
-            parts.append(f"[{prev}][{i}:v]xfade=transition=fadeblack"
-                         f":duration={XFADE}:offset={offset:.2f}[{out}]")
-            prev = out
-        filt = ";".join(parts) + f";[{prev}]format=yuv420p[vout]"
-    mp4 = os.path.join(out_dir, f"{stem}-{spec_key}.mp4")
-    af = ("loudnorm=I=-14:TP=-1.5:LRA=11,"
-          f"afade=t=out:st={max(total - 1.2, 0):.2f}:d=1.2")
-    subprocess.run(
-        ["ffmpeg", "-y", "-v", "error", *inputs, "-i", audio_path,
-         "-filter_complex", filt,
-         "-map", "[vout]", "-map", f"{len(seg_files)}:a",
-         "-c:v", "libx264", "-crf", "17", "-preset", "superfast",
-         "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
-         "-af", af, "-t", f"{total:.2f}",
-         "-map_metadata", "-1", "-r", "24",
-         "-movflags", "+faststart", mp4], check=True)
-    from media_probe import probe_media
-    probe = probe_media(
-        mp4, width=w, height=h, min_duration=3,
-        max_duration=(TEASER_PROBE_MAX_SEC if spec_key == "teaser"
-                      else LONG_MAX_SEC))
-    return {"platform": spec["platform"], "kind": spec["kind"],
-            "aspect": spec["aspect"], "width": w, "height": h,
-            "file": mp4, "artifact": os.path.basename(mp4),
-            "bytes": os.path.getsize(mp4) if os.path.isfile(mp4) else 0,
-            "duration_sec": probe.get("duration") or total,
-            "sha256": _sha256_file(mp4) if os.path.isfile(mp4) else "",
-            "probe": probe, "ok": bool(probe.get("ok"))}
+
+    if not isinstance(bgs, list) or not bgs:
+        raise ValueError("backgrounds list empty")
+    if not isinstance(label, str) or not label:
+        raise ValueError("label invalid")
+
+    from PIL import Image
+
+    with tempfile.TemporaryDirectory(prefix=f"song_{spec_key}_") as tmp:
+        seg_files, durations = [], []
+        created_pngs = []
+        mp4_tmp = None
+        mp4_replaced = False
+        try:
+            for n, (idx, dur) in enumerate(segs):
+                frame = _pill(_frame(bgs[idx % len(bgs)], w, h), label)
+                big = frame.resize((int(w * 1.1), int(h * 1.1)),
+                                   Image.LANCZOS)
+                png = os.path.join(out_dir, f"{stem}-{spec_key}-{idx}.png")
+                png_tmp = None
+                try:
+                    fd, png_tmp = tempfile.mkstemp(
+                        dir=out_dir,
+                        prefix=f".{stem}-{spec_key}-{idx}-",
+                        suffix=".png")
+                    os.close(fd)
+                    big.save(png_tmp)
+
+                    try:
+                        st = os.lstat(png)
+                    except FileNotFoundError:
+                        st = None
+                    if st is not None and not stat.S_ISREG(st.st_mode):
+                        raise ValueError("output png path must be a regular file or absent")
+
+                    os.replace(png_tmp, png)
+                    png_tmp = None
+                    created_pngs.append(png)
+                finally:
+                    if png_tmp is not None:
+                        try:
+                            os.unlink(png_tmp)
+                        except OSError:
+                            pass
+
+                seg = os.path.join(tmp, f"seg{n}.mp4")
+                pan = ("(iw-ow)*t/{d}" if n % 2 == 0
+                       else "(iw-ow)*(1-t/{d})")
+                vf = (f"crop={w}:{h}:x='{pan.format(d=dur)}':y='(ih-oh)/2',"
+                      + _drawtext_chain(lines[idx], dur, tmp, w, h)
+                      + ",unsharp=5:5:0.55:5:5:0.0,"
+                        "eq=saturation=1.06:contrast=1.02,format=yuv420p")
+                cmd = ["ffmpeg", "-y", "-v", "error", "-loop", "1",
+                       "-framerate", "24", "-t", str(dur), "-i", png,
+                       "-vf", vf, "-c:v", "libx264", "-crf", "17",
+                       "-preset", "superfast", seg]
+                try:
+                    subprocess.run(cmd, check=True, cwd=tmp, timeout=300)
+                except subprocess.TimeoutExpired:
+                    raise ValueError("ffmpeg segment render timed out")
+                except subprocess.CalledProcessError:
+                    raise ValueError("ffmpeg segment render failed")
+                seg_files.append(seg)
+                durations.append(dur)
+
+            if len(seg_files) > 1:
+                total = round(sum(durations) - XFADE * (len(durations) - 1), 3)
+
+            inputs = []
+            for s in seg_files:
+                inputs += ["-i", s]
+
+            if len(seg_files) == 1:
+                filt = "[0:v]format=yuv420p[vout]"
+                prev = "0:v"
+            else:
+                parts, prev, offset = [], "0:v", 0.0
+                for i in range(1, len(seg_files)):
+                    offset += durations[i - 1] - XFADE
+                    out = f"vx{i}"
+                    parts.append(f"[{prev}][{i}:v]xfade=transition=fadeblack"
+                                 f":duration={XFADE}:offset={offset:.2f}[{out}]")
+                    prev = out
+                filt = ";".join(parts) + f";[{prev}]format=yuv420p[vout]"
+
+            mp4 = os.path.join(out_dir, f"{stem}-{spec_key}.mp4")
+            fd, mp4_tmp = tempfile.mkstemp(
+                dir=out_dir,
+                prefix=f".{stem}-{spec_key}-",
+                suffix=".mp4")
+            os.close(fd)
+
+            af = ("loudnorm=I=-14:TP=-1.5:LRA=11,"
+                  f"afade=t=out:st={max(total - 1.2, 0):.2f}:d=1.2")
+            cmd2 = ["ffmpeg", "-y", "-v", "error", *inputs, "-i", audio_path,
+                    "-filter_complex", filt,
+                    "-map", "[vout]", "-map", f"{len(seg_files)}:a",
+                    "-c:v", "libx264", "-crf", "17", "-preset", "superfast",
+                    "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+                    "-af", af, "-t", f"{total:.2f}",
+                    "-map_metadata", "-1", "-r", "24",
+                    "-movflags", "+faststart", mp4_tmp]
+            try:
+                subprocess.run(cmd2, check=True, timeout=600)
+            except subprocess.TimeoutExpired:
+                raise ValueError("ffmpeg final render timed out")
+            except subprocess.CalledProcessError:
+                raise ValueError("ffmpeg final render failed")
+
+            from media_probe import probe_media
+            probe = probe_media(
+                mp4_tmp, width=w, height=h, min_duration=3,
+                max_duration=(TEASER_PROBE_MAX_SEC if spec_key == "teaser"
+                              else LONG_MAX_SEC))
+            if not isinstance(probe, dict):
+                raise ValueError("video probe returned non-dict")
+            if probe.get("ok") is not True:
+                problems = probe.get("problems")
+                msg = "video probe failed"
+                if isinstance(problems, list):
+                    msg += ": " + "; ".join(str(p) for p in problems)
+                raise ValueError(msg)
+
+            pdur = probe.get("duration")
+            if pdur is None or isinstance(pdur, bool):
+                raise ValueError("probe duration invalid")
+            try:
+                pdur_f = float(pdur)
+            except (TypeError, ValueError):
+                raise ValueError("probe duration invalid")
+            if not (pdur_f > 0 and pdur_f < float("inf")):
+                raise ValueError("probe duration invalid")
+            if spec_key == "teaser":
+                if pdur_f > TEASER_PROBE_MAX_SEC:
+                    raise ValueError("teaser duration exceeds limit")
+            else:
+                if pdur_f > LONG_MAX_SEC:
+                    raise ValueError("long duration exceeds limit")
+
+            try:
+                st = os.lstat(mp4)
+            except FileNotFoundError:
+                st = None
+            if st is not None and not stat.S_ISREG(st.st_mode):
+                raise ValueError("output mp4 path must be a regular file or absent")
+
+            os.replace(mp4_tmp, mp4)
+            mp4_tmp = None
+            mp4_replaced = True
+
+            _regular_file_size(mp4)
+            byte_len = os.path.getsize(mp4)
+            sha = _sha256_file(mp4)
+
+            return {"platform": spec["platform"], "kind": spec["kind"],
+                    "aspect": spec["aspect"], "width": w, "height": h,
+                    "file": mp4, "artifact": os.path.basename(mp4),
+                    "bytes": byte_len, "duration_sec": pdur_f,
+                    "sha256": sha, "probe": probe, "ok": True}
+
+        except Exception:
+            if mp4_replaced:
+                try:
+                    mp4 = os.path.join(out_dir, f"{stem}-{spec_key}.mp4")
+                    st = os.lstat(mp4)
+                    if stat.S_ISREG(st.st_mode):
+                        os.remove(mp4)
+                except OSError:
+                    pass
+            if mp4_tmp is not None:
+                try:
+                    os.unlink(mp4_tmp)
+                except OSError:
+                    pass
+            for png in created_pngs:
+                try:
+                    st = os.lstat(png)
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISREG(st.st_mode):
+                    try:
+                        os.remove(png)
+                    except OSError:
+                        pass
+            raise
 
 
 def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
-                        bg_source=""):
+                        bg_source="", vocal_report=None, alignment=None):
     """Do MP4 banao + dono ki ffprobe jaanch. Wapas:
     {status, outputs:{long,teaser}, quality, background_source,
      audio_sha256, duration_sec}
@@ -271,62 +681,270 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
     import p0_amal
     import reel_factory as rf
     from media_probe import probe_audio
-    os.makedirs(out_dir, exist_ok=True)
-    lines = [str(x).strip() for x in (lines or []) if str(x).strip()]
-    if not lines:
+    import re
+
+    def _scrub_reason(text):
+        if not isinstance(text, str):
+            text = str(text)
+        text = re.sub(r'(?i)(bearer\s+)[A-Za-z0-9._~+/-]+',
+                      r'\1[REDACTED]', text)
+        text = re.sub(r'\b(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b',
+                      '[REDACTED]', text)
+        text = re.sub(r'\b(AKIA[0-9A-Z]{16})\b',
+                      '[REDACTED]', text)
+        text = re.sub(r'\b(aws_secret_access_key|secret_access_key)\s*[:=]\s*\S+',
+                      r'\1=[REDACTED]', text, flags=re.I)
+        text = re.sub(r'\b(sk-[A-Za-z0-9_-]{12,})\b',
+                      '[REDACTED]', text)
+        text = re.sub(r'(?i)([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@',
+                      r'\1[REDACTED]:[REDACTED]@', text)
+        text = re.sub(r'(?<![\w])/(?:[A-Za-z0-9._~-]+/)+[A-Za-z0-9._~-]+',
+                      '[PATH]', text)
+        text = re.sub(r'(?i)\b[a-z]:\\[^"\s<>|?*]+',
+                      '[PATH]', text)
+        text = re.sub(r'-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----',
+                      '[REDACTED]', text, flags=re.S)
+        text = re.sub(r'\b[A-Za-z0-9+/_-]{40,}\b',
+                      '[REDACTED]', text)
+        return text
+
+    # ── job validation ────────────────────────────────────────────────
+    if not isinstance(job, dict):
+        raise ValueError("job must be a dict")
+    if "id" in job:
+        jid = job["id"]
+        if isinstance(jid, bool) or not isinstance(jid, (str, int)):
+            raise ValueError("invalid job id")
+        jid_str = str(jid)
+        if len(jid_str) > 64 or any(c in jid_str for c in "\n\r\t"):
+            raise ValueError("invalid job id")
+    if "channel" in job:
+        ch = job["channel"]
+        if not isinstance(ch, str) or not ch:
+            raise ValueError("invalid channel")
+        _validate_label_safe(ch, "channel")
+
+    # ── lines validation ──────────────────────────────────────────────
+    if not isinstance(lines, list):
+        raise ValueError("lines must be a list, not a string or other kind")
+    if not lines or len(lines) > MAX_LINES:
+        raise ValueError("lyrics line count invalid")
+    cleaned_lines = []
+    for raw in lines:
+        if not isinstance(raw, str):
+            raise ValueError("lines must contain only strings")
+        s = raw.strip()
+        if not s:
+            continue
+        _validate_label_safe(s, "lyrics line")
+        cleaned_lines.append(s)
+    if not cleaned_lines:
         raise ValueError("lyrics lines nahi — gaana video band")
-    apr = probe_audio(audio_path)
-    if not apr.get("ok"):
-        raise ValueError("gaana audio ffprobe fail: "
-                         + "; ".join(apr.get("problems") or []))
-    audio_dur = float(apr["duration"])
+    lines = cleaned_lines
+
+    # ── out_dir validation ────────────────────────────────────────────
+    if not isinstance(out_dir, str) or not out_dir:
+        raise ValueError("out_dir must be a string")
+    if os.path.islink(out_dir):
+        raise ValueError("out_dir must not be a symlink")
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+    except OSError:
+        raise ValueError("out_dir could not be created")
+    if not os.path.isdir(out_dir) or os.path.islink(out_dir):
+        raise ValueError("out_dir is not a directory")
+
+    # ── audio_path validation and probe ────────────────────────────────
+    if not isinstance(audio_path, str) or not audio_path:
+        raise ValueError("audio path must be a string")
+    if os.path.islink(audio_path):
+        raise ValueError("audio path must not be a symlink")
+    _regular_file_size(audio_path)
+
+    try:
+        apr = probe_audio(audio_path)
+    except Exception as e:
+        raise ValueError("probe_audio failed") from e
+    if not isinstance(apr, dict):
+        raise ValueError("probe_audio returned non-dict")
+    if apr.get("ok") is not True:
+        problems = apr.get("problems")
+        msg = "gaana audio ffprobe fail"
+        if isinstance(problems, list):
+            msg += ": " + "; ".join(str(p) for p in problems)
+        raise ValueError(msg)
+    dur = apr.get("duration")
+    if dur is None or isinstance(dur, bool):
+        raise ValueError("invalid duration")
+    try:
+        audio_dur = float(dur)
+    except (TypeError, ValueError):
+        raise ValueError("invalid duration")
+    if not (audio_dur > 0 and audio_dur < float("inf")):
+        raise ValueError("invalid duration")
+
+    # ── backgrounds ───────────────────────────────────────────────────
     if bgs is None:
-        bgs, bg_source = rf.backgrounds(job, len(lines), out_dir, lines)
+        bg_result = rf.backgrounds(job, len(lines), out_dir, lines)
+        if not isinstance(bg_result, tuple) or len(bg_result) != 2:
+            raise ValueError("backgrounds return malformed")
+        bgs, bg_source = bg_result
+
+    bgs = _validate_bgs(bgs)
+    bg_source = _validate_bg_source(bg_source)
+
+    # WP7: hardcoded voice daava band — flags job se, sirf asal
+    # jaanch True ho tabhi; timing_source sach bataega
+    if isinstance(vocal_report, dict):
+        _vocal = vocal_report.get("status") == "VOCAL_OK"
+        _voice = _vocal
+    else:
+        _voice = job.get("voice") is True
+        _vocal = job.get("vocal_verified") is True
+    if isinstance(alignment, dict):
+        _align = alignment.get("status") == "ALIGNED"
+    else:
+        _align = job.get("lyric_alignment_verified") is True
+    timing_source = "sung-verified" if _align else "estimated"
     audio_meta = {"kind": "ace-step-generated-song", "file": audio_path,
-                  "voice": True}
+                  "voice": _voice, "vocal_verified": _vocal,
+                  "lyric_alignment_verified": _align,
+                  "timing_source": timing_source}
     gate = rf.quality_gate(bgs, lines, "song", audio_meta,
                            bg_source=bg_source)
-    stem = str(job.get("id") or "song")
+
+    # ── quality gate strictness ────────────────────────────────────────
+    if not isinstance(gate, dict):
+        raise ValueError("quality gate malformed")
+    ok_flag = gate.get("ok")
+    if ok_flag is not True and ok_flag is not False:
+        raise ValueError("quality gate ok must be boolean")
+    gate_reasons = gate.get("reasons")
+    if not isinstance(gate_reasons, list) or \
+       not all(isinstance(r, str) for r in gate_reasons):
+        raise ValueError("quality gate reasons must be list of strings")
+    reasons = [_scrub_reason(r) for r in gate_reasons]
+    gate_out = dict(gate)
+    gate_out["reasons"] = reasons
+
+    # ── spec validation ────────────────────────────────────────────────
+    specs = p0_amal.song_outputs()
+    if not isinstance(specs, dict):
+        raise ValueError("song_outputs malformed")
+    for key in ("long", "teaser"):
+        if key not in specs or not isinstance(specs[key], dict):
+            raise ValueError("song_outputs missing key or malformed")
+
+    # ── stem and label ────────────────────────────────────────────────
+    stem = _safe_stem(job.get("id") or "song")
     label = (f"{rf.CHANNEL_NAMES.get(job.get('channel'), 'SnapBakchod')}"
              f"  ·  {rf.KIND_LABELS.get('song', 'Gaana')}")
-    specs = p0_amal.song_outputs()
-    # Dono render saath-saath (ffmpeg alag process) — ek ke baad ek
-    # chalane se nightly dugna samay khata tha.
+    label = _validate_label_safe(label, "label")
+
+    # ── render both ───────────────────────────────────────────────────
     from concurrent.futures import ThreadPoolExecutor
-    try:
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            futs = {key: pool.submit(_render_one, key, specs[key],
-                                     audio_path, lines, bgs, out_dir,
-                                     stem, audio_dur, label)
-                    for key in ("long", "teaser")}
-            outputs = {key: fut.result()
-                       for key, fut in futs.items()}
-    except Exception:
-        # aadha kaam safal file chhodkar nahi jayega (fail-closed)
-        for key in ("long", "teaser"):
+
+    outputs = {}
+    errors = {}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futs = {key: pool.submit(_render_one, key, specs[key],
+                                 audio_path, lines, bgs, out_dir,
+                                 stem, audio_dur, label)
+                for key in ("long", "teaser")}
+        for key, fut in futs.items():
             try:
-                os.remove(os.path.join(out_dir, f"{stem}-{key}.mp4"))
-            except OSError:
-                pass
-        raise
-    # Alag file hona pakka — ek hi bytes dono jagah = fail
-    same = (outputs["long"]["sha256"]
-            and outputs["long"]["sha256"] == outputs["teaser"]["sha256"])
-    ok = bool(gate["ok"] and outputs["long"]["ok"]
-              and outputs["teaser"]["ok"] and not same)
-    reasons = list(gate.get("reasons") or [])
+                outputs[key] = fut.result()
+            except Exception as e:
+                errors[key] = e
+
+    if errors:
+        _cleanup_partial_files(out_dir, stem)
+        first = next(iter(errors.values()))
+        raise ValueError("song render failed") from first
+
+    # ── validate outputs ───────────────────────────────────────────────
+    entry_valid = {"long": False, "teaser": False}
     for key in ("long", "teaser"):
-        if not outputs[key]["ok"]:
-            reasons.append(f"{key} ffprobe fail: "
-                           + "; ".join(outputs[key]["probe"]
-                                       .get("problems") or []))
+        entry = outputs.get(key)
+        if not isinstance(entry, dict):
+            reasons.append(f"{key} output malformed")
+            continue
+
+        valid = True
+        if entry.get("ok") is not True:
+            reasons.append(f"{key} ffprobe fail")
+            valid = False
+
+        for field in ("sha256", "file"):
+            val = entry.get(field)
+            if not isinstance(val, str) or not val:
+                reasons.append(f"{key} {field} missing or invalid")
+                valid = False
+
+        if valid:
+            try:
+                _regular_file_size(entry["file"])
+            except Exception:
+                reasons.append(f"{key} output file missing or invalid")
+                valid = False
+
+        probe = entry.get("probe")
+        if not isinstance(probe, dict):
+            reasons.append(f"{key} probe result missing")
+            valid = False
+        elif probe.get("ok") is not True:
+            problems = probe.get("problems")
+            if isinstance(problems, list):
+                reasons.append(f"{key} ffprobe fail: "
+                               + "; ".join(_scrub_reason(str(p))
+                                           for p in problems))
+            else:
+                reasons.append(f"{key} ffprobe fail")
+            valid = False
+
+        if valid:
+            entry_valid[key] = True
+
+    long_sha = outputs.get("long", {}).get("sha256")
+    teaser_sha = outputs.get("teaser", {}).get("sha256")
+    empty_sha = not (isinstance(long_sha, str) and long_sha
+                     and isinstance(teaser_sha, str) and teaser_sha)
+    same = (isinstance(long_sha, str) and isinstance(teaser_sha, str)
+            and long_sha == teaser_sha)
+
+    if empty_sha:
+        reasons.append("sha256 missing for one or both outputs")
     if same:
         reasons.append("long aur teaser ek hi file nikli — alag "
                        "MP4 shart fail")
+
+    ok = bool(ok_flag and not empty_sha and not same
+              and entry_valid["long"] and entry_valid["teaser"])
+
+    # ── audio sha (already validated, but recompute) ───────────────────
+    audio_sha = _sha256_file(audio_path)
+
+    teaser_dur = outputs.get("teaser", {}).get("duration_sec")
+    if (isinstance(teaser_dur, bool)
+            or not isinstance(teaser_dur, (int, float))
+            or not (teaser_dur > 0 and teaser_dur < float("inf"))):
+        teaser_dur = outputs.get("long", {}).get("duration_sec")
+        if (isinstance(teaser_dur, bool)
+                or not isinstance(teaser_dur, (int, float))
+                or not (teaser_dur > 0 and teaser_dur < float("inf"))):
+            teaser_dur = None
+
     return {"status": "preview-ready" if ok
             else "preview-blocked-quality",
-            "outputs": outputs, "quality": gate, "reasons": reasons,
+            "outputs": outputs, "quality": gate_out, "reasons": reasons,
             "background_source": bg_source,
-            "audio_sha256": _sha256_file(audio_path),
+            "audio_sha256": audio_sha,
+            "timing_source": timing_source,
+            "vocal_verified": _vocal,
+            "lyric_alignment_verified": _align,
             "audio_duration_sec": audio_dur,
-            "duration_sec": outputs["teaser"]["duration_sec"]}
+            "photo_manifest": list(job.get("photo_manifest") or []),
+            "caption_segments": (
+                __import__("song_lyric_alignment").caption_segments(alignment)
+                if isinstance(alignment, dict) and _align else []),
+            "duration_sec": teaser_dur}

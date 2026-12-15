@@ -47,6 +47,27 @@ chalega / BAN: ..." jaisi manahi wali baat violation NAHI hai, aur
 RamTech par motion-graphics / real B-roll (stock B-roll bhi) / live
 demo / mockup allowed hai.
 
+CAS likhai (Defect 6, 15 Dec 2026): upsert andha merge-duplicates
+nahi hai. Row maujood ho toh ek hi atomic PATCH
+`app_state?id=eq.<row>&updated_at=eq.<padha-hua-token>` jata hai —
+Postgres mein ye ek UPDATE ... WHERE hai, sachcha compare-and-swap,
+read-compare-upsert nahi. Token updated_at hai; hamari likhai
+microsecond precision + fetched token se sakht aage hoti hai taaki
+app ki millisecond likhai se takkar na ho. Zero row wapas = doosre
+writer ne beech mein likha: pinned row dobara padho, three-way
+rebase karo (postingFinalOk hamesha fresh/owner wala, id-list item
+field-wise merge, usage delta merge, nightly* local, baaki takkar
+par fresh + note), caller ke state dict ko wahin sync karo, zyada
+se zyada 3 retry, phir SupabaseConflictError — andha overwrite
+kabhi nahi. Row hi na ho toh insert-if-absent
+(ignore-duplicates + representation); race mein koi aur row bana
+de toh wahi rebase raasta. Row delete ho jaye toh conflict error,
+chup-chaap dobara nahi banti. Kami sach: app (app.js) ab bhi blind
+upsert karta hai — ye CAS nightly ko app ka data kuchalne se rokta
+hai, app ko nightly ka data kuchalne se nahi; uske liye app-side
+CAS ya version column + RPC chahiye hoga (schema migration Rishabh
+ka SQL-editor kadam hai, abhi nahi hua).
+
 Secrets: SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY env se (GitHub
 Secrets). Purana naam SUPABASE_SERVICE_KEY (media_host.py wala) bhi
 chalega. Service role RLS bypass karta hai isliye sirf GitHub Actions
@@ -69,9 +90,11 @@ mein ek line bhi, taaki haal har jagah dikhe.
 import copy
 import datetime
 import hashlib
+import ipaddress
 import json
 import os
 import re
+import socket
 import sys
 import urllib.error
 import urllib.parse
@@ -93,12 +116,369 @@ _UUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
     r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
+class SupabaseConflictError(RuntimeError):
+    """CAS conflict: doosre writer ne row badal di aur bounded
+    rebase-retry ke baad bhi likhai nahi hui. RuntimeError ka
+    subclass hai taaki purane caller (except Exception/RuntimeError)
+    waise hi chalein; andha overwrite kabhi nahi hota."""
+
+
+_MAX_RESPONSE_BYTES = 5 * 1024 * 1024   # 5 MiB cap
+_CAS_MAX_RETRIES = 3
+_MAX_FILE_BYTES = 500 * 1024 * 1024      # 500 MiB upload cap
+
+_RESERVED_IP_NETWORKS = (
+    ipaddress.ip_network("0.0.0.0/8"),
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("100.64.0.0/10"),
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("169.254.0.0/16"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.0.0.0/24"),
+    ipaddress.ip_network("192.0.2.0/24"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("198.18.0.0/15"),
+    ipaddress.ip_network("198.51.100.0/24"),
+    ipaddress.ip_network("203.0.113.0/24"),
+    ipaddress.ip_network("224.0.0.0/4"),
+    ipaddress.ip_network("240.0.0.0/4"),
+    ipaddress.ip_network("255.255.255.255/32"),
+)
+_RESERVED_IPV6_NETWORKS = (
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("::/128"),
+    ipaddress.ip_network("64:ff9b::/96"),
+    ipaddress.ip_network("100::/64"),
+    ipaddress.ip_network("2001:db8::/32"),
+    ipaddress.ip_network("fc00::/7"),
+    ipaddress.ip_network("fe80::/10"),
+    ipaddress.ip_network("ff00::/8"),
+)
+
+
+def _is_public_ip(ip):
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    if addr.version == 4:
+        return not any(addr in net for net in _RESERVED_IP_NETWORKS)
+    return not any(addr in net for net in _RESERVED_IPV6_NETWORKS)
+
+
+def _validate_url_host(url, env=None):
+    """https + saaf host jaanch, DNS nahi (offline/TOCTOU se bacho).
+
+    IP-literal host private/reserved ho toh band; naam wala host
+    syntax se jaancha jata hai, asal connection urllib karega.
+    """
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except Exception:
+        return False
+    if parsed.scheme != "https" or parsed.username or parsed.password:
+        return False
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if not host or host in ("localhost", "localhost.localdomain") \
+            or host.endswith(".localhost") or host.endswith(".local"):
+        return False
+    if any(c in host for c in " \t\r\n\x00_"):
+        return False
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return bool(re.fullmatch(r"[a-z0-9.-]+", host)) and ".." not in host
+    return _is_public_ip(host)
+
+
+def _safe_path_component(path):
+    """Object path: slash wale segment chalenge, traversal nahi."""
+    if not isinstance(path, str) or not path or len(path) > 1024:
+        return False
+    if "\\" in path or path.startswith("/") or path.endswith("/"):
+        return False
+    if any(c in path for c in ("\n", "\r", "\x00")):
+        return False
+    return all(seg not in ("", ".", "..") for seg in path.split("/"))
+
+
+def _safe_filename_component(name):
+    """Reject CRLF, null, path separators, and length cap."""
+    if not isinstance(name, str) or not name:
+        return False
+    if any(c in name for c in ("\n", "\r", "\x00", "/", "\\")):
+        return False
+    if len(name) > 255:
+        return False
+    return True
+
+
+def _safe_json_string(value, max_len=200000):
+    """Coerce to string, ensure no control characters beyond tab/newline."""
+    if not isinstance(value, str):
+        value = str(value)
+    if len(value) > max_len:
+        value = value[:max_len]
+    # Remove C0 and C1 control chars except tab/newline/return
+    out = []
+    for ch in value:
+        code = ord(ch)
+        if code < 32 and ch not in ("\t", "\n", "\r"):
+            continue
+        if 127 <= code <= 159:
+            continue
+        out.append(ch)
+    return "".join(out)
+
 
 def _now_iso(now=None):
     if now:
         return now
     return datetime.datetime.now(datetime.timezone.utc).isoformat(
         timespec="seconds").replace("+00:00", "Z")
+
+
+def _parse_ts(value):
+    """updated_at token -> aware datetime ya None. PostgREST
+    '+00:00' aur app 'Z' dono chalein."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        dt = datetime.datetime.fromisoformat(
+            value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt
+
+
+def _cas_now_iso(after=None):
+    """CAS token: microsecond precision, fetched token se sakht
+    aage, aur millisecond par khatm nahi (app new Date().toISOString()
+    millisecond likhta hai — usi pal ki app likhai se token takkar
+    na ho)."""
+    now = datetime.datetime.now(datetime.timezone.utc)
+    prev = _parse_ts(after)
+    if prev is not None and now <= prev:
+        now = prev + datetime.timedelta(microseconds=1)
+    if now.microsecond % 1000 == 0:
+        now += datetime.timedelta(microseconds=1)
+    return now.isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def _merge_usage(base, local, fresh):
+    """usage calls delta merge: fresh + (local - base), last max."""
+    base = base if isinstance(base, dict) else {}
+    local = local if isinstance(local, dict) else {}
+    fresh = fresh if isinstance(fresh, dict) else {}
+    result = copy.deepcopy(fresh)
+    for name, info in local.items():
+        if not isinstance(info, dict):
+            continue
+        base_info = base.get(name) if isinstance(base.get(name), dict) else {}
+        try:
+            delta = int(info.get("calls") or 0) - int(base_info.get("calls") or 0)
+        except (TypeError, ValueError):
+            delta = 0
+        cur = result.get(name) if isinstance(result.get(name), dict) else {}
+        try:
+            calls = int(cur.get("calls") or 0) + delta
+        except (TypeError, ValueError):
+            calls = delta
+        last = max(str(cur.get("last") or ""), str(info.get("last") or ""))
+        result[name] = {**cur, "calls": calls, "last": last or cur.get("last")}
+    return result
+
+
+def _id_index(items):
+    out = {}
+    for item in items or []:
+        if isinstance(item, dict) and item.get("id") is not None:
+            out[str(item["id"])] = item
+    return out
+
+
+def _merge_id_list(base, local, fresh, notes, key):
+    """id wali list ka item-wise three-way merge. Order fresh ka,
+    local ke naye item aakhir mein. Ek hi item ke alag field dono
+    taraf badle hon toh dono bachein; ek hi field takraye toh
+    fresh (owner/app) jeete + note. Delete-vs-edit par edit bache."""
+    base_by = _id_index(base)
+    local_by = _id_index(local)
+    fresh_by = _id_index(fresh)
+    result = []
+    for item in fresh or []:
+        if not isinstance(item, dict) or item.get("id") is None:
+            result.append(copy.deepcopy(item))
+            continue
+        iid = str(item["id"])
+        if iid not in local_by:
+            if iid in base_by and item == base_by[iid]:
+                continue  # local ne hataya, fresh ne chhua nahi
+            if iid in base_by:
+                notes.append(f"{key}[{iid}] delete-vs-edit: fresh rakha")
+            result.append(copy.deepcopy(item))
+            continue
+        merged = {}
+        b = base_by.get(iid) or {}
+        loc, fre = local_by[iid], item
+        for field in set(b) | set(loc) | set(fre):
+            if loc.get(field) == b.get(field):
+                if field in fre:
+                    merged[field] = copy.deepcopy(fre[field])
+            elif fre.get(field) == b.get(field) or loc.get(field) == fre.get(field):
+                if field in loc:
+                    merged[field] = copy.deepcopy(loc[field])
+            else:
+                if field in fre:
+                    merged[field] = copy.deepcopy(fre[field])
+                notes.append(f"{key}[{iid}].{field} takkar: fresh rakha")
+        result.append(merged)
+    for item in local or []:
+        if not isinstance(item, dict) or item.get("id") is None:
+            if item not in (base or []):
+                result.append(copy.deepcopy(item))
+            continue
+        iid = str(item["id"])
+        if iid in fresh_by:
+            continue
+        if iid in base_by and item == base_by[iid]:
+            continue  # fresh ne hataya, local ne chhua nahi
+        if iid in base_by:
+            notes.append(f"{key}[{iid}] delete-vs-edit: local rakha")
+        result.append(copy.deepcopy(item))
+    return result
+
+
+def _is_id_list(value):
+    return isinstance(value, list) and all(
+        isinstance(i, dict) and i.get("id") is not None for i in value)
+
+
+_LEDGER_RANK = {"blocked": 0, "failed": 1, "attempting": 2,
+                "outcome_unknown": 3, "posted": 4}
+
+
+def merge_posting_ledger(*lists):
+    """postingLedger union-merge: rank posted > outcome_unknown >
+    attempting > failed > blocked — attempting/outcome_unknown
+    kabhi ghate nahi, duplicate post ka darwaza band rahe."""
+    m = {}
+    for lst in lists:
+        for e in lst if isinstance(lst, list) else []:
+            if not isinstance(e, dict):
+                continue
+            pid, plat, st = e.get("post_id"), e.get("platform"), e.get("status")
+            if not pid or plat not in ("youtube", "instagram") \
+                    or st not in _LEDGER_RANK:
+                continue
+            k = (str(pid), plat)
+            cur = m.get(k)
+            if cur is None or _LEDGER_RANK[st] > _LEDGER_RANK[cur["status"]] or (
+                    _LEDGER_RANK[st] == _LEDGER_RANK[cur["status"]]
+                    and not cur.get("posted_url") and e.get("posted_url")):
+                m[k] = copy.deepcopy(e)
+    return list(m.values())
+
+
+def _rebase_state(base, local, fresh, notes):
+    """CAS conflict par local badlav fresh state par chadhao.
+    postingFinalOk hamesha fresh (owner ka toggle, nightly kabhi
+    nahi kholta); usage delta; id-list item merge; nightly* key
+    par takkar mein local; baaki takkar par fresh + note. Koi key
+    chup-chaap invent/drop nahi — generationQueue aakhir mein
+    generation_jobs mein fold hoti hai, app ki queue khoyi nahi."""
+    base = base if isinstance(base, dict) else {}
+    local = local if isinstance(local, dict) else {}
+    fresh = fresh if isinstance(fresh, dict) else {}
+    result = {}
+    _novelty_keys = ("noveltyLedger", "noveltyEvents",
+                     "noveltyReservations")
+    if any(k in base or k in local or k in fresh
+           for k in _novelty_keys):
+        try:
+            try:
+                from novelty_persistence import merge_novelty_keys
+            except ImportError:
+                from pipeline.novelty_persistence import (
+                    merge_novelty_keys)
+            _nb = {k: base.get(k) or [] for k in _novelty_keys}
+            _nl = {k: local.get(k) or [] for k in _novelty_keys}
+            _nf = {k: fresh.get(k) or [] for k in _novelty_keys}
+            result.update(merge_novelty_keys(_nb, _nl, _nf, notes))
+        except Exception as _ne:
+            raise SupabaseConflictError(
+                f"novelty merge fail-closed: {_ne}") from _ne
+    # batch15: mediaFingerprints (photo/video/audio novelty registry)
+    # union-merge — koi entry CAS takkar mein khoye nahi, warna repeat
+    # content dobara pass ho jayega. Malformed = conflict fail-closed.
+    if any("mediaFingerprints" in src for src in (base, local, fresh)):
+        _union, _seen = [], set()
+        for src in (fresh, local, base):
+            _reg = src.get("mediaFingerprints")
+            if _reg is None:
+                continue
+            if not isinstance(_reg, list) or not all(
+                    isinstance(e, dict) for e in _reg):
+                raise SupabaseConflictError(
+                    "mediaFingerprints malformed — merge fail-closed")
+            for _e in _reg:
+                _k = json.dumps(_e, sort_keys=True, ensure_ascii=False,
+                                default=str)
+                if _k not in _seen:
+                    _seen.add(_k)
+                    _union.append(copy.deepcopy(_e))
+        result["mediaFingerprints"] = _union
+    for key in set(base) | set(local) | set(fresh):
+        if key in _novelty_keys and key in result:
+            continue
+        if key == "mediaFingerprints":
+            continue  # upar union-merge ho chuka
+        if key in ("postingLedger", "publishLedger"):
+            continue  # neeche union-merge; publishLedger store nahi hai
+        if key == "postingFinalOk":
+            if key in fresh:
+                result[key] = copy.deepcopy(fresh[key])
+            continue
+        b, loc, fre = base.get(key), local.get(key), fresh.get(key)
+        if loc == b:
+            if key in fresh:
+                result[key] = copy.deepcopy(fre)
+            continue
+        if fre == b or loc == fre:
+            if key in local:
+                result[key] = copy.deepcopy(loc)
+            continue
+        # dono taraf badla, alag-alag
+        if key == "usage":
+            result[key] = _merge_usage(b, loc, fre)
+        elif _is_id_list(b or []) and _is_id_list(loc or []) and _is_id_list(fre or []):
+            result[key] = _merge_id_list(b, loc, fre, notes, key)
+        elif key.startswith("nightly"):
+            if key in local:
+                result[key] = copy.deepcopy(loc)
+            notes.append(f"{key} takkar: nightly local rakha")
+        else:
+            if key in fresh:
+                result[key] = copy.deepcopy(fre)
+            notes.append(f"{key} takkar: fresh rakha")
+    if any(k in base or k in local or k in fresh
+           for k in ("postingLedger", "publishLedger")):
+        _legacy = [k for src in (base, local, fresh)
+                   for k in (src.get("publishLedger") or {})
+                   ] if any(isinstance(src.get("publishLedger"), dict)
+                            for src in (base, local, fresh)) else []
+        if _legacy:
+            notes.append(
+                f"publishLedger legacy {len(_legacy)} key — entry "
+                "nahi bani (post_id nahi hai), postingLedger hi sach")
+        result["postingLedger"] = merge_posting_ledger(
+            base.get("postingLedger"), local.get("postingLedger"),
+            fresh.get("postingLedger"))
+    if "generationQueue" in result:
+        normalize_generation_jobs(result)
+    return result
 
 
 def config(env=None):
@@ -141,23 +521,82 @@ def pick_state_row(rows):
     return LEGACY_STATE_ID, "legacy-fallback-new", {}
 
 
+def _secret_values(env=None):
+    env = env if env is not None else os.environ
+    vals = set()
+    for k, v in env.items():
+        if any(t in k.upper() for t in ("KEY", "SECRET", "TOKEN", "PASSWORD")):
+            if v:
+                vals.add(str(v))
+    return vals
+
+
 def redact(text, env=None):
     """Kisi bhi error/log text se secret value hata do (belt + braces)."""
     _, key, _ = config(env)
     out = str(text)
     if key:
         out = out.replace(key, "<redacted>")
+    for secret in _secret_values(env):
+        if secret and secret != key:
+            out = out.replace(secret, "<redacted>")
+    # scrub common token query params
+    out = re.sub(r"([?&](?:token|apikey|access_token|sig)=)[^&\s]+",
+                 r"\1<redacted>", out)
+    # Bearer/ApiKey headers in text
+    out = re.sub(r"(?i)(bearer|apikey)\s+[A-Za-z0-9._~+/-]+",
+                 r"\1 <redacted>", out)
     return out
 
 
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Redirect handler that blocks non-HTTPS, private hosts, and
+    strips Authorization on cross-host redirects."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.startswith("https://"):
+            return None  # refuse redirect to http
+        new_parsed = urllib.parse.urlparse(newurl)
+        if not _validate_url_host(newurl):
+            return None
+        old_host = urllib.parse.urlparse(req.full_url).hostname
+        if old_host and old_host != new_parsed.hostname:
+            # Cross-host: strip sensitive headers
+            req.remove_header("Authorization")
+            req.remove_header("apikey")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _limited_read(response, max_bytes=_MAX_RESPONSE_BYTES):
+    chunks = []
+    total = 0
+    while True:
+        block = response.read(min(65536, max_bytes - total + 1))
+        if not block:
+            break
+        chunks.append(block)
+        total += len(block)
+        if total > max_bytes:
+            raise RuntimeError("response too large")
+    return b"".join(chunks)
+
+
 def _default_opener(method, url, headers, body):
+    """HTTP client with redirect safety, response cap, and timeout."""
+    if not _validate_url_host(url):
+        return 400, "blocked: non-public URL"
     req = urllib.request.Request(url, data=body, headers=headers,
                                  method=method)
+    opener = urllib.request.build_opener(_SafeRedirectHandler())
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            return r.status, r.read().decode("utf-8", "replace")
+        with opener.open(req, timeout=60) as r:
+            data = _limited_read(r)
+            return r.status, data.decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
-        return e.code, e.read().decode("utf-8", "replace")
+        data = _limited_read(e)
+        return e.code, data.decode("utf-8", "replace")
+    except Exception as e:  # noqa: BLE001
+        return 400, f"net error: {redact(str(e))}"
 
 
 class SupabaseState:
@@ -167,12 +606,22 @@ class SupabaseState:
     def __init__(self, env=None, opener=None):
         self.env = env if env is not None else os.environ
         self.url, self._key, explicit = config(self.env)
+        # Validate URL early: must be https and public host
+        if not self.url or not _validate_url_host(self.url, self.env):
+            self.url = ""
+            self._key = ""
+            explicit = None
         # state_id fetch/upsert par pakka hota hai; env wali row pehle se
         # pakki hai. row_source summary ke liye (env/user-id/legacy...).
         self.state_id = explicit or None
         self.row_source = "env" if explicit else None
         self._fetched_data = None
-        self.opener = opener or _default_opener
+        self._fetched_updated_at = None   # CAS token (padha hua)
+        self._row_exists = False
+        if callable(opener):
+            self.opener = opener
+        else:
+            self.opener = _default_opener
 
     @property
     def ready(self):
@@ -193,16 +642,34 @@ class SupabaseState:
         h.update(extra or {})
         return h
 
+    def _call_opener(self, method, url, headers, body):
+        # Invalid/blocked base URL par opener ko haath hi nahi lagta;
+        # opener exception bhi redact hokar hi bahar jata hai.
+        if not self.url or not _validate_url_host(url, self.env):
+            raise RuntimeError("Supabase URL blocked ya missing hai")
+        try:
+            return self.opener(method, url, headers, body)
+        except Exception as e:
+            raise RuntimeError(redact(str(e), self.env)) from None
+
     def _get_rows(self, params):
         q = urllib.parse.urlencode(params)
-        status, text = self.opener(
-            "GET", f"{self.url}/rest/v1/app_state?{q}",
-            self._headers(), None)
+        url = f"{self.url}/rest/v1/app_state?{q}"
+        status, text = self._call_opener(
+            "GET", url, self._headers(), None)
         if status != 200:
             raise RuntimeError(redact(
                 f"app_state padhna fail HTTP {status}: {text[:200]}",
                 self.env))
-        rows = json.loads(text or "[]")
+        # Check for HTML or non-JSON
+        if text.lstrip().startswith("<"):
+            raise RuntimeError(redact(
+                f"app_state padhna fail: HTML response", self.env))
+        try:
+            rows = json.loads(text or "[]")
+        except (ValueError, TypeError):
+            raise RuntimeError(redact(
+                f"app_state padhna fail: bad JSON", self.env))
         return rows if isinstance(rows, list) else []
 
     def _resolve_row(self):
@@ -217,49 +684,158 @@ class SupabaseState:
                  "select": "id,data,updated_at"})
             data = rows[0].get("data") if rows else None
             self._fetched_data = data if isinstance(data, dict) else {}
+            self._row_exists = bool(rows)
+            self._fetched_updated_at = (
+                rows[0].get("updated_at") if rows else None)
             return
         rows = self._get_rows(
             {"select": "id,data,updated_at",
              "order": "updated_at.desc"})
         self.state_id, self.row_source, data = pick_state_row(rows)
         self._fetched_data = data if isinstance(data, dict) else {}
+        picked = next((r for r in rows if isinstance(r, dict)
+                       and str(r.get("id") or "").strip() == self.state_id),
+                      None)
+        self._row_exists = picked is not None
+        self._fetched_updated_at = (
+            picked.get("updated_at") if picked else None)
 
     def fetch(self):
         """State dict laao. Row na ho toh {} (pehli baar)."""
         self._resolve_row()
         return copy.deepcopy(self._fetched_data)
 
-    def upsert(self, state):
-        # Bina fetch ke bhi galat row par nahi: pehle row pakki karo.
-        self._resolve_row()
-        body = json.dumps(
-            {"id": self.state_id, "data": state,
-             "updated_at": _now_iso()}).encode()
-        status, text = self.opener(
-            "POST", f"{self.url}/rest/v1/app_state",
-            self._headers({"Prefer": "resolution=merge-duplicates,"
-                                     "return=minimal"}), body)
-        if status not in (200, 201, 204):
+    def _parse_rows(self, text):
+        if not (text or "").strip():
+            return []
+        try:
+            rows = json.loads(text)
+        except (ValueError, TypeError):
             raise RuntimeError(redact(
-                f"app_state likhna fail HTTP {status}: {text[:200]}",
-                self.env))
-        return {"ok": True, "status": status}
+                "app_state likhna fail: bad JSON jawab", self.env))
+        if not isinstance(rows, list):
+            raise RuntimeError(redact(
+                "app_state likhna fail: jawab list nahi", self.env))
+        return rows
+
+    def _refetch_pinned(self):
+        """Conflict ke baad wahi pinned row dobara padho (row dobara
+        chuni nahi jati). -> (data, updated_at, exists)."""
+        rows = self._get_rows(
+            {"id": f"eq.{self.state_id}",
+             "select": "id,data,updated_at"})
+        if not rows:
+            return None, None, False
+        data = rows[0].get("data")
+        if not isinstance(data, dict):
+            raise SupabaseConflictError(redact(
+                "app_state conflict: fresh row ka data dict nahi, "
+                "likhai roki", self.env))
+        return data, rows[0].get("updated_at"), True
+
+    def upsert(self, state):
+        """CAS likhai. Bina fetch ke bhi galat row par nahi: pehle
+        row pakki (pinned) karo. Conflict par pinned re-fetch +
+        three-way rebase + bounded retry; caller ka state dict
+        rebased roop mein wahin sync ho jata hai taaki agla
+        on_status/persist purane snapshot se na takraye."""
+        if not isinstance(state, dict):
+            raise RuntimeError("state must be a dict")
+        self._resolve_row()
+        notes = []
+        retries = 0
+        while True:
+            token = _cas_now_iso(self._fetched_updated_at)
+            body = json.dumps(
+                {"id": self.state_id, "data": state,
+                 "updated_at": token}).encode()
+            if not self._row_exists:
+                # Insert-if-absent: race mein bani row kuchli nahi jati.
+                status, text = self._call_opener(
+                    "POST", f"{self.url}/rest/v1/app_state",
+                    self._headers(
+                        {"Prefer": "resolution=ignore-duplicates,"
+                                   "return=representation"}), body)
+                if status not in (200, 201):
+                    raise RuntimeError(redact(
+                        f"app_state likhna fail HTTP {status}: "
+                        f"{text[:200]}", self.env))
+                rows = self._parse_rows(text)
+            else:
+                # Sachcha CAS: ek atomic UPDATE ... WHERE id AND
+                # updated_at = padha hua token.
+                qid = urllib.parse.quote(str(self.state_id), safe="")
+                qts = urllib.parse.quote(
+                    str(self._fetched_updated_at), safe="")
+                status, text = self._call_opener(
+                    "PATCH",
+                    f"{self.url}/rest/v1/app_state"
+                    f"?id=eq.{qid}&updated_at=eq.{qts}",
+                    self._headers({"Prefer": "return=representation"}),
+                    body)
+                if status != 200:
+                    raise RuntimeError(redact(
+                        f"app_state likhna fail HTTP {status}: "
+                        f"{text[:200]}", self.env))
+                rows = self._parse_rows(text)
+            if rows:
+                row = rows[0] if isinstance(rows[0], dict) else {}
+                data = row.get("data")
+                self._fetched_data = (
+                    copy.deepcopy(data) if isinstance(data, dict)
+                    else copy.deepcopy(state))
+                self._fetched_updated_at = row.get("updated_at") or token
+                self._row_exists = True
+                return {"ok": True, "status": status,
+                        "cas_retries": retries, "rebase_notes": notes}
+            # Zero row = conflict (doosra writer / race insert).
+            retries += 1
+            if retries > _CAS_MAX_RETRIES:
+                raise SupabaseConflictError(redact(
+                    f"app_state conflict: {_CAS_MAX_RETRIES} rebase "
+                    "retry ke baad bhi row badalti rahi, likhai roki "
+                    "(andha overwrite nahi)", self.env))
+            fresh_data, fresh_token, exists = self._refetch_pinned()
+            if not exists:
+                raise SupabaseConflictError(redact(
+                    "app_state conflict: pinned row gayab ho gayi, "
+                    "chup-chaap dobara nahi banayi", self.env))
+            merged = _rebase_state(
+                self._fetched_data, state, fresh_data, notes)
+            state.clear()
+            state.update(merged)
+            self._fetched_data = copy.deepcopy(fresh_data)
+            self._fetched_updated_at = fresh_token
+            self._row_exists = True
 
     def upsert_generation_job(self, job):
         """generation_jobs ledger mein ek row (schema.sql wali table).
         Table abhi na bani ho toh error wapas — poora sync nahi rukta."""
+        if not isinstance(job, dict):
+            return {"ok": False, "error": "job must be a dict"}
+        # validate string fields
+        job_id = _safe_json_string(job.get("id") or "")
+        channel = _safe_json_string(job.get("channel") or "snap")
+        kind = _safe_json_string(job.get("kind") or "reel")
+        gen_status = _safe_json_string(job.get("generation_status") or "blocked")
+        media_url = _safe_json_string(job.get("media_url") or "", 2000)
+        gen_error = _safe_json_string(
+            job.get("error") or job.get("generation_error") or "", 2000)
+        payload = {}
+        for k in ("container", "artifact", "media_note"):
+            v = job.get(k)
+            if v is not None:
+                payload[k] = _safe_json_string(v, 2000) if not isinstance(v, dict) else v
         body = json.dumps({
-            "id": str(job.get("id") or ""),
-            "channel": job.get("channel") or "snap",
-            "kind": job.get("kind") or "reel",
-            "generation_status": job.get("generation_status") or "blocked",
-            "media_url": job.get("media_url") or "",
-            "generation_error": (job.get("error")
-                                 or job.get("generation_error") or ""),
-            "payload": {k: job.get(k) for k in
-                        ("container", "artifact", "media_note")},
+            "id": job_id,
+            "channel": channel,
+            "kind": kind,
+            "generation_status": gen_status,
+            "media_url": media_url,
+            "generation_error": gen_error,
+            "payload": payload,
             "updated_at": _now_iso()}).encode()
-        status, text = self.opener(
+        status, text = self._call_opener(
             "POST", f"{self.url}/rest/v1/generation_jobs",
             self._headers({"Prefer": "resolution=merge-duplicates,"
                                      "return=minimal"}), body)
@@ -271,14 +847,26 @@ class SupabaseState:
 
     def renew_signed_url(self, bucket, object_path, expires_in=604800):
         """Bucket/path se naya signed URL (renewal) — upload nahi."""
+        if not (_safe_path_component(bucket) and "/" not in bucket) or not _safe_path_component(object_path):
+            return {"error": "invalid bucket/object_path"}
+        if not (1 <= int(expires_in) <= 7 * 24 * 3600):
+            return {"error": "expires_in out of range (1s..7d)"}
         from media_host import supabase_signed_url
         env2 = dict(self.env)
         if not (env2.get("SUPABASE_SERVICE_KEY") or "").strip():
             env2["SUPABASE_SERVICE_KEY"] = self._key
         env2["SUPABASE_URL"] = self.url
         env2["SUPABASE_MEDIA_BUCKET"] = bucket or "media-temp"
-        return supabase_signed_url(object_path, expires_in=expires_in,
-                                   env=env2)
+        result = supabase_signed_url(object_path, expires_in=expires_in,
+                                     env=env2)
+        if not isinstance(result, dict) or not result.get("url"):
+            return {"error": "signed URL failed to generate"}
+        # validate returned URL
+        url = result["url"]
+        if not isinstance(url, str) or not url.startswith("https://") or \
+                not _validate_url_host(url, env2):
+            return {"error": "signed URL unsafe or empty"}
+        return {"url": url}
 
     def upload_media(self, local_path, object_path, bucket=None):
         """Generated file Supabase Storage (private bucket) mein daalo,
@@ -286,6 +874,18 @@ class SupabaseState:
         jhootha media_url kabhi nahi banta."""
         bucket = bucket or (self.env.get("SUPABASE_MEDIA_BUCKET")
                             or "media-temp")
+        if not (_safe_path_component(bucket) and "/" not in bucket) or not _safe_path_component(object_path):
+            return {"error": "invalid bucket/object_path"}
+        if not isinstance(local_path, str) or not os.path.isfile(local_path):
+            return {"error": "local file does not exist"}
+        if os.path.islink(local_path):
+            return {"error": "symlink upload not allowed"}
+        try:
+            size = os.path.getsize(local_path)
+        except OSError:
+            return {"error": "cannot stat local file"}
+        if size > _MAX_FILE_BYTES:
+            return {"error": "file too large"}
         with open(local_path, "rb") as f:
             data = f.read()
         ext = os.path.splitext(local_path)[1].lower()
@@ -293,9 +893,9 @@ class SupabaseState:
                  ".mp3": "audio/mpeg", ".wav": "audio/wav",
                  ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
                  ".png": "image/png"}.get(ext, "application/octet-stream")
-        url = (f"{self.url}/storage/v1/object/{bucket}/"
-               f"{urllib.parse.quote(object_path)}")
-        status, text = self.opener(
+        url = (f"{self.url}/storage/v1/object/{urllib.parse.quote(bucket)}/"
+               f"{urllib.parse.quote(object_path, safe='')}")
+        status, text = self._call_opener(
             "POST", url,
             self._headers({"Content-Type": ctype, "x-upsert": "true"}),
             data)
@@ -304,13 +904,13 @@ class SupabaseState:
             # Bucket schema.sql se banta tha; woh na chala ho toh
             # service_role khud private bucket bana kar ek baar retry
             # kare — warna har media_url yahin ruk jata tha (14 Dec).
-            bstatus, _btext = self.opener(
+            bstatus, _btext = self._call_opener(
                 "POST", f"{self.url}/storage/v1/bucket",
                 self._headers({"Content-Type": "application/json"}),
                 json.dumps({"id": bucket, "name": bucket,
                             "public": False}).encode())
             if bstatus in (200, 201, 409):
-                status, text = self.opener(
+                status, text = self._call_opener(
                     "POST", url,
                     self._headers({"Content-Type": ctype,
                                    "x-upsert": "true"}), data)
@@ -330,11 +930,14 @@ class SupabaseState:
             env2["SUPABASE_URL"] = self.url
             signed = supabase_signed_url(object_path, expires_in=604800,
                                          env=env2)
-            if signed.get("url"):
-                return {"url": signed["url"], "bucket": bucket,
-                        "object_path": object_path,
-                        "note": "signed URL 7 din chalega"}
-            return {"error": f"signed URL nahi bana: {signed.get('error')}",
+            if isinstance(signed, dict) and signed.get("url"):
+                returned_url = signed["url"]
+                if isinstance(returned_url, str) and returned_url.startswith("https://") \
+                        and _validate_url_host(returned_url, env2):
+                    return {"url": returned_url, "bucket": bucket,
+                            "object_path": object_path,
+                            "note": "signed URL 7 din chalega"}
+            return {"error": f"signed URL nahi bana: {signed.get('error') if isinstance(signed, dict) else 'bad response'}",
                     "bucket": bucket, "object_path": object_path}
         except Exception as e:  # noqa: BLE001 — wajah report mein jayegi
             return {"error": redact(f"signed URL fail: {e}", self.env),
@@ -525,8 +1128,8 @@ def merge_pack_into_state(state, pack, now=None):
         if wajah:
             format_blocked.append({
                 "channel": ch,
-                "title": str(pr.get("topic") or pr.get("title")
-                             or "Nightly idea"),
+                "title": _safe_json_string(pr.get("topic") or pr.get("title")
+                             or "Nightly idea", 500),
                 "reason": wajah})
             continue
         prompts.append(pr)
@@ -538,18 +1141,20 @@ def merge_pack_into_state(state, pack, now=None):
     # andar bhi copy — app migrate top-level naya field uda de toh
     # bhi history nightlyPrompts se wapas mil jayegi (extract_histories).
     old_hashes, old_hooks = extract_histories(st)
-    hashes = [h for h in pack.get("promptHistory") or []
-              if isinstance(h, str) and h] or list(old_hashes)
+    pack_hist = pack.get("promptHistory")
+    hashes = [h for h in pack_hist if isinstance(h, str) and h] \
+        if isinstance(pack_hist, list) else list(old_hashes)
     for pr in prompts:
         if pr.get("hash") and not pr.get("repeat_90d") \
                 and pr["hash"] not in hashes:
             hashes.append(pr["hash"])
     hashes = list(dict.fromkeys(hashes))[-500:]
     pack_hooks = pack.get("hookHistory")
-    hooks = ({ch: [h for h in v or [] if isinstance(h, str) and h]
-              for ch, v in pack_hooks.items() if isinstance(v, list)}
-             if isinstance(pack_hooks, dict) and pack_hooks
-             else {ch: list(v) for ch, v in old_hooks.items()})
+    if isinstance(pack_hooks, dict) and pack_hooks:
+        hooks = {ch: [h for h in v or [] if isinstance(h, str) and h]
+                 for ch, v in pack_hooks.items() if isinstance(v, list)}
+    else:
+        hooks = {ch: list(v) for ch, v in old_hooks.items()}
     for pr in prompts:
         ch, hid = pr.get("channel"), pr.get("hook_id")
         if ch in CHANNEL_NAMES and hid and not pr.get("repeat_90d"):
@@ -566,15 +1171,20 @@ def merge_pack_into_state(state, pack, now=None):
     st["nightlyReplyDrafts"] = drafts
 
     usage = st.get("usage") if isinstance(st.get("usage"), dict) else {}
-    for name, u in (pack.get("usage") or {}).items():
-        if not isinstance(u, dict):
-            continue
-        cur = usage.get(name) if isinstance(usage.get(name), dict) else {}
-        cur = {"calls": int(cur.get("calls") or 0)
-               + int(u.get("calls") or 0),
-               "last": max(str(cur.get("last") or ""),
-                           str(u.get("last") or ""))}
-        usage[name] = cur
+    pack_usage = pack.get("usage")
+    if isinstance(pack_usage, dict):
+        for name, u in pack_usage.items():
+            if not isinstance(u, dict):
+                continue
+            cur = usage.get(name) if isinstance(usage.get(name), dict) else {}
+            try:
+                calls = int(cur.get("calls") or 0) + int(u.get("calls") or 0)
+            except (ValueError, TypeError):
+                calls = int(cur.get("calls") or 0)
+            cur = {"calls": calls,
+                   "last": max(str(cur.get("last") or ""),
+                               str(u.get("last") or ""))}
+            usage[name] = cur
     st["usage"] = usage
 
     posts = st.get("posts") if isinstance(st.get("posts"), list) else []
@@ -592,8 +1202,9 @@ def merge_pack_into_state(state, pack, now=None):
         # Pehle title topic|channel pakka tha — pehli raat ke baad
         # IDEA post kabhi judta hi nahi tha, chahe prompt naya ho.
         # Hook/hash na ho (purana pack) toh purana title-dedupe hi.
-        headline = (pr.get("hook_line") or pr.get("title")
-                    or pr.get("topic") or "Nightly idea")
+        headline = _safe_json_string(
+            pr.get("hook_line") or pr.get("title")
+            or pr.get("topic") or "Nightly idea", 300)
         title = f"{headline} | {CHANNEL_NAMES[ch]}"
         post_id = _nightly_post_id(
             ch, pr["hash"] if pr.get("hash") else title)
@@ -605,24 +1216,28 @@ def merge_pack_into_state(state, pack, now=None):
             title = f"{headline} ({today}) | {CHANNEL_NAMES[ch]}"
         titles.add(title)
         post_ids.add(post_id)
-        note = pr.get("analytics_note") or ""
+        note = _safe_json_string(pr.get("analytics_note") or "", 500)
         if pr.get("hook_id"):
-            note = (f"Hook: {pr['hook_id']}"
+            note = (f"Hook: {_safe_json_string(pr['hook_id'], 100)}"
                     + (f" — {note}" if note else ""))
+        script_val = _safe_json_string(pr.get("script") or pr.get("prompt") or "", 50000)
+        desc_val = _safe_json_string(pr.get("description") or "", 5000)
+        cap_val = _safe_json_string(pr.get("caption") or "", 2000)
+        src_val = _safe_json_string(pr.get("source") or "local", 100)
         posts.append({
             "id": post_id, "channel": ch,
             "platform": "", "title": title,
-            "script": pr.get("script") or pr.get("prompt") or "",
-            "description": pr.get("description") or "",
-            "caption": pr.get("caption") or "",
-            "source": f"Nightly cron ({pr.get('source') or 'local'})",
+            "script": script_val,
+            "description": desc_val,
+            "caption": cap_val,
+            "source": f"Nightly cron ({src_val})",
             "musicSource": "Pixabay / library", "rights": "green",
             "status": "IDEA", "scheduleDate": "", "scheduleTime": "",
             "views": 0, "likes": 0, "comments": 0, "shares": 0,
             "saves": 0, "retention": 0, "flops": 0,
             "analysisNote": note,
-            "media_url": pr.get("media_url") or "",
-            "thumbnail_url": pr.get("thumbnail_url") or "",
+            "media_url": _safe_json_string(pr.get("media_url") or "", 2000),
+            "thumbnail_url": _safe_json_string(pr.get("thumbnail_url") or "", 2000),
             "created": today, "format": "short"})
         added += 1
     st["posts"] = posts
@@ -631,19 +1246,23 @@ def merge_pack_into_state(state, pack, now=None):
     seen_topics = {str(t.get("topic") or "").strip().lower()
                    for t in trends if isinstance(t, dict)}
     trends_added = 0
-    for t in pack.get("trends") or []:
-        if not isinstance(t, dict) or t.get("error"):
-            continue
-        topic = str(t.get("topic") or "").strip()
-        if not topic or topic.lower() in seen_topics:
-            continue
-        seen_topics.add(topic.lower())
-        ch = t.get("channel") if t.get("channel") in CHANNEL_NAMES else "snap"
-        trends.append({
-            "id": _nightly_post_id(ch, "trend|" + topic), "channel": ch,
-            "topic": topic, "source": str(t.get("source") or "nightly"),
-            "score": 5, "created": today})
-        trends_added += 1
+    pack_trends = pack.get("trends")
+    if isinstance(pack_trends, list):
+        for t in pack_trends:
+            if not isinstance(t, dict) or t.get("error"):
+                continue
+            topic = str(t.get("topic") or "").strip()
+            if not topic or topic.lower() in seen_topics:
+                continue
+            if len(topic) > 500:
+                topic = topic[:500]
+            seen_topics.add(topic.lower())
+            ch = t.get("channel") if t.get("channel") in CHANNEL_NAMES else "snap"
+            trends.append({
+                "id": _nightly_post_id(ch, "trend|" + topic), "channel": ch,
+                "topic": topic, "source": _safe_json_string(t.get("source") or "nightly", 100),
+                "score": 5, "created": today})
+            trends_added += 1
     st["trends"] = trends[-30:]
 
     # Analytics/posting haalat bhi state mein — app ka migrate ab ye
@@ -671,9 +1290,12 @@ def merge_pack_into_state(state, pack, now=None):
         seen_r.add(key)
         replies.append({"id": d.get("id"), "comment_id": d.get("comment_id") or d.get("id"),
                         "channel": d.get("channel"), "platform": d.get("platform", "instagram"),
-                        "author": d.get("author", ""), "text": d.get("text", ""),
-                        "draft": d.get("draft") or "", "kind": d.get("kind", ""),
-                        "action": d.get("action", ""), "needs_approval": True,
+                        "author": _safe_json_string(d.get("author", ""), 500),
+                        "text": _safe_json_string(d.get("text", ""), 2000),
+                        "draft": _safe_json_string(d.get("draft") or "", 5000),
+                        "kind": _safe_json_string(d.get("kind", ""), 100),
+                        "action": _safe_json_string(d.get("action", ""), 100),
+                        "needs_approval": True,
                         "dedup_key": d.get("dedup_key", ""), "status": "PENDING",
                         "created": today})
     st["replies"] = replies
@@ -735,8 +1357,10 @@ def normalize_generation_jobs(state):
 def lifecycle_of(status, item=None):
     """Queued/Running/Generated/Ready/Blocked — app ke saath ek naam."""
     raw = str(status or "")
-    if raw.upper() in ("WAITING_FOR_FREE_QUOTA", "WAITING_FOR_FREE_GPU"):
-        return raw.upper()  # quota wait lifecycle mein saaf dikhega
+    if raw.upper() in ("WAITING_FOR_FREE_QUOTA", "WAITING_FOR_FREE_GPU",
+                       "WAITING_FOR_LYRICS", "WAITING_FOR_VOCAL_REVIEW",
+                       "WAITING_FOR_LYRIC_ALIGNMENT", "QA_FAILED"):
+        return raw.upper()  # wait/QA lifecycle mein saaf dikhega
     st = raw.lower()
     if st == "blocked":
         return "blocked"
@@ -886,19 +1510,21 @@ def apply_job_result(state, job_id, result, now=None):
     Post par analysisNote mein ek saaf line bhi (purani nightly
     generation line badal kar, duplicate nahi)."""
     st = state
+    if not isinstance(st, dict) or not isinstance(result, dict):
+        return 0
     normalize_generation_jobs(st)
     status = result.get("generation_status") or "blocked"
-    note_bits = [status]
+    note_bits = [_safe_json_string(status, 100)]
     if result.get("route"):
-        note_bits.append(f"route: {result['route']}")
+        note_bits.append(f"route: {_safe_json_string(result['route'], 200)}")
     if result.get("media_url"):
-        note_bits.append(result["media_url"])
+        note_bits.append(_safe_json_string(result["media_url"], 2000))
     elif result.get("artifact"):
-        note_bits.append(f"artifact: {result['artifact']}")
+        note_bits.append(f"artifact: {_safe_json_string(result['artifact'], 2000)}")
     if result.get("generation_note"):
-        note_bits.append(str(result["generation_note"])[:300])
+        note_bits.append(_safe_json_string(result["generation_note"], 300))
     if result.get("generation_error"):
-        note_bits.append(str(result["generation_error"])[:300])
+        note_bits.append(_safe_json_string(result["generation_error"], 300))
     note_line = f"{NOTE_PREFIX} {' — '.join(note_bits)}"
     # Jude hue id: job_id khud + job ka post + post ke job
     target_ids = {job_id}
@@ -919,7 +1545,7 @@ def apply_job_result(state, job_id, result, now=None):
                 continue
             item["generation_status"] = status
             if result.get("started_at"):
-                item["started_at"] = result["started_at"]
+                item["started_at"] = _safe_json_string(result["started_at"], 100)
             elif status == "running" and not item.get("started_at"):
                 item["started_at"] = _now_iso(now)
             if status in ("done", "blocked"):
@@ -936,18 +1562,18 @@ def apply_job_result(state, job_id, result, now=None):
             if container == "generation_jobs":
                 item["status"] = status     # app ka dusra naam bhi wahi haal
             if result.get("media_url"):
-                item["media_url"] = result["media_url"]
+                item["media_url"] = _safe_json_string(result["media_url"], 2000)
             for _f in ("media_bucket", "media_path", "media_expires_at"):
                 if result.get(_f):
-                    item[_f] = result[_f]
+                    item[_f] = _safe_json_string(result[_f], 2000)
             # App player ke field: thumbnail/audio/video alag se bhi
             # (_cleanPost inhe rakhta hai; sirf media_url se thumbnail
             # poster nahi banta tha).
             for field in ("thumbnail_url", "audio_url", "video_url"):
                 if result.get(field):
-                    item[field] = result[field]
+                    item[field] = _safe_json_string(result[field], 2000)
             if result.get("artifact"):
-                item["generation_artifact"] = result["artifact"]
+                item["generation_artifact"] = _safe_json_string(result["artifact"], 2000)
             if isinstance(result.get("song_outputs"), dict) and any(
                     isinstance(v, dict) and v.get("artifact")
                     for v in result["song_outputs"].values()):
@@ -962,7 +1588,34 @@ def apply_job_result(state, job_id, result, now=None):
                          "ok", "probe")}
                     for k, v in result["song_outputs"].items()
                     if isinstance(v, dict) and v.get("artifact")}
-            item["generation_error"] = result.get("generation_error") or ""
+            if result.get("song_wait_status"):
+                item["song_wait_status"] = _safe_json_string(
+                    result["song_wait_status"], 100)
+            if isinstance(result.get("lyrics_record"), dict):
+                _lr = result["lyrics_record"]
+                item["lyrics_record"] = {
+                    "lyrics_id": _lr.get("lyrics_id"),
+                    "title": _lr.get("title"),
+                    "lines": [{"display_text": r.get("display_text"),
+                               "singing_text": r.get("singing_text")}
+                              for r in _lr.get("lines") or []
+                              if isinstance(r, dict)]}
+            for _rf in ("vocal_report", "alignment", "audio_report"):
+                if isinstance(result.get(_rf), dict):
+                    item[_rf] = {"status": result[_rf].get("status"),
+                                 "problems": result[_rf].get("problems"),
+                                 "reasons": result[_rf].get("reasons")}
+            if isinstance(result.get("song_package"), dict):
+                item["song_package"] = {
+                    "song_master_id": result["song_package"].get(
+                        "song_master_id"),
+                    "publishing_permission": False,
+                    "registered": result["song_package"].get("registered")}
+            if result.get("audio_sha256"):
+                item["audio_sha256"] = _safe_json_string(
+                    result["audio_sha256"], 200)
+            item["generation_error"] = _safe_json_string(
+                result.get("generation_error") or "", 2000)
             if not result.get("_keep_generated_at"):
                 item["generated_at"] = _now_iso(now)
             if container == "posts":
@@ -1006,6 +1659,8 @@ def renew_signed_urls(state, signer, now=None, within_hours=48):
     signer(bucket, object_path) -> {url} ya {error}. Bucket/path na ho
     toh item chhua nahi jata (purana URL hi sach hai, naya jhooth nahi).
     Ek hi path ke saare post/job ek saath naye URL par jate hain."""
+    if not callable(signer) or not isinstance(state, dict):
+        return {"renewed": 0, "failed": [], "skipped_no_path": 0}
     import datetime as _dt
     now = now or _dt.datetime.now(_dt.timezone.utc)
     if now.tzinfo is None:
@@ -1019,7 +1674,7 @@ def renew_signed_urls(state, signer, now=None, within_hours=48):
                 continue
             bucket = str(item.get("media_bucket") or "")
             path = str(item.get("media_path") or "")
-            if not path or ".." in path or path.startswith("/"):
+            if not (_safe_path_component(bucket) and "/" not in bucket) or not _safe_path_component(path):
                 if item.get("media_url"):
                     skipped += 1
                 continue
@@ -1038,20 +1693,27 @@ def renew_signed_urls(state, signer, now=None, within_hours=48):
                 try:
                     cache[key] = signer(bucket, path) or {}
                 except Exception as e:  # noqa: BLE001
-                    cache[key] = {"error": str(e)[:200]}
+                    cache[key] = {"error": _safe_json_string(str(e), 200)}
             got = cache[key]
-            if got.get("url"):
-                item["media_url"] = got["url"]
+            if isinstance(got, dict) and got.get("url"):
+                new_url = got["url"]
+                if not (isinstance(new_url, str) and new_url.startswith("https://")
+                        and _validate_url_host(new_url)):
+                    failed.append({"id": item.get("id"),
+                                   "error": "renewed URL unsafe"})
+                    continue
+                item["media_url"] = new_url
                 # Kind wala player field bhi wahi purana signed URL
                 # rakhta tha — use bhi badlo warna player expire hoga.
                 for _f in ("video_url", "audio_url", "thumbnail_url"):
                     if item.get(_f) and "token=" in str(item[_f]):
-                        item[_f] = got["url"]
+                        item[_f] = new_url
                 item["media_expires_at"] = (
                     now + _dt.timedelta(days=7)).isoformat()
                 renewed += 1
             else:
                 failed.append({"id": item.get("id"),
-                               "error": str(got.get("error") or
-                                            "signed URL nahi bana")[:200]})
+                               "error": _safe_json_string(
+                                   got.get("error") if isinstance(got, dict)
+                                   else "signed URL nahi bana", 200)})
     return {"renewed": renewed, "failed": failed, "skipped_no_path": skipped}

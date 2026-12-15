@@ -9,11 +9,13 @@ def main():
     # mockup HOLD concept alag
     g = rp.gate({"channel":"ramtech","title":"Cafe demo"})
     assert not g["ok"] and g["status"]=="hold", g
-    assert rp.gate({"channel":"ramtech","title":"Cafe","real_demo":True})["ok"]
+    assert rp.gate({"channel":"ramtech","title":"Cafe","real_demo":True,"screenshot":__file__})["ok"]
     # privacy gate
     g = rp.gate({"channel":"ramtech","title":"call 9876543210","real_demo":True})
     assert not g["ok"] and "phone" in g["wajah"], g
-    assert rp.gate({"channel":"ramtech","title":"call 9876543210","real_demo":True,"privacy_masked":True})["ok"]
+    # Defect3: privacy_masked flag akela kaafi nahi, asal PII = blocked
+    assert not rp.gate({"channel":"ramtech","title":"call 9876543210","real_demo":True,"privacy_masked":True})["ok"]
+    assert rp.gate({"channel":"ramtech","title":rp.mask_text("call 9876543210"),"real_demo":True,"privacy_masked":True,"screenshot":__file__})["ok"]
     assert "9876543210" not in rp.mask_text("call 9876543210 a@b.com")
     # 72 gate
     assert not rp.gate({"channel":"ramtech","title":"72 ghante mein live","real_demo":True})["ok"]

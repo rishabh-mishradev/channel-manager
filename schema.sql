@@ -63,7 +63,7 @@ create table if not exists public.generation_jobs (
   generation_status text not null default 'queued'
     check (generation_status in
       ('queued','running','rendered','uploaded','done','blocked',
-      'WAITING_FOR_FREE_QUOTA','WAITING_FOR_FREE_GPU','waiting_for_free_quota','waiting_for_free_gpu')),
+      'WAITING_FOR_FREE_QUOTA','WAITING_FOR_FREE_GPU','waiting_for_free_quota','waiting_for_free_gpu','waiting','WAITING_FOR_LYRICS','WAITING_FOR_VOCAL_REVIEW','WAITING_FOR_LYRIC_ALIGNMENT','QA_FAILED')),
   media_url text not null default '',
   generation_error text not null default '',
   payload jsonb not null default '{}'::jsonb,
@@ -85,7 +85,7 @@ alter table public.generation_jobs
   add constraint generation_jobs_generation_status_check
   check (generation_status in
     ('queued','running','rendered','uploaded','done','blocked',
-      'WAITING_FOR_FREE_QUOTA','WAITING_FOR_FREE_GPU','waiting_for_free_quota','waiting_for_free_gpu'));
+      'WAITING_FOR_FREE_QUOTA','WAITING_FOR_FREE_GPU','waiting_for_free_quota','waiting_for_free_gpu','waiting','WAITING_FOR_LYRICS','WAITING_FOR_VOCAL_REVIEW','WAITING_FOR_LYRIC_ALIGNMENT','QA_FAILED'));
 alter table public.generation_jobs enable row level security;
 grant select, insert, update, delete on public.generation_jobs to authenticated;
 revoke all on public.generation_jobs from anon, public;

@@ -11,19 +11,23 @@ photo bilkul nahi. Awaaz: naram polite Hinglish (hi-IN-Madhur, dheemi lay),
 caption shabd-dar-shabd, peeche halka music ducking ke saath, sar-sar nahi.
 Output: output/batch_week1/editing_reel.mp4
 """
+import os as _os_guard
+from legacy_guard import require_legacy_optin as _require_legacy_optin
+_require_legacy_optin(_os_guard.path.basename(__file__))
 import os, subprocess, sys, json
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageEnhance, ImageFilter
 
 W, H, FPS, SR = 1080, 1920, 30, 44100
 HOME = os.path.expanduser("~")
-BASE = os.path.join(HOME, "workspace/management_app/output/batch_week1")
+import legacy_paths as lp
+BASE = lp.output_dir("batch_week1")
 ASSETS = os.path.join(BASE, "assets_editing")
-STOCK = os.path.join(HOME, "workspace/management_app/output/system_v5/assets")
-TUNNEL = os.path.join(HOME, "workspace/management_app/pipeline/edge_tts_tunnel.py")
-PY = "/tmp/ttsvenv/bin/python"
-FONT_B = "/usr/share/fonts/truetype/noto/NotoSans-ExtraBold.ttf"
-FONT_BLK = "/usr/share/fonts/truetype/noto/NotoSans-Black.ttf"
+STOCK = lp.legacy_assets()
+TUNNEL = lp.tunnel_path()
+PY = lp.tts_python()
+FONT_B = lp.font_path("NotoSans-ExtraBold.ttf")
+FONT_BLK = lp.font_path("NotoSans-Black.ttf")
 OUT = os.path.join(BASE, "editing_reel.mp4")
 os.makedirs(ASSETS, exist_ok=True)
 

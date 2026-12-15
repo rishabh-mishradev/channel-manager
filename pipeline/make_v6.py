@@ -14,6 +14,9 @@ System V6 — do kaam:
    Hinglish voiceover ke saath.
 Output: output/system_v6/
 """
+import os as _os_guard
+from legacy_guard import require_legacy_optin as _require_legacy_optin
+_require_legacy_optin(_os_guard.path.basename(__file__))
 import os, subprocess, sys, math
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageEnhance

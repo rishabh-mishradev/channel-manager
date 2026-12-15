@@ -16,8 +16,24 @@ alag ho toh TG_ARCHIVE_CHAT_ID / TELEGRAM_ARCHIVE_CHAT_ID pehle),
 50MB+ video ki halki send-copy khud banti hai (master Drive par,
 caption mein saaf likha), error mein token redact, aur generation_jobs
 done file par archive_file bulata hai (ARCHIVE_ENABLED taale ke peeche).
+
+Hardened: malformed types, secret/token leak, unsafe redirects, non-callable
+opener, unbounded reads, HTML-as-success, path traversal/backslash/CRLF,
+symlink upload/manifest, predictable temp, corrupt manifest reset, multipart
+CRLF injection, subprocess injection. Fail closed with RuntimeError.
 """
-import json, os, subprocess, tempfile, urllib.request, uuid
+import hashlib
+import json
+from datetime import datetime, timezone
+import collections.abc
+import os
+import re
+import socket
+import subprocess
+import tempfile
+import urllib.request
+import urllib.error
+import uuid
 
 ROUTES = {
     "text": "Supabase (scripts/prompts/analytics/schedule — 500MB DB free)",
@@ -34,9 +50,13 @@ BOT_LIMIT = 50 * 1024 * 1024
 
 
 def route_for(filename, size_bytes=None):
+    if not isinstance(filename, str):
+        filename = str(filename)
     ext = os.path.splitext(filename)[1].lower()
     if ext in (".md", ".json", ".txt", ".sql", ".csv"):
         return "text", ROUTES["text"]
+    if isinstance(size_bytes, bool) or not isinstance(size_bytes, int) or size_bytes < 0:
+        size_bytes = None
     if ext in (".mp4", ".mov", ".mp3", ".wav"):
         if size_bytes is not None and size_bytes >= BOT_LIMIT:
             return "assets", ("50MB+ file — master Drive/MEGA; Telegram par "
@@ -47,19 +67,30 @@ def route_for(filename, size_bytes=None):
 
 def _creds(env):
     """(token, chat_id, chat_source) — purane+workflow dono naam."""
-    env = env if env is not None else os.environ
+    if not isinstance(env, collections.abc.Mapping):
+        env = {}
     token = env.get("TG_BOT_TOKEN") or env.get("TELEGRAM_BOT_TOKEN")
+    if token is not None and not isinstance(token, str):
+        token = None
+    if token:
+        token = token.strip()
     for name in ("TG_ARCHIVE_CHAT_ID", "TELEGRAM_ARCHIVE_CHAT_ID",
                  "TELEGRAM_CHAT_ID"):
-        if env.get(name):
-            return token, env[name], name
+        val = env.get(name)
+        if val is not None and isinstance(val, str) and val.strip():
+            return token, val.strip(), name
     return token, None, None
 
 
 def archive_status(env=None):
-    env = env if env is not None else os.environ
+    if env is None:
+        env = os.environ
     token, chat, src = _creds(env)
-    return {"enabled": env.get("ARCHIVE_ENABLED", "").strip().lower() == "true",
+    if not isinstance(env, collections.abc.Mapping):
+        env = {}
+    enabled = env.get("ARCHIVE_ENABLED", "")
+    enabled = enabled.strip().lower() == "true" if isinstance(enabled, str) else False
+    return {"enabled": enabled,
             "token": bool(token), "chat_id": bool(chat),
             "chat_source": src,
             "note": ("archive taiyaar" if token and chat else
@@ -67,9 +98,182 @@ def archive_status(env=None):
                      "archive channel) GitHub Secret chahiye")}
 
 
+def _safe_path(path):
+    """Check path is a string, existing regular file, not symlink."""
+    if not isinstance(path, str):
+        raise RuntimeError("path must be a string")
+    if os.path.islink(path):
+        raise RuntimeError("symlink not allowed")
+    if not os.path.isfile(path):
+        raise RuntimeError("not a regular file")
+    return os.path.abspath(path)
+
+
+def _redact(text, secrets):
+    """Replace any non-empty secret in text with <redacted>."""
+    if not isinstance(text, str):
+        text = str(text)
+    for s in secrets:
+        if s and isinstance(s, str) and len(s) > 0:
+            text = text.replace(s, "<redacted>")
+    return text
+
+
+def _sanitize_field(value, max_len=1024, allow_crlf=False):
+    """Sanitize a multipart field: strip CR/LF and control chars."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        value = str(value)
+    value = value.strip()
+    if not allow_crlf:
+        value = re.sub(r"[\r\n\x00-\x1f\x7f]", "", value)
+    if max_len and len(value) > max_len:
+        value = value[:max_len]
+    return value
+
+
+def _sanitize_filename(name):
+    """Sanitize filename for Content-Disposition: only safe chars."""
+    if not isinstance(name, str):
+        name = str(name)
+    name = os.path.basename(name).replace("\\", "/")
+    # Keep alnum, dot, dash, underscore, space
+    name = re.sub(r"[^A-Za-z0-9._ -]", "_", name)
+    name = name.strip(". ")
+    if not name:
+        name = "file"
+    return name
+
+
+def _is_private_ip(host):
+    """Check if host resolves to a private/loopback IP."""
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except socket.gaierror:
+        return True  # unresolvable => treat as private (fail closed)
+    for info in infos:
+        ip = info[4][0]
+        try:
+            ip_int = int(ip.split(".")[0])
+        except ValueError:
+            return True
+        # check IPv4-mapped IPv6 (::ffff:127.0.0.1 etc.)
+        if ip.startswith("::ffff:"):
+            ip = ip[7:]
+        # parse dotted quad
+        try:
+            parts = [int(x) for x in ip.split(".")]
+            if len(parts) != 4:
+                return True
+            a, b, c, d = parts
+        except ValueError:
+            return True
+        # private ranges
+        if a == 10:
+            return True
+        if a == 172 and 16 <= b <= 31:
+            return True
+        if a == 192 and b == 168:
+            return True
+        if a == 127:
+            return True
+        if a == 0:
+            return True
+        if a == 169 and b == 254:
+            return True
+        if a == 100 and 64 <= b <= 127:
+            return True
+        if a == 198 and (b == 18 or b == 19):
+            return True
+        if a == 198 and b == 51 and c == 100:
+            return True
+        if a == 203 and b == 0 and c == 113:
+            return True
+        if a == 255:
+            return True
+        # IPv6 loopback/private
+        if ip == "::1" or ip == "::":
+            return True
+    return False
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Block redirects to private IPs or non-http(s)."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # Validate new URL
+        try:
+            parsed = urllib.parse.urlparse(newurl) if hasattr(urllib, "parse") else None
+        except AttributeError:
+            import urllib.parse as up
+            parsed = up.urlparse(newurl)
+        if parsed.scheme not in ("https", "http"):
+            raise RuntimeError("redirect to non-http(s)")
+        host = parsed.hostname
+        if host is None:
+            raise RuntimeError("redirect without host")
+        if _is_private_ip(host):
+            raise RuntimeError("redirect to private IP")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _safe_urlopen(url, data=None, headers=None, timeout=300):
+    """urlopen with redirect validation and no userinfo."""
+    # Validate URL scheme and host
+    try:
+        import urllib.parse as up
+        parsed = up.urlparse(url)
+    except Exception as e:
+        raise RuntimeError("invalid URL") from e
+    if parsed.scheme not in ("https", "http"):
+        raise RuntimeError("URL scheme not allowed")
+    if parsed.username or parsed.password:
+        raise RuntimeError("userinfo in URL")
+    host = parsed.hostname
+    if not host:
+        raise RuntimeError("URL missing host")
+    if _is_private_ip(host):
+        raise RuntimeError("URL resolves to private IP")
+    # Build opener with safe redirect handler
+    opener = urllib.request.build_opener(_SafeRedirectHandler())
+    req = urllib.request.Request(url, data=data, headers=headers or {})
+    with opener.open(req, timeout=timeout) as resp:
+        # Check content-type to avoid HTML error pages
+        ctype = resp.headers.get("Content-Type", "")
+        if "json" not in ctype.lower():
+            # Try to read anyway but check for HTML markers
+            body = resp.read(1024 * 1024)  # cap 1MB
+            text = body.decode("utf-8", errors="replace")
+            if "<html" in text.lower() or "<!doctype" in text.lower():
+                raise RuntimeError("response is HTML error page")
+            try:
+                return json.loads(text)
+            except Exception:
+                raise RuntimeError("response is not JSON")
+        return json.loads(resp.read(1024 * 1024))  # cap
+
+
+def _safe_request(url, data, headers, opener):
+    """If opener is callable, use it; else use safe urlopen.
+    Fail closed if opener is non-callable."""
+    if opener is not None and not callable(opener):
+        raise RuntimeError("opener must be callable")
+    if opener is not None:
+        res = opener(url, data, headers)
+        if not isinstance(res, dict):
+            raise RuntimeError("opener returned non-dict")
+        return res
+    # default network
+    resp = _safe_urlopen(url, data=data, headers=headers)
+    if not isinstance(resp, dict):
+        raise RuntimeError("response is not dict")
+    return resp
+
+
 def _send_copy(path):
     """50MB+ video ki 720p halki copy (Telegram ke liye). Master
     chhuta nahi. (tmp_path) ya None."""
+    path = _safe_path(path)
     fd, tmp = tempfile.mkstemp(suffix=".mp4", prefix="tg-copy-")
     os.close(fd)
     try:
@@ -85,8 +289,15 @@ def _send_copy(path):
         except OSError:
             pass
         return None
-    if os.path.getsize(tmp) == 0 or os.path.getsize(tmp) > BOT_LIMIT:
-        os.unlink(tmp)
+    try:
+        sz = os.path.getsize(tmp)
+    except OSError:
+        sz = 0
+    if sz == 0 or sz > BOT_LIMIT:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
         return None
     return tmp
 
@@ -101,43 +312,55 @@ def telegram_archive(path, caption="", env=None, opener=None):
         raise RuntimeError(
             "Telegram archive creds nahi — TELEGRAM_BOT_TOKEN + "
             "TG_ARCHIVE_CHAT_ID (ya TELEGRAM_CHAT_ID) GitHub Secret jaancho")
-    send_path, is_copy = path, False
-    if os.path.getsize(path) > BOT_LIMIT:
+    # Path check
+    path = _safe_path(path)
+    # Validate size and possibly make copy
+    size = os.path.getsize(path)
+    if size > BOT_LIMIT:
         send_path = _send_copy(path)
         if not send_path:
             raise RuntimeError(
-                f"{os.path.getsize(path)//1048576}MB > 50MB bot limit aur "
+                f"{size // 1048576}MB > 50MB bot limit aur "
                 "halki send-copy bhi nahi bani — master Drive/MEGA par "
                 "haath se daalo")
         is_copy = True
-        caption = (caption + " [halki send-copy; master Drive/MEGA par]"
-                   ).strip()
+        caption = _sanitize_field(caption + " [halki send-copy; master Drive/MEGA par]")
+    else:
+        send_path = path
+        is_copy = False
+        caption = _sanitize_field(caption)
     try:
         boundary = uuid.uuid4().hex
         with open(send_path, "rb") as f:
-            data = f.read()
+            data = f.read()  # size <= 50MB due to above logic
         body = b""
-        for name, val in (("chat_id", chat), ("caption", caption[:1024])):
-            body += (f"--{boundary}\r\nContent-Disposition: form-data; "
-                     f"name=\"{name}\"\r\n\r\n{val}\r\n").encode()
-        fname = os.path.basename(path).replace('"', "")
+        # Sanitize chat_id and caption
+        safe_chat = _sanitize_field(chat, max_len=64)
+        safe_caption = _sanitize_field(caption, max_len=1024, allow_crlf=False)
+        # Build multipart manually with CRLF injection protection
+        def part(name, value):
+            return (f"--{boundary}\r\nContent-Disposition: form-data; "
+                    f"name=\"{name}\"\r\n\r\n{value}\r\n").encode("utf-8")
+        body += part("chat_id", safe_chat)
+        if safe_caption:
+            body += part("caption", safe_caption)
+        fname = _sanitize_filename(os.path.basename(path))
         body += (f"--{boundary}\r\nContent-Disposition: form-data; "
-                 f'name="document"; filename="{fname}"\r\n'
-                 "Content-Type: application/octet-stream\r\n\r\n"
-                 ).encode() + data
-        body += f"\r\n--{boundary}--\r\n".encode()
+                 f"name=\"document\"; filename=\"{fname}\"\r\n"
+                 "Content-Type: application/octet-stream\r\n\r\n").encode("utf-8")
+        body += data
+        body += f"\r\n--{boundary}--\r\n".encode("utf-8")
         url = f"https://api.telegram.org/bot{token}/sendDocument"
         headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
-        if opener is not None:
-            result = opener(url, body, headers)
-        else:
-            req = urllib.request.Request(url, data=body, headers=headers)
-            with urllib.request.urlopen(req, timeout=300) as r:
-                result = json.loads(r.read())
+        result = _safe_request(url, body, headers, opener)
+        # Validate Telegram response (must have ok: True)
+        if not result.get("ok", False):
+            msg = result.get("description", "unknown error")
+            raise RuntimeError(f"Telegram API error: {msg}")
     except Exception as e:
         raise RuntimeError(
             "telegram archive fail: "
-            + str(e).replace(token, "<token>")[:240]) from None
+            + _redact(str(e), [token, chat])[:240]) from None
     finally:
         if is_copy:
             try:
@@ -150,48 +373,192 @@ def telegram_archive(path, caption="", env=None, opener=None):
     return result
 
 
+def _sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _now_iso(now=None):
+    if now is None:
+        dt = datetime.now(timezone.utc)
+    elif isinstance(now, datetime):
+        dt = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
+    elif isinstance(now, str):
+        dt = datetime.fromisoformat(now.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+    else:
+        raise RuntimeError("now must be datetime or ISO string")
+    return dt.astimezone(timezone.utc)
+
+
+def _retention_until(dt):
+    try:
+        return dt.replace(year=dt.year + 2)
+    except ValueError:  # 29 Feb -> 28 Feb do saal baad
+        return dt.replace(year=dt.year + 2, day=28)
+
+
+def _load_manifest(manifest_path):
+    """Missing = []; corrupt/non-list = fail closed + quarantine, history
+    kabhi overwrite nahi."""
+    if not os.path.exists(manifest_path):
+        return []
+    try:
+        with open(manifest_path, encoding="utf-8") as f:
+            old = json.load(f)
+    except Exception as e:
+        _quarantine(manifest_path)
+        raise RuntimeError("archive manifest corrupt — history bachane ke "
+                           "liye ruk gaya, quarantine copy bani") from e
+    if not isinstance(old, list):
+        _quarantine(manifest_path)
+        raise RuntimeError("archive manifest list nahi hai — ruk gaya")
+    return old
+
+
+def _quarantine(manifest_path):
+    try:
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+        dst = f"{manifest_path}.corrupt-{stamp}"
+        with open(manifest_path, "rb") as src, open(dst, "xb") as out:
+            out.write(src.read())
+    except OSError:
+        pass
+
+
+def _write_manifest(manifest_path, entries):
+    d = os.path.dirname(os.path.abspath(manifest_path)) or "."
+    fd, tmp = tempfile.mkstemp(prefix=".archive-manifest-", suffix=".tmp", dir=d)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(entries, f, ensure_ascii=False, indent=2)
+            f.flush(); os.fsync(f.fileno())
+        os.replace(tmp, manifest_path)
+    except Exception:
+        try: os.unlink(tmp)
+        except OSError: pass
+        raise
+
+
+_SUCCESS_MASTER = ("telegram-master", "telegram-send-copy-master-pending")
+
+
+def retention_plan(manifest_path, now=None):
+    """2-saal cleanup CANDIDATES sirf list karta hai — delete kabhi nahi,
+    owner approval lazmi. Retention data na ho toh unknown (auto-delete
+    kabhi nahi)."""
+    if not isinstance(manifest_path, str) or os.path.islink(manifest_path):
+        raise RuntimeError("manifest_path string aur non-symlink chahiye")
+    entries = _load_manifest(manifest_path)
+    cutoff = _now_iso(now)
+    due, unknown, active = [], [], 0
+    for e in entries:
+        until = e.get("retention_until") if isinstance(e, dict) else None
+        try:
+            until_dt = _now_iso(until) if isinstance(until, str) else None
+        except Exception:
+            until_dt = None
+        if until_dt is None:
+            unknown.append(e)
+        elif until_dt <= cutoff:
+            due.append(e)
+        else:
+            active += 1
+    return {"cleanup_candidates": due, "unknown_retention": unknown,
+            "active_count": active, "total": len(entries),
+            "deletes_anything": False,
+            "note": "owner approval bina kuch delete nahi hoga"}
+
+
 def archive_file(path, caption="", manifest_path=None, env=None,
-                 opener=None):
-    """Hybrid storage asal kadam: route tay + Telegram archive (taala
-    khula ho toh) + manifest entry. Drive/MEGA par bot-API nahi hai
-    isliye wahan haath se daalna saaf likha jayega, jhootha 'uploaded'
-    nahi. Papa B2 kabhi nahi. ARCHIVE_ENABLED=true ke bina sirf
-    manifest/route, network bilkul nahi."""
-    env = env if env is not None else os.environ
+                 opener=None, channel=None, job_id=None, now=None):
+    """Hybrid storage asal kadam + bharosemand ledger: sha256 identity,
+    archived_at/retention_until (2 saal), idempotent (wahi sha dobara
+    upload nahi), corrupt manifest fail-closed, atomic manifest write.
+    ARCHIVE_ENABLED sirf exact 'true' string se khulta hai."""
+    if env is None:
+        env = os.environ
+    if not isinstance(env, collections.abc.Mapping):
+        env = {}
+    path = _safe_path(path)
     size = os.path.getsize(path)
     kind, route = route_for(path, size)
+    enabled_raw = env.get("ARCHIVE_ENABLED", "")
+    enabled = isinstance(enabled_raw, str) and enabled_raw.strip().lower() == "true"
+    sha = _sha256_file(path)
+    entries = []
+    if manifest_path:
+        if not isinstance(manifest_path, str):
+            raise RuntimeError("manifest_path must be a string")
+        if os.path.islink(manifest_path):
+            raise RuntimeError("manifest_path cannot be a symlink")
+        mp_abs = os.path.abspath(manifest_path)
+        if (os.sep != "\\" and "\\" in mp_abs) or ".." in mp_abs.split(os.sep):
+            raise RuntimeError("manifest path traversal")
+        entries = _load_manifest(mp_abs)
+        for old in entries:
+            if (isinstance(old, dict) and old.get("sha256") == sha
+                    and old.get("master_status") in _SUCCESS_MASTER):
+                out = dict(old)
+                out["status"] = "already archived (wahi sha, dobara upload nahi)"
+                return out
+    dt = _now_iso(now)
     entry = {"file": os.path.basename(path), "bytes": size, "kind": kind,
-             "route": route, "status": "route-only (ARCHIVE_ENABLED band)"}
-    if env.get("ARCHIVE_ENABLED", "").strip().lower() == "true":
+             "route": route, "sha256": sha,
+             "archived_at": dt.isoformat(),
+             "retention_until": _retention_until(dt).isoformat(),
+             "channel": channel if isinstance(channel, str) else None,
+             "job_id": job_id if isinstance(job_id, str) else None,
+             "master_status": "route-only",
+             "status": "route-only (ARCHIVE_ENABLED band)"}
+    if enabled:
         ext = os.path.splitext(path)[1].lower()
-        if kind == "video_final" or (kind == "assets"
-                                     and ext in (".mp4", ".mov")):
+        if kind == "video_final" or (kind == "assets" and ext in (".mp4", ".mov")):
             try:
-                res = telegram_archive(path, caption, env=env,
-                                       opener=opener)
-                entry["status"] = ("telegram send-copy ho gayi (master "
-                                   "Drive/MEGA par)" if res.get("send_copy")
-                                   else "telegram-archive ho gaya")
-                entry["telegram_message_id"] = (
-                    res.get("result") or {}).get("message_id")
+                res = telegram_archive(path, caption, env=env, opener=opener)
+                if res.get("send_copy"):
+                    entry["master_status"] = "telegram-send-copy-master-pending"
+                    entry["status"] = "telegram send-copy ho gayi (master Drive/MEGA par)"
+                else:
+                    entry["master_status"] = "telegram-master"
+                    entry["status"] = "telegram-archive ho gaya"
+                entry["telegram_message_id"] = (res.get("result") or {}).get("message_id")
             except Exception as e:
+                entry["master_status"] = "telegram-failed"
                 entry["status"] = f"telegram fail: {e}"[:300]
         elif kind == "text":
+            entry["master_status"] = "text-supabase"
             entry["status"] = "Supabase sync app se hota hai (text/logs)"
         else:
+            entry["master_status"] = "manual-drive-pending"
             entry["status"] = "Drive/MEGA par haath se daalo (bot API nahi) — master yahi hai"
     if manifest_path:
-        try:
-            with open(manifest_path, encoding="utf-8") as f:
-                old = json.load(f)
-            if not isinstance(old, list):
-                old = []
-        except Exception:
-            old = []
-        old.append(entry)
-        with open(manifest_path, "w", encoding="utf-8") as f:
-            json.dump(old, f, ensure_ascii=False, indent=2)
+        # route-only purani entry wahi sha par upgrade hoti hai, duplicate nahi
+        entries = [e for e in entries
+                   if not (isinstance(e, dict) and e.get("sha256") == sha
+                           and e.get("master_status") in ("route-only", "telegram-failed", "manual-drive-pending"))]
+        entries.append(entry)
+        _write_manifest(mp_abs, entries)
     return entry
+
+def manifest_verify(manifest_path, base_dir=None, now=None):
+    """Restore jaanch (archive_manifest): sha milan / telegram / manual
+    baaki / legacy unverifiable + summary. Network zero, delete kabhi
+    nahi. Corrupt manifest _load_manifest se fail-closed."""
+    if not isinstance(manifest_path, str) or os.path.islink(manifest_path):
+        raise RuntimeError("manifest_path string aur non-symlink chahiye")
+    entries = _load_manifest(manifest_path)
+    try:
+        import archive_manifest as _am
+    except ImportError:  # package import
+        from pipeline import archive_manifest as _am
+    return {"entries": _am.verify_manifest(entries, base_dir=base_dir),
+            "summary": _am.summary(entries, now=now),
+            "retention": retention_plan(manifest_path, now=now)}
 
 
 if __name__ == "__main__":

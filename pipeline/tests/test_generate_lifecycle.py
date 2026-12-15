@@ -35,11 +35,24 @@ def _state(kind="reel"):
 
 def _done_runner(url_field):
     def run(item, out_dir, env):
+        # WP10 common gate: asal media hi done hoga
+        import subprocess
         os.makedirs(out_dir, exist_ok=True)
-        path = os.path.join(out_dir, "out.bin")
-        with open(path, "wb") as f:
-            f.write(b"x" * 2048)
-        return generation_jobs._done(path, "out.bin", {"route": "test"})
+        if url_field == "thumbnail_url":
+            path = os.path.join(out_dir, "out.png")
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f",
+                            "lavfi", "-i", "color=c=teal:s=1280x720",
+                            "-frames:v", "1", path], check=True)
+            return generation_jobs._done(path, "out.png",
+                                         {"route": "test"})
+        path = os.path.join(out_dir, "out.mp4")
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                        "-i", "color=c=teal:s=1080x1920:r=30:d=3.2",
+                        "-f", "lavfi", "-i",
+                        "sine=frequency=440:duration=3.2",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", "-shortest", path], check=True)
+        return generation_jobs._done(path, "out.mp4", {"route": "test"})
     return run
 
 
@@ -99,13 +112,13 @@ def t_song_blocked_wajah():
     # ACE route jaanch: token/enabled na ho toh blocked + saaf wajah,
     # jhootha done kabhi nahi (network/quota nahi jalta).
     r = generation_jobs._run_song(
-        {"id": "s1", "lyrics": "line1\nline2"}, tempfile.mkdtemp(), {})
+        {"id": "s1", "lyrics": "मोहब्बत\nमोहब्बत"}, tempfile.mkdtemp(), {})
     # Manual audit: ACE_ENABLED haath se kholna khatm — token na ho
     # toh Kaggle waiting, nakli done kabhi nahi.
     assert r["generation_status"] == "WAITING_FOR_FREE_GPU" and \
         "KAGGLE" in r["generation_error"], r
     r2 = generation_jobs._run_song(
-        {"id": "s1", "lyrics": "line1\nline2"}, tempfile.mkdtemp(),
+        {"id": "s1", "lyrics": "मोहब्बत\nमोहब्बत"}, tempfile.mkdtemp(),
         {"ACE_ENABLED": "false"})
     assert r2["generation_status"] == "blocked" and "kill-switch" in \
         r2["generation_error"], r2

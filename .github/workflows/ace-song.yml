@@ -44,6 +44,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -78,7 +80,7 @@ jobs:
           for k in ("ACE_BPM", "ACE_DURATION", "ACE_STYLE", "ACE_LYRICS"):
               if not os.environ.get(k, "").strip():
                   os.environ.pop(k, None)
-          payload = rf.ace_payload(rf.current_lyrics())
+          payload = rf.ace_payload(rf.current_lyrics(allow_legacy_sample=True))
           route = os.environ.get("ACE_ROUTE") or "auto"
           if route == "fallback":
               import ace_spaces

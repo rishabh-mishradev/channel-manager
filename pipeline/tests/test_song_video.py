@@ -18,12 +18,16 @@ print("song-video PASS")
 # Run #10: song_reel seed system se + MP4 fallback
 import nightly_run as nr
 st={"posts":[],"generation_jobs":[]}
-r=nr.ensure_song_reel_job(st,{"ENSURE_REEL_JOB":"true"})
+_env={"ENSURE_REEL_JOB":"true","ACE_LYRICS":"|".join(nr.SONG_LYRICS)}
+r=nr.ensure_song_reel_job(st,_env)
 assert r["seeded"] and st["posts"][0]["generation_kind"]=="song_reel"
+assert st["posts"][0]["id"].startswith("snap-song-")
 assert st["posts"][0]["lyrics"].splitlines()[0]=="Abhi shok ke liye likhta hu"
-assert nr.ensure_song_reel_job(st,{"ENSURE_REEL_JOB":"true"})["seeded"] is False
+assert nr.ensure_song_reel_job(st,_env)["seeded"] is False
 st["posts"][0]["generation_status"]="blocked"
-assert nr.ensure_song_reel_job(st,{"ENSURE_REEL_JOB":"true"})["seeded"] is True
+assert nr.ensure_song_reel_job(st,_env)["seeded"] is True
+assert nr.ensure_song_reel_job({"posts":[],"generation_jobs":[]},
+    {"ENSURE_REEL_JOB":"true"})["song_wait_status"]=="WAITING_FOR_LYRICS"
 assert nr.ensure_song_reel_job({"posts":[]},{}) is None
 # test reel done ho toh force seed dobara queue
 st2={"posts":[{"id":"x","generation_status":"done"}],"generation_jobs":[]}

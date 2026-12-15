@@ -13,15 +13,19 @@ Sudhaar (Rishabh feedback):
   (Openverse/Wikimedia/Flickr CC stock, personal photo nahi.)
 Output: output/system_v12/
 """
+import os as _os_guard
+from legacy_guard import require_legacy_optin as _require_legacy_optin
+_require_legacy_optin(_os_guard.path.basename(__file__))
 import os, subprocess, sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageEnhance, ImageFilter
 
 W, H, FPS, SR = 1080, 1920, 24, 44100
-BASE = os.path.expanduser("~/workspace/management_app/output/system_v12")
+import legacy_paths as lp
+BASE = lp.output_dir("system_v12")
 ASSETS = os.path.join(BASE, "assets")
-VOICE_SRC = os.path.expanduser("~/workspace/user/files/upload-8a92f3b5.ogg")
-LAT_B = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+VOICE_SRC = lp.voice_src()
+LAT_B = lp.font_path("DejaVuSans-Bold.ttf")
 os.makedirs(os.path.join(BASE, "frames"), exist_ok=True)
 def clamp(v, a=0., b=1.): return max(a, min(b, v))
 def ease(t): t = clamp(t); return t * t * (3 - 2 * t)

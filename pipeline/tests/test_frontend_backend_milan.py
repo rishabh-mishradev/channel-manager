@@ -48,7 +48,11 @@ def rows_opener(rows):
         seen.append((method, url, body))
         if method == "GET":
             return 200, json.dumps(rows)
-        return 201, ""
+        # CAS PATCH / insert POST: asal PostgREST representation jawab
+        payload = json.loads(body.decode())
+        return (200 if method == "PATCH" else 201), json.dumps(
+            [{"id": payload["id"], "data": payload["data"],
+              "updated_at": payload["updated_at"]}])
 
     return opener, seen
 
@@ -163,8 +167,12 @@ def main():
     def fake_reel(item, out, env):
         os.makedirs(out, exist_ok=True)
         path = os.path.join(out, "reel.mp4")
-        with open(path, "wb") as f:
-            f.write(b"\x00" * 1024)
+        import subprocess as _sp
+        _sp.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                 "-i", "color=c=teal:s=1080x1920:r=30:d=3.2",
+                 "-f", "lavfi", "-i", "sine=frequency=440:duration=3.2",
+                 "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                 "-c:a", "aac", "-shortest", path], check=True)
         return generation_jobs._done(path, "reel.mp4")
 
     with tempfile.TemporaryDirectory() as td:

@@ -51,9 +51,9 @@ class TestMediaHost(unittest.TestCase):
             self.assertTrue(r["url"].endswith(".mp4"))
             with self.assertRaises(ValueError):
                 litterbox_upload(p, "7d", opener=lambda *a: "")
-        c = ig_container_payload("123", "caption", video_url="https://litter.catbox.moe/xyz.mp4")
+        c = ig_container_payload("17841455371095260", "caption", video_url="https://litter.catbox.moe/xyz.mp4")
         self.assertEqual(c["params"]["media_type"], "REELS")
-        r2 = ig_container_payload("123", "caption", resumable=True)
+        r2 = ig_container_payload("17841455371095260", "caption", resumable=True)
         self.assertEqual(r2["params"]["upload_type"], "resumable")
         self.assertNotIn("video_url", r2["params"])
         self.assertIn("error", supabase_signed_url("a.mp4", env={}))
@@ -69,9 +69,9 @@ class TestTokenRefresh(unittest.TestCase):
         env = {"IG_ACCESS_TOKEN": "oldtoken123", "META_APP_ID": "1",
                "META_APP_SECRET": "s", "META_TOKEN_ISSUED_AT": "2026-10-20"}
         now = datetime.datetime(2026, 12, 13, tzinfo=datetime.timezone.utc)
-        r = refresh_token(env, opener=lambda u: {"access_token": "newtoken456", "expires_in": 5184000}, now=now)
+        r = refresh_token(env, opener=lambda u: {"access_token": "newtoken456789012345", "expires_in": 5184000}, now=now)
         self.assertTrue(r["refreshed"])
-        self.assertNotIn("newtoken456", r["new_token_masked"])
+        self.assertNotIn("newtoken456789012345", r["new_token_masked"])
         with tempfile.TemporaryDirectory() as td:
             p = os.path.join(td, "env")
             write_env_file(r, p)
@@ -181,8 +181,8 @@ class TestGrowthAnalytics(unittest.TestCase):
         self.assertIsNone(ip["location_id"])
         with self.assertRaises(ValueError):
             private_reply_payload("123", None, "hi")     # cold DM BAN
-        p = private_reply_payload("123", "comment9", "demo jaankari")
-        self.assertEqual(p["json"]["recipient"]["comment_id"], "comment9")
+        p = private_reply_payload("123", "9009", "demo jaankari")
+        self.assertEqual(p["json"]["recipient"]["comment_id"], "9009")
     def test_28_analytics_normalize_winner_skip(self):
         rows = normalize_rows([{"video": "a", "views": 100, "shares": 5},
                                {"video": "b", "views": 500}], "youtube")
@@ -202,7 +202,7 @@ class TestCommentGuardDry(unittest.TestCase):
     def test_30_comment_engine(self):
         self.assertEqual(classify("DEMO chahiye bhai", "ramtech"), "keyword_lead")
         self.assertEqual(classify("free followers lo", "snap"), "spam")
-        d = draft_reply({"id": "c1", "text": "DEMO"}, "ramtech")
+        d = draft_reply({"id": "1001", "text": "DEMO"}, "ramtech")
         self.assertEqual(d["action"], "private_reply")
         self.assertTrue(d["needs_approval"])
         spam = draft_reply({"id": "c2", "text": "crypto earn money"}, "snap")
@@ -210,7 +210,7 @@ class TestCommentGuardDry(unittest.TestCase):
         q = build_queue([{"id": "c1", "text": "DEMO"}, {"id": "c1", "text": "DEMO"}], "ramtech")
         self.assertEqual(len(q["queue"]), 1); self.assertEqual(q["skipped_duplicates"], 1)
         payload = send_payload(d, ig_user_id="123")
-        self.assertEqual(payload["json"]["recipient"]["comment_id"], "c1")
+        self.assertEqual(payload["json"]["recipient"]["comment_id"], "1001")
         os.environ.pop("IG_ACCESS_TOKEN", None)
         self.assertIn("error", fetch_ig_comments("m1"))
     def test_31_cap_kill_approval(self):

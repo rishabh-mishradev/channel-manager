@@ -1,72 +1,213 @@
-"""Remotion template wiring — asal, par taale ke peeche (14 Dec, backend d).
+"""Remotion template wiring — hardened version.
 
-Project: ../remotion/ (HookCard / WordCaption / BeforeAfter, 1080x1920).
-Roz ka render FFmpeg hai (clip_engine); Remotion sirf khaas
-motion-graphics ke liye hai kyunki:
-  - free license sirf <=3 logo ki team tak (RamTech 2 bhai = theek,
-    team badhe toh license lena padega — ye seema pakki hai),
-  - Node + Chromium render bhaari hai (pehla render browser download
-    karta hai ~150MB, har render GH Actions ke minute khata hai;
-    private repo free seema 2,000 minute/mahina).
-Isliye do taale: REMOTION_ENABLED=true + remotion/node_modules maujood.
-Bina taale dry-run plan milta hai, npm install khud kabhi nahi hota
-(ek baar haath se: cd remotion && npm install).
+Behaviour is unchanged except stricter validation, secret scrubbing,
+atomic MP4 verification, and a clean error-dict return path.
 """
-import json, os, shutil, subprocess
 
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
-                    "remotion")
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from collections.abc import Mapping
+
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "remotion")
 COMPOSITIONS = ("HookCard", "WordCaption", "BeforeAfter")
+
+_SECRET_WORDS = ("token", "secret", "password", "api_key", "apikey", "authorization")
+
+
+def _normalize_env(env):
+    if env is None:
+        return dict(os.environ)
+    if isinstance(env, Mapping):
+        return dict(env)
+    raise ValueError("env must be a mapping or None")
+
+
+def _contains_secret_key(obj):
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if isinstance(k, str):
+                kl = k.lower().replace("-", "_")
+                if any(word in kl for word in _SECRET_WORDS):
+                    return True
+            if _contains_secret_key(v):
+                return True
+    elif isinstance(obj, list):
+        return any(_contains_secret_key(x) for x in obj)
+    return False
+
+
+def _scrub(text):
+    if not text:
+        return ""
+    # Redact common secret-looking assignments, leave everything else.
+    text = re.sub(
+        r"(?i)\b(token|secret|password|api[_-]?key|authorization)\b[=:]\s*\S+",
+        r"\1=[REDACTED]",
+        text,
+    )
+    return text[-400:]
 
 
 def status(env=None):
-    env = env if env is not None else os.environ
-    installed = os.path.isfile(os.path.join(
-        ROOT, "node_modules", ".bin", "remotion"))
-    return {"project": os.path.isdir(os.path.join(ROOT, "src")),
-            "node": bool(shutil.which("node")),
-            "installed": installed,
-            "enabled": env.get("REMOTION_ENABLED") == "true",
-            "compositions": list(COMPOSITIONS),
-            "note": ("taiyaar hai" if installed else
-                     "node_modules nahi hai — ek baar haath se: "
-                     "cd remotion && npm install (Chromium pehle render "
-                     "par download hoga)")}
+    env = _normalize_env(env)
+
+    installed = False
+    bin_path = os.path.join(ROOT, "node_modules", ".bin", "remotion")
+    if os.path.exists(bin_path):
+        if os.path.islink(bin_path):
+            real = os.path.realpath(bin_path)
+            nm_root = os.path.join(ROOT, "node_modules")
+            installed = real.startswith(nm_root + os.sep)
+        else:
+            installed = os.path.isfile(bin_path)
+
+    return {
+        "project": os.path.isdir(os.path.join(ROOT, "src")),
+        "node": bool(shutil.which("node")),
+        "installed": installed,
+        "enabled": env.get("REMOTION_ENABLED") == "true",
+        "compositions": list(COMPOSITIONS),
+        "note": (
+            "taiyaar hai"
+            if installed
+            else "node_modules nahi hai — ek baar haath se: "
+            "cd remotion && npm install (Chromium pehle render "
+            "par download hoga)"
+        ),
+    }
 
 
 def render(composition, props, out_mp4, env=None, timeout=900):
-    """Composition render karo. Taala band = dry-run plan, network/
-    install bilkul nahi. Galat composition par ValueError."""
-    env = env if env is not None else os.environ
+    """Render a Remotion composition.
+
+    Returns error dict on any subprocess/validation failure that does not
+    represent a caller mistake. Raises ValueError for invalid arguments.
+    """
     if composition not in COMPOSITIONS:
-        raise ValueError(f"composition {composition!r} nahi hai — "
-                         f"{COMPOSITIONS} mein se chuno")
-    props = props or {}
-    cmd = ["npx", "remotion", "render", "src/index.ts", composition,
-           os.path.abspath(out_mp4),
-           "--props=" + json.dumps(props, ensure_ascii=False)]
+        raise ValueError(f"composition {composition!r} nahi hai — {COMPOSITIONS} mein se chuno")
+
+    env = _normalize_env(env)
+
+    # props validation
+    if props is None:
+        props = {}
+    if not isinstance(props, dict):
+        raise ValueError("props must be a dict or None")
+    if _contains_secret_key(props):
+        raise ValueError("props contain secret-looking keys; these are not allowed on argv")
+    try:
+        props_json = json.dumps(props, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError) as e:
+        raise ValueError("props must be JSON-serializable (allow_nan=False)") from e
+    if len(props_json.encode("utf-8")) > 65536:
+        raise ValueError("props serialized size exceeds 64KB")
+
+    # out_mp4 validation
+    if not isinstance(out_mp4, str) or not out_mp4.strip():
+        raise ValueError("out_mp4 must be a non-blank string")
+    if not out_mp4.lower().endswith(".mp4"):
+        raise ValueError("out_mp4 must end with .mp4")
+    if os.path.islink(out_mp4):
+        raise ValueError("out_mp4 cannot be a symlink")
+
+    # timeout validation
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or not 1 <= timeout <= 3600:
+        raise ValueError("timeout must be an int in 1..3600")
+
+    out_abs = os.path.abspath(out_mp4)
+    out_dir = os.path.dirname(out_abs)
+
+    # -- dry run / gate checks --
     st = status(env)
     if not st["enabled"]:
-        return {"dry_run": True, "composition": composition,
-                "command": " ".join(cmd[:6]) + " --props=<json>",
-                "note": "REMOTION_ENABLED=true nahi hai — dry-run, "
-                        "render nahi hua (FFmpeg template roz ka raasta hai)"}
+        return {
+            "dry_run": True,
+            "composition": composition,
+            "command": " ".join(
+                ["npx", "remotion", "render", "src/index.ts", composition, out_abs]
+            ) + " --props=<json>",
+            "note": "REMOTION_ENABLED=true nahi hai — dry-run, render nahi hua "
+                    "(FFmpeg template roz ka raasta hai)",
+        }
     if not st["installed"]:
         return {"error": "Remotion installed nahi hai — ek baar haath se "
-                         "cd remotion && npm install karo; khud install "
-                         "nahi hoga (bhaari download, GH minute)"}
+                         "cd remotion && npm install karo; khud install nahi hoga "
+                         "(bhaari download, GH minute)"}
     if not st["node"]:
         return {"error": "node is machine par nahi hai"}
-    os.makedirs(os.path.dirname(os.path.abspath(out_mp4)), exist_ok=True)
+
+    # -- subprocess environment: strip secrets from os.environ --
+    proc_env = {}
+    for k, v in os.environ.items():
+        kl = k.lower().replace("-", "_")
+        if any(word in kl for word in _SECRET_WORDS):
+            continue
+        proc_env[k] = v
+    proc_env.setdefault("PATH", "/usr/bin:/bin")
+    proc_env.setdefault("HOME", os.path.expanduser("~"))
+
+    # -- temp output in same directory (atomic final replace) --
+    os.makedirs(out_dir, exist_ok=True)
+    fd, temp_path = tempfile.mkstemp(dir=out_dir, suffix=".mp4")
+    os.close(fd)
+
+    cmd = [
+        "npx", "remotion", "render", "src/index.ts", composition,
+        temp_path, "--props=" + props_json,
+    ]
+
     try:
-        r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
-                           timeout=timeout)
+        r = subprocess.run(
+            cmd, cwd=ROOT, env=proc_env,
+            capture_output=True, text=True, timeout=timeout,
+        )
     except subprocess.TimeoutExpired:
+        if os.path.exists(temp_path):
+            os.unlink(temp_path)
         return {"error": f"Remotion render {timeout}s mein nahi hua"}
+    except (subprocess.SubprocessError, OSError) as e:
+        if os.path.exists(temp_path):
+            os.unlink(temp_path)
+        return {"error": f"Remotion subprocess error: {_scrub(str(e))}"}
+
     if r.returncode != 0:
-        return {"error": "Remotion render fail: "
-                         + (r.stderr or r.stdout or "")[-400:]}
-    if not os.path.isfile(out_mp4) or os.path.getsize(out_mp4) == 0:
+        if os.path.exists(temp_path):
+            os.unlink(temp_path)
+        combined = _scrub((r.stderr or "") + (r.stdout or ""))
+        return {"error": "Remotion render fail: " + combined}
+
+    # Verify temp file is a real non-empty MP4
+    if not os.path.isfile(temp_path) or os.path.getsize(temp_path) == 0:
+        if os.path.exists(temp_path):
+            os.unlink(temp_path)
         return {"error": "Remotion chala par file bani nahi"}
-    return {"dry_run": False, "composition": composition, "file": out_mp4,
-            "bytes": os.path.getsize(out_mp4)}
+
+    try:
+        with open(temp_path, "rb") as f:
+            head = f.read(12)
+        if len(head) < 8 or head[4:8] != b"ftyp":
+            raise ValueError("not ftyp")
+    except (OSError, ValueError):
+        if os.path.exists(temp_path):
+            os.unlink(temp_path)
+        return {"error": "Output is not a valid MP4 file"}
+
+    # Atomic replace of final output
+    try:
+        os.replace(temp_path, out_abs)
+    except OSError:
+        if os.path.exists(temp_path):
+            os.unlink(temp_path)
+        return {"error": "Could not replace output MP4"}
+
+    return {
+        "dry_run": False,
+        "composition": composition,
+        "file": out_abs,
+        "bytes": os.path.getsize(out_abs),
+    }

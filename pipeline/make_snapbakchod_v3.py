@@ -17,6 +17,9 @@ Awaaz ka raasta (free mein sabse natural jo is machine par chala):
 Chalao: python3 make_snapbakchod_v2.py [comedy|shayari|both]
 Output: ~/workspace/management_app/output/system_v2/
 """
+import os as _os_guard
+from legacy_guard import require_legacy_optin as _require_legacy_optin
+_require_legacy_optin(_os_guard.path.basename(__file__))
 import math, os, random, subprocess, sys, urllib.parse, urllib.request, wave
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageEnhance
@@ -38,14 +41,8 @@ def ease(t): t = clamp(t); return t * t * (3 - 2 * t)
 def font(p, s): return ImageFont.truetype(p, s)
 
 def fetch(url, path, min_size=3000):
-    if os.path.exists(path) and os.path.getsize(path) > min_size:
-        return path
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    data = urllib.request.urlopen(req, timeout=60).read()
-    if len(data) <= min_size:
-        raise RuntimeError(f"download chhota: {url} ({len(data)})")
-    open(path, "wb").write(data)
-    return path
+    from legacy_guard import safe_fetch
+    return safe_fetch(url, path, min_size=min_size)
 
 def tts_hi(text, path):
     q = urllib.parse.quote(text)

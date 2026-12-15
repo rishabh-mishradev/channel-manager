@@ -21,7 +21,7 @@ def test_kaggle_extract_audio_ready(tmp_path=None):
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("ace_out/manifest.json", json.dumps(
             {"takes": [{"status": "audio-ready"}]}))
-        z.writestr("ace_out/take1.wav", b"RIFF" + b"\0" * 20000)
+        z.writestr("ace_out/take1.wav", b"RIFF" + b"\0" * 4 + b"WAVE" + b"\0" * 20000)
     out = kaggle_api.extract_audio(buf.getvalue(),
                                    tempfile.mkdtemp())
     assert out["status"] == "audio-ready"

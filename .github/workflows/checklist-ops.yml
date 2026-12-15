@@ -8,12 +8,19 @@ on:
     - cron: "30 3 * * *"    # 09:00 IST subah approval alert + keep-alive
     - cron: "0 18 * * 0"    # Sunday 23:30 IST self-improvement review
   workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: checklist-ops
+  cancel-in-progress: false
 jobs:
   ops:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -28,5 +35,5 @@ jobs:
           TG_ARCHIVE_CHAT_ID: ${{ secrets.TG_ARCHIVE_CHAT_ID }}
           ARCHIVE_ENABLED: "false"
           POSTING_ENABLED: "false"
-          POSTING_NOT_BEFORE: "2026-12-16"
+          POSTING_NOT_BEFORE: "2026-12-17"
         run: python pipeline/checklist_ops.py

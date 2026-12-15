@@ -24,6 +24,8 @@ on:
   schedule:
     - cron: "30 20 * * *"   # 02:00 IST
   workflow_dispatch:
+permissions:
+  contents: read
 concurrency:
   group: nightly-channel-loop
   cancel-in-progress: false
@@ -33,6 +35,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

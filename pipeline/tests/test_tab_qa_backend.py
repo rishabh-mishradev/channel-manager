@@ -71,7 +71,7 @@ STATE = {
                 "source": "haath", "score": 7, "created": "2026-12-13"}],
     "generationQueue": [
         {"id": "g1", "channel": "snap", "generation_kind": "song",
-         "generation_status": "queued", "lyrics": ["la la"]},
+         "generation_status": "queued", "lyrics": ["मोहब्बत"]},
         {"id": "g2", "channel": "snap", "generation_kind": "image",
          "generation_status": "queued", "title": "hostel photo"},
         {"id": "g3", "channel": "snap", "generation_kind": "hologram",
@@ -247,8 +247,12 @@ def main():
         def fake_reel(item, out, env):
             os.makedirs(out, exist_ok=True)
             path = os.path.join(out, "reel.mp4")
-            with open(path, "wb") as f:
-                f.write(b"\x00" * 2048)
+            import subprocess as _sp
+            _sp.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                     "-i", "color=c=teal:s=1080x1920:r=30:d=3.2",
+                     "-f", "lavfi", "-i", "sine=frequency=440:duration=3.2",
+                     "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                     "-c:a", "aac", "-shortest", path], check=True)
             return generation_jobs._done(path, "reel.mp4")
 
         state2 = {"noveltyLedger": [], "posts": [{"id": "p9", "channel": "snap",
@@ -321,6 +325,12 @@ def main():
         if method == "GET":
             return 200, json.dumps([{"id": "rishabh", "data": STATE,
                                      "updated_at": "2026-12-14"}])
+        if "app_state" in url:
+            # CAS PATCH: asal PostgREST representation jawab
+            payload = json.loads(body.decode())
+            return 200, json.dumps(
+                [{"id": payload["id"], "data": payload["data"],
+                  "updated_at": payload["updated_at"]}])
         return 201, ""
 
     client = supabase_sync.SupabaseState(env=dict(ENV), opener=fake_opener)
@@ -334,8 +344,10 @@ def main():
     check("upsert payload sahi (id+data)",
           upsert_body["id"] == "rishabh"
           and upsert_body["data"]["nightlyPrompts"])
-    check("Prefer merge-duplicates",
-          "merge-duplicates" in calls[1][2]["Prefer"])
+    check("CAS PATCH updated_at filter + representation (blind upsert nahi)",
+          calls[1][0] == "PATCH"
+          and "updated_at=eq.2026-12-14" in calls[1][1]
+          and "return=representation" in calls[1][2]["Prefer"])
     ledger = client.upsert_generation_job(
         {"id": "g1", "channel": "snap", "kind": "song",
          "generation_status": "blocked", "error": "HF nahi"})

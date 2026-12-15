@@ -38,7 +38,12 @@ def test_test_reel_first_despite_old_queue():
         order.append(item["id"])
         os.makedirs(out_dir, exist_ok=True)
         path = os.path.join(out_dir, "r.mp4")
-        open(path, "wb").write(b"\x00" * 50000)
+        import subprocess as _sp
+        _sp.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                 "-i", "color=c=teal:s=1080x1920:r=30:d=3.2",
+                 "-f", "lavfi", "-i", "sine=frequency=440:duration=3.2",
+                 "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                 "-c:a", "aac", "-shortest", path], check=True)
         return generation_jobs._done(path, "r.mp4", {"route": "t"})
     generation_jobs.run_queued_jobs(
         state, tmp_path, env={"GENERATION_JOBS_LIMIT": "1"},
@@ -54,8 +59,12 @@ def test_done_job_moves_post_ready_with_media():
     def fake_reel(item, out_dir, env):
         os.makedirs(out_dir, exist_ok=True)
         path = os.path.join(out_dir, "reel.mp4")
-        with open(path, "wb") as f:
-            f.write(b"\x00" * 50000)
+        import subprocess as _sp
+        _sp.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                 "-i", "color=c=teal:s=1080x1920:r=30:d=3.2",
+                 "-f", "lavfi", "-i", "sine=frequency=440:duration=3.2",
+                 "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                 "-c:a", "aac", "-shortest", path], check=True)
         return generation_jobs._done(path, "reel.mp4",
                                      {"route": "test"})
 

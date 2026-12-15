@@ -9,116 +9,389 @@ clip_engine mein search/ken-burns/before-after pehle se hai; yahan:
 - Key na ho toh saaf fallback plan (gradient card + asal screenshot),
   scraping kabhi nahi
 """
-import hashlib, json, os
+import hashlib
+import ipaddress
+import math
+import os
+import re
+import tempfile
+import urllib.parse
+from types import MappingProxyType
+
+from PIL import Image, ImageDraw, ImageFont
+from brand_bible import channel_brand
 from channel_formats import check_format
 
-QUERY_SEEDS = {
-    "ramtech": ["small cafe counter india", "shop owner billing counter",
-                "restaurant kitchen order", "customer qr payment cafe",
-                "hotel reception desk", "pharmacy counter"],
-    "editing": ["wedding celebration lights", "portrait golden hour",
-                "bride hands mehndi", "festival evening lights"],
-    "snap": ["rain window evening", "hostel room night", "old street chai stall",
-             "train window journey india"],
-}
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+_SECRET_RE = re.compile(
+    r"(?i)(api[_-]?key|key|token|authorization|bearer|secret|password)"
+    r"\s*[:=]\s*[^\s&]+"
+)
+_SECRET_QUERY_RE = re.compile(
+    r"(?i)([?&](?:key|api_key|token|access_token|auth|apikey)=)[^&\s]*"
+)
+_SECRET_HEX_RE = re.compile(r"\b[0-9a-fA-F]{16,}\b")
+_SECRET_B64_RE = re.compile(r"\b[A-Za-z0-9+/]{24,}={0,2}\b")
+
+
+def _scrub_text(text):
+    if not isinstance(text, str):
+        text = str(text)
+    text = _SECRET_RE.sub(r"\1REDACTED", text)
+    text = _SECRET_QUERY_RE.sub(r"\1REDACTED", text)
+    text = _SECRET_HEX_RE.sub("REDACTED", text)
+    text = _SECRET_B64_RE.sub("REDACTED", text)
+    return text
+
+
+def _scrub_cap(text, limit):
+    s = _scrub_text(text)
+    s = _CONTROL_RE.sub(" ", s)
+    s = " ".join(s.split())
+    return s[:limit]
+
+
+def _single_field(value, limit, empty_ok=False, name="text"):
+    if not isinstance(value, str):
+        raise TypeError(f"{name} string hona chahiye")
+    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise ValueError(f"{name} mein control/CRLF nahi chalega")
+    s = " ".join(value.split())
+    if len(s) > limit:
+        raise ValueError(f"{name} {limit} akshar se lamba hai")
+    if not empty_ok and not s:
+        raise ValueError(f"{name} khaali nahi ho sakta")
+    return s
+
+
+def _valid_https_url(url):
+    if not isinstance(url, str) or not url:
+        return False
+    if any(ord(ch) < 32 or ch.isspace() for ch in url):
+        return False
+    try:
+        p = urllib.parse.urlsplit(url)
+    except ValueError:
+        return False
+    if p.scheme != "https" or p.username or p.password:
+        return False
+    host = p.hostname
+    if not host or any(ord(ch) > 127 for ch in host):
+        return False
+    low = host.lower()
+    if low == "localhost" or low.endswith(".local") or low.endswith(".internal"):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None and (
+        ip.is_private or ip.is_loopback or ip.is_link_local
+        or ip.is_reserved or ip.is_multicast
+    ):
+        return False
+    try:
+        if p.port is not None and not (1 <= p.port <= 65535):
+            return False
+    except ValueError:
+        return False
+    return True
+
+
+def _finite_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(f) or f < 0:
+        return None
+    return f
+
+
+def _validate_input_file(path, what="file"):
+    if not isinstance(path, str) or not path:
+        raise ValueError(f"{what} path chahiye")
+    if os.path.basename(path).startswith("-"):
+        raise ValueError(f"{what} ka naam dash se shuru nahi ho sakta")
+    if os.path.islink(path):
+        raise ValueError(f"{what} symlink nahi ho sakta")
+    if not os.path.isfile(path):
+        raise ValueError(f"{what} file nahi mili")
+
+
+def _validate_out_path(path):
+    if not isinstance(path, str) or not path:
+        raise ValueError("output path chahiye")
+    if os.path.islink(path):
+        raise ValueError("output symlink nahi ho sakta")
+    if os.path.isdir(path):
+        raise ValueError("output directory nahi ho sakta")
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    return path
+
+
+def _atomic_save_pil(img, out_path, fmt="PNG"):
+    _validate_out_path(out_path)
+    parent = os.path.dirname(os.path.abspath(out_path))
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", suffix=".part", dir=parent)
+    os.close(fd)
+    try:
+        img.save(tmp, format=fmt)
+        os.replace(tmp, out_path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _load_image_rgb(path):
+    _validate_input_file(path, "screenshot")
+    try:
+        img = Image.open(path)
+        img.verify()
+        img = Image.open(path)
+    except Exception as e:
+        raise ValueError("image khol nahi paya") from e
+    if img.width * img.height > 50_000_000:
+        raise ValueError("image bahut badi hai")
+    return img.convert("RGB")
+
+
+def _hexcolor(s):
+    if not isinstance(s, str) or not _HEX_RE.match(s):
+        raise ValueError("color #RRGGBB hona chahiye")
+    return tuple(int(s[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def _normalize_history(history):
+    if history is None:
+        return []
+    if not isinstance(history, (list, tuple)):
+        raise TypeError("history list/tuple hona chahiye")
+    out = []
+    for h in history:
+        if not isinstance(h, str) or not h.strip():
+            raise ValueError("history entry nonblank string honi chahiye")
+        h = _single_field(h, 500, name="history")
+        if h not in out:
+            out.append(h)
+    return out
+
+
+QUERY_SEEDS = MappingProxyType({
+    "ramtech": (
+        "small cafe counter india", "shop owner billing counter",
+        "restaurant kitchen order", "customer qr payment cafe",
+        "hotel reception desk", "pharmacy counter",
+    ),
+    "editing": (
+        "wedding celebration lights", "portrait golden hour",
+        "bride hands mehndi", "festival evening lights",
+    ),
+    "snap": (
+        "rain window evening", "hostel room night", "old street chai stall",
+        "train window journey india",
+    ),
+})
+
 
 def broll_plan(channel, topic, history=None, count=3):
     """Query plan + dedup hash. history: pichhle use hue clip id/url."""
+    if channel not in QUERY_SEEDS:
+        raise ValueError(f"channel {channel!r} nahi janta")
     check_format(channel, "broll_real" if channel == "ramtech" else
                  "before_after" if channel == "editing" else "ken_burns")
+    topic = _single_field(topic, 200, name="topic")
+    if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 10:
+        raise ValueError("count 1..10 integer hona chahiye")
+    hist = _normalize_history(history)
     seeds = QUERY_SEEDS[channel]
     start = int(hashlib.sha256((channel + topic).encode()).hexdigest()[:4], 16)
     queries = [f"{topic} {seeds[(start + i) % len(seeds)]}" for i in range(count)]
     return {"channel": channel, "topic": topic, "queries": queries,
-            "exclude_ids": list(history or []),
+            "exclude_ids": hist,
             "note": "Pixabay key env mein ho tabhi asal clip; warna fallback card",
             "credit_rule": "source + creator caption/description mein rakho"}
 
+
+def _strict_max_bytes(max_bytes):
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0:
+        raise ValueError("max_bytes positive integer hona chahiye")
+
+
 def pick_pixabay_variant(hit, max_bytes=40 * 1024 * 1024):
     """Pixabay hit ke videos{} se 1080 chaudaai ke paas wala variant."""
-    vids = hit.get("videos") or {}
+    _strict_max_bytes(max_bytes)
+    if not isinstance(hit, dict):
+        return None
+    vids = hit.get("videos")
+    if not isinstance(vids, dict):
+        return None
     cands = []
     for name, v in vids.items():
-        if v.get("url"):
-            cands.append({"variant": name, "url": v["url"],
-                          "width": v.get("width", 0), "height": v.get("height", 0),
-                          "size": v.get("size", 0)})
-    cands = [c for c in cands if not c["size"] or c["size"] <= max_bytes] or cands
+        if not isinstance(v, dict):
+            continue
+        url = v.get("url")
+        if not _valid_https_url(url):
+            continue
+        width = _finite_number(v.get("width"))
+        height = _finite_number(v.get("height"))
+        size = None if v.get("size") is None else _finite_number(v.get("size"))
+        if not width or not height or (v.get("size") is not None and size is None):
+            continue
+        if size is not None and size > max_bytes:
+            continue
+        cands.append({"variant": str(name), "url": url, "width": width,
+                      "height": height, "size": size})
     if not cands:
         return None
-    cands.sort(key=lambda c: abs(c["width"] - 1080))
+    cands.sort(key=lambda c: (
+        abs(c["width"] - 1080),
+        0 if c["height"] >= c["width"] else 1,
+        c["size"] if c["size"] is not None else float("inf"),
+        c["variant"],
+    ))
     best = cands[0]
-    return {**best, "source": "pixabay", "page": hit.get("pageURL", ""),
-            "credit": f"B-roll: {hit.get('user','Pixabay')} / Pixabay"}
+    page = hit.get("pageURL", "")
+    if not _valid_https_url(page):
+        page = ""
+    user = hit.get("user", "Pixabay")
+    if not isinstance(user, str):
+        user = "Pixabay"
+    creator = _scrub_cap(user, 80) or "Pixabay"
+    return {**best, "source": "pixabay", "page": page,
+            "credit": f"B-roll: {creator} / Pixabay"}
+
 
 def pick_pexels_variant(video, max_bytes=40 * 1024 * 1024):
-    files = [f for f in video.get("video_files", []) if f.get("link")]
-    if not files:
+    _strict_max_bytes(max_bytes)
+    if not isinstance(video, dict):
         return None
-    files.sort(key=lambda f: (abs((f.get("width") or 0) - 1080),
-                              0 if (f.get("height") or 0) >= (f.get("width") or 0) else 1))
-    f = files[0]
-    return {"url": f["link"], "width": f.get("width"), "height": f.get("height"),
-            "source": "pexels", "page": video.get("url", ""),
-            "credit": f"B-roll: {(video.get('user') or {}).get('name','Pexels')} / Pexels"}
+    files = video.get("video_files")
+    if not isinstance(files, list):
+        return None
+    cands = []
+    for f in files:
+        if not isinstance(f, dict):
+            continue
+        link = f.get("link")
+        if not _valid_https_url(link):
+            continue
+        width = _finite_number(f.get("width"))
+        height = _finite_number(f.get("height"))
+        size = None if f.get("size") is None else _finite_number(f.get("size"))
+        if not width or not height or (f.get("size") is not None and size is None):
+            continue
+        if size is not None and size > max_bytes:
+            continue
+        cands.append({"url": link, "width": width, "height": height,
+                      "size": size})
+    if not cands:
+        return None
+    cands.sort(key=lambda f: (
+        abs(f["width"] - 1080),
+        0 if f["height"] >= f["width"] else 1,
+        f["width"], f["height"],
+        f["size"] if f["size"] is not None else float("inf"), f["url"],
+    ))
+    best = cands[0]
+    page = video.get("url", "")
+    if not _valid_https_url(page):
+        page = ""
+    user = video.get("user") or {}
+    if isinstance(user, dict):
+        creator = user.get("name")
+    elif isinstance(user, str):
+        creator = user
+    else:
+        creator = None
+    if not isinstance(creator, str):
+        creator = "Pexels"
+    creator = _scrub_cap(creator, 80) or "Pexels"
+    return {"url": best["url"], "width": best["width"], "height": best["height"],
+            "size": best["size"], "source": "pexels", "page": page,
+            "credit": f"B-roll: {creator} / Pexels"}
+
 
 def dedup_clips(clips, history=None):
-    seen = set(history or [])
+    if not isinstance(clips, (list, tuple)):
+        raise TypeError("clips list/tuple hona chahiye")
+    hist = _normalize_history(history)
+    seen = set(hist)
     out = []
-    for c in clips:
+    for c in clips[:1000]:
+        if not isinstance(c, dict):
+            continue
         key = c.get("url") or c.get("page")
-        if key and key not in seen:
+        if not isinstance(key, str) or not key.strip():
+            continue
+        key = key.strip()
+        if key not in seen:
             seen.add(key)
-            out.append(c)
+            out.append(dict(c))
     return out
 
+
 def _fit(img, w, h):
-    from PIL import Image
     img = img.convert("RGB")
     scale = max(w / img.width, h / img.height)
-    img = img.resize((int(img.width * scale) + 1, int(img.height * scale) + 1))
+    img = img.resize((int(img.width * scale) + 1, int(img.height * scale) + 1),
+                     Image.Resampling.LANCZOS)
     x, y = (img.width - w) // 2, (img.height - h) // 2
     return img.crop((x, y, x + w, y + h))
+
 
 def phone_mockup(screenshot, out_png, caption="", bg="#0b1020", accent="#35d0ba"):
     """Asal screenshot phone frame mein (1080x1920). RamTech demo card."""
     check_format("ramtech", "mini_mockup")
-    from PIL import Image, ImageDraw
-    def hexcol(s): return tuple(int(s[i:i+2], 16) for i in (1, 3, 5))
-    canvas = Image.new("RGB", (1080, 1920), hexcol(bg))
+    if not isinstance(caption, str):
+        raise TypeError("caption string hona chahiye")
+    caption = _single_field(caption, 60, empty_ok=True, name="caption")
+    bg_c = _hexcolor(bg)
+    accent_c = _hexcolor(accent)
+    shot = _fit(_load_image_rgb(screenshot), 640, 1340)
+    canvas = Image.new("RGB", (1080, 1920), bg_c)
     d = ImageDraw.Draw(canvas)
-    # phone body
     d.rounded_rectangle([190, 220, 890, 1620], radius=70, fill=(20, 24, 36),
-                        outline=hexcol(accent), width=6)
-    shot = _fit(Image.open(screenshot), 640, 1340)
+                        outline=accent_c, width=6)
     canvas.paste(shot, (220, 250))
     d.rounded_rectangle([440, 235, 640, 265], radius=15, fill=(20, 24, 36))
     if caption:
-        d.text((540, 1740), caption[:60], fill=(255, 255, 255), anchor="mm")
-    canvas.save(out_png)
+        d.text((540, 1740), caption, fill=(255, 255, 255), anchor="mm")
+    _atomic_save_pil(canvas, out_png)
     return out_png
+
 
 def browser_mockup(screenshot, out_png, url_label="", bg="#0b1020", accent="#35d0ba"):
     """Asal website screenshot browser frame mein (1280x720 long/thumbnail)."""
     check_format("ramtech", "mini_mockup")
-    from PIL import Image, ImageDraw
-    def hexcol(s): return tuple(int(s[i:i+2], 16) for i in (1, 3, 5))
-    canvas = Image.new("RGB", (1280, 720), hexcol(bg))
+    if not isinstance(url_label, str):
+        raise TypeError("url_label string hona chahiye")
+    url_label = _single_field(url_label, 50, empty_ok=True, name="url_label")
+    bg_c = _hexcolor(bg)
+    accent_c = _hexcolor(accent)
+    shot = _fit(_load_image_rgb(screenshot), 1120, 500)
+    canvas = Image.new("RGB", (1280, 720), bg_c)
     d = ImageDraw.Draw(canvas)
     d.rounded_rectangle([60, 60, 1220, 660], radius=24, fill=(245, 245, 245))
     for i, c in enumerate([(255, 95, 86), (255, 189, 46), (39, 201, 63)]):
         d.ellipse([90 + i * 36, 82, 112 + i * 36, 104], fill=c)
     d.rounded_rectangle([230, 78, 900, 108], radius=15, fill=(225, 228, 235))
     if url_label:
-        d.text((250, 93), url_label[:50], fill=(60, 60, 70), anchor="lm")
-    shot = _fit(Image.open(screenshot), 1120, 500)
+        d.text((250, 93), url_label, fill=(60, 60, 70), anchor="lm")
     canvas.paste(shot, (80, 130))
-    d.rectangle([60, 660, 1220, 666], fill=hexcol(accent))
-    canvas.save(out_png)
+    d.rectangle([60, 660, 1220, 666], fill=accent_c)
+    _atomic_save_pil(canvas, out_png)
     return out_png
 
+
 def _font(size):
-    from PIL import ImageFont
     for p in ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
               "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf"):
         if os.path.exists(p):
@@ -130,31 +403,55 @@ def fallback_card(out_png, title, channel="ramtech"):
     """Key/clip na ho toh: saaf brand card (nakli B-roll nahi, imaandaari
     se card hi dikhega). Title wrap hokar bada likhta hai."""
     import textwrap
-    from PIL import Image, ImageDraw
-    from brand_bible import channel_brand
+    if title is None or title == "":
+        title = channel
+    elif not isinstance(title, str):
+        raise TypeError("title string hona chahiye")
+    else:
+        title = _single_field(title, 200, name="title")
     brand = channel_brand(channel)
-    def hexcol(s): return tuple(int(s[i:i+2], 16) for i in (1, 3, 5))
-    bg, accent = hexcol(brand["colors"]["bg"]), hexcol(brand["colors"]["accent"])
-    img = Image.new("RGB", (1080, 1920), bg)
+    try:
+        bg_c = _hexcolor(brand["colors"]["bg"])
+        accent_c = _hexcolor(brand["colors"]["accent"])
+    except (KeyError, TypeError, ValueError) as e:
+        raise ValueError("brand colors #RRGGBB nahi hain") from e
+    img = Image.new("RGB", (1080, 1920), bg_c)
     d = ImageDraw.Draw(img)
-    for y in range(1920):                      # halka gradient, khaali nahi
+    for y in range(1920):
         t = y / 1920
         d.line([(0, y), (1080, y)],
-               fill=tuple(int(bg[i] + (accent[i] - bg[i]) * t * 0.35)
+               fill=tuple(int(bg_c[i] + (accent_c[i] - bg_c[i]) * t * 0.35)
                           for i in range(3)))
-    d.rectangle([0, 1640, 1080, 1920], fill=accent)
-    lines = textwrap.wrap((title or channel).strip(), width=22)[:5]
+    d.rectangle([0, 1640, 1080, 1920], fill=accent_c)
+    lines = textwrap.wrap(title.strip(), width=22)[:5]
     font = _font(76)
     y = 960 - (len(lines) - 1) * 52
     for line in lines:
         d.text((540, y), line, font=font, fill=(255, 255, 255), anchor="mm")
         y += 104
-    d.text((540, 1780), brand.get("name", channel), font=_font(44),
+    brand_name = brand.get("name", channel)
+    if not isinstance(brand_name, str) or not brand_name:
+        brand_name = channel
+    brand_name = _single_field(brand_name, 80, name="brand name")
+    d.text((540, 1780), brand_name, font=_font(44),
            fill=(255, 255, 255), anchor="mm")
-    parent = os.path.dirname(os.path.abspath(out_png))
-    os.makedirs(parent, exist_ok=True)
-    img.save(out_png)
+    _atomic_save_pil(img, out_png)
     return out_png
+
+
+def _validate_out_dir(path):
+    if not isinstance(path, str) or not path:
+        raise ValueError("out_dir path chahiye")
+    if os.path.islink(path):
+        raise ValueError("out_dir symlink nahi ho sakta")
+    os.makedirs(path, exist_ok=True)
+    if not os.path.isdir(path):
+        raise ValueError("out_dir directory nahi hai")
+
+
+def _append_wajah(wajah, msg):
+    if len(wajah) < 20:
+        wajah.append(_scrub_cap(msg, 300))
 
 
 def resolve_broll(channel, topic, out_dir, history=None, screenshot=None,
@@ -167,23 +464,61 @@ def resolve_broll(channel, topic, out_dir, history=None, screenshot=None,
     wajah} — wajah mein saaf likha ki clip kyun nahi mila (key/429/khaali),
     taaki report mein nakli "B-roll lag gaya" na bane."""
     plan = broll_plan(channel, topic, history=history)
+    hist = plan["exclude_ids"]
+    _validate_out_dir(out_dir)
     if search_fn is None:
         from clip_engine import broll_search as search_fn
+    if not callable(search_fn):
+        raise TypeError("search_fn callable hona chahiye")
     wajah = []
+    screenshot_given = screenshot is not None and (
+        not isinstance(screenshot, str) or screenshot.strip() != ""
+    )
+    if screenshot_given:
+        try:
+            _validate_input_file(screenshot, "screenshot")
+        except Exception:
+            _append_wajah(wajah, "screenshot galat hai — fallback card lagega")
+            screenshot = None
     for query in plan["queries"]:
         try:
             results = search_fn(query)
-        except Exception as e:                 # search_fn bhi gir sakta hai
-            wajah.append(f"{query!r}: search fail ({type(e).__name__})")
+        except Exception as e:
+            _append_wajah(wajah, f"{query!r}: search fail ({type(e).__name__})")
             continue
-        clips = dedup_clips([r for r in results if r.get("url")],
-                            history=history)
+        if not isinstance(results, (list, tuple)):
+            _append_wajah(wajah, f"{query!r}: search result list hota hai")
+            continue
+        candidates = []
+        error_strings = []
+        for r in results:
+            if not isinstance(r, dict):
+                continue
+            err = r.get("error")
+            if err is not None and isinstance(err, str) and err.strip():
+                error_strings.append(_scrub_cap(err, 300))
+            url = r.get("url")
+            if not isinstance(url, str) or not _valid_https_url(url):
+                continue
+            clip = {"url": url}
+            for k in ("source", "page", "credit", "width", "height", "size", "variant"):
+                if k in r:
+                    clip[k] = r[k]
+            src = clip.get("source", "")
+            clip["source"] = _scrub_cap(src, 100) if isinstance(src, str) else ""
+            page = clip.get("page", "")
+            clip["page"] = page if _valid_https_url(page) else ""
+            cred = clip.get("credit", "")
+            clip["credit"] = _scrub_cap(cred, 200) if isinstance(cred, str) else ""
+            candidates.append(clip)
+        clips = dedup_clips(candidates, history=hist)
         if clips:
-            return {"kind": "clip", "source": clips[0].get("source"),
-                    "url": clips[0]["url"], "credit": clips[0].get("credit", ""),
-                    "query": query, "clip": clips[0], "wajah": wajah}
-        wajah += [r["error"] for r in results if r.get("error")]
-    os.makedirs(out_dir, exist_ok=True)
+            top = clips[0]
+            return {"kind": "clip", "source": top.get("source"),
+                    "url": top["url"], "credit": top.get("credit", ""),
+                    "query": query, "clip": top, "wajah": wajah}
+        for e in error_strings:
+            _append_wajah(wajah, e)
     slug = hashlib.sha256((channel + topic).encode()).hexdigest()[:8]
     if channel == "ramtech" and screenshot and os.path.isfile(screenshot):
         path = phone_mockup(screenshot,

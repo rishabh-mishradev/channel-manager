@@ -13,6 +13,9 @@ V7 niyam (research: taht-ul-lafz, Faraz wala restraint):
 - Visual: peeche mahaul picture, ek hi line, shabd awaaz ke saath badhta hai.
 Output: output/system_v7/
 """
+import os as _os_guard
+from legacy_guard import require_legacy_optin as _require_legacy_optin
+_require_legacy_optin(_os_guard.path.basename(__file__))
 import os, subprocess, sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageEnhance

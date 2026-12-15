@@ -177,7 +177,8 @@ class TestAceSongJob(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             r = gj._run_song({"id": "s1", "title": "naya gaana"}, td,
                              dict(self.ENV))
-        self.assertEqual(r["generation_status"], "blocked")
+        self.assertEqual(r["generation_status"], "waiting")
+        self.assertEqual(r["song_wait_status"], "WAITING_FOR_LYRICS")
         self.assertIn("lyrics", r["generation_error"])
         self.assertEqual(self.calls, [])      # quota bilkul nahi jala
 
@@ -185,7 +186,7 @@ class TestAceSongJob(unittest.TestCase):
         # Pehle env dict mein ACE/HF hone par bhi ace_submit os.environ
         # padh kar dry-run deta tha — ab wahi env aage jata hai.
         gj.ACE_SUBMITTERS["official"] = self._fake("official")
-        item = {"id": "s2", "lyrics": ["pehli line", "dusri line"],
+        item = {"id": "s2", "lyrics": ["मोहब्बत", "मोहब्बत"],
                 "bpm": 90, "duration": 45}
         with tempfile.TemporaryDirectory() as td:
             r = gj._run_song(item, td, dict(self.ENV))
@@ -195,14 +196,14 @@ class TestAceSongJob(unittest.TestCase):
         self.assertEqual(env["HF_TOKEN"], "test-token")
         self.assertEqual(payload["bpm"], 90)
         self.assertEqual(payload["duration"], 45)
-        self.assertIn("pehli line", payload["lyrics"])
+        self.assertIn("मोहब्बत", payload["lyrics"])
 
     def test_official_fail_par_fallback(self):
         gj.ACE_SUBMITTERS["official"] = self._fake(
             "official", status="error", error="Space queue bhara hai")
         gj.ACE_SUBMITTERS["fallback"] = self._fake("fallback")
         with tempfile.TemporaryDirectory() as td:
-            r = gj._run_song({"id": "s3", "lyrics": ["la la"]}, td,
+            r = gj._run_song({"id": "s3", "lyrics": ["मोहब्बत"]}, td,
                              dict(self.ENV))
         self.assertEqual(r["generation_status"], "done")
         self.assertEqual(r["route"], "ace-step-fallback")
@@ -215,13 +216,13 @@ class TestAceSongJob(unittest.TestCase):
             error="exceeded your ZeroGPU quota")
         gj.ACE_SUBMITTERS["fallback"] = self._fake("fallback")
         with tempfile.TemporaryDirectory() as td:
-            r = gj._run_song({"id": "s4", "lyrics": ["la la"]}, td,
+            r = gj._run_song({"id": "s4", "lyrics": ["मोहब्बत"]}, td,
                              dict(self.ENV))
             kaggle = os.path.join(td, "ace-kaggle-jobs.json")
             self.assertTrue(os.path.isfile(kaggle))
-            jobs = json.load(open(kaggle))["jobs"]
+            jobs = json.load(open(kaggle, encoding="utf-8"))["jobs"]
             self.assertEqual(jobs[0]["id"], "s4")
-            self.assertIn("la la", jobs[0]["lyrics"])
+            self.assertIn("मोहब्बत", jobs[0]["lyrics"])
         self.assertEqual(r["generation_status"], "WAITING_FOR_FREE_QUOTA")
         self.assertIn("quota", r["generation_error"])
         self.assertEqual([c[0] for c in self.calls], ["official"])
@@ -237,7 +238,7 @@ class TestAceSongJob(unittest.TestCase):
         gj.ACE_SUBMITTERS["fallback"] = self._fake(
             "fallback", status="error", error="down")
         with tempfile.TemporaryDirectory() as td:
-            r = gj._run_song({"id": "s5", "lyrics": ["la"]}, td,
+            r = gj._run_song({"id": "s5", "lyrics": ["मोहब्बत"]}, td,
                              dict(self.ENV))
         # nakli audio done nahi; Kaggle secret na ho toh waiting
         self.assertEqual(r["generation_status"], "WAITING_FOR_FREE_GPU")
@@ -246,7 +247,7 @@ class TestAceSongJob(unittest.TestCase):
         state = {"noveltyLedger": [], "generation_jobs": [
             {"id": f"g{i}", "channel": "snap",
              "generation_kind": "song", "generation_status": "queued",
-             "lyrics": ["la"]} for i in range(2)], "posts": []}
+             "lyrics": ["मोहब्बत"]} for i in range(2)], "posts": []}
         gj.ACE_SUBMITTERS["official"] = self._fake("official")
         with tempfile.TemporaryDirectory() as td:
             jobs = gj.run_queued_jobs(

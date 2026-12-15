@@ -30,11 +30,12 @@ line: apni cached line-photo -> router generate -> cached/borrowed
 hero photo -> drawn-fallback. Cache naam mein 'photo' hai taaki purani
 painting cache kabhi dobara na chale.
 """
-import glob, hashlib, json, math, os, subprocess, sys, tempfile
+import glob, hashlib, json, math, os, re, subprocess, sys, tempfile
 import urllib.request, uuid, wave
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from real_photo_rules import REAL_LIFE_STYLE as PHOTO_STYLE
 from real_photo_rules import banned_style_in, ensure_real_photo_prompt
+from collections.abc import Mapping
 
 SHAYARI = ["Mohabbat ka khy kasur tha jalim", "Galtiya toh humse hui thi",
            "Tune hi bana diya ishq ko qaatil",
@@ -63,7 +64,6 @@ W, H = 1080, 1920
 # safe zone (safe_zones.py ka conservative overlap): text iske andar hi
 SAFE = {"x0": 60, "y0": 240, "x1": 920, "y1": 1560}
 def _pick_font(*paths):
-    import os
     for p in paths:
         if os.path.exists(p):
             return p
@@ -111,7 +111,8 @@ def font_check():
             out[name] = {"path": path, "ok": bool(ok),
                          "family": f.getname()[0]}
         except Exception as e:  # noqa: BLE001
-            out[name] = {"path": path, "ok": False, "wajah": str(e)}
+            out[name] = {"path": path, "ok": False,
+                         "wajah": _scrub_secrets(e)}
     return out
 
 
@@ -143,7 +144,10 @@ HERO_SCENES = {
                  "of chai, tired funny expression"),
 }
 def hero_prompt(kind):
-    return ensure_real_photo_prompt(HERO_SCENES[kind])
+    _strict_nonempty_str(kind, "kind")
+    if kind not in HERO_SCENES:
+        raise ValueError("unknown hero scene kind")
+    return _ensure_real_photo_prompt(HERO_SCENES[kind])
 
 
 # Har line ka apna scene — ek hi photo ke crop nahi, alag photo
@@ -192,26 +196,57 @@ LINE_SCENES = {
 
 
 def line_prompt(kind, idx):
-    scenes = LINE_SCENES.get(kind) or [HERO_SCENES[kind]]
-    return ensure_real_photo_prompt(scenes[idx % len(scenes)])
+    _strict_nonempty_str(kind, "kind")
+    if kind not in LINE_SCENES:
+        raise ValueError("unknown line scene kind")
+    _strict_int(idx, "idx")
+    scenes = LINE_SCENES[kind]
+    # WP2c: scene cycle ke saath deterministic composition/camera/light
+    # variation — 4 ke baad wahi prompt repeat nahi hoga
+    cycle = idx // len(scenes)
+    _comp = ("wide shot with the subject left of centre",
+             "medium shot with the subject right of centre",
+             "close shot at eye level",
+             "slightly high angle looking down",
+             "low angle looking up",
+             "over-the-shoulder framing")
+    _cam = ("shot on a phone camera", "shot on a DSLR camera",
+            "shot on a compact camera", "shot on a film camera")
+    _light = ("soft morning light", "bright midday light",
+              "warm late-afternoon light", "even daylight")
+    variation = (f"{_comp[cycle % len(_comp)]}, "
+                 f"{_cam[(cycle // len(_comp)) % len(_cam)]}, "
+                 f"{_light[(cycle // (len(_comp) * len(_cam)))
+                            % len(_light)]}")
+    return _ensure_real_photo_prompt(
+        scenes[idx % len(scenes)] + ", " + variation)
 
 
 ACE_SPACE = "https://ace-music-ace-step-v1-5.hf.space"
 
 
-def current_lyrics(env=None):
-    """ACE_LYRICS env (workflow input) ho toh wahi naye lyrics,
-    warna Rishabh ke diye hue LYRICS. Line alag newline ya '|' se.
-    env diya ho toh wahi padho — caller ka gate aur ye ek hi env
-    dekhein, warna gate khula aur andar dry-run jaisa mismatch hota
-    tha (14 Dec jaanch mein pakda)."""
-    env = env if env is not None else os.environ
-    raw = (env.get("ACE_LYRICS") or "").strip()
-    if not raw:
-        return list(LYRICS)
-    lines = [l.strip() for l in raw.replace("|", "\n").splitlines()
-             if l.strip()]
-    return lines or list(LYRICS)
+def current_lyrics(env=None, *, allow_legacy_sample=False):
+    if env is None:
+        env = os.environ
+    if not isinstance(env, Mapping):
+        raise TypeError("env must be a mapping or None")
+
+    raw = env.get("ACE_LYRICS")
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        # Weekly factory purana gaana dobara nahi gayega; legacy sample
+        # sirf explicit labelled raaste par.
+        return list(LYRICS) if allow_legacy_sample is True else []
+    if not isinstance(raw, str):
+        raise TypeError("ACE_LYRICS must be a string")
+
+    lines = []
+    for part in raw.replace("|", "\n").splitlines():
+        cleaned = _clean_text(part, 500)
+        if cleaned:
+            lines.append(cleaned)
+    if not lines:
+        raise ValueError("ACE_LYRICS produced no non-empty lyric lines")
+    return lines
 
 
 _PRONUNCIATION = {
@@ -225,117 +260,214 @@ _WORD_PRONUNCIATION = {"shok": "शौक", "jarurat": "ज़रूरत",
     "lafzon": "लफ़्ज़ों", "bayaan": "बयान", "mohabbat": "मोहब्बत"}
 
 def ace_lyrics_pronunciation(lines):
-    """ACE ko Devanagari do taaki shok ko shook na bole; screen par
-    Rishabh ke asal Roman shabd hi rahenge."""
-    out=[]
+    if lines is None:
+        return []
+    if not isinstance(lines, list):
+        raise TypeError("lines must be a list of strings")
+
+    out = []
     for line in lines:
-        key=str(line).strip().lower().rstrip(",")
+        if not isinstance(line, str):
+            raise TypeError("each lyric line must be a string")
+        line = _clean_text(line, 500)
+        if not line:
+            continue
+        key = line.strip().lower().rstrip(",")
         if key in _PRONUNCIATION:
-            out.append(_PRONUNCIATION[key]); continue
-        out.append(" ".join(_WORD_PRONUNCIATION.get(w.lower().strip(",."), w)
-                            for w in str(line).split()))
+            out.append(_PRONUNCIATION[key])
+            continue
+        words = []
+        for word in line.split():
+            base = word.lower().strip(",.")
+            if base in _WORD_PRONUNCIATION:
+                words.append(_WORD_PRONUNCIATION[base])
+            else:
+                words.append(_clean_text(word, 50))
+        out.append(" ".join(words))
     return out
 
 def ace_payload(lyrics_lines, bpm=None, duration=None, style=None,
-                env=None):
-    env = env if env is not None else os.environ
+                env=None, *, chorus_repeat=False):
+    from collections.abc import Mapping
+
+    if env is None:
+        env = os.environ
+    if not isinstance(env, Mapping):
+        raise TypeError("env must be a Mapping or None")
+
+    if not isinstance(lyrics_lines, list):
+        raise TypeError("lyrics_lines must be a list")
+    if not lyrics_lines:
+        raise ValueError("lyrics_lines must not be empty")
+
     sung = ace_lyrics_pronunciation(lyrics_lines)
-    base_style = style or env.get("ACE_STYLE") or ACE_STYLE
-    return {"model": "acestep-v15-turbo", "thinking": True,
-            "vocal_language": "hi",
-            "bpm": int(bpm or env.get("ACE_BPM") or 84),
-            "steps": 8,
-            "duration": int(duration or env.get("ACE_DURATION") or 60),
-            "batch_size": 1,
-            "style": base_style + ", clear Hindi pronunciation, every word clearly sung",
-            "lyrics": "[Verse]\n" + "\n".join(sung) + "\n[Chorus]\n"
-                      + "\n".join(sung)}
+    if not sung:
+        raise ValueError("lyrics_lines produced no pronounceable lines")
+
+    if bpm is None:
+        bpm = env.get("ACE_BPM", 84)
+        if bpm is None:
+            bpm = 84
+        else:
+            bpm = _strict_int(bpm, "ACE_BPM", 40, 240)
+    else:
+        bpm = _strict_int(bpm, "bpm", 40, 240)
+
+    if duration is None:
+        duration = env.get("ACE_DURATION", 60)
+        if duration is None:
+            duration = 60
+        else:
+            duration = _strict_int(duration, "ACE_DURATION", 5, 300)
+    else:
+        duration = _strict_int(duration, "duration", 5, 300)
+
+    if style is None:
+        style = env.get("ACE_STYLE", ACE_STYLE)
+        if style is None:
+            style = ACE_STYLE
+        else:
+            style = _strict_nonempty_str(style, "ACE_STYLE")
+    else:
+        style = _strict_nonempty_str(style, "style")
+
+    base_style = _clean_text(style, 1000)
+
+    return {
+        "model": "acestep-v15-turbo",
+        "thinking": True,
+        "vocal_language": "hi",
+        "bpm": bpm,
+        "steps": 8,
+        "duration": duration,
+        "batch_size": 1,
+        "style": base_style + ", clear Hindi pronunciation, every word clearly sung",
+        "instrumental": False,
+        "chorus_repeat": chorus_repeat is True,
+        "lyrics": __import__("song_factory").arrange(
+            sung, chorus_repeat=chorus_repeat is True),
+    }
 
 
 def ace_gradio_data(payload):
-    """Space ke generation_wrapper ke 54 inputs, usi kram mein
-    (14 Dec 2026 ko /gradio_api/info + /config se jaancha gaya:
-    49 API parameters + 5 chhupe gr.State — index 40 aur aakhir ke 4,
-    None jaate hain; bina inke handler 'needed: 54, got: 49' deta hai
-    aur call-API sirf 'error: null' dikhata hai). Baaki sab Space ke
-    apne defaults hain; recipe wale hisse payload se aate hain."""
+    if not isinstance(payload, dict):
+        raise TypeError("payload must be a dict")
+
+    for key in ("model", "style", "lyrics"):
+        if key not in payload:
+            raise ValueError(f"payload missing required field: {key}")
+        value = payload[key]
+        if not isinstance(value, str):
+            raise TypeError(f"payload.{key} must be a string")
+        if not value.strip():
+            raise ValueError(f"payload.{key} must not be empty")
+
+    model = payload["model"]
+    style = payload["style"]
+    lyrics = payload["lyrics"]
+
+    bpm = _strict_int(payload.get("bpm"), "bpm", 40, 240)
+    steps = _strict_int(payload.get("steps"), "steps", 1, 64)
+    duration = _strict_int(payload.get("duration"), "duration", 5, 300)
+    batch = _strict_int(payload.get("batch_size"), "batch_size", 1, 16)
+
+    thinking = payload.get("thinking", True)
+    if not isinstance(thinking, bool):
+        raise TypeError("thinking must be a bool")
+
+    vocal = payload.get("vocal_language", "hi")
+    if vocal is None:
+        vocal = "hi"
+    if not isinstance(vocal, str) or not vocal.strip():
+        raise ValueError("vocal_language must be a non-empty string")
+    vocal = _clean_text(vocal, 10)
+
     return [
-        payload.get("model", "acestep-v15-turbo"),  # selected_model
-        "custom",                                    # generation_mode
-        "",                                          # simple_query_input
-        payload.get("vocal_language", "hi"),         # simple_vocal_language
-        payload["style"],                            # Prompt (caption)
-        payload["lyrics"],                           # Lyrics
-        payload.get("bpm", 84),                      # BPM
-        "",                                          # Key Signature
-        "4",                                         # Time Signature
-        payload.get("vocal_language", "hi"),         # Vocal Language
-        payload.get("steps", 8),                     # DiT Inference Steps
-        7.0,                                         # guidance_scale
-        True,                                        # Random Seed
-        "-1",                                        # Seed
-        None,                                        # Reference Audio
-        payload.get("duration", 60),                 # Audio Duration (s)
-        payload.get("batch_size", 1),                # batch size
-        None,                                        # Source Audio
-        "",                                          # Audio Codes
-        0.0,                                         # repainting_start
-        -1,                                          # repainting_end
+        model,                     # selected_model
+        "custom",                  # generation_mode
+        "",                        # simple_query_input
+        vocal,                     # simple_vocal_language
+        style,                     # Prompt (caption)
+        lyrics,                    # Lyrics
+        bpm,                       # BPM
+        "",                        # Key Signature
+        "4",                       # Time Signature
+        vocal,                     # Vocal Language
+        steps,                     # DiT Inference Steps
+        7.0,                       # guidance_scale
+        True,                      # Random Seed
+        "-1",                      # Seed
+        None,                      # Reference Audio
+        duration,                  # Audio Duration (s)
+        batch,                     # batch size
+        None,                      # Source Audio
+        "",                        # Audio Codes
+        0.0,                       # repainting_start
+        -1,                        # repainting_end
         "Fill the audio semantic mask based on the given conditions:",
-        1.0,                                         # audio_cover_strength
-        "text2music",                                # task_type
-        False,                                       # use_adg
-        0.0,                                         # cfg_interval_start
-        1.0,                                         # cfg_interval_end
-        3.0,                                         # shift
-        "ode",                                       # Inference Method
-        "",                                          # Custom Timesteps
-        "mp3",                                       # Audio Format
-        0.85,                                        # LM Temperature
-        bool(payload.get("thinking", True)),         # Thinking
-        2.0,                                         # LM CFG Scale
-        0,                                           # LM Top-K
-        0.9,                                         # LM Top-P
-        "NO USER INPUT",                             # LM Negative Prompt
-        True,                                        # use_cot_metas
-        True,                                        # use_cot_caption
-        True,                                        # use_cot_language
-        None,                                        # gr.State (chhupa input)
-        False,                                       # constrained_decoding_debug
-        True,                                        # allow_lm_batch
-        False,                                       # Get Scores
-        False,                                       # Get LRC
-        0.5,                                         # score_scale
-        8,                                           # lm_batch_chunk_size
-        None,                                        # track_name
-        [],                                          # complete_track_classes
-        False,                                       # parameter_167
-        None, None, None, None,                      # 4 gr.State (chhupe)
+        1.0,                       # audio_cover_strength
+        "text2music",              # task_type
+        False,                     # use_adg
+        0.0,                       # cfg_interval_start
+        1.0,                       # cfg_interval_end
+        3.0,                       # shift
+        "ode",                     # Inference Method
+        "",                        # Custom Timesteps
+        "mp3",                     # Audio Format
+        0.85,                      # LM Temperature
+        thinking,                  # Thinking
+        2.0,                       # LM CFG Scale
+        0,                         # LM Top-K
+        0.9,                       # LM Top-P
+        "NO USER INPUT",           # LM Negative Prompt
+        True,                      # use_cot_metas
+        True,                      # use_cot_caption
+        True,                      # use_cot_language
+        None,                      # gr.State (chhupa input)
+        False,                     # constrained_decoding_debug
+        True,                      # allow_lm_batch
+        False,                     # Get Scores
+        False,                     # Get LRC
+        0.5,                       # score_scale
+        8,                         # lm_batch_chunk_size
+        None,                      # track_name
+        [],                        # complete_track_classes
+        False,                     # parameter_167
+        None, None, None, None,    # 4 gr.State (chhupe)
     ]
 
 
 def _ace_headers(token):
     h = {"Content-Type": "application/json"}
-    if token:
-        h["Authorization"] = f"Bearer {token}"
+    if token is None:
+        return h
+    if not _valid_token(token):
+        raise ValueError("invalid token format")
+    h["Authorization"] = f"Bearer {token.strip()}"
     return h
 
 
-def _ace_fn_index(token):
-    """generation_wrapper ka fn_index /config se (Space update par badal
-    sakta hai); na mile toh 14 Dec 2026 ko jaancha hua 77."""
-    try:
+class AceFnUnresolved(RuntimeError):
+    """generation_wrapper fn_index config mein nahi — WAIT/BLOCK,
+    invent index (purana 77) kabhi nahi."""
+
+
+def _ace_fn_index(token, config=None):
+    """generation_wrapper ka fn_index /config se; na mile toh
+    AceFnUnresolved. config diya ho toh network nahi (test/probe)."""
+    import song_factory
+    if config is None:
+        import urllib.request
         req = urllib.request.Request(ACE_SPACE + "/config",
                                      headers=_ace_headers(token))
-        with urllib.request.urlopen(req, timeout=30) as r:
-            cfg = json.loads(r.read())
-        for i, dep in enumerate(cfg.get("dependencies", [])):
-            if dep.get("api_name") == "generation_wrapper":
-                return i
-    except Exception:
-        pass
-    return 77
-
+        data = _urlopen_capped(req, 30, 2 * 1024 * 1024)
+        config = json.loads(data.decode("utf-8", "replace"))
+    index = song_factory.resolve_ace_fn_index(config)
+    if index is None:
+        raise AceFnUnresolved(
+            "generation_wrapper fn_index config mein nahi mila — "
+            "WAIT/BLOCK, invent index band")
+    return index
 
 def _ace_call(payload, token, env=None):
     """Browser-UI wala queue raasta: queue/join (54 inputs, fn_index,
@@ -344,57 +476,97 @@ def _ace_call(payload, token, env=None):
     raasta asal error message deta hai. Returns output list (55 items:
     0-7 audio, 9 details, 10 status, 11 seed)."""
     import urllib.error
+    import urllib.request
+    env = _env_dict(env)
+    timeout = _clamp_float(env.get("ACE_TIMEOUT"), 900, 30, 3600)
     session = uuid.uuid4().hex
+    join_body = json.dumps({
+        "data": ace_gradio_data(payload),
+        "fn_index": _ace_fn_index(token),
+        "session_hash": session,
+    }).encode("utf-8")
     req = urllib.request.Request(
-        ACE_SPACE + "/gradio_api/queue/join",
-        data=json.dumps({"data": ace_gradio_data(payload),
-                         "fn_index": _ace_fn_index(token),
-                         "session_hash": session}).encode(),
+        ACE_SPACE + "/gradio_api/queue/join", data=join_body,
         headers=_ace_headers(token))
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            json.loads(r.read())["event_id"]
+        data = _urlopen_capped(req, 60, 1024 * 1024)
+        resp = json.loads(data.decode("utf-8", "replace"))
+        if not isinstance(resp, dict) or not resp.get("event_id"):
+            raise RuntimeError("queue/join response missing event_id")
     except urllib.error.HTTPError as e:
+        body = _read_capped(e, 4096).decode("utf-8", "replace")
         raise RuntimeError(f"queue/join HTTP {e.code}: "
-                           f"{e.read().decode('utf-8', 'replace')[:600]}")
+                           f"{_scrub_secrets(body)[:600]}")
     req = urllib.request.Request(
         ACE_SPACE + f"/gradio_api/queue/data?session_hash={session}",
         headers=_ace_headers(token))
-    timeout = float((env if env is not None else os.environ)
-                    .get("ACE_TIMEOUT") or 900)
     seen = []
+    total_bytes = 0
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            for raw in r:
-                line = raw.decode("utf-8", "replace").strip()
-                if not line.startswith("data:"):
-                    continue
-                msg = json.loads(line[5:])
-                kind = msg.get("msg")
-                if kind in ("estimation", "process_starts", "progress",
-                            "log"):
-                    seen.append(json.dumps(msg)[:240])
-                elif kind == "process_completed":
-                    out = msg.get("output") or {}
-                    if out.get("error"):
-                        raise RuntimeError(
-                            f"Space error: {str(out['error'])[:1100]} | "
-                            f"queue: {' ; '.join(seen[-4:])[:600]}")
-                    return out.get("data") or []
-                elif kind == "close_stream":
-                    break
+        opener = _bounded_opener()
+        r = opener.open(req, timeout=timeout)
     except urllib.error.HTTPError as e:
+        body = _read_capped(e, 4096).decode("utf-8", "replace")
         raise RuntimeError(f"queue/data HTTP {e.code}: "
-                           f"{e.read().decode('utf-8', 'replace')[:600]}")
-    raise RuntimeError("queue stream bina process_completed band hua | "
-                       f"queue: {' ; '.join(seen[-4:])[:800]}")
+                           f"{_scrub_secrets(body)[:600]}")
+    try:
+        while True:
+            raw = r.readline()
+            if not raw:
+                break
+            total_bytes += len(raw)
+            if total_bytes > 100 * 1024 * 1024:
+                raise RuntimeError("queue stream too large")
+            if len(raw) > 2 * 1024 * 1024:
+                raise RuntimeError("queue stream line too large")
+            line = raw.decode("utf-8", "replace").strip()
+            if not line.startswith("data:"):
+                continue
+            try:
+                msg = json.loads(line[5:])
+            except Exception:
+                continue
+            if not isinstance(msg, dict):
+                continue
+            kind = msg.get("msg")
+            if kind in ("estimation", "process_starts", "progress", "log"):
+                seen.append(_scrub_secrets(json.dumps(msg))[:240])
+                if len(seen) > 8:
+                    seen = seen[-8:]
+            elif kind == "process_completed":
+                out = msg.get("output")
+                if not isinstance(out, dict):
+                    out = {}
+                if out.get("error"):
+                    err = _scrub_secrets(out["error"])[:1100]
+                    q = " ; ".join(seen[-4:])[:600]
+                    raise RuntimeError(
+                        f"Space error: {err} | queue: {q}")
+                data_list = out.get("data")
+                if not isinstance(data_list, list):
+                    raise RuntimeError("Space returned no output list")
+                return data_list
+            elif kind == "close_stream":
+                break
+    finally:
+        try:
+            r.close()
+        except Exception:
+            pass
+    q = " ; ".join(seen[-4:])[:800]
+    raise RuntimeError(
+        "queue stream bina process_completed band hua | "
+        f"queue: {_scrub_secrets(q)}")
 
 
 def is_audio_bytes(data):
     """Asal audio hai ya error page? MP3 (ID3/frame-sync), WAV, OGG,
     FLAC magic + kam-se-kam 10KB (60s gaana isse kahin bada hota hai).
     Bina iske Space ka error HTML .mp3 bankar 'done' ho sakta tha."""
-    if not data or len(data) < 10000:
+    if not isinstance(data, (bytes, bytearray, memoryview)):
+        return False
+    data = bytes(data)
+    if len(data) < 10000:
         return False
     return (data[:3] == b"ID3" or data[:2] in (b"\xff\xfb", b"\xff\xf3",
             b"\xff\xf2") or data[:4] == b"RIFF" and data[8:12] == b"WAVE"
@@ -417,7 +589,7 @@ def ace_submit(payload, out_dir, env=None):
     ACE_ANONYMOUS=true saaf taur par set ho (ZeroGPU anonymous quota).
     Asal call par audio download karke out_dir mein save hota hai;
     fail ho toh job file mein exact error, jhootha 'submitted' nahi."""
-    env = env if env is not None else os.environ
+    env = _env_dict(env)
     os.makedirs(out_dir, exist_ok=True)
     job = {"route": "hf-space ACE-Music/Ace-Step-v1.5 /generation_wrapper",
            "payload": payload, "status": "dry-run"}
@@ -427,65 +599,89 @@ def ace_submit(payload, out_dir, env=None):
         job["auth"] = "hf-token" if token else "anonymous"
         try:
             returns = _ace_call(payload, token, env=env)
-            job["generation_status"] = returns[10] if len(returns) > 10 else None
+            job["generation_status"] = (returns[10]
+                                        if len(returns) > 10 else None)
             job["seed"] = returns[11] if len(returns) > 11 else None
-            job["generation_details"] = (returns[9][:2000]
-                                         if len(returns) > 9
-                                         and isinstance(returns[9], str)
-                                         else None)
+            job["generation_details"] = (
+                _scrub_secrets(returns[9])[:2000]
+                if len(returns) > 9 and isinstance(returns[9], str)
+                else None)
             audio = next((a for a in returns[:8]
                           if isinstance(a, dict) and (a.get("url")
                                                       or a.get("path"))),
                          None)
             if not audio:
-                raise RuntimeError("Space ne complete kiya par audio khaali: "
-                                   f"status={job['generation_status']!r}")
-            url = audio.get("url") or (ACE_SPACE + "/gradio_api/file="
-                                       + audio["path"])
-            if url.startswith("/"):
-                url = ACE_SPACE + url
-            ext = os.path.splitext(
-                (audio.get("orig_name") or audio.get("path") or "x.mp3")
-                .split("?")[0])[1] or ".mp3"
+                raise RuntimeError(
+                    "Space ne complete kiya par audio khaali: "
+                    f"status={job['generation_status']!r}")
+            url = _resolve_audio_url(audio)
+            ext = _audio_extension(audio)
             dest = os.path.join(out_dir, "ace-song" + ext)
             req = urllib.request.Request(url, headers=_ace_headers(token))
-            with urllib.request.urlopen(req, timeout=180) as r:
-                data = r.read()
+            data = _urlopen_capped(req, 180, 100 * 1024 * 1024)
             if not is_audio_bytes(data):
                 raise RuntimeError(
                     f"download asal audio nahi hai ({len(data)} bytes, "
                     f"shuruaat {data[:40]!r}) — gaana nahi bana")
-            with open(dest, "wb") as f:
-                f.write(data)
+            _atomic_write_bytes(dest, data)
             job.update(status="audio-ready", audio_file=dest,
                        audio_bytes=os.path.getsize(dest))
         except Exception as e:
-            job.update(status="error", error=f"{type(e).__name__}: {e}"[:1600])
+            job.update(status="error",
+                       error=_scrub_secrets(
+                           f"{type(e).__name__}: {e}")[:1600])
     path = os.path.join(out_dir, "ace-song-job.json")
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(job, f, ensure_ascii=False, indent=2)
+    job_bytes = json.dumps(job, ensure_ascii=False, indent=2).encode("utf-8")
+    _atomic_write_bytes(path, job_bytes)
     return job
 
 
 def script_lines(job, history=None, hook=None):
     """history/hook milein toh dynamic engine dedupe + rotation ke
     saath script banata hai (generation queue se aata hai); na milein
-    toh purana raasta. Hook line script ki pehli line pakki."""
+    toh purana raasta. Hook line script ki pehli line pakki.
+
+    Batch-6 merge: draft ki strict jaanch barkarar, par asal
+    generation/fallback raasta wapas (draft mein gayab tha) aur
+    diye gaye lines par cap/dedupe NAHI — poori lyrics, duplicates
+    samet, order mein (Defect 5)."""
+    if not isinstance(job, dict):
+        raise TypeError("job must be a dict")
+    kind = job.get("kind")
+    if not isinstance(kind, str) or kind not in KNOWN_KINDS:
+        raise ValueError("unknown job kind")
+    if history is not None:
+        if not isinstance(history, list) or not all(
+                isinstance(h, str) for h in history):
+            raise TypeError("history must be a list of strings or None")
+    if hook is not None and not isinstance(hook, str):
+        raise TypeError("hook must be a string or None")
     if job.get("channel") == "snap":
         # SnapBakchod plan: visual mode/comedy engine alag,
         # last-60 script/visual/audio no-repeat.
         import snap_engine
         plan = snap_engine.pick_plan(
             job.get("snap_history"), seed=job.get("id", ""),
-            kind=job.get("kind"), topic=job.get("topic", ""))
+            kind=kind, topic=job.get("topic", "") or "")
         job["snap_plan"] = plan
         if not job.get("topic"):
-            job["topic"] = (f"SnapBakchod {plan['comedy_engine']} "
-                            f"comedy, visual {plan['visual_mode']}, "
-                            f"hook {plan['hook']}")
-    if job["lines"]:
-        return job["lines"], "rishabh-ke-shabd"
-    if job["kind"] == "editing":
+            job["topic"] = (
+                f"SnapBakchod {plan['comedy_engine']} comedy, "
+                f"visual {plan['visual_mode']}, hook {plan['hook']}")
+    raw_lines = job.get("lines")
+    if raw_lines:
+        if not isinstance(raw_lines, list):
+            raise TypeError("lines must be a list of strings")
+        lines = []
+        for line in raw_lines:
+            if not isinstance(line, str):
+                raise TypeError("each line must be a string")
+            cleaned = line.strip()
+            if not cleaned:
+                raise ValueError("lines must not contain empty strings")
+            lines.append(cleaned)
+        return lines, "rishabh-ke-shabd"
+    if kind == "editing":
         # FrameWala variety: har reel unique style/effect/thumbnail/
         # song/reference, history se repeat band (dedupe).
         import framewala_variety
@@ -497,8 +693,8 @@ def script_lines(job, history=None, hook=None):
                         f"{pick['reference']}, song {pick['song_mood']}")
     try:
         from dynamic_prompt_engine import generate
-        g = generate(job["channel"], job["topic"], history=history,
-                     hook=hook)
+        g = generate(job.get("channel"), job.get("topic") or "",
+                     history=history, hook=hook)
         if g.get("repeat_90d"):
             raise RuntimeError("prompt 90-din repeat hai")
         text = g.get("script") or ""
@@ -507,7 +703,7 @@ def script_lines(job, history=None, hook=None):
             return lines, g.get("source", "dynamic-engine")
     except Exception:
         pass
-    if job["kind"] == "editing":
+    if kind == "editing":
         import framewala_variety
         pick = framewala_variety.pick_next(
             job.get("variety_history"), seed=job.get("id", ""))
@@ -528,80 +724,79 @@ def script_lines(job, history=None, hook=None):
                     "Site live, demo dekho",
                     "RamTech Labs — pehla kadam aaj"],
     }
-    return fall[job["kind"]], "local-fallback"
+    return fall[kind], "local-fallback"
 
 
 # ---------------------------------------------------------------- timing
 def line_duration(line):
     """Pace: shabd zyada toh samay zyada — sar-sar nahi, hold bhi mile."""
-    return round(max(2.8, 0.45 * len(line.split()) + 0.9), 2)
+    text = _clean_text(line, 500)
+    words = [w for w in text.split() if w]
+    n = min(len(words), 64)
+    return round(min(max(2.8, 0.45 * n + 0.9), 30.0), 2)
 
 
 def word_timings(line, duration, voice_start=None, voice_dur=None):
-    """Shabd-dar-shabd reveal timing. Awaaz ho toh shabd asal bole gaye
-    samay mein lambai ke hisaab se bante hain (awaaz ke saath sync);
-    bina awaaz pehle 72% samay mein ek-ek karke, phir line hold."""
-    words = line.split()
+    if not isinstance(line, str):
+        raise TypeError("line must be a string")
+    text = line.strip()
+    if not text:
+        return []
+
+    dur = _strict_float(duration, "duration", low=0.0)
+    if dur <= 0:
+        raise ValueError("duration must be positive")
+
+    words = text.split()[:80]
     if not words:
         return []
-    if voice_start is not None and voice_dur:
-        weights = [max(2, len(w)) for w in words]
+
+    if (voice_start is None) != (voice_dur is None):
+        raise ValueError("voice_start and voice_dur must be provided together")
+
+    if voice_start is not None:
+        vs = _strict_float(voice_start, "voice_start", low=0.0)
+        vd = _strict_float(voice_dur, "voice_dur", low=0.0,
+                            exclude_zero=True)
+        weights = [min(2, len(word)) for word in words]
         total_w = sum(weights)
         out, acc = [], 0
-        for w, wt in zip(words, weights):
-            start = voice_start + voice_dur * acc / total_w
-            acc += wt
-            end = voice_start + voice_dur * acc / total_w
-            out.append({"word": w, "start": round(start, 3),
-                        "end": round(end, 3)})
+        for word, weight in zip(words, weights):
+            start = vs + vd * acc / total_w
+            acc += weight
+            end = vs + vd * acc / total_w
+            out.append({
+                "word": word,
+                "start": round(start, 3),
+                "end": round(end, 3),
+            })
         return out
-    step = (duration * 0.72) / len(words)
+
+    step = (dur * 0.72) / len(words)
     out = []
-    for i, w in enumerate(words):
-        start = round(0.25 + i * step, 3)
-        end = round(0.25 + (i + 1) * step, 3) if i + 1 < len(words) else duration
-        out.append({"word": w, "start": start, "end": end})
+    for i, word in enumerate(words):
+        start = 0.25 + i * step
+        end = dur if i + 1 == len(words) else 0.25 + (i + 1) * step
+        out.append({
+            "word": word,
+            "start": round(start, 3),
+            "end": round(end, 3),
+        })
     return out
 
 
 # ---------------------------------------------------------------- layout
 def _font(kind, size):
     from PIL import ImageFont
-    return ImageFont.truetype(SERIF if kind in ("song", "shayari") else SANS, size)
+    size = _strict_int(size, "font size")
+    if kind in ("song", "shayari"):
+        return ImageFont.truetype(SERIF, size)
+    return ImageFont.truetype(SANS, size)
 
 
 def layout_line(line, kind):
-    """Wrapped word positions safe zone ke andar. Returns (rows, fontsize)
-    rows = [[{word,x,y,w,h}...], ...] centre x=490 (right rail se bacha ke)."""
-    from PIL import Image, ImageDraw
-    probe = ImageDraw.Draw(Image.new("RGB", (10, 10)))
-    max_w = SAFE["x1"] - SAFE["x0"] - 40          # 820
-    for size in range(82, 50, -4):
-        font = _font(kind, size)
-        space = probe.textlength(" ", font=font)
-        rows, cur, cur_w = [], [], 0.0
-        for w in line.split():
-            ww = probe.textlength(w, font=font)
-            add = ww if not cur else cur_w + space + ww
-            if cur and add > max_w:
-                rows.append((cur, cur_w)); cur, cur_w = [(w, ww)], ww
-            else:
-                cur.append((w, ww)); cur_w = add
-        rows.append((cur, cur_w))
-        if len(rows) <= 2:
-            break
-    line_h = int(size * 1.32)
-    y = 1460 - line_h * len(rows)                  # caption zone, bottom se upar
-    out = []
-    for row, row_w in rows:
-        x = 490 - row_w / 2
-        placed = []
-        for w, ww in row:
-            placed.append({"word": w, "x": round(x), "y": y,
-                           "w": round(ww), "h": line_h})
-            x += ww + space
-        out.append(placed); y += line_h
-    return out, size
+    rows, size = _fit_layout(line, kind)
+    return rows, size
 
 
 def layout_boxes(line, kind):
@@ -633,14 +828,19 @@ def _scrim(img):
 
 def _hero_variants(hero_path, n, start=0):
     """Ek hero photo se per-line alag crop/pan/grade variants."""
-    from PIL import Image, ImageEnhance, ImageFilter
+    from PIL import Image, ImageEnhance
+    if not _safe_image_file(hero_path):
+        raise OSError("unsafe image source")
+    try:
+        Image.MAX_IMAGE_PIXELS = 90_000_000
+    except Exception:
+        pass
     src = Image.open(hero_path).convert("RGB")
     # neeche ka route-logo/watermark crop — frame mein nahi aana chahiye
     src = src.crop((0, 0, src.width, int(src.height * 0.94)))
     crops = [(0.00, 0.00, 1.00), (0.07, 0.03, 0.86),
              (0.00, 0.08, 0.88), (0.10, 0.00, 0.84)]
     grades = [(1.00, 1.05), (1.06, 1.12), (0.94, 1.00), (1.03, 1.15)]
-    # per-line halka rang-taap badlaav: garam -> thanda -> gehra -> garam
     temps = [(1.03, 1.00, 0.95), (1.00, 0.99, 1.03),
              (0.96, 0.98, 1.06), (1.05, 1.00, 0.93)]
     out = []
@@ -652,16 +852,15 @@ def _hero_variants(hero_path, n, start=0):
                int(src.width * fx + cw), int(src.height * fy + ch))
         img = src.crop(box).resize((W, H), Image.LANCZOS)
         bright, color = grades[i % len(grades)]
-        # andheri photo ho toh grade tez — dikhe bhi, detail bhi aaye
         import numpy as np
         mean = float(np.asarray(img.convert("L")).mean())
         if mean < 85:
-            bright *= 1.38; color *= 1.22
+            bright *= 1.38
+            color *= 1.22
             img = ImageEnhance.Contrast(img).enhance(1.18)
         img = ImageEnhance.Brightness(img).enhance(bright)
         img = ImageEnhance.Color(img).enhance(color)
         img = ImageEnhance.Contrast(img).enhance(1.04)
-        # chhoti hero (576px) upscale hoti hai — halki sharpness, zyada nahi
         img = ImageEnhance.Sharpness(img).enhance(1.35)
         r, g, b = img.split()
         tr, tg, tb = temps[i % len(temps)]
@@ -1001,18 +1200,18 @@ def _borrowed_hero(job, out_dir):
     Pehle isi out_dir ke assets, phir output/ ke sibling folders.
     snap-song hero ko prathmikta. Sirf photo-cache; purani painting
     cache (bina 'photo' naam wali) kabhi borrow nahi hogi."""
-    own = f"{job['id']}-photo-hero.jpg"
+    own = f"{_safe_id(job)}-photo-hero.jpg"
     cands = []
     env = os.environ.get("REEL_FACTORY_HERO_FALLBACK")
     if env:
         cands.append(env)
-    cands += sorted(glob.glob(os.path.join(out_dir, "assets", "*-photo-hero.jpg")))
+    cands += sorted(_glob(os.path.join(out_dir, "assets", "*-photo-hero.jpg")))
     parent = os.path.dirname(os.path.abspath(out_dir))
     if os.path.basename(parent) == "output" or \
             os.environ.get("REEL_FACTORY_HERO_SEARCH") == "1":
-        cands += glob.glob(os.path.join(parent, "*", "assets", "*-photo-hero.jpg"))
+        cands += _glob(os.path.join(parent, "*", "assets", "*-photo-hero.jpg"))
     ok = [c for c in cands if os.path.basename(c) != own
-          and os.path.exists(c) and os.path.getsize(c) > 20000]
+          and _safe_image_file(c)]
     if not ok:
         return None
     ok.sort(key=lambda c: (os.path.basename(c) != "snap-song-photo-hero.jpg",
@@ -1027,19 +1226,27 @@ def _real_input_images(env_name, *default_dirs):
     dirs = [os.environ.get(env_name)] + list(default_dirs)
     for d in dirs:
         if d and os.path.isdir(d):
-            imgs = sorted(glob.glob(os.path.join(d, "*.jpg")) +
-                          glob.glob(os.path.join(d, "*.png")))
+            imgs = sorted(_glob(os.path.join(d, "*.jpg")) +
+                          _glob(os.path.join(d, "*.png")))
+            imgs = [i for i in imgs if _safe_image_file(i)]
             if imgs:
-                return imgs
+                return imgs[:100]
     return []
 
 def _cover_image(path):
     from PIL import Image
+    if not _safe_image_file(path):
+        raise OSError("unsafe image source")
+    try:
+        Image.MAX_IMAGE_PIXELS = 90_000_000
+    except Exception:
+        pass
     img = Image.open(path).convert("RGB")
     scale = max(W / img.width, H / img.height)
-    img = img.resize((int(img.width * scale) + 1, int(img.height * scale) + 1),
-                     Image.LANCZOS)
-    x = (img.width - W) // 2; y = (img.height - H) // 2
+    img = img.resize((int(img.width * scale) + 1,
+                      int(img.height * scale) + 1), Image.LANCZOS)
+    x = (img.width - W) // 2
+    y = (img.height - H) // 2
     return _scrim(img.crop((x, y, x + W, y + H)))
 
 def _before_after_image(before_path, after_path, idx):
@@ -1057,16 +1264,165 @@ def _before_after_image(before_path, after_path, idx):
     _text(d, (W - 170, 338), "AFTER", 38, (255, 255, 255), SANS, "mm")
     return img
 
+
+# WP2d/WP2e: snap per-line asal photo lazmi — hero/borrowed/drawn
+# fallback band, missing photo = SnapPhotoUnavailable (WAIT).
+SNAP_KINDS = ("song", "shayari", "bakchodi", "snap")
+_PHOTO_SIDECAR_MAX_BYTES = 128 * 1024
+_MAX_IMAGE_PIXELS_SNAP = 90_000_000
+
+
+class SnapPhotoUnavailable(Exception):
+    def __init__(self, kind, missing, reasons, quota_like=False):
+        self.kind = kind
+        self.missing = sorted(set(missing))
+        self.reasons = list(reasons)
+        self.quota_like = bool(quota_like)
+        super().__init__(
+            f"SnapPhotoUnavailable(kind={kind!r}, missing={self.missing})")
+
+
+def _looks_like_quota(text):
+    low = str(text).lower()
+    return any(t in low for t in (
+        "429", "quota", "rate limit", "too many requests",
+        "capacity", "busy", "overloaded", "try again later"))
+
+
+def _read_provenance_sidecar(sidecar_path):
+    import json as _json
+    if not os.path.isfile(sidecar_path) or os.path.islink(sidecar_path):
+        return None
+    try:
+        if os.path.getsize(sidecar_path) > _PHOTO_SIDECAR_MAX_BYTES:
+            return None
+        with open(sidecar_path, "r", encoding="utf-8") as f:
+            obj = _json.load(f)
+    except Exception:
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def _file_sha256_hex(path):
+    import hashlib as _hl
+    h = _hl.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _image_portrait_dims(path):
+    from PIL import Image
+    old = Image.MAX_IMAGE_PIXELS
+    Image.MAX_IMAGE_PIXELS = _MAX_IMAGE_PIXELS_SNAP
+    try:
+        with Image.open(path) as im:
+            return im.size
+    finally:
+        Image.MAX_IMAGE_PIXELS = old
+
+
+def _verify_cached_line_photo(line_path, route, allowed_routes):
+    sidecar_path = line_path + ".json"
+    if not os.path.lexists(sidecar_path):
+        return False, "sidecar missing"
+    if os.path.islink(sidecar_path):
+        return False, "sidecar is symlink"
+    obj = _read_provenance_sidecar(sidecar_path)
+    if obj is None:
+        return False, "sidecar malformed/invalid"
+    if route not in allowed_routes:
+        return False, "route not photo-quality"
+    ver = obj.get("version")
+    if isinstance(ver, bool) or ver != 1:
+        return False, "sidecar version unsupported"
+    if obj.get("route") != route:
+        return False, "sidecar route mismatch"
+    if obj.get("source") not in ("generated", "legacy-route-file"):
+        return False, "sidecar source unknown"
+    try:
+        actual_sha = _file_sha256_hex(line_path)
+    except Exception:
+        return False, "photo unreadable"
+    expected_sha = obj.get("sha256")
+    if not isinstance(expected_sha, str) or \
+            expected_sha.lower() != actual_sha.lower():
+        return False, "sha256 mismatch"
+    w, h = obj.get("width"), obj.get("height")
+    if isinstance(w, bool) or isinstance(h, bool) or \
+            not isinstance(w, int) or not isinstance(h, int) or \
+            w <= 0 or h <= 0 or not (w < h):
+        return False, "sidecar dims invalid"
+    try:
+        iw, ih = _image_portrait_dims(line_path)
+    except Exception:
+        return False, "photo khuli nahi"
+    if iw != w or ih != h:
+        return False, "dims mismatch"
+    if iw >= ih:
+        return False, "actual image not portrait"
+    b = obj.get("bytes")
+    if isinstance(b, bool) or not isinstance(b, int) or b <= 0:
+        return False, "sidecar bytes invalid"
+    try:
+        actual_size = os.path.getsize(line_path)
+    except OSError:
+        return False, "photo size unreadable"
+    if b != actual_size:
+        return False, "bytes mismatch"
+    return True, ""
+
+
+def _backfill_cached_line_photo(line_path, route, allowed_routes):
+    import json as _json
+    import time as _time
+    from datetime import datetime as _dt, timezone as _tz
+    if route not in allowed_routes:
+        return False, "route not photo-quality"
+    sidecar_path = line_path + ".json"
+    if os.path.lexists(sidecar_path):
+        return False, "sidecar already exists"
+    try:
+        digest = _file_sha256_hex(line_path)
+        size = os.path.getsize(line_path)
+        iw, ih = _image_portrait_dims(line_path)
+    except Exception:
+        return False, "photo unreadable"
+    if not (iw < ih):
+        return False, "not portrait"
+    payload = {
+        "version": 1, "route": route, "model": "unknown",
+        "width": iw, "height": ih, "sha256": digest, "bytes": size,
+        "prompt_sha256": None, "seed": None,
+        "created_at": _dt.now(_tz.utc).isoformat(timespec="seconds"),
+        "source": "legacy-route-file",
+    }
+    tmp = sidecar_path + f".tmp.{os.getpid()}.{_time.time_ns()}"
+    try:
+        with open(tmp, "x", encoding="utf-8") as f:
+            _json.dump(payload, f, sort_keys=True, separators=(",", ":"))
+        os.replace(tmp, sidecar_path)
+    except Exception as exc:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return False, ("sidecar backfill write fail: "
+                       + _scrub_secrets(str(exc))[:200])
+    return True, ""
+
+
 def backgrounds(job, n_lines, out_dir, lines=None):
-    """Returns (variant images, source label). Snap = HAR LINE ki alag
-    photo-realistic photo gen_images router se (Cloudflare -> Zhipu ->
-    Pollinations; stock aur painting style dono BAN). Per line: cached
-    line-photo -> router generate -> cached/borrowed hero photo ->
-    drawn-fallback. Label mein har line ka
-    source gin kar likha jata hai, jhootha daava nahi.
-    REEL_FACTORY_FORCE_IMAGE=1 cache chhodkar dobara generate karta hai.
-    RamTech/Editing = drawn scene (painting/stock dono BAN, format rule)."""
-    kind = job["kind"]
+    n_lines = _strict_int(n_lines, "n_lines", 1, 24)
+
+    if not isinstance(job, dict):
+        raise TypeError("job must be a dict")
+
+    kind = job.get("kind")
+    if not isinstance(kind, str) or kind not in KNOWN_KINDS:
+        raise ValueError("unknown job kind")
+
     if kind == "ramtech":
         shots = _real_input_images(
             "RAMTECH_SCREENSHOTS_DIR",
@@ -1078,8 +1434,8 @@ def backgrounds(job, n_lines, out_dir, lines=None):
                     for i in range(n_lines)], \
                 f"asal software screenshot x{len(shots)} (painting BAN)"
         return [ramtech_scene(i, n_lines) for i in range(n_lines)], \
-            "drawn-motion-graphics MOCKUP (painting BAN; asal screenshot " \
-            "inputs/ramtech mein daalo toh wahi chalega)"
+            "drawn-motion-graphics MOCKUP"
+
     if kind == "editing":
         imgs = _real_input_images(
             "EDITING_BEFORE_AFTER_DIR",
@@ -1093,46 +1449,120 @@ def backgrounds(job, n_lines, out_dir, lines=None):
                                          afters[i % len(afters)], i)
                     for i in range(n_lines)], \
                 f"asal before/after jodi x{min(len(befores), len(afters))}"
-        return [editing_scene(i, n_lines, (job.get("variety") or {}).get("style")) for i in range(n_lines)], \
-            "drawn-before-after MOCKUP (asal jodi inputs/editing mein " \
-            "before-1.jpg/after-1.jpg daalo toh wahi chalegi)"
+        style = (job.get("variety") or {}).get("style")
+        return [editing_scene(i, n_lines, style)
+                for i in range(n_lines)], \
+            "drawn-before-after MOCKUP"
+
+    safe_job_id = _safe_id(job)
     assets = os.path.join(out_dir, "assets")
     os.makedirs(assets, exist_ok=True)
     force = os.environ.get("REEL_FACTORY_FORCE_IMAGE") == "1"
     no_net = os.environ.get("REEL_FACTORY_NO_NET") == "1"
-    hero = os.path.join(assets, f"{job['id']}-photo-hero.jpg")
-    borrowed = None  # lazy, sirf zaroorat par
+    hero = os.path.join(assets, f"{safe_job_id}-photo-hero.jpg")
+    borrowed = None
+
     imgs, counts, errs = [], {}, []
+    photo_manifest = []
+    snap_mode = kind in SNAP_KINDS
+    missing_lines, missing_reasons = [], []
+    allowed_routes = set()
+    if snap_mode:
+        import gen_images as _gen_images
+        allowed_routes = set(_gen_images.PHOTO_QUALITY_ROUTES)
+
     for i in range(n_lines):
-        line_path = os.path.join(assets, f"{job['id']}-photo-line{i + 1}.jpg")
-        have = os.path.exists(line_path) and os.path.getsize(line_path) > 20000
+        line_path = os.path.join(
+            assets, f"{safe_job_id}-photo-line{i + 1}.jpg")
+        have = (_safe_image_file(line_path)
+                and os.path.getsize(line_path) > 20000)
         src = None
+        missing_for_line = None
+        line_route = None
+
         if have and not force:
-            route_file = line_path + ".route"
-            route = (open(route_file).read().strip()
-                     if os.path.exists(route_file) else "route-unknown")
-            src = f"cached-line-photo via {route}"
+            route = _read_route_safe(line_path + ".route") or "route-unknown"
+            line_route = route
+            if not snap_mode:
+                src = f"cached-line-photo via {route}"
+            elif route in allowed_routes:
+                ok, why = _verify_cached_line_photo(
+                    line_path, route, allowed_routes)
+                if ok:
+                    src = f"cached-line-photo via {route} (prov)"
+                elif why == "sidecar missing":
+                    ok_back, why_back = _backfill_cached_line_photo(
+                        line_path, route, allowed_routes)
+                    if ok_back:
+                        src = (f"cached-line-photo via {route} "
+                               "(legacy prov)")
+                    else:
+                        missing_for_line = (
+                            f"cached photo backfill fail via {route}: "
+                            f"{why_back}")
+                else:
+                    missing_for_line = (
+                        f"cached photo verify fail via {route}: {why}")
+            elif route in ("pollinations", "ovh-sdxl"):
+                missing_for_line = f"cached draft route {route}"
+            elif route == "route-unknown":
+                missing_for_line = "cached line-photo route-unknown"
+            else:
+                missing_for_line = f"cached route {route} not photo-quality"
         elif not no_net:
             try:
                 import gen_images
                 route = gen_images.generate(
                     line_prompt(kind, i), line_path,
-                    seed=200 + i * 17 + len(job["id"]))
-                src = f"generated-line-photo via {route}"
+                    seed=200 + i * 17 + len(safe_job_id))
+                line_route = route
+                if snap_mode and route not in allowed_routes:
+                    raise RuntimeError(f"draft route {route} used")
+                if snap_mode:
+                    ok_gen, why_gen = _verify_cached_line_photo(
+                        line_path, route, allowed_routes)
+                    if not ok_gen:
+                        raise RuntimeError(
+                            f"generated sidecar verify fail: {why_gen}")
+                src = f"generated-line-photo via {route} (prov)"
             except Exception as e:
-                errs.append(f"line{i + 1}: {e}")
-        if src is None and have:
-            src = "cached-line-photo via route-unknown (router fail)"
+                errs.append(_scrub_secrets(
+                    f"line{i + 1}: {type(e).__name__}: {e}")[:300])
+                if snap_mode:
+                    missing_for_line = _scrub_secrets(
+                        f"generation fail: {type(e).__name__}: {e}")[:300]
+
+        if snap_mode and missing_for_line is None and src is None:
+            missing_for_line = "photo unavailable"
+        if snap_mode:
+            photo_manifest.append({
+                "line_id": i, "path": line_path, "route": line_route,
+                "status": "quota" if missing_for_line and _looks_like_quota(missing_for_line)
+                          else ("missing" if missing_for_line else "ready"),
+                "prompt": line_prompt(kind, i),
+                "line": (lines[i] if lines and i < len(lines) else "")})
+        if snap_mode and missing_for_line is not None:
+            missing_lines.append(i + 1)
+            missing_reasons.append(f"line{i + 1}: {missing_for_line}")
+            continue
+
         if src is not None:
             try:
                 imgs.append(_hero_variants(line_path, 1, start=i)[0])
             except Exception as e:
-                errs.append(f"line{i + 1} photo khuli nahi: {e}")
+                errs.append(_scrub_secrets(
+                    f"line{i + 1} photo khuli nahi: "
+                    f"{type(e).__name__}: {e}")[:300])
+                if snap_mode:
+                    missing_lines.append(i + 1)
+                    missing_reasons.append(
+                        f"line{i + 1}: photo khuli nahi: "
+                        f"{type(e).__name__}: {e}")
+                    continue
                 imgs.append(_fallback_scene(kind, i, n_lines))
                 src = "drawn-fallback (photo fail)"
-        else:
-            # aakhiri sahara: hero photo cache -> borrowed photo -> drawn
-            if os.path.exists(hero) and os.path.getsize(hero) > 20000:
+        elif not snap_mode:
+            if _safe_image_file(hero) and os.path.getsize(hero) > 20000:
                 imgs.append(_hero_variants(hero, 1, start=i)[0])
                 src = "hero-photo (cached fallback)"
             else:
@@ -1140,16 +1570,39 @@ def backgrounds(job, n_lines, out_dir, lines=None):
                     borrowed = _borrowed_hero(job, out_dir) or ""
                 if borrowed:
                     imgs.append(_hero_variants(borrowed, 1, start=i)[0])
-                    src = f"hero-photo (borrowed {os.path.basename(borrowed)} fallback)"
+                    src = ("hero-photo (borrowed "
+                           f"{os.path.basename(borrowed)} fallback)")
                 else:
                     imgs.append(_fallback_scene(kind, i, n_lines))
                     src = "drawn-fallback"
-        counts[src] = counts.get(src, 0) + 1
+
+        if src is not None:
+            counts[src] = counts.get(src, 0) + 1
+
+    if snap_mode:
+        job["photo_manifest"] = photo_manifest
+    if missing_lines:
+        unique = sorted(set(missing_lines))
+        reasons, seen = [], set()
+        for idx, ln in enumerate(missing_lines):
+            if ln not in seen:
+                seen.add(ln)
+                reasons.append(missing_reasons[idx])
+        raise SnapPhotoUnavailable(
+            kind, unique, reasons,
+            quota_like=any(_looks_like_quota(r) for r in reasons))
+
     label = "per-line photo: " + ", ".join(
-        f"{k} x{v}" for k, v in sorted(counts.items()))
+        f"{key} x{count}" for key, count in sorted(counts.items()))
     if errs:
         label += " | router errors: " + " ; ".join(errs)[:300]
     return imgs, label
+
+
+def backgrounds_with_manifest(job, n_lines, out_dir, lines=None):
+    """backgrounds() tuple shape barkarar + photo_manifest side-channel."""
+    imgs, label = backgrounds(job, n_lines, out_dir, lines)
+    return imgs, label, list(job.get("photo_manifest") or [])
 
 
 # ------------------------------------------------------------------ audio
@@ -1164,6 +1617,7 @@ CHORDS = {
 
 
 def _hz(midi):
+    midi = _finite_float(midi, 'midi')
     return 440.0 * 2 ** ((midi - 69) / 12)
 
 
@@ -1172,13 +1626,37 @@ def make_music_bed(kind, durations, out_wav, gain=1.0):
     Ye music-bed hai, gaya gaana NAHI (woh ACE-Step se aayega).
     gain<1 awaaz ke neeche duck karne ke liye (peak 0.72*gain)."""
     import numpy as np
+
+    # -- strict input validation -----------------------------------
+    if kind not in CHORDS:
+        raise ValueError(f"unknown kind: {kind!r}")
+    gain = _finite_float(gain, 'gain')
+    if gain <= 0 or gain > 10:
+        raise ValueError(f"gain out of range: {gain}")
+
+    if isinstance(durations, (str, bytes, dict)) or not hasattr(durations, '__iter__'):
+        raise TypeError("durations must be an iterable of numbers")
+    durs = []
+    for i, d in enumerate(durations):
+        try:
+            fd = float(d)
+        except (TypeError, ValueError):
+            raise ValueError(f"duration[{i}] not numeric: {d!r}")
+        if not math.isfinite(fd) or fd < 0:
+            raise ValueError(f"duration[{i}] invalid: {fd}")
+        durs.append(fd)
+    if not durs:
+        raise ValueError("durations must not be empty")
+    total = sum(durs)
+    if total <= 0 or total > 3600:
+        raise ValueError(f"total duration {total:g} out of range")
+
     sr = 44100
     chords = CHORDS[kind]
-    total = sum(durations)
     n = int(total * sr)
     mix = np.zeros((n, 2), dtype=np.float64)
     pos = 0
-    for ci, dur in enumerate(durations):
+    for ci, dur in enumerate(durs):
         chord = chords[ci % len(chords)]
         m = int(dur * sr)
         t = np.arange(m) / sr
@@ -1211,18 +1689,16 @@ def make_music_bed(kind, durations, out_wav, gain=1.0):
         end = min(n, pos + m)
         mix[pos:end] += seg[:end - pos]
         pos += m
+
     fade = int(0.4 * sr)
     mix[:fade] *= np.linspace(0, 1, fade)[:, None]
     mix[-fade:] *= np.linspace(1, 0, fade)[:, None]
     peak = np.abs(mix).max() or 1.0
     pcm = (mix / peak * 0.72 * gain * 32767).astype("<i2")
-    with wave.open(out_wav, "wb") as wf:
-        wf.setnchannels(2); wf.setsampwidth(2); wf.setframerate(sr)
-        wf.writeframes(pcm.tobytes())
-    import math as _m
+    _atomic_write_wav(out_wav, 2, 2, sr, pcm.tobytes())
     return {"chords": len({c for c in chords}), "kind": "chord-pad-music-bed",
             "bed_gain": gain,
-            "bed_peak_dbfs": round(20 * _m.log10(0.72 * gain), 1),
+            "bed_peak_dbfs": round(20 * math.log10(0.72 * gain), 1),
             "note": "music-bed hai, gaya gaana nahi"}
 
 
@@ -1257,29 +1733,56 @@ VOICE_CHAIN = ("aresample=44100,highpass=f=65,"
 
 
 def spoken_text(line):
+    if not isinstance(line, str):
+        raise TypeError(f"line must be str, got {type(line).__name__}")
     return SHAYARI_SPOKEN.get(line, line)
 
 
 def _tts_python():
     here = os.path.dirname(os.path.abspath(__file__))
-    cands = [os.environ.get("REEL_FACTORY_TTS_PYTHON"),
-             os.path.join(here, "..", "tools", "ttsvenv", "bin", "python"),
-             "/tmp/ttsvenv/bin/python", sys.executable]
+    env = os.environ.get("REEL_FACTORY_TTS_PYTHON")
+    cands = []
+    if env:
+        cands.append(env)
+    cands += [
+        os.path.join(here, "..", "tools", "ttsvenv", "bin", "python"),
+        "/tmp/ttsvenv/bin/python",
+        sys.executable,
+        "/usr/bin/python3",
+        "/usr/bin/python",
+    ]
     for c in cands:
-        if c and os.path.exists(c):
-            return c
-    return sys.executable
+        if c and os.path.isfile(c) and os.access(c, os.X_OK):
+            return os.path.abspath(c)
+    raise RuntimeError("no suitable TTS python executable found")
 
 
 def _read_wav_mono(path):
+    """Decode any audio to mono float32, strict and fast."""
+    try:
+        proc = subprocess.run(
+            ['ffmpeg', '-v', 'error', '-i', path,
+             '-f', 'f32le', '-ar', '44100', '-ac', '1', '-'],
+            capture_output=True, timeout=30, check=False)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError('ffmpeg timeout while decoding audio')
+    if proc.returncode != 0:
+        msg = (proc.stderr or b'').decode('utf-8', errors='replace').strip()
+        raise RuntimeError('ffmpeg decode failed: ' + _scrub_error(msg))
+    raw = proc.stdout
+    if len(raw) % 4 != 0:
+        raise RuntimeError('ffmpeg produced invalid sample frame size')
     import numpy as np
-    raw = subprocess.check_output(
-        ["ffmpeg", "-v", "error", "-i", path, "-f", "f32le",
-         "-ar", "44100", "-ac", "1", "-"])
     return np.frombuffer(raw, dtype=np.float32).copy()
 
 
 import re as _re
+import socket
+import stat
+from glob import glob as _glob
+import time
+from pathlib import Path
+import shutil
 _VOICE_RE = _re.compile(r"^[a-z]{2}-[A-Z]{2}-[A-Za-z]+Neural$")
 _RATE_RE = _re.compile(r"^[+-]\d+%$")
 _PITCH_RE = _re.compile(r"^[+-]\d+Hz$")
@@ -1289,23 +1792,37 @@ def validate_voice_profile(prof):
     """Voice naam/rate/pitch jaanch — galat profile par TTS chup-chaap
     fail hone ke bajaye saaf wajah (ChatGPT P0)."""
     problems = []
-    if not _VOICE_RE.match(str(prof.get("voice") or "")):
-        problems.append(f"voice naam galat: {prof.get('voice')!r} "
+    if not isinstance(prof, dict):
+        return ["voice profile not a dict"]
+    voice = prof.get("voice")
+    rate = prof.get("rate")
+    pitch = prof.get("pitch")
+    if not isinstance(voice, str) or not _VOICE_RE.match(voice):
+        problems.append(f"voice naam galat: {voice!r} "
                         "(hi-IN-SwaraNeural jaisa chahiye)")
-    if not _RATE_RE.match(str(prof.get("rate") or "")):
-        problems.append(f"rate galat: {prof.get('rate')!r} (-8% jaisa)")
-    if not _PITCH_RE.match(str(prof.get("pitch") or "")):
-        problems.append(f"pitch galat: {prof.get('pitch')!r} (+2Hz jaisa)")
+    if not isinstance(rate, str) or not _RATE_RE.match(rate):
+        problems.append(f"rate galat: {rate!r} (-8% jaisa)")
+    if not isinstance(pitch, str) or not _PITCH_RE.match(pitch):
+        problems.append(f"pitch galat: {pitch!r} (+2Hz jaisa)")
     return problems
 
 
 def validate_voice_part(part, line):
     """Bani awaaz asal hai: lambai, peak, khamoshi nahi."""
     problems = []
-    dur = float(part.get("duration") or 0)
-    if not (0.4 <= dur <= 20):
-        problems.append(f"awaaz lambai {dur}s ajeeb hai ({line!r})")
-    if float(part.get("peak") or 0) < 0.05:
+    if not isinstance(part, dict):
+        return ["voice part not a dict"]
+    try:
+        dur = float(part.get("duration") or 0)
+    except (TypeError, ValueError):
+        dur = float('nan')
+    if not math.isfinite(dur) or not (0.4 <= dur <= 20):
+        problems.append(f"awaaz lambai {dur!r}s ajeeb hai ({line!r})")
+    try:
+        peak = float(part.get("peak") or 0)
+    except (TypeError, ValueError):
+        peak = float('nan')
+    if not math.isfinite(peak) or peak < 0.05:
         problems.append(f"awaaz lagbhag khamosh hai ({line!r})")
     return problems
 
@@ -1317,14 +1834,28 @@ def synth_voice(lines, kind, assets_dir):
     caller imaandaari se gate block karega."""
     import time
     import numpy as np
+    import hashlib
+
+    if kind not in VOICE_PROFILES:
+        raise ValueError(f"unknown voice kind: {kind!r}")
+    if not isinstance(lines, list) or not lines:
+        raise ValueError("lines must be a non-empty list of strings")
+    for line in lines:
+        if not isinstance(line, str) or not line.strip():
+            raise ValueError(f"invalid line: {line!r}")
+
+    assets_dir = _safe_assets_dir(assets_dir)
     prof = VOICE_PROFILES[kind]
     _vp = validate_voice_profile(prof)
     if _vp:
         raise RuntimeError("voice profile galat: " + "; ".join(_vp))
+
     here = os.path.dirname(os.path.abspath(__file__))
     tunnel = os.path.join(here, "edge_tts_tunnel.py")
     vdir = os.path.join(assets_dir, "voice")
     os.makedirs(vdir, exist_ok=True)
+
+    tts_python = _tts_python()
     parts = []
     for line in lines:
         spoken = spoken_text(line)
@@ -1332,19 +1863,22 @@ def synth_voice(lines, kind, assets_dir):
             f"{prof['voice']}|{prof['rate']}|{prof['pitch']}|{spoken}"
             .encode()).hexdigest()[:16]
         mp3 = os.path.join(vdir, f"{kind}-{key}.mp3")
-        if not (os.path.exists(mp3) and os.path.getsize(mp3) > 2000):
+        wav = os.path.join(vdir, f"{kind}-{key}.wav")
+
+        # Generate mp3 if cache missing / invalid / oversize
+        if not _safe_cache_file(mp3, 2000):
             last = None
             for attempt in range(3):
                 try:
                     _r = subprocess.run(
-                        [_tts_python(), tunnel, spoken, prof["voice"], mp3,
+                        [tts_python, tunnel, spoken, prof["voice"], mp3,
                          prof["rate"], prof["pitch"]],
                         capture_output=True, text=True, timeout=90)
                     if _r.returncode != 0:
+                        err = (_r.stderr or _r.stdout or "").strip()[-300:]
                         raise RuntimeError(
                             "edge-tts tunnel fail: "
-                            + ((_r.stderr or _r.stdout or "").strip()[-300:]
-                               or f"exit {_r.returncode}"))
+                            + (_scrub_error(err) or f"exit {_r.returncode}"))
                     if os.path.getsize(mp3) > 2000:
                         break
                     raise RuntimeError("TTS khaali file")
@@ -1353,10 +1887,24 @@ def synth_voice(lines, kind, assets_dir):
                     time.sleep(2 + attempt * 2)
             else:
                 raise RuntimeError(f"TTS fail ({spoken!r}): {last}")
-        wav = os.path.join(vdir, f"{kind}-{key}.wav")
-        subprocess.check_call(["ffmpeg", "-y", "-v", "error", "-i", mp3,
-                               "-af", VOICE_CHAIN, "-ar", "44100",
-                               "-ac", "1", wav])
+        else:
+            # Make sure mp3 is not a symlink and regenerate if it is
+            if os.path.islink(mp3):
+                os.unlink(mp3)
+                return synth_voice(lines, kind, assets_dir)  # retry fresh
+
+        # Convert to wav if missing or invalid
+        if not _safe_cache_file(wav, 2000):
+            try:
+                subprocess.run(
+                    ["ffmpeg", "-y", "-v", "error", "-i", mp3,
+                     "-af", VOICE_CHAIN, "-ar", "44100", "-ac", "1", wav],
+                    capture_output=True, timeout=60, check=True)
+            except subprocess.CalledProcessError as e:
+                msg = (e.stderr or b"").decode("utf-8", errors="replace").strip()
+                raise RuntimeError("ffmpeg voice conversion failed: "
+                                   + _scrub_error(msg))
+
         x = _read_wav_mono(wav)
         idx = np.where(np.abs(x) > 0.012)[0]      # kinare ki khamoshi kaato
         if len(idx):
@@ -1365,7 +1913,6 @@ def synth_voice(lines, kind, assets_dir):
         if len(x) > 2 * f:
             x[:f] *= np.linspace(0, 1, f)
             x[-f:] *= np.linspace(1, 0, f)
-        # har misra ek jitna zor: RMS -19dBFS, peak 0.90 se upar nahi
         rms = float(np.sqrt(np.mean(x ** 2))) or 1.0
         gain = min(10 ** (-19 / 20) / rms, 0.90 / (np.abs(x).max() or 1))
         x = (x * gain).astype(np.float32)
@@ -1384,17 +1931,37 @@ def mix_voice_and_bed(parts, offsets, bed_wav, total, out_wav):
     upar ho toh poora mix neeche — clipping zero."""
     import numpy as np
     sr = 44100
-    raw = subprocess.check_output(
-        ["ffmpeg", "-v", "error", "-i", bed_wav, "-f", "f32le",
-         "-ar", str(sr), "-ac", "2", "-"])
-    bed = np.frombuffer(raw, dtype=np.float32).reshape(-1, 2).copy()
+
+    # Validate parts
+    if not isinstance(parts, list) or not parts:
+        raise ValueError("parts must be a non-empty list")
+    if not isinstance(offsets, (list, tuple)) or len(offsets) != len(parts):
+        raise ValueError("offsets must match parts length")
+    for i, off in enumerate(offsets):
+        off = _finite_float(off, f"offset[{i}]")
+        if off < 0 or off > 3600:
+            raise ValueError(f"offset[{i}] out of range: {off}")
+    total = _finite_float(total, "total")
+    if total <= 0 or total > 3600:
+        raise ValueError(f"total out of range: {total}")
+    if not os.path.isfile(bed_wav):
+        raise ValueError(f"bed_wav not found: {bed_wav}")
+
+    bed = _read_wav_stereo(bed_wav)
     n = int(total * sr)
     mix = np.zeros((n, 2), dtype=np.float32)
     m = min(n, len(bed))
     mix[:m] += bed[:m]
+
     for part, off in zip(parts, offsets):
-        a = int(off * sr)
+        if not isinstance(part, dict) or "samples" not in part:
+            raise ValueError("malformed voice part")
         x = part["samples"]
+        if not isinstance(x, np.ndarray) or x.dtype != np.float32:
+            raise ValueError("voice samples must be float32 ndarray")
+        if not np.all(np.isfinite(x)):
+            raise ValueError("voice samples contain NaN/inf")
+        a = int(off * sr)
         b = min(n, a + len(x))
         if b > a:
             mix[a:b, 0] += x[:b - a]
@@ -1404,9 +1971,7 @@ def mix_voice_and_bed(parts, offsets, bed_wav, total, out_wav):
         mix *= 0.94 / peak
         peak = 0.94
     pcm = (np.clip(mix, -1, 1) * 32767).astype("<i2")
-    with wave.open(out_wav, "wb") as wf:
-        wf.setnchannels(2); wf.setsampwidth(2); wf.setframerate(sr)
-        wf.writeframes(pcm.tobytes())
+    _atomic_write_wav(out_wav, 2, 2, sr, pcm.tobytes())
     return round(peak, 3)
 
 
@@ -1416,9 +1981,12 @@ def image_detail(img):
     Naapa hua: v1 blank gradient 0.94, asal photo variant 1.96-2.35
     (scrim ke baad), drawn scene 3.5+. Threshold beech mein 1.6."""
     import numpy as np
-    a = np.asarray(img.convert("L").resize((270, 480)), dtype=float)
-    return float((np.abs(np.diff(a, axis=1)).mean()
-                  + np.abs(np.diff(a, axis=0)).mean()) / 2)
+    try:
+        a = np.asarray(img.convert("L").resize((270, 480)), dtype=float)
+        return float((np.abs(np.diff(a, axis=1)).mean()
+                      + np.abs(np.diff(a, axis=0)).mean()) / 2)
+    except Exception:
+        return 0.0
 
 
 DETAIL_MIN = 1.6
@@ -1430,52 +1998,140 @@ def quality_gate(bg_images, lines, kind, audio_meta=None,
     har line ka word-timing ho, text safe zone mein fit ho — aur
     shayari mein asal awaaz ho (sirf music-bed = adhuri reel)."""
     reasons, details = [], []
-    # Real-life niyam: Snap background painting/anime/cartoon/drawn/
-    # stock source se aaya ho toh preview-ready kabhi nahi, detail
-    # kitna bhi zyada ho. (RamTech/Editing ke labelled mockup alag hain:
-    # woh photo hone ka daava hi nahi karte.)
-    if kind in ("song", "shayari", "bakchodi") and bg_source:
-        bad = banned_style_in(bg_source)
-        # 14 Dec asal test: Pollinations/OVH soft painting-jaisi
-        # tasveer dete hain, cache ka route na pata ho toh woh bhi
-        # wahi purani painting ho sakti hai. Sirf Cloudflare/Zhipu
-        # se aayi photo hi preview-ready hogi — baaki gate par ruke.
-        low = bg_source.lower()
-        draft = any(k in low for k in (
-            "pollinations", "ovh", "route-unknown", "hero-photo",
-            "borrowed", "drawn"))
-        if bad or draft:
-            reasons.append(
-                f"background asal normal photo nahi ({bg_source}) — "
-                "ye draft route ki painting-jaisi tasveer hai; "
-                "Cloudflare/Zhipu se asal photo generate hone par hi "
-                "preview-ready milega")
+
+    # Strict type/length checks -----------------------------------------
+    if not isinstance(bg_images, list) or not isinstance(lines, list):
+        reasons.append("bg_images and lines must be lists")
+        return {"ok": False, "reasons": reasons,
+                "bg_detail": details, "words_timed": 0}
+    if len(bg_images) != len(lines):
+        reasons.append(f"bg_images count {len(bg_images)} != lines count {len(lines)}")
+
+    # Validate kind
+    if kind not in ("song", "shayari", "bakchodi", "editing", "ramtech"):
+        reasons.append(f"invalid kind: {kind!r}")
+
+    # bg_source handling: strict fail-closed ----------------------------
+    # Snap: draft-route/painting band. RamTech/editing: mockup/drawn
+    # bg_source preview-ready nahi (WP4).
+    if bg_source is not None:
+        if not isinstance(bg_source, str):
+            reasons.append("bg_source must be string or None")
+        elif kind in ("ramtech", "editing"):
+            low = bg_source.lower()
+            if any(k in low for k in ("mockup", "drawn", "concept")):
+                reasons.append(
+                    f"background mockup/drawn hai ({bg_source}) — "
+                    "asal screenshot/before-after bina preview-ready nahi")
+        elif kind in ("song", "shayari", "bakchodi"):
+            bad = banned_style_in(bg_source)
+            low = bg_source.lower()
+            draft = any(k in low for k in (
+                "pollinations", "ovh", "route-unknown", "hero-photo",
+                "borrowed", "drawn"))
+            if bad or draft:
+                reasons.append(
+                    f"background asal normal photo nahi ({bg_source}) — "
+                    "ye draft route ki painting-jaisi tasveer hai; "
+                    "Cloudflare/Zhipu se asal photo generate hone par hi "
+                    "preview-ready milega")
+
+    # Image detail checks -------------------------------------------------
     for i, img in enumerate(bg_images):
-        d = image_detail(img); details.append(round(d, 2))
-        if d < DETAIL_MIN:
+        d = image_detail(img)
+        details.append(round(d, 2))
+        if not math.isfinite(d):
+            reasons.append(f"line {i}: detail non-finite")
+        elif d < DETAIL_MIN:
             reasons.append(f"line {i}: background blank/gradient "
                            f"(detail {d:.2f} < {DETAIL_MIN})")
+
+    # Word timing and safe-zone checks ------------------------------------
     words = 0
     for line in lines:
+        if not isinstance(line, str):
+            reasons.append(f"line not str: {line!r}")
+            continue
         timings = word_timings(line, line_duration(line))
         words += len(timings)
         if len(timings) != len(line.split()):
             reasons.append(f"word-timing adhura: {line!r}")
-        if any(t["start"] >= t["end"] for t in timings):
-            reasons.append(f"word-timing ulta: {line!r}")
+        for t in timings:
+            if not isinstance(t, dict) or "start" not in t or "end" not in t:
+                reasons.append(f"malformed timing in {line!r}")
+                continue
+            try:
+                s = float(t["start"]); e = float(t["end"])
+            except (TypeError, ValueError):
+                reasons.append(f"non-numeric timing in {line!r}")
+                continue
+            if not math.isfinite(s) or not math.isfinite(e) or s >= e:
+                reasons.append(f"word-timing ulta: {line!r}")
         if not boxes_in_safe_zone(layout_boxes(line, kind)):
             reasons.append(f"text safe zone se bahar: {line!r}")
-    if kind == "shayari":
-        if not audio_meta or not audio_meta.get("voice"):
-            reasons.append("shayari mein awaaz nahi (sirf music-bed) — "
-                           "adhuri reel, preview-ready nahi")
+
+    # WP7: gaane mein voice + vocal_verified + lyric alignment
+    # teeno asal jaanch se True lazmi — daava kabhi nahi
+    if kind == "song":
+        if not isinstance(audio_meta, dict):
+            reasons.append("song mein audio_meta missing")
         else:
-            if audio_meta.get("mix_peak", 0) > 0.97:
-                reasons.append(f"audio clipping: peak "
-                               f"{audio_meta['mix_peak']}")
-            if audio_meta.get("bed_peak_dbfs", -99) > -24:
-                reasons.append(f"music-bed awaaz par bhaari: "
-                               f"{audio_meta['bed_peak_dbfs']}dBFS")
+            if audio_meta.get("voice") is not True:
+                reasons.append("song mein awaaz ka saboot nahi")
+            if audio_meta.get("vocal_verified") is not True:
+                reasons.append(
+                    "song vocal_verified nahi hai — asal sung jaanch "
+                    "bina preview-ready nahi")
+            if audio_meta.get("lyric_alignment_verified") is not True:
+                reasons.append(
+                    "song lyric_alignment_verified nahi hai — asal "
+                    "timing jaanch bina preview-ready nahi")
+
+    # Audio metadata strictness -------------------------------------------
+    # WP3: awaaz shayari + bakchodi dono mein lazmi
+    if kind in ("shayari", "bakchodi"):
+        if not isinstance(audio_meta, dict):
+            reasons.append(f"{kind} mein audio_meta missing")
+        else:
+            voice = audio_meta.get("voice")
+            if voice is not True:
+                reasons.append(f"{kind} mein awaaz nahi (sirf music-bed) — "
+                               "adhuri reel, preview-ready nahi")
+            else:
+                durs = audio_meta.get("voice_line_durations")
+                if not isinstance(durs, list) or len(durs) != len(lines):
+                    reasons.append(
+                        "voice_line_durations count lines se nahi milta")
+                elif any(isinstance(d, bool) or
+                         not isinstance(d, (int, float)) or
+                         not math.isfinite(d) or d <= 0 for d in durs):
+                    reasons.append("voice_line_durations galat hai")
+                offs = audio_meta.get("voice_offsets")
+                if offs is not None:
+                    if not isinstance(offs, list) or \
+                            len(offs) != len(lines) or \
+                            any(isinstance(o, bool) or
+                                not isinstance(o, (int, float)) or
+                                not math.isfinite(o) or o < 0
+                                for o in offs) or \
+                            any(offs[i] >= offs[i + 1]
+                                for i in range(len(offs) - 1)):
+                        reasons.append("voice_offsets badhte hue nahi hain")
+                mix_peak = audio_meta.get("mix_peak", 0)
+                bed_peak = audio_meta.get("bed_peak_dbfs", -99)
+                if isinstance(mix_peak, bool) or \
+                        not isinstance(mix_peak, (int, float)) or \
+                        not math.isfinite(mix_peak):
+                    reasons.append("mix_peak non-finite")
+                elif mix_peak > 0.97:
+                    reasons.append(f"audio clipping: peak {mix_peak}")
+                if isinstance(bed_peak, bool) or \
+                        not isinstance(bed_peak, (int, float)) or \
+                        not math.isfinite(bed_peak):
+                    reasons.append("bed_peak_dbfs non-finite")
+                elif bed_peak > -24:
+                    reasons.append(f"music-bed awaaz par bhaari: {bed_peak}dBFS")
+
     return {"ok": not reasons, "reasons": reasons,
             "bg_detail": details, "words_timed": words}
 
@@ -1485,8 +2141,16 @@ def _overlay_pill(img, job, idx, total):
     """Pehle jaisa logo pill (channel + kind), sirf progress
     bindu/dots nahi — Rishabh 14 Dec sudhaar."""
     from PIL import ImageDraw, ImageFont
+    if not isinstance(job, dict) or 'channel' not in job or 'kind' not in job:
+        raise ValueError("job must be dict with 'channel' and 'kind'")
+    try:
+        channel_label = CHANNEL_NAMES[job['channel']]
+        kind_label = KIND_LABELS.get(job['kind'], job['kind'])
+    except (KeyError, TypeError) as e:
+        raise ValueError(f"invalid job labels: {e}") from e
+
     d = ImageDraw.Draw(img, "RGBA")
-    label = f"{CHANNEL_NAMES[job['channel']]}  ·  {KIND_LABELS.get(job['kind'], job['kind'])}"
+    label = f"{channel_label}  ·  {kind_label}"
     font = ImageFont.truetype(SANS, 40)
     tw = d.textlength(label, font=font)
     _rr(d, [48, 110, 48 + tw + 96, 182], 36, fill=(8, 10, 24, 165),
@@ -1500,16 +2164,45 @@ def _drawtext_chain(job, line, duration, tmp, timings=None):
     """Har shabd apne samay par aata hai (cumulative), current shabd
     sunehra, pehle wale cream — asal word-by-word, daava nahi.
     timings mile toh awaaz-sync wale, warna pace wale."""
+    import tempfile
+    if not isinstance(job, dict) or 'kind' not in job:
+        raise ValueError("job must be dict with 'kind'")
+
+    if not isinstance(duration, (int, float)) or not math.isfinite(duration):
+        raise ValueError(f"invalid duration: {duration!r}")
+    if duration <= 0 or duration > 600:
+        raise ValueError(f"duration out of range: {duration}")
+
     rows, size = layout_line(line, job["kind"])
     if timings is None:
         timings = word_timings(line, duration)
     flat = [b for row in rows for b in row]
+    if len(flat) != len(timings):
+        raise ValueError(f"timings count {len(timings)} != words {len(flat)}")
+
+    # Validate timings
+    for i, tm in enumerate(timings):
+        if not isinstance(tm, dict):
+            raise ValueError(f"timing[{i}] not dict")
+        try:
+            s = float(tm["start"]); e = float(tm["end"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError(f"timing[{i}] missing/ bad start/end")
+        if not math.isfinite(s) or not math.isfinite(e) or s < 0 or e > duration or s >= e:
+            raise ValueError(f"timing[{i}] invalid interval: ({s},{e})")
+        if "word" not in tm or tm["word"] != flat[i]["word"]:
+            raise ValueError(f"timing[{i}] word mismatch")
+
     font = SERIF if job["kind"] in ("song", "shayari") else SANS
     parts = []
     for i, (box, tm) in enumerate(zip(flat, timings)):
         tf = os.path.join(tmp, f"w{i}.txt")
-        with open(tf, "w", encoding="utf-8") as f:
+        # Write textfile atomically, refusing symlinks
+        fd, tmp_tf = tempfile.mkstemp(suffix='.txt', dir=tmp)
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
             f.write(box["word"])
+        os.replace(tmp_tf, tf)
+
         base = (f"drawtext=fontfile={font}:textfile={tf}:fontsize={size}"
                 f":x={box['x']}:y={box['y']}:shadowcolor=black@0.85"
                 f":shadowx=3:shadowy=4:borderw=2:bordercolor=black@0.45")
@@ -1517,7 +2210,7 @@ def _drawtext_chain(job, line, duration, tmp, timings=None):
         parts.append(f"{base}:fontcolor=0xFFC860"
                      f":enable='between(t,{tm['start']},{tm['end']})'"
                      f":alpha='{fade}'")
-        if tm["end"] < duration:
+        if tm["end"] < duration - 1e-9:
             parts.append(f"{base}:fontcolor=0xFFF3DC"
                          f":enable='between(t,{tm['end']},{duration})'"
                          f":alpha='1'")
@@ -1530,141 +2223,269 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
     mein lagega. Shayari/bakchodi mein Edge TTS voiceover + ducked
     bed, segment lambai asal boli gayi awaaz se banti hai. Baaki
     chord music-bed. out_name file ka naam badalta hai (v2 jaisi)."""
-    os.makedirs(out_dir, exist_ok=True)
-    stem = out_name or job["id"]
-    # ---- voiceover pehle, taaki timing awaaz se bane
+    if not isinstance(job, dict):
+        raise ValueError("job must be a dictionary")
+    for key in ("id", "kind", "channel"):
+        if key not in job or not isinstance(job[key], str):
+            raise ValueError(f"job {key} is malformed")
+
+    stem_candidate = out_name if out_name is not None else job["id"]
+    if not _is_safe_name(stem_candidate):
+        raise ValueError("unsafe output stem")
+
+    out_dir = _prepare_out_dir(out_dir)
+    stem = stem_candidate
+    line_seconds = _validate_line_seconds(line_seconds)
+    lines = _validate_lines(lines)
+
     voice_parts, voice_err = None, None
-    want_voice = (job["kind"] in VOICE_PROFILES and not audio_path
-                  and line_seconds is None
-                  and os.environ.get("REEL_FACTORY_NO_VOICE") != "1"
-                  and os.environ.get("REEL_FACTORY_NO_NET") != "1")
+    want_voice = (
+        job["kind"] in VOICE_PROFILES
+        and audio_path is None
+        and line_seconds is None
+        and os.environ.get("REEL_FACTORY_NO_VOICE") != "1"
+        and os.environ.get("REEL_FACTORY_NO_NET") != "1"
+    )
     if want_voice:
         try:
             voice_parts = synth_voice(
                 lines, job["kind"], os.path.join(out_dir, "assets"))
-        except Exception as e:
-            voice_err = str(e)
+        except Exception as exc:
+            voice_err = _scrub_text(exc)
+
     audio_dur = None
-    if audio_path and os.path.exists(audio_path):
+    if audio_path is not None:
+        if not isinstance(audio_path, str) or not audio_path:
+            raise ValueError("invalid audio path")
+        if os.path.islink(audio_path):
+            raise ValueError("audio path cannot be a symlink")
+        if not os.path.isfile(audio_path):
+            raise ValueError(f"audio file not found: {os.path.basename(audio_path)}")
         try:
             from media_probe import probe_audio
-            _pr = probe_audio(audio_path)
-            if _pr.get("ok") and _pr.get("duration"):
-                audio_dur = float(_pr["duration"])
-        except Exception:
-            audio_dur = None
-    if audio_dur and lines:
-        # Poora gaana video mein — 60s gaana 15s par kaatna nahi.
+            probe_result = probe_audio(audio_path)
+        except Exception as exc:
+            raise ValueError("audio probe failed") from exc
+        if not isinstance(probe_result, dict) or probe_result.get("ok") is not True:
+            problems = probe_result.get("problems") if isinstance(probe_result, dict) else None
+            problem_text = ""
+            if isinstance(problems, list):
+                problem_text = "; ".join(str(p) for p in problems)
+            raise ValueError("invalid audio probe result" + (": " + problem_text if problem_text else ""))
+        duration = probe_result.get("duration")
+        if duration is None or isinstance(duration, bool):
+            raise ValueError("invalid audio duration")
+        try:
+            audio_dur = float(duration)
+        except (TypeError, ValueError):
+            raise ValueError("invalid audio duration")
+        if not math.isfinite(audio_dur) or audio_dur <= 0:
+            raise ValueError("invalid audio duration")
+
+    if audio_dur is not None:
         each = audio_dur / len(lines)
         durations = [round(each + (0.30 if i else 0), 3)
                      for i in range(len(lines))]
     elif voice_parts:
+        if len(voice_parts) != len(lines):
+            raise ValueError("voice synthesis result mismatch")
         durations = [round(max(2.8, VOICE_LEAD + p["duration"]
                                + (MISRA_PAUSE if i < len(lines) - 1
                                   else LAST_HOLD)), 3)
                      for i, p in enumerate(voice_parts)]
     else:
-        durations = [line_seconds or line_duration(l) for l in lines]
-    bgs, bg_source = backgrounds(job, len(lines), out_dir, lines)
-    tmp = tempfile.mkdtemp(prefix="reel_factory_")
+        durations = []
+        for line in lines:
+            if line_seconds is not None:
+                duration = float(line_seconds)
+            else:
+                duration = line_duration(line)
+            durations.append(round(_finite_duration(duration, "line duration"), 3))
+
+    for i, duration in enumerate(durations):
+        durations[i] = round(_finite_duration(duration, f"segment {i} duration"), 3)
+
     xfade = 0.30
     total = sum(durations) - xfade * (len(durations) - 1)
-    # ---- audio pehle taiyaar, gate usi par faisla karega
-    if audio_path and os.path.exists(audio_path):
-        wav = audio_path
-        audio_meta = {"kind": "ace-step-generated-song",
-                      "file": audio_path, "voice": True,
-                      "note": "ACE-Step se gaya gaana, reel mein laga"}
-    else:
-        bed_wav = os.path.join(tmp, "bed.wav")
-        bed_durs = [d - (xfade if i else 0)
-                    for i, d in enumerate(durations)]
-        audio_meta = make_music_bed(
-            job["kind"], bed_durs, bed_wav,
-            gain=BED_GAIN_WITH_VOICE if voice_parts else 1.0)
-        wav = bed_wav
-        if voice_parts:
-            offsets, acc = [], 0.0
-            for i, d in enumerate(durations):
-                offsets.append(round(acc - xfade * i + VOICE_LEAD, 3))
-                acc += d
-            wav = os.path.join(tmp, "mix.wav")
-            audio_meta.update({
-                "voice": True,
-                "voice_profile": VOICE_PROFILES[job["kind"]],
-                "voice_line_durations": [p["duration"]
-                                         for p in voice_parts],
-                "voice_offsets": offsets,
-                "misra_pause_sec": MISRA_PAUSE,
-                "mix_peak": mix_voice_and_bed(voice_parts, offsets,
-                                              bed_wav, total, wav),
-                "note": "asal awaaz + ducked music-bed, echo nahi"})
+    if not math.isfinite(total) or total <= 0:
+        raise ValueError("total duration must be finite and positive")
+
+    bgs, bg_source = backgrounds(job, len(lines), out_dir, lines)
+    if not isinstance(bgs, list) or len(bgs) != len(lines):
+        raise ValueError("backgrounds result is malformed")
+
+    tmp = None
+    created_outside = []
+    try:
+        tmp = tempfile.mkdtemp(prefix="reel_factory_")
+
+        if audio_path is not None:
+            wav = audio_path
+            audio_meta = {"kind": "ace-step-generated-song",
+                          "file": audio_path, "voice": True,
+                          "note": "ACE-Step se gaya gaana, reel mein laga"}
         else:
-            audio_meta["voice"] = False
-            if voice_err:
-                audio_meta["voice_error"] = voice_err
-    gate = quality_gate(bgs, lines, job["kind"], audio_meta,
-                        bg_source=bg_source)
-    segments = []
-    for i, (line, dur) in enumerate(zip(lines, durations)):
-        frame = _overlay_pill(bgs[i].copy(), job, i, len(lines))
-        bg_png = os.path.join(out_dir, f"{stem}-{i}.png")
-        frame.save(bg_png)
-        seg = os.path.join(tmp, f"seg{i}.mp4")
-        frames = int(dur * 30)
-        zoom_in = i % 2 == 0
-        z = (f"min(1+{0.11 / frames:.6f}*on,1.11)" if zoom_in
-             else f"max(1.11-{0.11 / frames:.6f}*on,1.0)")
-        pan = 46 if i % 2 == 0 else -46
-        timings = (word_timings(line, dur, VOICE_LEAD,
-                                voice_parts[i]["duration"])
-                   if voice_parts else None)
-        vf = (f"scale=1350:2400:flags=lanczos,zoompan=z='{z}'"
-              f":x='iw/2-(iw/zoom/2)+{pan}*(on/{frames}-0.5)'"
-              f":y='ih/2-(ih/zoom/2)-30*(on/{frames}-0.5)'"
-              f":d={frames}:s=1080x1920:fps=30"
-              + "," + _drawtext_chain(job, line, dur, tmp, timings)
-              + ",unsharp=5:5:0.55:5:5:0.0,eq=saturation=1.06:contrast=1.02,format=yuv420p")
-        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", bg_png,
-                        "-vf", vf, "-t", str(dur), "-c:v", "libx264",
-                        "-crf", "17", "-preset", "medium", seg], check=True)
-        segments.append(seg)
-    # crossfade chain (fadeblack dip) — text scene ghost nahi hota
-    inputs = []
-    for s in segments:
-        inputs += ["-i", s]
-    filt, prev, offset = [], "0:v", 0.0
-    for i in range(1, len(segments)):
-        offset += durations[i - 1] - xfade
-        out = f"vx{i}"
-        filt.append(f"[{prev}][{i}:v]xfade=transition=fadeblack"
-                    f":duration={xfade}:offset={offset:.2f}[{out}]")
-        prev = out
-    mp4 = os.path.join(out_dir, stem + ".mp4")
-    # awaaz wali reel: halki loudnorm (LRA kam, bed pump na kare) +
-    # aakhir mein naram fade; gaana/bed par purani setting
-    if audio_path:
-        af = ("loudnorm=I=-14:TP=-1.5:LRA=11,"
-              f"afade=t=out:st={max(total - 1.2, 0):.2f}:d=1.2")
-    elif voice_parts:
-        af = ("loudnorm=I=-15:TP=-1.5:LRA=7,"
-              f"afade=t=out:st={max(total - 0.9, 0):.2f}:d=0.9")
-    else:
-        af = "loudnorm=I=-14:TP=-1.5:LRA=11"
-    subprocess.run(["ffmpeg", "-y", "-v", "error", *inputs, "-i", wav,
-                    "-filter_complex", ";".join(filt) + f";[{prev}]format=yuv420p[vout]",
-                    "-map", "[vout]", "-map", f"{len(segments)}:a",
-                    "-c:v", "libx264", "-crf", "17", "-preset", "medium",
-                    # loudnorm 96kHz kar deta hai — phone-safe 48kHz pakka
-                    "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
-                    "-af", af,
-                    "-t", f"{total:.2f}", "-movflags", "+faststart", mp4],
-                   check=True)
-    return {"file": mp4, "duration_sec": round(total, 2),
-            "background_source": bg_source, "quality": gate,
-            "audio": audio_meta,
-            "status": "preview-ready" if gate["ok"]
-                      else "preview-blocked-quality"}
+            bed_wav = os.path.join(tmp, "bed.wav")
+            bed_durs = [d - (xfade if i else 0)
+                        for i, d in enumerate(durations)]
+            if any(not math.isfinite(b) or b <= 0 for b in bed_durs):
+                raise ValueError("segment duration too short for crossfade")
+            audio_meta = make_music_bed(
+                job["kind"], bed_durs, bed_wav,
+                gain=BED_GAIN_WITH_VOICE if voice_parts else 1.0)
+            if not isinstance(audio_meta, dict):
+                raise ValueError("music bed result is malformed")
+            wav = bed_wav
+            if voice_parts:
+                offsets, acc = [], 0.0
+                for i, d in enumerate(durations):
+                    offsets.append(round(acc - xfade * i + VOICE_LEAD, 3))
+                    acc += d
+                wav = os.path.join(tmp, "mix.wav")
+                audio_meta.update({
+                    "voice": True,
+                    "voice_profile": VOICE_PROFILES[job["kind"]],
+                    "voice_line_durations": [p["duration"]
+                                             for p in voice_parts],
+                    "voice_offsets": offsets,
+                    "misra_pause_sec": MISRA_PAUSE,
+                    "mix_peak": mix_voice_and_bed(voice_parts, offsets,
+                                                  bed_wav, total, wav),
+                    "note": "asal awaaz + ducked music-bed, echo nahi"})
+            else:
+                audio_meta["voice"] = False
+                if voice_err:
+                    audio_meta["voice_error"] = voice_err
+
+        gate = quality_gate(bgs, lines, job["kind"], audio_meta,
+                            bg_source=bg_source)
+        gate = _validate_gate(gate)
+
+        segments = []
+        for i, (line, dur) in enumerate(zip(lines, durations)):
+            frame = _overlay_pill(bgs[i].copy(), job, i, len(lines))
+            bg_png = _safe_output_path(out_dir, f"{stem}-{i}.png")
+            created_outside.append(bg_png)
+            frame.save(bg_png)
+            seg = os.path.join(tmp, f"seg{i}.mp4")
+            frames = int(dur * 30)
+            if frames < 1:
+                frames = 1
+            zoom_in = i % 2 == 0
+            z = (f"min(1+{0.11 / frames:.6f}*on,1.11)" if zoom_in
+                 else f"max(1.11-{0.11 / frames:.6f}*on,1.0)")
+            pan = 46 if i % 2 == 0 else -46
+            timings = (word_timings(line, dur, VOICE_LEAD,
+                                    voice_parts[i]["duration"])
+                       if voice_parts else None)
+            vf = (f"scale=1350:2400:flags=lanczos,zoompan=z='{z}'"
+                  f":x='iw/2-(iw/zoom/2)+{pan}*(on/{frames}-0.5)'"
+                  f":y='ih/2-(ih/zoom/2)-30*(on/{frames}-0.5)'"
+                  f":d={frames}:s=1080x1920:fps=30"
+                  + "," + _drawtext_chain(job, line, dur, tmp, timings)
+                  + ",unsharp=5:5:0.55:5:5:0.0,eq=saturation=1.06:contrast=1.02,format=yuv420p")
+            try:
+                subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", bg_png,
+                                "-vf", vf, "-t", str(dur), "-c:v", "libx264",
+                                "-crf", "17", "-preset", "medium", seg],
+                               check=True, timeout=_FFMPEG_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                raise ValueError("ffmpeg timed out during segment render")
+            except subprocess.CalledProcessError:
+                raise ValueError("ffmpeg failed during segment render")
+            segments.append(seg)
+
+        inputs = []
+        for seg in segments:
+            inputs += ["-i", seg]
+        filt, prev, offset = [], "0:v", 0.0
+        for i in range(1, len(segments)):
+            offset += durations[i - 1] - xfade
+            if offset < 0:
+                raise ValueError("segment durations too short for crossfade")
+            out = f"vx{i}"
+            filt.append(f"[{prev}][{i}:v]xfade=transition=fadeblack"
+                        f":duration={xfade}:offset={offset:.2f}[{out}]")
+            prev = out
+
+        mp4 = _safe_output_path(out_dir, stem + ".mp4")
+        if audio_path:
+            af = ("loudnorm=I=-14:TP=-1.5:LRA=11,"
+                  f"afade=t=out:st={max(total - 1.2, 0):.2f}:d=1.2")
+        elif voice_parts:
+            af = ("loudnorm=I=-15:TP=-1.5:LRA=7,"
+                  f"afade=t=out:st={max(total - 0.9, 0):.2f}:d=0.9")
+        else:
+            af = "loudnorm=I=-14:TP=-1.5:LRA=11"
+
+        if len(segments) == 1:
+            filter_complex = f"[0:v]format=yuv420p[vout]"
+        else:
+            filter_complex = ";".join(filt) + f";[{prev}]format=yuv420p[vout]"
+
+        created_outside.append(mp4)
+        try:
+            subprocess.run(["ffmpeg", "-y", "-v", "error", *inputs, "-i", wav,
+                            "-filter_complex", filter_complex,
+                            "-map", "[vout]", "-map", f"{len(segments)}:a",
+                            "-c:v", "libx264", "-crf", "17", "-preset", "medium",
+                            "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+                            "-af", af,
+                            "-t", f"{total:.2f}", "-movflags", "+faststart", mp4],
+                           check=True, timeout=_FFMPEG_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            raise ValueError("ffmpeg timed out during final render")
+        except subprocess.CalledProcessError:
+            raise ValueError("ffmpeg failed during final render")
+
+        probe_ok = False
+        try:
+            from media_probe import probe_media
+            probe = probe_media(mp4)
+        except Exception:
+            probe = None
+
+        if isinstance(probe, dict) and probe.get("ok") is True:
+            width = probe.get("width")
+            height = probe.get("height")
+            duration = probe.get("duration")
+            if (width == 1080 and height == 1920
+                    and not isinstance(duration, bool)
+                    and isinstance(duration, (int, float))
+                    and math.isfinite(duration)
+                    and duration > 0
+                    and abs(duration - total) <= max(0.5, 0.02 * total)):
+                probe_ok = True
+
+        if not probe_ok:
+            try:
+                os.unlink(mp4)
+            except OSError:
+                pass
+            if mp4 in created_outside:
+                created_outside.remove(mp4)
+
+        status = ("preview-ready"
+                  if gate["ok"] and probe_ok
+                  else "preview-blocked-quality")
+
+        return {"file": mp4 if probe_ok else None,
+                "duration_sec": round(total, 2),
+                "background_source": bg_source,
+                "quality": gate,
+                "audio": audio_meta,
+                "probe": {"ok": probe_ok, "reason": "ok" if probe_ok else "invalid output media"},
+                "status": status}
+    except BaseException:
+        for path in created_outside:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+        raise
+    finally:
+        if tmp is not None:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 def render(job, lines, out_dir, seconds_per_line=None):
@@ -1673,37 +2494,64 @@ def render(job, lines, out_dir, seconds_per_line=None):
 
 
 def run(out_dir, only=None, out_name=None):
-    os.makedirs(out_dir, exist_ok=True)
+    out_dir = _prepare_out_dir(out_dir)
+    if out_name is not None and not _is_safe_name(out_name):
+        raise ValueError("unsafe out_name")
+
+    if only is not None:
+        found = any(isinstance(q, dict) and q.get("id") == only
+                    for q in QUEUE)
+        if not found:
+            print(f"unknown reel id: {only}", file=sys.stderr)
+            raise ValueError("unknown reel id")
+
     manifest = {"posting": "BAND — 16 Dec taala, final OK ke baad hi",
                 "reels": []}
+
     for job in QUEUE:
-        if only and job["id"] != only:
+        job_id = job.get("id") if isinstance(job, dict) else None
+        if only is not None and job_id != only:
             continue
+
         lines, src = script_lines(job)
         ace_job, audio_path = None, None
         if job["kind"] == "song":
-            # pehle se gaya gaana pada ho toh quota dobara mat jalao
             prev_path = os.path.join(out_dir, "ace-song-job.json")
+            if os.path.islink(prev_path):
+                raise ValueError("previous ACE job file symlink not allowed")
             if os.path.exists(prev_path):
                 try:
-                    prev = json.load(open(prev_path))
+                    with open(prev_path, "r", encoding="utf-8") as handle:
+                        prev = json.load(handle)
                 except Exception:
                     prev = {}
-                if prev.get("status") == "audio-ready" and \
-                        prev.get("audio_file") and \
-                        os.path.exists(prev["audio_file"]):
-                    ace_job, audio_path = prev, prev["audio_file"]
+                if not isinstance(prev, dict):
+                    prev = {}
+                if prev.get("status") == "audio-ready":
+                    candidate = prev.get("audio_file")
+                    if candidate:
+                        viable = _viable_existing_audio(candidate, out_dir)
+                        if viable is not None:
+                            ace_job, audio_path = prev, viable
                 elif prev.get("status") == "error" and \
                         os.environ.get("ACE_ENABLED") != "true":
-                    # pichli asal koshish ka error dry-run se mat mitao
                     ace_job = prev
+
             if ace_job is None:
                 ace_job = ace_submit(ace_payload(lines), out_dir)
+                if not isinstance(ace_job, dict):
+                    raise ValueError("ACE job result is malformed")
                 if ace_job.get("status") == "audio-ready":
                     audio_path = ace_job.get("audio_file")
+                    if audio_path:
+                        audio_path = _viable_existing_audio(audio_path, out_dir)
+                        if audio_path is None:
+                            raise ValueError("ACE audio output is not usable")
+
         meta = render_with_meta(job, lines, out_dir,
                                 audio_path=audio_path,
                                 out_name=out_name if only else None)
+
         entry = {"id": job["id"], "channel": job["channel"],
                  "channel_name": CHANNEL_NAMES[job["channel"]],
                  "kind": job["kind"], "lines": lines, "script_source": src,
@@ -1711,47 +2559,710 @@ def run(out_dir, only=None, out_name=None):
                  "duration_sec": meta["duration_sec"],
                  "background_source": meta["background_source"],
                  "quality": meta["quality"], "audio": meta["audio"],
+                 "probe": meta.get("probe"),
                  "word_timing": "word-by-word cumulative reveal"}
         if job["kind"] == "song":
-            entry["ace"] = ace_job["status"]
+            entry["ace"] = ace_job.get("status") if isinstance(ace_job, dict) else "missing"
             entry["note"] = (
                 "ACE-Step gaya gaana reel mein laga hai"
                 if audio_path else
                 "preview chord music-bed par hai; asal gaya gaana "
                 "ACE-Step job se aayega (HF token quota) — gaya "
                 "gaana hone ka daava nahi")
-        try:
-            from storage_archive import archive_file
-            entry["archive"] = archive_file(
-                meta["file"], caption=job["id"],
-                manifest_path=os.path.join(out_dir, "archive-manifest.json"))
-        except Exception as e:
-            entry["archive"] = {"status": f"archive jaanch fail: {e}"[:200]}
+
+        if isinstance(meta.get("file"), str) and meta["file"]:
+            try:
+                from storage_archive import archive_file
+                entry["archive"] = archive_file(
+                    meta["file"], caption=job["id"],
+                    manifest_path=os.path.join(out_dir, "archive-manifest.json"),
+                    channel=job.get("channel") if isinstance(job, dict) else None,
+                    job_id=job.get("id") if isinstance(job, dict) else None)
+            except Exception as exc:
+                entry["archive"] = {"status": "archive jaanch fail: " + _scrub_text(exc)[:200]}
+        else:
+            entry["archive"] = {"status": "skipped-invalid-media"}
+
         manifest["reels"].append(entry)
         print(job["id"], entry["status"], src, meta["background_source"],
-              "detail", meta["quality"]["bg_detail"])
-    json.dump(manifest, open(os.path.join(out_dir, "manifest.json"), "w"),
-              ensure_ascii=False, indent=2)
+              "detail", meta["quality"].get("bg_detail"))
+
+    _write_json_atomic(os.path.join(out_dir, "manifest.json"), manifest)
     return manifest
 
 
-if __name__ == "__main__":
+
+
+def _clamp_int(value, default, low, high):
+    if isinstance(value, bool):
+        value = default
+    try:
+        n = int(value)
+    except (TypeError, ValueError, OverflowError):
+        n = default
+    if not math.isfinite(float(n)):
+        n = default
+    return min(max(n, low), high)
+
+
+def _clamp_float(value, default, low, high):
+    try:
+        f = float(value)
+    except (TypeError, ValueError, OverflowError):
+        f = default
+    if not math.isfinite(f):
+        f = default
+    return min(max(f, low), high)
+
+
+def _clean_text(value, max_len=2000):
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        value = str(value)
+    value = "".join(ch for ch in value if ch >= " " or ch == "\t")
+    value = re.sub(r"\s+", " ", value).strip()
+    return value[:max_len]
+
+
+def _safe_id(job):
+    if isinstance(job, dict):
+        raw = job.get("id")
+    else:
+        raw = None
+    if not isinstance(raw, str):
+        raw = ""
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", raw)[:64]
+    return safe or "reel"
+
+
+_TOKEN_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+_BEARER_RE = re.compile(r"(?i)(?<=\b)bearer\s+[A-Za-z0-9._\-]{4,}")
+
+
+_PROVIDER_TOKEN_RE = re.compile(
+    r"(?i)\b(?:hf_[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{10,}|"
+    r"github_pat_[A-Za-z0-9_\-]{20,})\b")
+
+
+_HEX_RE = re.compile(r"(?i)\b[0-9a-f]{32,}\b")
+
+
+_UNIX_PATH_RE = re.compile(r"(?i)(/[A-Za-z0-9_\-./@+~]{2,})")
+
+
+_WIN_PATH_RE = re.compile(r"(?i)[A-Za-z]:\\[^\s\"']*")
+
+
+def _scrub_secrets(value):
+    if value is None:
+        return ""
+    text = str(value)
+    text = _BEARER_RE.sub("<redacted-token>", text)
+    text = _PROVIDER_TOKEN_RE.sub("<redacted-token>", text)
+    text = _HEX_RE.sub("<redacted-hex>", text)
+    text = _UNIX_PATH_RE.sub("<path>", text)
+    text = _WIN_PATH_RE.sub("<path>", text)
+    return text.strip()
+
+
+def _valid_token(token):
+    if token is None:
+        return False
+    if not isinstance(token, str):
+        return False
+    token = token.strip()
+    if not token or len(token) > 2048:
+        return False
+    if "\n" in token or "\r" in token or "\x00" in token:
+        return False
+    return bool(_TOKEN_RE.match(token))
+
+
+def _ensure_real_photo_prompt(text):
+    # Batch-6 sudhaar: draft wala sirf clean karta tha, real-life
+    # photo style gayab ho gaya tha — asal rule (real_photo_rules)
+    # se hi guzaro, painting/stock band barkarar.
+    text = _clean_text(text, 2000)
+    if not text:
+        text = HERO_SCENES["song"]
+    return ensure_real_photo_prompt(text)
+
+
+ACE_HOST = __import__("urllib.parse", fromlist=["urlparse"]).urlparse(ACE_SPACE).netloc
+
+
+def _env_dict(env):
+    if env is None:
+        return os.environ
+    if isinstance(env, Mapping):
+        return env
+    return {}
+
+
+def _read_capped(resp, max_bytes):
+    chunks = []
+    total = 0
+    while True:
+        room = max_bytes - total + 1
+        if room <= 0:
+            raise RuntimeError("response too large")
+        chunk = resp.read(min(65536, room))
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise RuntimeError("response too large")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+class _AceRedirectHandler(urllib.request.HTTPRedirectHandler):
+    max_redirections = 3
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        try:
+            new = urllib.parse.urlparse(newurl)
+            old = urllib.parse.urlparse(req.full_url)
+        except Exception:
+            return None
+        if (new.scheme != "https" or new.netloc != old.netloc
+                or new.username or new.password or new.port):
+            return None
+        new_req = urllib.request.Request(newurl, headers=dict(req.headers))
+        # Same host only; Authorization is safe to keep, but revalidate.
+        if "Authorization" in new_req.headers:
+            new_req.headers["Authorization"] = req.headers.get("Authorization")
+        return new_req
+
+
+def _bounded_opener():
+    import urllib.request
+    return urllib.request.build_opener(
+        _AceRedirectHandler(), urllib.request.ProxyHandler({}))
+
+
+def _urlopen_capped(req, timeout, max_bytes):
+    opener = _bounded_opener()
+    resp = opener.open(req, timeout=timeout)
+    try:
+        return _read_capped(resp, max_bytes)
+    finally:
+        resp.close()
+
+
+def _resolve_audio_url(audio):
+    if not isinstance(audio, dict):
+        raise RuntimeError("invalid audio object")
+    raw = audio.get("url") or audio.get("path") or ""
+    if not isinstance(raw, str):
+        raw = str(raw)
+    if raw.startswith("/"):
+        raw = ACE_SPACE + raw
+    try:
+        parsed = urllib.parse.urlparse(raw)
+    except Exception:
+        raise RuntimeError("invalid audio URL")
+    if parsed.scheme != "https" or parsed.netloc != ACE_HOST:
+        raise RuntimeError("invalid audio host")
+    if parsed.username or parsed.password or parsed.port:
+        raise RuntimeError("invalid audio credentials")
+    if not parsed.path.startswith("/gradio_api/file="):
+        raise RuntimeError("invalid audio path")
+    import ipaddress
+    try:
+        ipaddress.ip_address(parsed.hostname)
+        raise RuntimeError("noncanonical IP host")
+    except ValueError:
+        pass
+    return raw
+
+
+def _audio_extension(audio):
+    name = (audio.get("orig_name") or audio.get("path") or "x.mp3")
+    if not isinstance(name, str):
+        name = str(name)
+    ext = os.path.splitext(name.split("?")[0])[1].lower()
+    if ext not in (".mp3", ".wav", ".ogg", ".flac"):
+        ext = ".mp3"
+    return ext
+
+
+def _atomic_write_bytes(path, data):
+    parent = os.path.dirname(os.path.abspath(path))
+    if os.path.islink(path):
+        raise RuntimeError("refusing symlink target")
+    tmp = f"{path}.tmp{uuid.uuid4().hex[:8]}"
+    try:
+        with open(tmp, "xb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    try:
+        dfd = os.open(parent, os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        pass
+
+
+def _fit_layout(line, kind):
+    from PIL import Image, ImageDraw
+
+    probe = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+    safe_x0, safe_x1 = SAFE["x0"], SAFE["x1"]
+    safe_y0, safe_y1 = SAFE["y0"], SAFE["y1"]
+    max_w = safe_x1 - safe_x0 - 40
+
+    text = _clean_text(line, 300)
+    words = text.split()
+    if not words:
+        words = [""]
+
+    min_font = _font(kind, 30)
+    for word in words:
+        if probe.textlength(word, font=min_font) > max_w:
+            raise ValueError(
+                f"word {word!r} does not fit inside safe zone even at "
+                "minimum font size")
+
+    chosen_font = None
+    chosen_rows = None
+    chosen_size = None
+
+    for size in range(82, 28, -3):
+        font = _font(kind, size)
+        space = probe.textlength(" ", font=font)
+
+        word_widths = [probe.textlength(word, font=font) for word in words]
+        if any(ww > max_w for ww in word_widths):
+            continue
+
+        rows = []
+        cur = []
+        cur_w = 0.0
+
+        for word, word_w in zip(words, word_widths):
+            if cur and cur_w + space + word_w > max_w:
+                rows.append((cur, cur_w))
+                cur, cur_w = [word], word_w
+            elif cur:
+                cur.append(word)
+                cur_w += space + word_w
+            else:
+                cur.append(word)
+                cur_w = word_w
+
+        if cur:
+            rows.append((cur, cur_w))
+
+        rows = [row for row in rows if row[0]]
+        if len(rows) > 2:
+            continue
+
+        line_h = int(size * 1.32)
+        if safe_y1 - line_h * len(rows) >= safe_y0:
+            chosen_font = font
+            chosen_rows = rows
+            chosen_size = size
+            break
+
+    if chosen_font is None:
+        chosen_size = 30
+        chosen_font = _font(kind, chosen_size)
+        space = probe.textlength(" ", font=chosen_font)
+        word_widths = [probe.textlength(word, font=chosen_font)
+                       for word in words]
+        rows = []
+        cur = []
+        cur_w = 0.0
+
+        for word, word_w in zip(words, word_widths):
+            if cur and cur_w + space + word_w > max_w:
+                rows.append((cur, cur_w))
+                cur, cur_w = [word], word_w
+            elif cur:
+                cur.append(word)
+                cur_w += space + word_w
+            else:
+                cur.append(word)
+                cur_w = word_w
+
+        if cur:
+            rows.append((cur, cur_w))
+        chosen_rows = rows or [([""], 0.0)]
+
+    line_h = int(chosen_size * 1.32)
+    y = safe_y1 - line_h * len(chosen_rows)
+    out = []
+
+    for row, row_w in chosen_rows:
+        if not row_w:
+            row_w = sum(probe.textlength(word, font=chosen_font)
+                        for word in row) + space * (len(row) - 1)
+        x = (safe_x0 + safe_x1) / 2 - row_w / 2
+        placed = []
+        for word in row:
+            word_w = probe.textlength(word, font=chosen_font)
+            placed.append({
+                "word": word,
+                "x": round(x),
+                "y": y,
+                "w": round(word_w),
+                "h": line_h,
+            })
+            x += word_w + space
+        out.append(placed)
+        y += line_h
+
+    return out, chosen_size
+
+
+_MAX_IMAGE_FILE = 80 * 1024 * 1024
+
+
+def _safe_image_file(path):
+    if not isinstance(path, str):
+        return False
+    try:
+        if os.path.islink(path):
+            return False
+        if not os.path.isfile(path):
+            return False
+        return os.path.getsize(path) <= _MAX_IMAGE_FILE
+    except OSError:
+        return False
+
+
+def _read_route_safe(path):
+    try:
+        if os.path.islink(path):
+            return None
+        if os.path.getsize(path) > 2048:
+            return None
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            data = fh.read(2048)
+        return _clean_text(data, 256) or None
+    except OSError:
+        return None
+
+
+
+
+def _strict_int(value, name, low=None, high=None):
+    """Return an int, rejecting bools, non-ints, NaN/Inf, and out-of-range
+    values.  Failure raises TypeError/ValueError and never silently clamps."""
+    if isinstance(value, bool):
+        raise TypeError(f"{name} must be an integer, not bool")
+    if not isinstance(value, int):
+        raise TypeError(f"{name} must be an integer, got {type(value).__name__}")
+    if low is not None and value < low:
+        raise ValueError(f"{name} must be >= {low}")
+    if high is not None and value > high:
+        raise ValueError(f"{name} must be <= {high}")
+    return value
+
+
+def _strict_float(value, name, low=None, high=None, exclude_zero=False):
+    """Return a finite float, rejecting bools, non-numbers, NaN/Inf, and
+    out-of-range values."""
+    if isinstance(value, bool):
+        raise TypeError(f"{name} must be a number, not bool")
+    if not isinstance(value, (int, float)):
+        raise TypeError(f"{name} must be a number, got {type(value).__name__}")
+    f = float(value)
+    if not math.isfinite(f):
+        raise ValueError(f"{name} must be finite")
+    if low is not None and f < low:
+        raise ValueError(f"{name} must be >= {low}")
+    if high is not None and f > high:
+        raise ValueError(f"{name} must be <= {high}")
+    if exclude_zero and f == 0:
+        raise ValueError(f"{name} must not be zero")
+    return f
+
+
+def _strict_nonempty_str(value, name, max_len=None):
+    if not isinstance(value, str):
+        raise TypeError(f"{name} must be a string, got {type(value).__name__}")
+    if not value.strip():
+        raise ValueError(f"{name} must not be empty")
+    if max_len is not None and len(value) > max_len:
+        raise ValueError(f"{name} exceeds maximum length {max_len}")
+    return value
+
+
+KNOWN_KINDS = {"song", "shayari", "bakchodi", "editing", "ramtech", "snap"}
+
+
+
+
+_PATH_RE = re.compile(r'(?<![\w.-])(?:/[^\s:]+)+(?![^\s:]*\w)')
+
+
+def _scrub_error(msg: str) -> str:
+    """Replace absolute paths with '<path>' in error strings."""
+    return _PATH_RE.sub('<path>', msg)
+
+
+def _finite_float(value, name):
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name} must be numeric")
+    if not math.isfinite(v):
+        raise ValueError(f"{name} must be finite")
+    return v
+
+
+def _atomic_write_wav(out_path, channels, sampwidth, framerate, frames):
+    """Write WAV atomically, refusing to follow symlinks on out_path."""
+    out_path = os.path.abspath(out_path)
+    d = os.path.dirname(out_path)
+    os.makedirs(d, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(suffix='.wav', dir=d)
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            with wave.open(f, 'wb') as wf:
+                wf.setnchannels(channels)
+                wf.setsampwidth(sampwidth)
+                wf.setframerate(framerate)
+                wf.writeframes(frames)
+        os.replace(tmp, out_path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _read_wav_stereo(path):
+    """Decode any audio to stereo float32 (n,2), strict and fast."""
+    try:
+        proc = subprocess.run(
+            ['ffmpeg', '-v', 'error', '-i', path,
+             '-f', 'f32le', '-ar', '44100', '-ac', '2', '-'],
+            capture_output=True, timeout=30, check=False)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError('ffmpeg timeout while decoding audio')
+    if proc.returncode != 0:
+        msg = (proc.stderr or b'').decode('utf-8', errors='replace').strip()
+        raise RuntimeError('ffmpeg decode failed: ' + _scrub_error(msg))
+    raw = proc.stdout
+    if len(raw) % 8 != 0:
+        raise RuntimeError('ffmpeg produced invalid stereo frames')
+    import numpy as np
+    return np.frombuffer(raw, dtype=np.float32).reshape(-1, 2).copy()
+
+
+def _safe_cache_file(path, min_size, max_size=50_000_000):
+    """Return True if path exists, is not a symlink, and size in range."""
+    if not os.path.exists(path):
+        return False
+    if os.path.islink(path):
+        return False
+    try:
+        sz = os.path.getsize(path)
+    except OSError:
+        return False
+    return min_size <= sz <= max_size
+
+
+def _safe_assets_dir(assets_dir):
+    if not isinstance(assets_dir, str) or not assets_dir:
+        raise ValueError('assets_dir must be a non-empty string')
+    return os.path.abspath(assets_dir)
+
+
+
+
+_MAX_LINE_LENGTH = 2000
+
+
+_MIN_LINE_SECONDS = 0.1
+
+
+_MAX_LINE_SECONDS = 300.0
+
+
+_FFMPEG_TIMEOUT = 600
+
+
+_SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$")
+
+
+def _is_safe_name(name):
+    return isinstance(name, str) and _SAFE_NAME_RE.fullmatch(name) is not None
+
+
+def _reject_symlinks_in(path):
+    current = os.path.abspath(path)
+    parts = []
+    while True:
+        parts.append(current)
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        current = parent
+    for part in reversed(parts):
+        if os.path.islink(part):
+            raise ValueError("symlink in path is not allowed")
+
+
+def _prepare_out_dir(out_dir):
+    if not isinstance(out_dir, str) or not out_dir:
+        raise ValueError("invalid output directory")
+    _reject_symlinks_in(out_dir)
+    os.makedirs(out_dir, exist_ok=True)
+    _reject_symlinks_in(out_dir)
+    return os.path.abspath(out_dir)
+
+
+def _safe_output_path(out_dir, name):
+    if not _is_safe_name(name):
+        raise ValueError("unsafe output filename")
+    out_dir = os.path.abspath(out_dir)
+    target = os.path.join(out_dir, name)
+    target_real = os.path.realpath(target)
+    out_real = os.path.realpath(out_dir)
+    if os.path.commonpath([out_real, target_real]) != out_real:
+        raise ValueError("unsafe output path")
+    if os.path.islink(target):
+        raise ValueError("output symlink not allowed")
+    return target
+
+
+def _validate_line_seconds(line_seconds):
+    if line_seconds is None:
+        return None
+    if isinstance(line_seconds, bool) or not isinstance(line_seconds, (int, float)):
+        raise ValueError("line_seconds must be a finite number")
+    value = float(line_seconds)
+    if not math.isfinite(value) or value < _MIN_LINE_SECONDS or value > _MAX_LINE_SECONDS:
+        raise ValueError("line_seconds is outside the allowed range")
+    return value
+
+
+def _validate_lines(lines):
+    if not isinstance(lines, list) or not lines:
+        raise ValueError("lines must be a non-empty list")
+    result = []
+    for i, line in enumerate(lines):
+        if not isinstance(line, str):
+            raise ValueError(f"line {i} is not text")
+        if not line.strip():
+            raise ValueError(f"line {i} is empty")
+        if len(line) > _MAX_LINE_LENGTH:
+            raise ValueError(f"line {i} is too long")
+        for ch in line:
+            if ord(ch) < 32 or ord(ch) == 127:
+                raise ValueError(f"line {i} contains control characters")
+        result.append(line)
+    return result
+
+
+def _finite_duration(value, label):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{label} must be a finite number")
+    number = float(value)
+    if not math.isfinite(number) or number <= 0:
+        raise ValueError(f"{label} must be finite and positive")
+    return number
+
+
+def _validate_gate(gate):
+    if not isinstance(gate, dict):
+        raise ValueError("quality gate is malformed")
+    ok = gate.get("ok")
+    if not isinstance(ok, bool):
+        raise ValueError("quality gate ok must be boolean")
+    return gate
+
+
+def _scrub_text(text):
+    s = str(text)
+    home = os.path.expanduser("~")
+    if home and home != "~":
+        s = s.replace(home, "~")
+    return s
+
+
+def _viable_existing_audio(candidate, out_dir):
+    if not isinstance(candidate, str) or not candidate:
+        return None
+    if not os.path.isabs(candidate):
+        candidate = os.path.join(out_dir, candidate)
+    if os.path.islink(candidate):
+        return None
+    if not os.path.isfile(candidate):
+        return None
+    candidate_real = os.path.realpath(candidate)
+    out_real = os.path.realpath(out_dir)
+    if os.path.commonpath([out_real, candidate_real]) != out_real:
+        return None
+    return candidate
+
+
+def _write_json_atomic(path, data):
+    out_dir = os.path.dirname(os.path.abspath(path))
+    _reject_symlinks_in(out_dir)
+    fd, tmp = tempfile.mkstemp(dir=out_dir, prefix=".manifest-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def main(argv=None):
     # istemaal: reel_factory.py [out_dir] [--only snap-shayari]
     #           [--out-name snap-shayari-v2] [--force-image]
-    args = sys.argv[1:]
+    args = list(sys.argv[1:] if argv is None else argv)
     only = out_name = None
     if "--force-image" in args:
         os.environ["REEL_FACTORY_FORCE_IMAGE"] = "1"
         args.remove("--force-image")
+
     for flag in ("--only", "--out-name"):
         if flag in args:
             i = args.index(flag)
+            if i + 1 >= len(args):
+                raise ValueError(f"{flag} needs a value")
+            value = args[i + 1]
             if flag == "--only":
-                only = args[i + 1]
+                only = value
             else:
-                out_name = args[i + 1]
+                out_name = value
             del args[i:i + 2]
+
+    if len(args) > 1:
+        raise ValueError("too many positional arguments")
+
     out = args[0] if args else os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "..", "output",
         "reel_queue_14dec_v2")
-    run(os.path.abspath(out), only=only, out_name=out_name)
+    return run(os.path.abspath(out), only=only, out_name=out_name)
+
+
+if __name__ == "__main__":
+    main()

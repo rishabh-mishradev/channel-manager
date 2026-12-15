@@ -5,41 +5,62 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+
+# Cancel older runs on same ref (safe for tests)
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
+
 jobs:
   offline-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
+
       - name: Render deps (ffmpeg + fonts)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg fonts-dejavu-core fonts-noto-core
+          # TODO: Pin pillow and numpy to exact versions after verification
+          # Currently NOT VERIFIED — do not use in production without pinning.
           python -m pip install -q pillow numpy
+
       - name: Pipeline tests (offline)
         run: |
           fail=0; pass=0; total=0
+          TIMEOUT_SECS=300
           for f in pipeline/tests/test_*.py; do
+            # Fail if glob matches nothing
+            [ -e "$f" ] || { echo "No pipeline test files found"; exit 1; }
             total=$((total+1)); echo "== $f"
-            if python "$f"; then pass=$((pass+1)); else fail=$((fail+1)); fi
+            if timeout $TIMEOUT_SECS python "$f"; then pass=$((pass+1)); else fail=$((fail+1)); fi
           done
-          echo "PIPELINE TOTALS: $pass/$total file PASS, $fail FAIL" | tee -a "$GITHUB_STEP_SUMMARY"
-          [ "$fail" -eq 0 ]
+          echo "PIPELINE TOTALS: $pass/$total file PASS, $fail FAIL (SHA: $GITHUB_SHA)" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$fail" -eq 0 ] && [ "$total" -gt 0 ]
+
       - name: JS tests (offline)
         if: always()
         run: |
           fail=0; pass=0; total=0
+          TIMEOUT_SECS=300
           for f in tests/*.test.js; do
+            [ -e "$f" ] || { echo "No JS test files found"; exit 1; }
             total=$((total+1)); echo "== $f"
-            if node "$f"; then pass=$((pass+1)); else fail=$((fail+1)); fi
+            if timeout $TIMEOUT_SECS node "$f"; then pass=$((pass+1)); else fail=$((fail+1)); fi
           done
-          echo "JS TOTALS: $pass/$total file PASS, $fail FAIL" | tee -a "$GITHUB_STEP_SUMMARY"
-          [ "$fail" -eq 0 ]
+          echo "JS TOTALS: $pass/$total file PASS, $fail FAIL (SHA: $GITHUB_SHA)" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$fail" -eq 0 ] && [ "$total" -gt 0 ]

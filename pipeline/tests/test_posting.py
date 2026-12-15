@@ -69,7 +69,7 @@ def main():
     check("yt asal raasta session", not r["dry_run"] and "upload_session" in r)
     r = posting.yt_analytics("snap", "2026-12-01", "2026-12-14", opener=stub)
     check("yt analytics rows", r["rows"] == [{"video": "v1", "views": 10}])
-    r = posting.ig_insights("snap", media_id="m1", opener=stub)
+    r = posting.ig_insights("snap", media_id="12345", opener=stub)
     check("ig insights data", r["data"][0]["name"] == "views")
 
     # galat channel + wiring status value nahi dikhata
@@ -93,10 +93,16 @@ def main():
     _post0 = {"id": "p1", "channel": "snap", "platform": "", "destinations": ["youtube", "instagram"], "status": "APPROVED",
               "title": "T", "caption": "cap #x",
               "media_url": "https://cdn.example/reel.mp4",
-              "scheduleDate": "2026-01-01", "scheduleTime": "19:00",
+              "scheduleDate": "2026-12-17", "scheduleTime": "19:00",
               "asset_sha256": _cm.asset_sha(b"x" * 20000)}
     _post0["approval_fingerprint"] = _cm.approval_sha(_post0)
-    _st = {"posts": [_post0]}
+    # Phase 7: per-destination approval + dono taale lazmi
+    _post0["approval_records"] = {
+        "snap:youtube": {"approved": True,
+                         "fingerprint": _post0["approval_fingerprint"]},
+        "snap:instagram": {"approved": True,
+                           "fingerprint": _post0["approval_fingerprint"]}}
+    _st = {"posts": [_post0], "postingFinalOk": True}
     _calls = {"yt": 0, "ig": 0}
     def _yt(*a, **k):
         _calls["yt"] += 1

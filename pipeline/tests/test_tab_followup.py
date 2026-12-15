@@ -44,8 +44,8 @@ class TabFollowup(unittest.TestCase):
 
     def test_editing_intake_and_ken_burns(self):
         with tempfile.TemporaryDirectory() as d:
-            open(os.path.join(d, "raw1.jpg"), "w").close()
-            open(os.path.join(d, "edited1.jpg"), "w").close()
+            open(os.path.join(d, "raw1.jpg"), "wb").write(b"raw")
+            open(os.path.join(d, "edited1.jpg"), "wb").write(b"edited")
             self.assertTrue(editing_intake(d)["ready"])
             import subprocess
             img = os.path.join(d, "scene.png")

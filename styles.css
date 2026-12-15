@@ -636,3 +636,12 @@ body.ff-no-anim .stage-empty::before,body.ff-no-anim .card.meta::before{animatio
 .media-preview audio{width:100%;display:block;margin-top:8px}
 .media-thumb{width:100%;max-height:320px;object-fit:cover;border-radius:14px;display:block}
 .media-empty{margin:10px 0;padding:12px;border:1px dashed var(--line,#d8c9b8);border-radius:14px;color:var(--muted,#7a6a5c);font-size:14px}
+
+/* --- Strict CSP utility (inline style= ki jagah, batch15 lane E) --- */
+.mt-6{margin-top:6px}
+.mt-8{margin-top:8px}
+.mt-10{margin-top:10px}
+.pre-line{white-space:pre-line}
+.text-red{color:var(--red)}
+.overflow-x-auto{overflow-x:auto}
+.progress i{width:0}

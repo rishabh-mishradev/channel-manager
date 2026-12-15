@@ -151,7 +151,8 @@ class QualityBar(unittest.TestCase):
         self.assertTrue(any("awaaz nahi" in r for r in gate["reasons"]))
         gate2 = rf.quality_gate(scenes, rf.SHAYARI, "shayari",
                                 {"voice": True, "mix_peak": 0.9,
-                                 "bed_peak_dbfs": -25.9})
+                                 "bed_peak_dbfs": -25.9,
+                                 "voice_line_durations": [2.0]*4})
         self.assertTrue(gate2["ok"], gate2["reasons"])
 
     def test_bed_ducked_under_voice(self):
@@ -210,7 +211,8 @@ class AceIntegration14Dec(unittest.TestCase):
 
     def test_current_lyrics_default_rishabh(self):
         os.environ.pop("ACE_LYRICS", None)
-        self.assertEqual(rf.current_lyrics(), rf.LYRICS)
+        self.assertEqual(rf.current_lyrics(), [])
+        self.assertEqual(rf.current_lyrics(allow_legacy_sample=True), rf.LYRICS)
 
     def test_current_lyrics_env_new_song(self):
         os.environ["ACE_LYRICS"] = "Pehli line|Dusri line"

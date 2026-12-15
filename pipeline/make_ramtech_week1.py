@@ -7,17 +7,21 @@ khaas shabd accent rang mein, aakhir mein Comment DEMO hook.
 Nakli number/metrics kahin nahi. Personal photo nahi.
 Output: output/batch_week1/
 """
+import os as _os_guard
+from legacy_guard import require_legacy_optin as _require_legacy_optin
+_require_legacy_optin(_os_guard.path.basename(__file__))
 import math, os, subprocess, time
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 W, H, FPS, SR = 1080, 1920, 24, 44100
-BASE = os.path.expanduser("~/workspace/management_app/output/batch_week1")
+import legacy_paths as lp
+BASE = lp.output_dir("batch_week1")
 ASSETS = os.path.join(BASE, "assets")
-TUNNEL = os.path.expanduser("~/workspace/management_app/pipeline/edge_tts_tunnel.py")
-PY = "/tmp/ttsvenv/bin/python"
-FB = "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"
-FR = "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"
+TUNNEL = lp.tunnel_path()
+PY = lp.tts_python()
+FB = lp.font_path("NotoSans-Bold.ttf")
+FR = lp.font_path("NotoSans-Regular.ttf")
 os.makedirs(ASSETS, exist_ok=True)
 os.makedirs(os.path.join(BASE, "frames"), exist_ok=True)
 

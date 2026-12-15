@@ -277,7 +277,7 @@ check("6 migrate: backend media/generation/posted field udte nahi", () => {
 /* 3 — sw.js cache suraksha (static + asal simulation) */
 check("3 sw.js: same-origin + r.ok + basic hi cache, version badha", async () => {
   const sw = fs.readFileSync(path.join(__dirname, "..", "sw.js"), "utf8");
-  assert.ok(sw.includes('const CACHE="mgmt-v18"'));
+  assert.ok(sw.includes('const CACHE="mgmt-v19"'));
   assert.ok(sw.includes("url.origin!==self.location.origin"));
   assert.ok(sw.includes("r.ok") && sw.includes('r.type==="basic"'));
   assert.ok(sw.includes('e.request.method!=="GET"'));
@@ -353,7 +353,7 @@ check("#7 cloud row user-id based + legacy migration sync tootta nahi", async ()
     calls.push({ url: String(url), method: (opts && opts.method) || "GET", body: opts && opts.body });
     if (String(url).includes("id=eq.user-uuid-1")) return { ok: true, status: 200, json: async () => [] };
     if (String(url).includes("id=eq.rishabh")) return { ok: true, status: 200, json: async () => [{ data: legacyData }] };
-    return { ok: true, status: 201, json: async () => ({}) };
+    return { ok: true, status: 201, json: async () => [{ id: "user-uuid-1", data: {}, updated_at: "2026-12-15T00:00:00.000Z" }] };
   };
   const seed = { mgmtAuth: JSON.stringify({ access_token: "tok", refresh_token: "ref",
     expiresAt: Date.now() + 3600e3, email: "a@b.c", user_id: "user-uuid-1" }) };
@@ -397,9 +397,9 @@ check("#7 UX7 logout race: in-flight sync logout ke baad data wapas nahi banata"
     updatedAt: "2999-01-01T00:00:00.000Z" };
   const fetchMock = async (url, opts) => {
     if (String(url).includes("/auth/v1/logout")) return { ok: true, status: 204, json: async () => ({}) };
-    if ((opts && opts.method) === "POST") return { ok: true, status: 201, json: async () => ({}) };
+    if ((opts && opts.method) === "POST") return { ok: true, status: 201, json: async () => [{ id: "user-uuid-1", data: {}, updated_at: "2026-12-15T00:00:00.000Z" }] };
     await gate; /* sync ka GET logout ke baad poora hoga */
-    return { ok: true, status: 200, json: async () => [{ data: cloudData }] };
+    return { ok: true, status: 200, json: async () => [{ data: cloudData, updated_at: "2026-12-15T00:00:00.000Z" }] };
   };
   const seed = { mgmtAuth: JSON.stringify({ access_token: "tok", refresh_token: "ref",
       expiresAt: Date.now() + 3600e3, email: "a@b.c", user_id: "user-uuid-1" }),
@@ -422,9 +422,9 @@ check("#7 UX7 cloud: khaali {} user row legacy migration ko nahi rokti", async (
     updatedAt: "2020-01-01T00:00:00.000Z" };
   const fetchMock = async (url, opts) => {
     calls.push({ url: String(url), method: (opts && opts.method) || "GET", body: opts && opts.body });
-    if (String(url).includes("id=eq.user-uuid-1")) return { ok: true, status: 200, json: async () => [{ data: {} }] };
+    if (String(url).includes("id=eq.user-uuid-1")) return { ok: true, status: 200, json: async () => [{ data: {}, updated_at: "2026-12-15T00:00:00.000Z" }] };
     if (String(url).includes("id=eq.rishabh")) return { ok: true, status: 200, json: async () => [{ data: legacyData }] };
-    return { ok: true, status: 201, json: async () => ({}) };
+    return { ok: true, status: 201, json: async () => [{ id: "user-uuid-1", data: {}, updated_at: "2026-12-15T00:00:00.000Z" }] };
   };
   const seed = { mgmtAuth: JSON.stringify({ access_token: "tok", refresh_token: "ref",
     expiresAt: Date.now() + 3600e3, email: "a@b.c", user_id: "user-uuid-1" }) };
@@ -432,8 +432,12 @@ check("#7 UX7 cloud: khaali {} user row legacy migration ko nahi rokti", async (
   await t.syncNow();
   assert.ok(calls.some(c => c.url.includes("id=eq.rishabh")), "legacy padhi hi nahi gayi");
   assert.ok(t.getDb().posts.some(p => p.title === "Legacy asal"), "legacy data app mein nahi aaya");
-  const post = calls.find(c => c.method === "POST");
-  assert.ok(post && JSON.parse(post.body).id === "user-uuid-1", "migration push user row par nahi gaya");
+  /* Khaali user row maujood hai — migration push CAS PATCH se jayega,
+     token filter ke saath, blind POST nahi (15 Dec app-side CAS). */
+  const patch = calls.find(c => c.method === "PATCH");
+  assert.ok(patch && patch.url.includes("id=eq.user-uuid-1") &&
+    decodeURIComponent(patch.url).includes("updated_at=eq.2026-12-15T00:00:00.000Z"),
+    "migration CAS push user row par nahi gaya: " + JSON.stringify(calls));
 });
 check("#7 UX7 cloud: updatedAt bina wala cloud data seed se dabta nahi + JWT sub", async () => {
   const calls = [];
@@ -441,8 +445,8 @@ check("#7 UX7 cloud: updatedAt bina wala cloud data seed se dabta nahi + JWT sub
     replies: [], trends: [], shayari: [], paused: {}, usage: {} };
   const fetchMock = async (url, opts) => {
     calls.push({ url: String(url), method: (opts && opts.method) || "GET", body: opts && opts.body });
-    if ((opts && opts.method) === "POST") return { ok: true, status: 201, json: async () => ({}) };
-    return { ok: true, status: 200, json: async () => [{ data: cloudData }] };
+    if ((opts && opts.method) === "POST") return { ok: true, status: 201, json: async () => [{ id: "user-uuid-1", data: {}, updated_at: "2026-12-15T00:00:00.000Z" }] };
+    return { ok: true, status: 200, json: async () => [{ data: cloudData, updated_at: "2026-12-15T00:00:00.000Z" }] };
   };
   /* user_id nahi, sirf JWT sub (padding bina wala base64url) */
   const payload = Buffer.from(JSON.stringify({ sub: "jwt-user-42" })).toString("base64url");
@@ -539,7 +543,7 @@ check("milan sync: generation_jobs + nightlyAnalytics cloud push mein jate hain"
   const calls = [];
   const fetchMock = async (url, opts) => {
     calls.push({ url: String(url), method: (opts && opts.method) || "GET", body: opts && opts.body });
-    if ((opts && opts.method) === "POST") return { ok: true, status: 201, json: async () => ({}) };
+    if ((opts && opts.method) === "POST") return { ok: true, status: 201, json: async () => [{ id: "user-uuid-1", data: {}, updated_at: "2026-12-15T00:00:00.000Z" }] };
     return { ok: true, status: 200, json: async () => [] };
   };
   const seed = { mgmtAuth: JSON.stringify({ access_token: "tok", refresh_token: "ref",
@@ -568,5 +572,5 @@ check("milan sync: generation_jobs + nightlyAnalytics cloud push mein jate hain"
 })();
 // pipeline trigger/status card (14 Dec)
 const appSrc=require('fs').readFileSync(__dirname+'/../app.js','utf8');
-console.assert(appSrc.includes('backendStatusCard')&&appSrc.includes('actions/workflows/nightly.yml')&&appSrc.includes('16 Dec 2026 tak band'),'pipeline status card');
+console.assert(appSrc.includes('backendStatusCard')&&appSrc.includes('actions/workflows/nightly.yml')&&appSrc.includes('17 Dec 2026 IST se pehle band'),'pipeline status card');
 console.log('PASS pipeline status/trigger card + posting taala dikhta hai');

@@ -9,6 +9,9 @@ ladki safed dress), har shot Ken Burns movement, beat par cut, cut par light lea
 lyrics shabd-dar-shabd sunehre highlight ke saath.
 Output: output/system_v3/tirchi_tirchi_anime_reel.mp4 (1080x1920 Full HD)
 """
+import os as _os_guard
+from legacy_guard import require_legacy_optin as _require_legacy_optin
+_require_legacy_optin(_os_guard.path.basename(__file__))
 import math, os, random, subprocess, sys
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 

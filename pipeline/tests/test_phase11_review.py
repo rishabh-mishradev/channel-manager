@@ -35,7 +35,8 @@ def test_novelty_fail_closed():
     assert not cm.novelty_gate(st, "galat", script="x")["ok"]
     src = open(os.path.join(os.path.dirname(__file__),"..",
         "generation_jobs.py")).read()
-    assert 'if not _nov["ok"]:' in src  # repeat-shart wala fail-open gaya
+    # batch-8: reserve result par strict fail-closed jaanch
+    assert '_nov_res.get("ok") is True' in src
 
 def test_asset_registry_sha_cross_channel():
     st = {}

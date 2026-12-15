@@ -13,18 +13,22 @@ V7 niyam (research: taht-ul-lafz, Faraz wala restraint):
 - Visual: peeche mahaul picture, ek hi line, shabd awaaz ke saath badhta hai.
 Output: output/system_v8/
 """
+import os as _os_guard
+from legacy_guard import require_legacy_optin as _require_legacy_optin
+_require_legacy_optin(_os_guard.path.basename(__file__))
 import os, subprocess, sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageEnhance
 
 W, H, FPS, SR = 1080, 1920, 24, 44100
-BASE = os.path.expanduser("~/workspace/management_app/output/system_v8")
+import legacy_paths as lp
+BASE = lp.output_dir("system_v8")
 ASSETS = os.path.join(BASE, "assets")
-V5A = os.path.expanduser("~/workspace/management_app/output/system_v5/assets")
-TUNNEL = os.path.expanduser("~/workspace/management_app/pipeline/edge_tts_tunnel.py")
-PY = "/tmp/ttsvenv/bin/python"
-SERIF_B = "/usr/share/fonts/truetype/noto/NotoSerifDevanagari-Bold.ttf"
-LAT_B = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+V5A = lp.legacy_assets()
+TUNNEL = lp.tunnel_path()
+PY = lp.tts_python()
+SERIF_B = lp.font_path("NotoSerifDevanagari-Bold.ttf")
+LAT_B = lp.font_path("DejaVuSans-Bold.ttf")
 os.makedirs(ASSETS, exist_ok=True)
 os.makedirs(os.path.join(BASE, "frames"), exist_ok=True)
 

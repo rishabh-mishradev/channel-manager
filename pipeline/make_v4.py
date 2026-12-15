@@ -11,6 +11,9 @@ System V4 sudhaar (Rishabh feedback 13 Dec):
    encode CRF 15. Source ki seema imaandari se report mein.
 Output: ~/workspace/management_app/output/system_v4/
 """
+import os as _os_guard
+from legacy_guard import require_legacy_optin as _require_legacy_optin
+_require_legacy_optin(_os_guard.path.basename(__file__))
 import math, os, random, subprocess, sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageEnhance, ImageOps

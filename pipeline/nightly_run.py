@@ -27,38 +27,75 @@ run fail nahi hota, par summary mein wajah saaf likhti hai. Secret
 value kabhi print/log nahi hoti.
 """
 import json
+import collections.abc
 import os
+import re
 import sys
+import tempfile
+from urllib.parse import urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import generation_jobs
 import supabase_sync
+import weekly_queue
 
 
 def _nightly_thumbnails(pack, env, uploader, out_dir, runner=None):
     """Har prompt ka thumbnail; URL prompt mein wapas (merge use IDEA
     post tak le jata hai). THUMBNAIL_NIGHTLY=true bina band — FLUX
     quota bina bole nahi jalega."""
-    if env.get("THUMBNAIL_NIGHTLY") != "true":
+    if not isinstance(env, collections.abc.Mapping) or env.get("THUMBNAIL_NIGHTLY") != "true":
         return []
+    if not isinstance(pack, dict):
+        return []
+    if not isinstance(out_dir, str) or not out_dir:
+        out_dir = "output/generation"
+    allowed = {"snap", "ramtech", "editing"}
     runner = runner or generation_jobs.make_prompt_thumbnail
     results = []
-    for pr in pack.get("prompts") or []:
+    prompts = pack.get("prompts")
+    if not isinstance(prompts, list):
+        prompts = []
+    for pr in prompts:
         if not isinstance(pr, dict):
             continue
-        thumb_dir = os.path.join(
-            out_dir, "thumbnails", str(pr.get("channel") or "snap"))
+        channel = pr.get("channel")
+        if channel not in allowed:
+            channel = "snap"
+        thumb_dir = os.path.join(out_dir, "thumbnails", channel)
         try:
             r = runner(pr, thumb_dir, env=env, uploader=uploader)
-        except Exception as e:  # noqa: BLE001 — thumbnail pack na roke
-            r = {"channel": pr.get("channel"),
-                 "generation_status": "blocked", "route": "",
-                 "note": f"thumbnail fail: {type(e).__name__}: {e}"[:300],
+        except Exception as e:  # noqa: BLE001
+            r = {"channel": channel, "generation_status": "blocked",
+                 "route": "", "note": f"thumbnail fail: {type(e).__name__}",
                  "artifact": "", "thumbnail_url": ""}
-        if r.get("thumbnail_url"):
-            pr["thumbnail_url"] = r["thumbnail_url"]
+        if not isinstance(r, dict):
+            r = {"channel": channel, "generation_status": "blocked",
+                 "route": "", "note": "thumbnail fail: non-dict return",
+                 "artifact": "", "thumbnail_url": ""}
+        url = r.get("thumbnail_url")
+        if isinstance(url, str) and url and _valid_thumbnail_url(url):
+            pr["thumbnail_url"] = url
+        else:
+            r["thumbnail_url"] = ""
         results.append(r)
     return results
+
+
+def _valid_thumbnail_url(url):
+    if not isinstance(url, str) or not url:
+        return False
+    if re.search(r'\s', url) or any(c in url for c in '\r\n\t'):
+        return False
+    try:
+        parts = urlparse(url)
+    except Exception:
+        return False
+    if parts.scheme != "https" or not parts.netloc:
+        return False
+    if parts.username or parts.password:
+        return False
+    return True
 
 
 TEST_REEL_LINES = ["Mohabbat ka khy kasur tha jalim",
@@ -73,45 +110,60 @@ SONG_LYRICS = ["Abhi shok ke liye likhta hu",
                "Kal yehi mohabbat ban jayegi"]
 
 
-def ensure_song_reel_job(state, env):
-    """Dispatch par song_reel queue seed system se (run #10 jad):
-    app mein haath se queue na ho toh gaana video kabhi banta hi
-    nahi tha, aur ACE step bhi skip ho jata tha. Din mein ek
-    song-reel post; done ho toh dobara nahi, blocked ho toh
-    dobara queue (retry), queued/running ho toh wahi chalega."""
-    if env.get("ENSURE_REEL_JOB") != "true":
-        return None
-    import datetime
-    today = datetime.date.today().isoformat()
-    job_id = f"song-reel-{today.replace('-', '')}"
-    for container in ("generation_jobs", "posts"):
-        for item in state.get(container) or []:
-            if isinstance(item, dict) and item.get("id") == job_id:
-                st = item.get("generation_status")
-                if st in ("done", "queued", "running"):
-                    return {"seeded": False, "id": job_id,
-                            "wajah": f"aaj ki song reel {st} hai"}
-    post = {"id": job_id, "channel": "snap", "platform": "", "destinations": ["youtube", "instagram"],
-            "title": "Gaana reel — Rishabh ke shabd",
-            "script": "\n".join(SONG_LYRICS), "lines": SONG_LYRICS,
-            "lyrics": "\n".join(SONG_LYRICS),
-            "description": "", "caption": "",
-            "source": "workflow_dispatch song seed", "rights": "green",
-            "status": "MAKING", "generation_status": "queued",
-            "generation_kind": "song_reel", "reel_kind": "song",
-            "requested_at": today}
-    state.setdefault("posts", [])
-    state["posts"] = [post] + [x for x in state["posts"]
-                      if not (isinstance(x, dict)
-                              and x.get("id") == job_id)]
-    # Purana blocked job record bhi hatao, warna find_queued_jobs
-    # post ko job ke peeche chhupa dega.
-    if isinstance(state.get("generation_jobs"), list):
-        state["generation_jobs"] = [
-            x for x in state["generation_jobs"]
-            if not (isinstance(x, dict) and x.get("id") == job_id)]
-    return {"seeded": True, "id": job_id}
+def _phase5_status(new_status, env):
+    """Naye status DB schema migration (Rishabh SQL kadam) ke baad hi;
+    tab tak flag-off par purana safe status + asal wajah alag field mein."""
+    if isinstance(env, collections.abc.Mapping) and \
+            env.get("PHASE5_NEW_STATUSES") == "true":
+        return new_status
+    return {"WAITING_FOR_LYRICS": "waiting",
+            "WAITING_FOR_VOCAL_REVIEW": "waiting",
+            "WAITING_FOR_LYRIC_ALIGNMENT": "waiting",
+            "QA_FAILED": "blocked"}.get(new_status, new_status)
 
+
+def ensure_song_reel_job(state, env):
+    """Weekly song seed: IST hafte mein ek master (snap-song-YYYY-Www),
+    canonical lyrics env ACE_LYRICS se; lyrics na hon toh
+    WAITING_FOR_LYRICS (flag-off: waiting) + state untouched — purana
+    gaana default dobara nahi. Done/queued/running dobara seed nahi,
+    blocked retry wahi job queued, alag lyrics CONFLICT overwrite nahi."""
+    if not isinstance(env, collections.abc.Mapping) or env.get("ENSURE_REEL_JOB") != "true":
+        return None
+    if not isinstance(state, dict):
+        return {"seeded": False, "id": "", "wajah": "invalid state"}
+    import song_factory
+    week_id = song_factory.weekly_song_id()
+    raw = env.get("ACE_LYRICS")
+    lines = []
+    if isinstance(raw, str) and raw.strip():
+        lines = [ln.strip() for ln in raw.replace("|", "\n").splitlines()
+                 if ln.strip()]
+    if not lines:
+        return {"seeded": False, "id": week_id,
+                "status": _phase5_status("WAITING_FOR_LYRICS", env),
+                "song_wait_status": "WAITING_FOR_LYRICS",
+                "wajah": "weekly gaane ke lyrics nahi diye — "
+                         "WAITING_FOR_LYRICS, purana gaana dobara nahi"}
+    try:
+        record = song_factory.canonical_lyrics_record(
+            lines, str(env.get("SONG_TITLE") or "Gaana — Rishabh ke shabd"))
+    except Exception as e:
+        return {"seeded": False, "id": week_id, "status": "blocked",
+                "wajah": f"canonical lyrics fail: {e}"[:300]}
+    if record.get("status") == "needs-pronunciation-review":
+        return {"seeded": False, "id": week_id,
+                "status": _phase5_status("WAITING_FOR_LYRICS", env),
+                "song_wait_status": "WAITING_FOR_LYRICS",
+                "wajah": "pronunciation review baaki hai — gaana seed nahi"}
+    result = song_factory.ensure_weekly_song_job(state, record)
+    out = {"seeded": bool(result.get("seeded")), "id": week_id,
+           "status": result.get("status")}
+    if result.get("status") == "CONFLICT":
+        out["wajah"] = "is hafte ka gaana alag lyrics se pehle se hai — overwrite band"
+    elif not out["seeded"]:
+        out["wajah"] = "is hafte ka gaana pehle se queued/done hai"
+    return out
 
 def ensure_reel_job(state, env, force=False):
     """ENSURE_REEL_JOB=true (workflow_dispatch) aur queue mein koi
@@ -120,22 +172,22 @@ def ensure_reel_job(state, env, force=False):
     saboot kabhi milta hi nahi tha (14 Dec, ChatGPT QA). Din mein ek
     hi test reel (id tareekh se), done ho chuka ho toh dobara nahi.
     Wapas seed summary ya None."""
-    if env.get("ENSURE_REEL_JOB") != "true":
+    if not isinstance(env, collections.abc.Mapping) or env.get("ENSURE_REEL_JOB") != "true":
         return None
+    if not isinstance(state, dict):
+        return {"seeded": False, "id": "", "wajah": "invalid state"}
     import datetime
     today = datetime.date.today().isoformat()
     job_id = f"test-reel-{today.replace('-', '')}"
-    # Run #3 jad (14 Dec): queue mein purane reel job hon toh seed
-    # ruk jata tha aur limit unhi par khatm — dispatch par MP4
-    # kabhi banta hi nahi tha. Ab test reel hamesha seed + sabse
-    # pehle chalegi (run_queued_jobs priority), purane job baad mein.
     for container in ("generation_jobs", "posts"):
-        for item in state.get(container) or []:
+        items = state.get(container)
+        if not isinstance(items, list):
+            continue
+        for item in items:
             if not force and isinstance(item, dict) \
                     and item.get("id") == job_id and \
                     item.get("generation_status") == "done":
-                return {"seeded": False,
-                        "wajah": "aaj ki test reel ban chuki hai"}
+                return {"seeded": False, "wajah": "aaj ki test reel ban chuki hai"}
     post = {"id": job_id, "channel": "snap", "platform": "", "destinations": ["youtube", "instagram"],
             "title": "Test reel — asal MP4 saboot",
             "script": "\n".join(TEST_REEL_LINES),
@@ -144,189 +196,350 @@ def ensure_reel_job(state, env, force=False):
             "status": "MAKING", "generation_status": "queued",
             "generation_kind": "reel", "reel_kind": "shayari",
             "requested_at": today}
-    state.setdefault("posts", [])
-    state["posts"] = [post] + [p for p in state["posts"]
-                      if not (isinstance(p, dict)
-                              and p.get("id") == job_id)]
+    posts = state.get("posts")
+    if not isinstance(posts, list):
+        posts = []
+    state["posts"] = [post] + [p for p in posts
+                      if not (isinstance(p, dict) and p.get("id") == job_id)]
     return {"seeded": True, "id": job_id}
 
 
 def run(env=None, pack=None, client=None, runners=None,
         out_dir="output/generation", pack_path="nightly-pack.json",
         summary_path="nightly-summary.json", thumbnail_runner=None):
-    env = env if env is not None else os.environ
+    if env is None:
+        env = os.environ
+    elif not isinstance(env, collections.abc.Mapping):
+        env = {}
     client = client or supabase_sync.SupabaseState(env=env)
+    if pack is not None and not isinstance(pack, dict):
+        pack = {}
     state = None
     if pack is None:
         from nightly_pack import build_pack
-        if client.ready:
-            state = client.fetch()
+        if getattr(client, "ready", None) is True:
+            try:
+                state = client.fetch()
+            except Exception as e:  # noqa: BLE001
+                state = {}
+                summary = {"pack_built": False, "error": type(e).__name__}
+                _write(summary_path, summary)
+                return summary
+            if not isinstance(state, dict):
+                state = {}
             hashes, hooks = supabase_sync.extract_histories(state)
             pack = build_pack(history=hashes, hook_history=hooks,
                               history_source="supabase-state",
                               posts=state.get("posts"))
         else:
             pack = build_pack()
+    if not isinstance(pack, dict):
+        pack = {}
+    prompts = pack.get("prompts") if isinstance(pack.get("prompts"), list) else []
+    reply_drafts = pack.get("replyDrafts") if isinstance(pack.get("replyDrafts"), list) else []
+    prompt_history = pack.get("promptHistory") if isinstance(pack.get("promptHistory"), list) else []
+    hook_history = pack.get("hookHistory") if isinstance(pack.get("hookHistory"), dict) else {}
     summary = {"pack_built": pack.get("built"),
-               "prompts": len(pack.get("prompts") or []),
-               "reply_drafts": len(pack.get("replyDrafts") or []),
+               "prompts": len(prompts),
+               "reply_drafts": len(reply_drafts),
                "posting": pack.get("posting"),
                "history_source": pack.get("historySource"),
                "history_note": pack.get("historyNote"),
-               "prompt_history": len(pack.get("promptHistory") or []),
-               "hook_history": {ch: len(h) for ch, h in
-                                (pack.get("hookHistory") or {}).items()},
+               "prompt_history": len(prompt_history),
+               "hook_history": {ch: (len(h) if isinstance(h, list) else 0)
+                                for ch, h in hook_history.items()},
                "thumbnails": [],
                "supabase": {"synced": False}, "generation_jobs": [],
                "posting_plans": []}
-
-    if not client.ready:
+    if getattr(client, "ready", None) is not True:
+        try:
+            missing = client.missing()
+            if not isinstance(missing, list):
+                missing = []
+        except Exception:
+            missing = []
         summary["supabase"] = {
             "synced": False, "skipped": True,
             "wajah": "GitHub Secret nahi hai: "
-                     + ", ".join(client.missing())
+                     + ", ".join(str(x) for x in missing)
                      + " — pack sirf artifact mein gaya, app mein "
                        "haath se import karna padega. Secret dalte hi "
                        "manual upload khatm ho jayega.",
             "secrets_present": {
-                "SUPABASE_URL": bool(client.url),
-                "SUPABASE_SERVICE_ROLE_KEY": bool(client._key)}}
+                "SUPABASE_URL": bool(getattr(client, "url", None)),
+                "SUPABASE_SERVICE_ROLE_KEY": bool(getattr(client, "_key", None))}}
         try:
             from telegram_alert import send_alert
-            summary["telegram_alert"] = {
-                k: v for k, v in send_alert(
-                    "nightly pack bana par Supabase sync skip — "
-                    "SUPABASE_URL/SERVICE_ROLE secret jaancho",
-                    kind="error").items() if k != "payload"}
+            alert = send_alert(
+                "nightly pack bana par Supabase sync skip — "
+                "SUPABASE_URL/SERVICE_ROLE secret jaancho",
+                kind="error")
+            if isinstance(alert, dict):
+                summary["telegram_alert"] = {
+                    k: v for k, v in alert.items() if k != "payload"}
+            else:
+                summary["telegram_alert"] = {"error": "non-dict alert"}
         except Exception as e:  # noqa: BLE001
-            summary["telegram_alert"] = {"error": str(e)[:200]}
-        # Supabase nahi toh thumbnail sirf artifact mein (URL nahi).
+            summary["telegram_alert"] = {"error": type(e).__name__}
+        if not isinstance(out_dir, str) or not out_dir:
+            out_dir = "output/generation"
         summary["thumbnails"] = _nightly_thumbnails(
             pack, env, None, out_dir, runner=thumbnail_runner)
         _write(pack_path, pack)
         _write(summary_path, summary)
         return summary
-
     if state is None:
-        state = client.fetch()
+        try:
+            state = client.fetch()
+        except Exception as e:  # noqa: BLE001
+            state = {}
+            summary["error"] = type(e).__name__
+            _write(summary_path, summary)
+            return summary
+        if not isinstance(state, dict):
+            state = {}
+    if not isinstance(out_dir, str) or not out_dir:
+        out_dir = "output/generation"
     summary["thumbnails"] = _nightly_thumbnails(
         pack, env, client.upload_media, out_dir,
         runner=thumbnail_runner)
-    state, merge_summary = supabase_sync.merge_pack_into_state(state, pack)
-    summary["merge"] = merge_summary
-    # Pehla upsert generation se pehle: lamba ACE/render timeout par
-    # bhi aaj ke prompt + dedupe/hook history state mein bach jayein,
-    # warna agle raat wahi prompt/hook phir banta.
-    client.upsert(state)
-
+    try:
+        state, merge_summary = supabase_sync.merge_pack_into_state(state, pack)
+        if not isinstance(state, dict):
+            state = {}
+        if not isinstance(merge_summary, dict):
+            merge_summary = {"error": "non-dict merge"}
+        summary["merge"] = merge_summary
+    except Exception as e:  # noqa: BLE001
+        summary["merge"] = {"error": type(e).__name__}
+        if not isinstance(state, dict):
+            state = {}
+    # Phase-6 weekly queue anchor: merge ke baad, pehle upsert se
+    # pehle — seeded posts usi upsert mein persist hon. Flag exact
+    # "true" module khud jaanchta hai; OFF par 0, state untouched.
+    try:
+        summary["weekly_queue_applied"] = weekly_queue.apply_weekly_plan(
+            state, env)
+    except Exception as e:  # noqa: BLE001
+        summary["weekly_queue_applied"] = 0
+        summary["weekly_queue_error"] = type(e).__name__
+    # batch15 monthly long planner: weekly ke baad, generation/posting se
+    # pehle, pehle upsert mein persist. Flag LONG_VIDEO_PLANNER_ENABLED
+    # exact "true" bina band (module khud jaanchta hai); publishing
+    # permission kabhi nahi, sirf planning slot.
+    try:
+        import long_video_planner as _lvp
+        summary["long_video_planner"] = _lvp.apply_monthly_long_plan(
+            state, env=env)
+    except Exception as e:  # noqa: BLE001
+        summary["long_video_planner"] = {
+            "applied": False, "added": [], "error": type(e).__name__,
+            "publishing_permission": False}
+    _first_upsert_failed = False
+    try:
+        client.upsert(state)
+    except Exception as e:  # noqa: BLE001
+        # WP11: pehla upsert fail = synced jhootha True kabhi nahi
+        _first_upsert_failed = True
+        summary["upsert_error"] = type(e).__name__
+        summary["supabase"] = {"synced": False,
+                               "first_upsert_error": type(e).__name__}
     _renew = getattr(client, "renew_signed_url", None)
-    summary["signed_url_renewal"] = (
-        supabase_sync.renew_signed_urls(state, _renew) if _renew
-        else {"renewed": 0, "failed": [], "skipped_no_path": 0})
+    if callable(_renew):
+        try:
+            summary["signed_url_renewal"] = supabase_sync.renew_signed_urls(state, _renew)
+        except Exception as e:  # noqa: BLE001
+            summary["signed_url_renewal"] = {"error": type(e).__name__}
+    else:
+        summary["signed_url_renewal"] = {"renewed": 0, "failed": [], "skipped_no_path": 0}
     summary["song_reel_seed"] = ensure_song_reel_job(state, env)
     try:
         import ramtech_p0 as _rp
-        summary["ramtech_weekly_seed"] = _rp.weekly_seed(state)
-    except Exception as e:
-        summary["ramtech_weekly_seed"] = {"error": str(e)[:200]}
-    # Test reel pehle se seed nahi: song reel MP4 de de toh dohra
-    # render/quota bekaar. Neeche MP4 na bane tabhi fallback seed.
+        ramp = _rp.weekly_seed(state)
+        if not isinstance(ramp, dict):
+            ramp = {"error": "non-dict return"}
+        summary["ramtech_weekly_seed"] = ramp
+    except Exception as e:  # noqa: BLE001
+        summary["ramtech_weekly_seed"] = {"error": type(e).__name__}
     uploader = client.upload_media
-    jobs = generation_jobs.run_queued_jobs(
-        state, out_dir, env=env, runners=runners, uploader=uploader,
-        on_status=lambda st: client.upsert(st))
-    summary["generation_jobs"] = jobs
-    # Run #10 jad: aaj ki test reel done thi, song job blocked hua,
-    # dispatch run mein MP4 ek bhi nahi bana aur ffprobe gate fail.
-    # Ab dispatch par MP4 na bane toh test reel force-seed karke
-    # ek aur chakkar — asal MP4 saboot har dispatch par milega,
-    # song blocked ki wajah summary mein saaf rahegi.
-    if env.get("ENSURE_REEL_JOB") == "true" and not any(
-            j["generation_status"] == "done"
-            and str(j.get("artifact") or "").endswith(".mp4")
-            for j in jobs):
-        summary["test_reel_seed"] = ensure_reel_job(state, env,
-                                                    force=True)
-        extra = generation_jobs.run_queued_jobs(
-            state, out_dir, env=env, runners=runners,
-            uploader=uploader, limit=1,
+    try:
+        jobs = generation_jobs.run_queued_jobs(
+            state, out_dir, env=env, runners=runners, uploader=uploader,
             on_status=lambda st: client.upsert(st))
+        if not isinstance(jobs, list):
+            jobs = [j for j in jobs] if jobs else []
+    except Exception as e:  # noqa: BLE001
+        jobs = [{"generation_status": "blocked", "note": type(e).__name__, "id": "unknown"}]
+    # sanitize jobs list
+    jobs = [j if isinstance(j, dict) else {"generation_status": "blocked", "note": "non-dict job", "id": "unknown"} for j in jobs]
+    summary["generation_jobs"] = jobs
+    if env.get("ENSURE_REEL_JOB") == "true" and not any(
+            str(j.get("generation_status")) == "done"
+            and str(j.get("artifact") or "").endswith(".mp4")
+            for j in jobs if isinstance(j, dict)):
+        summary["test_reel_seed"] = ensure_reel_job(state, env, force=True)
+        try:
+            extra = generation_jobs.run_queued_jobs(
+                state, out_dir, env=env, runners=runners,
+                uploader=uploader, limit=1,
+                on_status=lambda st: client.upsert(st))
+            if not isinstance(extra, list):
+                extra = []
+        except Exception as e:  # noqa: BLE001
+            extra = [{"generation_status": "blocked", "note": type(e).__name__, "id": "test-reel-"}]
+        extra = [x for x in extra if isinstance(x, dict)]
         jobs = jobs + [j for j in extra
                        if str(j.get("id") or "").startswith("test-reel-")]
         summary["generation_jobs"] = jobs
-    # Ledger table mein bhi hisaab (table na bani ho toh wajah, rukna nahi)
-    ledger = [client.upsert_generation_job(j) for j in jobs
-              if j["generation_status"] != "queued"]
-    if ledger:
-        summary["generation_ledger"] = {
-            "ok": sum(1 for x in ledger if x.get("ok")),
-            "errors": [x["error"] for x in ledger if not x.get("ok")]}
-    # Asset registry DB mein bhi (public.asset_registry) — table na
-    # bani ho toh summary mein saaf error, jhootha ok nahi.
+    # WP11: waiting sach summary mein — count + wajah + on_status error
+    _waiting_jobs = [j for j in jobs if str(
+        j.get("generation_status") or "").lower().startswith("waiting")]
+    summary["waiting_count"] = len(_waiting_jobs)
+    summary["waiting_reasons"] = [
+        {"id": j.get("id"), "status": j.get("generation_status"),
+         "reason": str(j.get("error") or j.get("note") or "")[:300]}
+        for j in _waiting_jobs]
+    summary["on_status_errors"] = [
+        {"id": j.get("id"), "error": str(j.get("on_status_error"))[:200]}
+        for j in jobs if j.get("on_status_error")]
+    # Phase-6 nightly_report wiring — flag exact "true" par hi,
+    # scrubbed text summary mein; OFF par kuch nahi judta.
+    if env.get("NIGHTLY_REPORT_ENABLED") == "true":
+        try:
+            import nightly_report as _nr
+            summary["phase6_report"] = _nr.build_text_report(
+                _nr.build_summary(state, env=dict(env)))
+        except Exception as e:  # noqa: BLE001
+            summary["phase6_report_error"] = type(e).__name__
+    # Phase-9 shadow harness wiring — flag default OFF, sirf metadata.
+    # Asal 7-din run nightly se kabhi khud nahi chalega (owner-faisla);
+    # flag ON par bhi verdict NOT_EXECUTED + aaj ke mapped item ginati.
+    try:
+        import shadow_run as _shadow
+        summary["shadow_run"] = _shadow.shadow_status(env, jobs)
+    except Exception as e:  # noqa: BLE001
+        summary["shadow_run"] = {"enabled": False,
+                                 "verdict": "NOT_EXECUTED",
+                                 "error": type(e).__name__,
+                                 "publishing_permission": False}
+    try:
+        ledger = [client.upsert_generation_job(j) for j in jobs
+                  if j.get("generation_status") != "queued"]
+        if ledger:
+            ok = sum(1 for x in ledger if isinstance(x, dict) and x.get("ok"))
+            errors = []
+            for x in ledger:
+                if not isinstance(x, dict) or not x.get("ok"):
+                    errors.append(str(x) if not isinstance(x, dict) else "error")
+            summary["generation_ledger"] = {"ok": ok, "errors": errors[:5]}
+    except Exception as e:  # noqa: BLE001
+        summary["generation_ledger"] = {"error": type(e).__name__}
     try:
         import asset_registry as _areg
-        summary["asset_registry_db"] = _areg.sync_state_remote(state, env=env)
+        ar = _areg.sync_state_remote(state, env=env)
+        if not isinstance(ar, dict):
+            ar = {"ok": 0, "existing": 0, "errors": ["non-dict return"]}
+        summary["asset_registry_db"] = ar
     except Exception as e:  # noqa: BLE001
         summary["asset_registry_db"] = {"ok": 0, "existing": 0,
-                                        "errors": [str(e)[:200]]}
-
+                                        "errors": [type(e).__name__]}
     local_files = {}
     for j in jobs:
-        if j["generation_status"] == "done" and j.get("artifact"):
-            path = os.path.join(out_dir, str(j["id"]), j["artifact"])
-            if os.path.isfile(path):
-                local_files[j["id"]] = path
+        if isinstance(j, dict) and j.get("generation_status") == "done":
+            art = j.get("artifact")
+            jid = j.get("id")
+            if isinstance(art, str) and isinstance(jid, str):
+                # sanitize components
+                if art in ("", ".", "..") or "/" in art or "\\" in art:
+                    continue
+                if jid in ("", ".", "..") or "/" in jid or "\\" in jid:
+                    continue
+                path = os.path.join(out_dir, jid, art)
+                if os.path.isfile(path):
+                    local_files[jid] = path
     try:
         from comment_dm_engine import process_approved_replies
-        summary["reply_sends"] = process_approved_replies(state)
-    except Exception as e:
-        summary["reply_sends"] = [{"status": "failed", "error": str(e)[:300]}]
-    summary["posting_plans"] = generation_jobs.posting_plans(
-        state, local_files=local_files)
-    # Posting plan ka hisaab state mein bhi (app field judne par dikhega)
-    state["nightlyPostingPlans"] = [
-        {k: v for k, v in p.items() if k not in ("youtube", "instagram")}
-        | {"youtube_dry_run": (p.get("youtube") or {}).get("dry_run"),
-           "instagram_dry_run": (p.get("instagram") or {}).get("dry_run")}
-        for p in summary["posting_plans"]]
-
-    # Telegram khabar (backend e): taala band ho toh dry-run hisaab
-    # summary mein, network nahi; khula ho toh approval/error khabar.
-    # Alert fail ho toh bhi nightly nahi rukta (send_alert exception
-    # nahi deta).
+        summary["reply_sends"] = process_approved_replies(state, persist=client.upsert)
+    except Exception as e:  # noqa: BLE001
+        summary["reply_sends"] = [{"status": "failed", "error": type(e).__name__}]
+    try:
+        plans = generation_jobs.posting_plans(
+            state, local_files=local_files, persist=client.upsert)
+        if not isinstance(plans, list):
+            plans = []
+    except Exception as e:  # noqa: BLE001
+        plans = [{"error": type(e).__name__}]
+    summary["posting_plans"] = plans
+    if isinstance(state, dict):
+        state["nightlyPostingPlans"] = [
+            {k: v for k, v in p.items() if k not in ("youtube", "instagram")}
+            | {"youtube_dry_run": (p.get("youtube") if isinstance(p.get("youtube"), dict) else {}).get("dry_run"),
+               "instagram_dry_run": (p.get("instagram") if isinstance(p.get("instagram"), dict) else {}).get("dry_run")}
+            for p in plans if isinstance(p, dict)]
     try:
         from telegram_alert import send_alert
         done_n = sum(1 for j in jobs
-                     if j["generation_status"] == "done")
+                     if j.get("generation_status") == "done")
         blocked_n = sum(1 for j in jobs
-                        if j["generation_status"] == "blocked")
-        summary["telegram_alert"] = {
-            k: v for k, v in send_alert(
-                f"nightly ho gaya: {done_n} job done, {blocked_n} blocked, "
-                f"{len(summary['posting_plans'])} posting plan "
-                f"({'dry-run' if not summary['posting_plans'] or not summary['posting_plans'][0].get('posting_allowed') else 'asal'})"
-                " — approval ke liye Channel Manager kholo",
-                kind="approval").items() if k != "payload"}
+                        if j.get("generation_status") == "blocked")
+        waiting_n = summary.get("waiting_count") or 0
+        posting_allowed = bool(plans and isinstance(plans[0], dict) and plans[0].get("posting_allowed"))
+        alert = send_alert(
+            f"nightly ho gaya: {done_n} job done, {blocked_n} blocked, "
+            f"{waiting_n} waiting, "
+            f"{len(plans)} posting plan "
+            f"({'dry-run' if not posting_allowed else 'asal'})"
+            " — approval ke liye Channel Manager kholo",
+            kind="approval")
+        if isinstance(alert, dict):
+            summary["telegram_alert"] = {
+                k: v for k, v in alert.items() if k != "payload"}
+        else:
+            summary["telegram_alert"] = {"error": "non-dict alert"}
     except Exception as e:  # noqa: BLE001
-        summary["telegram_alert"] = {"error": str(e)[:200]}
-
-    client.upsert(state)
-    summary["supabase"] = {"synced": True, "state_id": client.state_id,
-                           "state_row_source": client.row_source,
-                           "updated_at": state.get("updatedAt")}
+        summary["telegram_alert"] = {"error": type(e).__name__}
+    try:
+        _up = client.upsert(state)
+        summary["supabase"] = {
+            # pehla upsert fail hua tha toh synced False hi rahega,
+            # final upsert safal alag se dikhega (sach, jhooth nahi)
+            "synced": not _first_upsert_failed,
+            "final_upsert_ok": True,
+            "first_upsert_error": summary.get("upsert_error"),
+            "state_id": getattr(client, "state_id", None),
+                               "state_row_source": getattr(client, "row_source", None),
+                               "updated_at": state.get("updatedAt") if isinstance(state, dict) else None}
+        if isinstance(_up, dict) and _up.get("cas_retries"):
+            summary["supabase"]["cas_retries"] = _up["cas_retries"]
+            summary["supabase"]["rebase_notes"] = _up.get("rebase_notes") or []
+    except Exception as e:  # noqa: BLE001
+        summary["supabase"] = {"synced": False, "error": type(e).__name__}
     _write(pack_path, pack)
     _write(summary_path, summary)
     return summary
 
 
 def _write(path, data):
-    if path:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+    if not path or not isinstance(path, str):
+        return
+    if os.path.islink(path):
+        return
+    try:
+        payload = json.dumps(data, ensure_ascii=False, indent=2)
+    except Exception:
+        return
+    directory = os.path.dirname(os.path.abspath(path)) or "."
+    fd, tmp = tempfile.mkstemp(dir=directory, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(payload)
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
 
 
 if __name__ == "__main__":
     result = run()
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    # Sync skip ho toh bhi run pass (artifact fallback hai), par wajah
-    # upar saaf dikhti hai. Asal error (HTTP fail) exception dega.

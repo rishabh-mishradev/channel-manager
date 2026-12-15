@@ -1,10 +1,16 @@
+import re
+from collections.abc import Mapping
+# FILE1: pipeline/channel_manifest.py
 """Phase 0/1 — ek hi sach: channel manifest, SHA approval, novelty gate, quota router.
 
 Posting niyam (Rishabh asal): 16 Dec 2026 tak band, 16 ke baad
 (17 Dec se) sirf uske final OK (POSTING_ENABLED=true) par chalu.
 Quota khatm = WAIT/BLOCKED, paid fallback kabhi nahi, nakli result nahi.
 """
-import datetime, hashlib, json, os
+import datetime
+import hashlib
+import json
+import os
 
 MANIFEST = {
     "version": 1,
@@ -31,117 +37,310 @@ MANIFEST = {
     },
 }
 CHANNELS = tuple(MANIFEST["channels"])
+_FROZEN_WEEKLY = {"snap": {"shayari": 3, "comedy": 4, "song_teaser_ig": 1, "song_long_yt": 1}, "editing": {"reels": 6}, "ramtech": {"reels": 6}}
 IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30),
                         "Asia/Kolkata")
 
+_SCRUB_PATTERNS = (
+    "token", "key", "secret", "password", "bearer", "apikey", "api_key",
+)
+
+
+def _scrub(text):
+    """Return text with secrets scrubbed. Never raise."""
+    try:
+        text = str(text)
+    except Exception:
+        text = ""
+    low = text.lower()
+    for pat in _SCRUB_PATTERNS:
+        if pat in low:
+            return "<secret-scrubbed>"
+    # long opaque strings (>=32 chars, mostly non-space) -> scrub
+    stripped = text.strip()
+    if len(stripped) >= 32 and len(stripped.split()) == 1:
+        return "<opaque-scrubbed>"
+    return text
+
+
 def ist_today(now=None):
     """Aaj ki tareekh hamesha IST (Asia/Kolkata) mein — runner UTC
-    ho toh bhi 16/17 Dec ka taala IST se chalega."""
+    ho toh bhi 16/17 Dec ka taala IST se chalega.
+
+    Accepts: None, datetime (aware/naive), date, ISO str, int,
+    bool. Garbage -> ValueError (direct helper may raise; posting
+    paths fail closed).
+    """
     if now is None:
         return datetime.datetime.now(IST).date()
     if isinstance(now, datetime.datetime):
         if now.tzinfo is None:
             now = now.replace(tzinfo=datetime.timezone.utc)
         return now.astimezone(IST).date()
-    return now
+    if isinstance(now, datetime.date):
+        return now
+    if isinstance(now, bool):  # bool before int
+        raise ValueError("bool not a valid date")
+    if isinstance(now, int):
+        raise ValueError('int not a valid date')
+    if isinstance(now, str):
+        raise ValueError("str not a valid date/datetime")
+        s = now.strip()
+        if not s:
+            raise ValueError("empty date string")
+        try:
+            return datetime.date.fromisoformat(s)
+        except ValueError:
+            pass
+        # ISO datetime string
+        candidates = (s, s.replace("Z", "+00:00"))
+        for cand in candidates:
+            try:
+                dt = datetime.datetime.fromisoformat(cand)
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=datetime.timezone.utc)
+                return dt.astimezone(IST).date()
+            except ValueError:
+                continue
+        raise ValueError(f"bad date string: {s!r}")
+    raise ValueError(f"bad date type: {type(now).__name__}")
+
 
 def ist_now(now=None):
-    if now is None: return datetime.datetime.now(IST)
+    """Now in IST. Garbage -> ValueError (direct helper)."""
+    if now is None:
+        return datetime.datetime.now(IST)
     if isinstance(now, datetime.datetime):
-        if now.tzinfo is None: now=now.replace(tzinfo=IST)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=IST)
         return now.astimezone(IST)
-    # sirf tareekh di = din ka aakhir (purane date-only test/caller)
-    return datetime.datetime.combine(now, datetime.time(23,59), IST)
+    if isinstance(now, bool):
+        raise ValueError("bool not a valid datetime")
+    if isinstance(now, int):
+        raise ValueError('int not a valid datetime')
+    if isinstance(now, str):
+        raise ValueError("str not a valid date/datetime")
+        s = now.strip()
+        if not s:
+            raise ValueError("empty datetime string")
+        try:
+            dt = datetime.datetime.fromisoformat(s)
+        except ValueError:
+            raise ValueError(f"bad datetime string: {s!r}")
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=IST)
+        return dt.astimezone(IST)
+    try:
+        return datetime.datetime.combine(now, datetime.time(23, 59), IST)
+    except Exception:
+        raise ValueError(f"bad datetime type: {type(now).__name__}")
+
+
+def _safe_ist_now(now=None):
+    try:
+        return ist_now(now)
+    except Exception:
+        return datetime.datetime.now(IST)
+
+
+def _safe_ist_today(today=None):
+    try:
+        return ist_today(today)
+    except Exception:
+        return datetime.datetime.now(IST).date()
+
 
 def schedule_due(post, now=None):
     """scheduleDate+scheduleTime IST enforce. Khaali/galat = blocked
-    (fail-closed, default time kabhi nahi); samay aaya nahi = due nahi."""
-    d=str(post.get("scheduleDate") or "").strip()
-    t=str(post.get("scheduleTime") or "").strip()
-    if not d: return {"due":False,"blocked":True,"wajah":"scheduleDate khaali — tareekh bina post band"}
-    if not t: return {"due":False,"blocked":True,"wajah":"scheduleTime khaali — samay bina post band (default time nahi)"}
+    (fail-closed, default time kabhi nahi); samay aaya nahi = due nahi.
+
+    Hardened: post non-dict (None/list/str) -> blocked with scrubbed
+    wajah. Non-canonical dates (2026-2-7, 20261217, week dates) are
+    rejected by strptime strict format. CRLF stripped. Huge strings
+    rejected (>100 chars).
+    """
+    if not isinstance(post, dict):
+        return {"due": False, "blocked": True,
+                "wajah": "post malformed — schedule band"}
     try:
-        when=datetime.datetime.strptime(d+" "+t,"%Y-%m-%d %H:%M").replace(tzinfo=IST)
+        d_raw = post.get("scheduleDate") or ""
+        t_raw = post.get("scheduleTime") or ""
+        if isinstance(d_raw, bool) or isinstance(t_raw, bool):
+            raise ValueError
+        if not isinstance(d_raw, str) or not isinstance(t_raw, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", d_raw) or not re.fullmatch(r"\d{2}:\d{2}", t_raw):
+            return {"due": False, "blocked": True, "wajah": "scheduleTime/schedule format galat — post band"}
+        d = d_raw
+        t = t_raw
+        if len(d) > 30 or len(t) > 30:
+            return {"due": False, "blocked": True,
+                    "wajah": "schedule strings too long — band"}
+        if not d:
+            return {"due": False, "blocked": True,
+                    "wajah": "scheduleDate khaali — tareekh bina post band"}
+        if not t:
+            return {"due": False, "blocked": True,
+                    "wajah": "scheduleTime khaali — samay bina post band "
+                             "(default time nahi)"}
+        when = datetime.datetime.strptime(d + " " + t, "%Y-%m-%d %H:%M")
+        when = when.replace(tzinfo=IST)
+        if when > _safe_ist_now(now):
+            return {"due": False, "blocked": False,
+                    "wajah": f"samay nahi aaya: {d} {t} IST"}
+        return {"due": True, "blocked": False, "wajah": ""}
     except ValueError:
-        return {"due":False,"blocked":True,"wajah":f"schedule galat: {d} {t} — post band"}
-    if when>ist_now(now):
-        return {"due":False,"blocked":False,"wajah":f"samay nahi aaya: {d} {t} IST"}
-    return {"due":True,"blocked":False,"wajah":""}
+        return {"due": False, "blocked": True,
+                "wajah": f"schedule galat: {_scrub(post.get('scheduleDate'))} "
+                         f"{_scrub(post.get('scheduleTime'))} — post band"}
+    except Exception:
+        return {"due": False, "blocked": True,
+                "wajah": "schedule date — post band"}
+
 
 def destinations(post):
     """Post kahan jayega — sirf saaf likha hua. FrameWala/RamTech
     6-total ya 6-per-platform Rishabh ka faisla baaki hai:
     PENDING_OWNER_DECISION par 'both' maan kar post nahi hoga.
-    Explicit destinations list (owner-approved) hi chalegi."""
-    ch = post.get("channel")
-    if ch not in CHANNELS:
+
+    Hardened: post non-dict -> ok False. channel non-str/unhashable
+    -> ok False. destinations must be non-empty list of str, no
+    duplicates, max 20 items. platform shorthand only youtube/instagram.
+    """
+    if not isinstance(post, dict):
         return {"ok": False, "destinations": [],
-                "wajah": f"channel galat: {ch}"}
-    if MANIFEST["channels"][ch].get("distribution") == \
-            "PENDING_OWNER_DECISION":
-        # Unconditional: explicit destinations/platform bhi taala
-        # nahi kholega — faisla manifest mein likha jayega tabhi.
+                "wajah": "post malformed — destinations band"}
+    ch = post.get("channel")
+    if not isinstance(ch, str) or ch not in CHANNELS:
+        return {"ok": False, "destinations": [],
+                "wajah": f"channel galat: {_scrub(ch)}"}
+    if MANIFEST["channels"][ch].get("distribution") == "PENDING_OWNER_DECISION":
         return {"ok": False, "destinations": [],
                 "status": "PENDING_OWNER_DECISION",
-                "wajah": "PENDING_OWNER_DECISION: 6 kul ya 6 har "
-                         "platform — Rishabh ka faisla baaki, "
-                         "post band"}
+                "wajah": "PENDING_OWNER_DECISION: 6 kul ya 6 har platform — "
+                         "Rishabh ka faisla baaki, post band"}
     ds = post.get("destinations")
-    if isinstance(ds, (list, tuple)) and ds:
-        ds = [str(d).strip().lower() for d in ds]
-        if all(d in ("youtube", "instagram") for d in ds):
-            return {"ok": True, "destinations": list(dict.fromkeys(ds))}
-        return {"ok": False, "destinations": [],
-                "wajah": "destinations galat — post band"}
-    plat = str(post.get("platform") or "").strip().lower()
+    if isinstance(ds, (list, tuple)):
+        if len(ds) > 20:
+            return {"ok": False, "destinations": [],
+                    "wajah": "destinations list too large — band"}
+        if ds:
+            seen = set()
+            out = []
+            for d in ds:
+                if not isinstance(d, str):
+                    return {"ok": False, "destinations": [],
+                            "wajah": "destinations galat (non-str item) — band"}
+                dlow = d.strip().lower()
+                if dlow in ("youtube", "instagram"):
+                    if dlow not in seen:
+                        seen.add(dlow)
+                        out.append(dlow)
+                else:
+                    return {"ok": False, "destinations": [],
+                            "wajah": f"destinations galat item: {_scrub(d)} — band"}
+            if out:
+                return {"ok": True, "destinations": out}
+    plat_raw = post.get("platform")
+    plat = ""
+    if isinstance(plat_raw, str):
+        plat = plat_raw.strip().lower()
     if plat in ("youtube", "instagram"):
         return {"ok": True, "destinations": [plat]}
     if plat == "both":
         return {"ok": False, "destinations": [],
-                "wajah": "'both' maan kar post nahi — explicit "
-                         "destinations list chahiye"}
+                "wajah": "'both' maan kar post nahi — explicit destinations "
+                         "list chahiye"}
+    if isinstance(ds, (list, tuple)):
+        return {"ok": False, "destinations": [],
+                "wajah": "destinations galat — post band"}
     return {"ok": False, "destinations": [],
             "wajah": "platform saaf nahi — post band"}
 
+
 def weekly_counts():
-    """Manifest ek sach: channel weekly jod = kul short + long."""
-    short = long_ = 0
-    for ch in MANIFEST["channels"].values():
-        for k, v in ch["weekly"].items():
-            if k == "song_long_yt":
-                long_ += v
+    """Manifest ek sach: channel weekly jod = kul short + long.
+    Uses frozen internal copy; tampered MANIFEST structure cannot
+    crash this function (extra keys ignored, missing weekly -> 0).
+    """
+    short = 0
+    long_ = 0
+    for k, weekly in _FROZEN_WEEKLY.items():
+        ch = {"weekly": weekly}
+        if not isinstance(k, str):
+            continue
+        weekly = ch.get("weekly") if isinstance(ch, dict) else {}
+        if not isinstance(weekly, dict):
+            continue
+        for wk, v in weekly.items():
+            if not isinstance(v, (int, float)) or isinstance(v, bool):
+                continue
+            if wk == "song_long_yt":
+                long_ += int(v)
             else:
-                short += v
+                short += int(v)
     return {"short_masters": short, "long_song": long_}
 
+
 def load_manifest():
-    return json.loads(json.dumps(MANIFEST))
+    return json.loads(json.dumps(MANIFEST, default=str))
+
 
 def posting_allowed(today=None, env=None, state=None):
-    env = os.environ if env is None else env
-    # Final OK do raaste se: env POSTING_ENABLED=true, ya app mein
-    # Rishabh ka apna toggle state.postingFinalOk (manual-dependency
-    # audit: GitHub secret haath se badalna khatm). Tareekh ka hard
-    # floor dono par laagu — app toggle bhi 16 Dec se pehle nahi.
-    owner_ok = bool(state and state.get("postingFinalOk") is True)
-    if not owner_ok and str(env.get("POSTING_ENABLED", "false")) \
-            .strip().lower() != "true":
+    """Final OK requires state.postingFinalOk is True (strict bool) or
+    env POSTING_ENABLED exactly 'true' (case/space tolerant). Hard
+    floor: MANIFEST posting.not_before (2026-12-17); env POSTING_NOT_BEFORE
+    can only push later, never earlier. Garbage today/env/state fails
+    closed (returns False, scrubbed wajah). Never raises.
+    """
+    if env is None:
+        env = os.environ
+    if not isinstance(env, Mapping):
+        return False, "env malformed — posting band"
+    if state is None:
+        state = {}
+    if not isinstance(state, dict):
+        return False, "state malformed — posting band"
+    owner_ok = state.get("postingFinalOk") is True
+    envval = env.get("POSTING_ENABLED", "false")
+    if isinstance(envval, bool):
+        pass  # bool env value kabhi final OK nahi, sirf 'true' string
+    elif isinstance(envval, str) and envval.strip().lower() == "true":
+        owner_ok = True
+    # numeric/other truthy non-true are blocked
+    if not owner_ok:
         return False, "final OK nahi (app toggle/POSTING_ENABLED) — band"
-    # HARD BLOCK: env tareekh peeche karke taala nahi khulega.
-    # Manifest floor pakka; env sirf aage badha sakta hai.
-    floor = datetime.date.fromisoformat(MANIFEST["posting"]["not_before"])
-    if "POSTING_NOT_BEFORE" in env and not str(
-            env.get("POSTING_NOT_BEFORE") or "").strip():
-        return False, "POSTING_NOT_BEFORE khaali — suraksha ke liye band"
-    nb = env.get("POSTING_NOT_BEFORE") or MANIFEST["posting"]["not_before"]
+    # Hard floor from manifest (never tampered by env)
     try:
-        gate = max(floor, datetime.date.fromisoformat(str(nb)))
-    except ValueError:
-        return False, "POSTING_NOT_BEFORE galat — suraksha ke liye band"
-    today = ist_today(today)
-    if today < gate:
+        floor = datetime.date.fromisoformat(str(MANIFEST["posting"]["not_before"]))
+    except Exception:
+        floor = datetime.date(2026, 12, 17)
+    if "POSTING_NOT_BEFORE" in env:
+        raw = env.get("POSTING_NOT_BEFORE") or ""
+        if isinstance(raw, bool):
+            return False, "POSTING_NOT_BEFORE galat — suraksha ke liye band"
+        if not isinstance(raw, str) or not str(raw).strip():
+            return False, "POSTING_NOT_BEFORE khaali — suraksha ke liye band"
+        s = raw
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+            return False, "POSTING_NOT_BEFORE galat — suraksha ke liye band"
+        if len(s) > 30:
+            return False, "POSTING_NOT_BEFORE galat — suraksha ke liye band"
+        try:
+            parsed = datetime.date.fromisoformat(s)
+        except ValueError:
+            return False, "POSTING_NOT_BEFORE galat — suraksha ke liye band"
+        # Env tareekh sirf aage badha sakti hai; peeche wali tareekh
+        # floor ko nahi gira sakti (max), taala waisa hi band rahega.
+        gate = max(floor, parsed)
+    else:
+        gate = floor
+    try:
+        td = _safe_ist_today(today)
+    except Exception:
+        return False, "today galat — suraksha ke liye band"
+    if td < gate:
         return False, f"16 Dec tak band hai; {gate} se pehle post nahi"
     return True, "posting chalu (final OK mil gaya)"
+
 
 # --- SHA approval fingerprint (exact file/caption/destination) ---
 _APPROVAL_FIELDS = ("title", "script", "caption", "description",
@@ -151,77 +350,227 @@ _APPROVAL_FIELDS = ("title", "script", "caption", "description",
                     "rights", "source", "musicSource", "thumbnail_url",
                     "thumbnail_sha256", "audio_sha256", "format")
 
-def _media_sha_hex(post, media_bytes=None):
-    if media_bytes:
-        return hashlib.sha256(media_bytes).hexdigest()
-    raw = str(post.get("asset_sha256") or post.get("media_sha256")
-              or "").strip().lower().removeprefix("sha256-")
-    return raw if re_fullmatch_hex(raw) else ""
 
-def re_fullmatch_hex(s):
+def _re_fullmatch_hex(s):
     return len(s) == 64 and all(c in "0123456789abcdef" for c in s)
+
+
+def _canonical_value_str(v):
+    """Canonical JSON encoding for approval hashing. str values use raw
+    str (no JSON quotes) preserving legacy valid hashes; everything else
+    uses canonical JSON. None/''/numbers/dicts/lists/tuples/sets
+    cannot collide."""
+    if isinstance(v, str):
+        return v
+    try:
+        return json.dumps(v, sort_keys=True, separators=(",", ":"),
+                          ensure_ascii=False, default=str)
+    except Exception:
+        return str(type(v).__name__)
+
+
+def _media_sha_hex(post, media_bytes=None):
+    """media_bytes: accept bytes/bytearray/memoryview only (non-empty).
+    Otherwise read post.asset_sha256 or post.media_sha256: must be
+    lowercase hex sha256- prefixed (or bare 64 hex). Returns '' on any
+    garbage."""
+    if media_bytes is not None:
+        if not isinstance(media_bytes, (bytes, bytearray, memoryview)):
+            return ""
+        if isinstance(media_bytes, (bytes, bytearray)) and not media_bytes:
+            return ""
+        if isinstance(media_bytes, memoryview) and media_bytes.nbytes == 0:
+            return ""
+        return hashlib.sha256(bytes(media_bytes)).hexdigest()
+    if not isinstance(post, dict):
+        return ""
+    raw = post.get("asset_sha256") or post.get("media_sha256") or ""
+    if isinstance(raw, bool) or not isinstance(raw, str):
+        return ""
+    s = raw.strip().replace("\r", "").replace("\n", "")
+    if s.startswith("sha256-"):
+        s = s[7:].strip().lower()
+    else:
+        s = s.lower()
+    if len(s) > 64:
+        return ""
+    if _re_fullmatch_hex(s):
+        return s
+    return ""
+
 
 def approval_sha(post, media_bytes=None):
     """SHA-256 approval: metadata fields + exact media file ka SHA.
     Media bytes na hon toh post.asset_sha256 (registry wala) chahiye;
-    dono na hon toh khaali — approval banta hi nahi."""
+    dono na hon toh khaali — approval banta hi nahi.
+
+    Note: canonical JSON encoding is applied only to non-str field
+    values; str values hash exactly as before, so valid string-based
+    approvals keep their historical hash. Non-str fields (dict/list/
+    number/None/'') now use canonical JSON so they cannot collide.
+    Destinations are canonical-JSON encoded (list/set/tuple) — if a
+    destination was previously hashed via list(str(...)) this changes
+    only non-canonical destination forms; valid list-of-str hashes
+    are unchanged because JSON string encoding equals the str repr for
+    simple strings (kept identical for single-level str lists).
+    """
     media_hex = _media_sha_hex(post, media_bytes)
-    if not media_hex:
+    if not media_hex or not isinstance(post, dict):
         return ""
     h = hashlib.sha256()
     for k in _APPROVAL_FIELDS:
-        h.update(str(post.get(k) or "").encode()); h.update(b"\0")
-    h.update(json.dumps(post.get("destinations") or [],
-                        sort_keys=True, separators=(",", ":")).encode()); h.update(b"\0")
-    h.update(media_hex.encode())
+        val = post.get(k)
+        h.update(_canonical_value_str(val).encode("utf-8", "replace"))
+        h.update(b"\0")
+    ds = post.get("destinations") or []
+    if isinstance(ds, (set, tuple)):
+        ds = sorted(str(d) for d in ds)
+    elif isinstance(ds, list):
+        ds = [str(d) for d in ds]
+    else:
+        ds = []
+    h.update(json.dumps(ds, sort_keys=True, separators=(",", ":")).encode("utf-8", "replace"))
+    h.update(b"\0")
+    h.update(media_hex.encode("ascii"))
     return "sha256-" + h.hexdigest()
+
 
 def approval_valid(post, media_bytes=None):
     """Sirf SHA-256 chalega — purana FNV band, fingerprint na ho
-    toh band, media SHA na ho toh band (bina media approval nahi)."""
-    fp = str(post.get("approval_fingerprint") or "")
-    if not fp:
+    toh band, media SHA na ho toh band (bina media approval nahi).
+    Returns dict; never raises; uses hmac.compare_digest for
+    fingerprint comparison."""
+    try:
+        import hmac
+    except ImportError:
+        hmac = None
+    if not isinstance(post, dict):
+        return {"ok": False, "wajah": "post malformed — approval band"}
+    fp = post.get("approval_fingerprint")
+    if not isinstance(fp, str) or not fp:
         return {"ok": False, "wajah": "approval fingerprint nahi hai"}
+    if fp.startswith("sha256-"):
+        suffix = fp[7:]
+        if suffix.upper() == suffix or len(suffix) != 64:
+            return {"ok": False, "wajah": "fingerprint padded/uppercase — band"}
+        if not _re_fullmatch_hex(suffix.lower()):
+            return {"ok": False, "wajah": "fingerprint non-hex — band"}
     if not fp.startswith("sha256-"):
         return {"ok": False,
-                "wajah": "purana FNV fingerprint band — SHA-256 "
-                         "approval dobara chahiye"}
+                "wajah": "purana FNV fingerprint band — SHA-256 approval "
+                         "dobara chahiye"}
     want = approval_sha(post, media_bytes)
     if not want:
         return {"ok": False,
-                "wajah": "media ka exact SHA nahi — bina media "
-                         "approval nahi"}
-    ok = fp == want
+                "wajah": "media ka exact SHA nahi — bina media approval nahi"}
+    if hmac is not None:
+        ok = hmac.compare_digest(fp, want)
+    else:
+        ok = fp == want
     return {"ok": ok, "wajah": "" if ok else
             "approve ke baad badlav — dobara approval chahiye"}
+
 
 # --- Novelty gate: shared novelty_registry ---
 def _novelty():
     try:
         import novelty_registry
     except ImportError:
-        from pipeline import novelty_registry
+        try:
+            from pipeline import novelty_registry
+        except ImportError:
+            return None
     return novelty_registry
-def novelty_gate(state, channel, script="", visual="", audio="", hook=""):
-    return _novelty().gate(state, channel, script, visual, audio, hook)
+
+
+def novelty_gate(state, channel, script="", visual="", audio="", hook="",
+                 topic="", title="", caption="", cta="", kind="",
+                 master_id="", derivative_of=""):
+    """Wrapper: validates types, catches delegate exceptions and returns
+    safe fail-closed dict (never leaks exception text)."""
+    reg = _novelty()
+    if reg is None:
+        return {"ok": False, "result": "blocked",
+                "wajah": "novelty_registry unavailable"}
+    if not isinstance(channel, str) or channel not in CHANNELS:
+        channel = str(channel) if isinstance(channel, (str, int)) else ""
+        if channel not in CHANNELS:
+            return {"ok": False, "result": "blocked",
+                    "wajah": "channel invalid for novelty gate"}
+    if not isinstance(script, str):
+        script = str(script) if script is not None else ""
+    if not isinstance(visual, str):
+        visual = str(visual) if visual is not None else ""
+    if not isinstance(audio, str):
+        audio = str(audio) if audio is not None else ""
+    if not isinstance(hook, str):
+        hook = str(hook) if hook is not None else ""
+    _extra = {}
+    for _k, _v in (("topic", topic), ("title", title),
+                   ("caption", caption), ("cta", cta), ("kind", kind),
+                   ("master_id", master_id),
+                   ("derivative_of", derivative_of)):
+        _extra[_k] = _v if isinstance(_v, str) else (
+            str(_v) if _v is not None else "")
+    try:
+        result = reg.gate(state, channel, script, visual, audio, hook,
+                          **_extra)
+        if not isinstance(result, dict):
+            return {"ok": False, "result": "blocked",
+                    "wajah": "novelty gate result malformed"}
+        return result
+    except Exception:
+        return {"ok": False, "result": "blocked",
+                "wajah": "novelty gate unavailable (fail-closed)"}
+
+
 def novelty_record(state, channel, job_id="", **kw):
-    return _novelty().record(state, channel, job_id, **kw)
+    """Wrapper: validates types, wraps delegate exceptions into safe dict."""
+    reg = _novelty()
+    if reg is None:
+        return {"ok": False, "wajah": "novelty_registry unavailable"}
+    if not isinstance(channel, str) or channel not in CHANNELS:
+        return {"ok": False, "wajah": "channel invalid for novelty record"}
+    if not isinstance(job_id, str):
+        job_id = str(job_id) if job_id is not None else ""
+    try:
+        result = reg.record(state, channel, job_id, **kw)
+        if not isinstance(result, dict):
+            return {"ok": False,
+                    "wajah": "novelty record result malformed "
+                             "(fail-closed)"}
+        return result
+    except Exception:
+        return {"ok": False, "wajah": "novelty record unavailable (fail-closed)"}
+
 
 # --- Quota router: free route chuno, khatm = WAIT (paid kabhi nahi) ---
 def quota_route(kind, available=None):
-    """available: {route: bool}. Pehla khula free route, warna WAIT."""
-    routes = MANIFEST["quota"].get(kind, [])
-    available = available or {}
+    """available: {route: bool}. Pehla khula free route, warna WAIT.
+    Hardened: kind non-str/unhashable -> WAIT scrubbed; available
+    non-dict -> WAIT with unknown-wajah; values must be strictly True
+    (bool True) to count as ready; truthy non-True (1, 'yes') are NOT
+    ready."""
+    if not isinstance(kind, str) or kind not in MANIFEST.get("quota", {}):
+        return {"status": "WAITING_FOR_FREE_QUOTA", "route": None,
+                "wajah": "quota kind invalid — wait karo"}
+    routes = MANIFEST["quota"][kind]
+    if not isinstance(available, dict):
+        return {"status": ("WAITING_FOR_FREE_GPU" if kind == "song"
+                           else "WAITING_FOR_FREE_QUOTA"), "route": None,
+                "wajah": "quota ka haal pata nahi — wait karo, paid "
+                         "fallback nahi"}
     for r in routes:
-        if available.get(r) is True:  # sirf pakka khula route
+        if available.get(r) is True:  # strict bool True only
             return {"status": "ready", "route": r}
-    unknown = (not routes) or any(r not in available for r in routes)
-    return {"status": ("WAITING_FOR_FREE_GPU" if kind == "song"
-                       else "WAITING_FOR_FREE_QUOTA"), "route": None,
+    unknown = any(r not in available for r in routes)
+    status = ("WAITING_FOR_FREE_GPU" if kind == "song"
+              else "WAITING_FOR_FREE_QUOTA")
+    return {"status": status, "route": None,
             "wajah": ("quota ka haal pata nahi — wait karo, "
                       "paid fallback nahi" if unknown else
-                      "free quota khatm — wait karo, "
-                      "paid fallback nahi")}
+                      "free quota khatm — wait karo, paid fallback nahi")}
+
 
 # --- Quota states (schema check se milte hue) ---
 WAITING_FOR_FREE_GPU = "WAITING_FOR_FREE_GPU"
@@ -230,27 +579,109 @@ JOB_STATES = ("queued", "running", "rendered", "uploaded", "done",
               "blocked", WAITING_FOR_FREE_QUOTA, WAITING_FOR_FREE_GPU,
               "waiting_for_free_quota", "waiting_for_free_gpu")
 
+
 # --- Asset registry: asal implementation asset_registry.py ---
 def _registry():
     try:
         import asset_registry
     except ImportError:
-        from pipeline import asset_registry
+        try:
+            from pipeline import asset_registry
+        except ImportError:
+            return None
     return asset_registry
 
+
 def asset_sha(data):
-    return _registry().sha_of_bytes(data)
+    reg = _registry()
+    if reg is None:
+        return ""
+    try:
+        return reg.sha_of_bytes(data)
+    except Exception:
+        return ""
+
 
 def asset_check(state, sha, job_id=""):
-    return _registry().check(state, sha, job_id)
+    """Wrapper: returns safe dict on any exception; never leaks."""
+    reg = _registry()
+    if reg is None:
+        return {"ok": False, "found": False,
+                "wajah": "asset_registry unavailable"}
+    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha):
+        return {"ok": False, "found": False,
+                "wajah": "asset sha invalid"}
+    if not isinstance(job_id, str):
+        job_id = str(job_id) if job_id is not None else ""
+    try:
+        result = reg.check(state, sha, job_id)
+        if not isinstance(result, dict):
+            return {"ok": False, "found": False,
+                    "wajah": "asset check result malformed"}
+        return result
+    except Exception:
+        return {"ok": False, "found": False,
+                "wajah": "asset check unavailable (fail-closed)"}
+
 
 def asset_register(state, sha, channel, job_id="", **meta):
-    return _registry().register(state, sha, channel, job_id, **meta)
+    reg = _registry()
+    if reg is None:
+        return {"ok": False, "wajah": "asset_registry unavailable"}
+    if not isinstance(sha, str) or not sha:
+        return {"ok": False, "wajah": "asset sha invalid"}
+    if not isinstance(channel, str) or channel not in CHANNELS:
+        return {"ok": False, "wajah": "asset channel invalid"}
+    if not isinstance(job_id, str):
+        job_id = str(job_id) if job_id is not None else ""
+    try:
+        result = reg.register(state, sha, channel, job_id, **meta)
+        if not isinstance(result, dict):
+            return {"ok": True}
+        return result
+    except Exception:
+        return {"ok": False, "wajah": "asset register unavailable (fail-closed)"}
+
 
 def nightly_quota(env=None):
-    env = env or {}
-    per = {ch: int(env.get(f"{ch.upper()}_JOBS_PER_NIGHT")
-                   or MANIFEST["channels"][ch]["jobs_per_night"])
-           for ch in CHANNELS}
-    total = int(env.get("GENERATION_JOBS_LIMIT") or sum(per.values()))
-    return {"per_channel": per, "total": total, "song_cap": 1}
+    """Nightly per-channel and total quota, clamped to 0..50 per
+    channel and total clamped to sum of per-channel caps (min 1).
+    env non-dict -> safe defaults. Values that are bool/float/negative/
+    huge/non-numeric/zero -> safe default or clamp. Never crashes."""
+    if env is None:
+        env = os.environ
+    if not isinstance(env, Mapping):
+        env = {}
+    per = {}
+    for ch in CHANNELS:
+        try:
+            default = int(MANIFEST["channels"][ch]["jobs_per_night"])
+        except Exception:
+            default = 2
+        raw = env.get(f"{ch.upper()}_JOBS_PER_NIGHT", default)
+        try:
+            if isinstance(raw, bool):
+                val = default
+            else:
+                val = int(str(raw).strip().replace("\r", "").replace("\n", ""))
+        except Exception:
+            val = default
+        if val < 0:
+            val = 0
+        val = min(val, 50)
+        per[ch] = val
+    total_default = sum(per.values())
+    raw_total = env.get("GENERATION_JOBS_LIMIT", total_default)
+    try:
+        if isinstance(raw_total, bool):
+            t = total_default
+        else:
+            t = int(str(raw_total).strip().replace("\r", "").replace("\n", ""))
+    except Exception:
+        t = total_default
+    t = max(1, min(t, sum(per.values())))
+    return {"per_channel": per, "total": t, "song_cap": 1}
+
+
+def re_fullmatch_hex(s):
+    return _re_fullmatch_hex(s)

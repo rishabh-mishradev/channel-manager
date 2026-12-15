@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 """Batch Week1 SnapBakchod: shayari (v8 andaaz) + bakchodi comedy.
 Edge TTS tunnel, Full HD 1080x1920, nayi stock pictures, personal photo nahi."""
+import os as _os_guard
+from legacy_guard import require_legacy_optin as _require_legacy_optin
+_require_legacy_optin(_os_guard.path.basename(__file__))
 import os, subprocess, sys, time
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageEnhance
+import legacy_paths as lp
 
 W,H,FPS,SR=1080,1920,24,44100
-BASE=os.path.expanduser("~/workspace/management_app/output/batch_week1")
+BASE=lp.output_dir("batch_week1")
 ASSETS=os.path.join(BASE,"assets")
-TUNNEL=os.path.expanduser("~/workspace/management_app/pipeline/edge_tts_tunnel.py")
-PY="/tmp/ttsvenv/bin/python"
-SERIF_B="/usr/share/fonts/truetype/noto/NotoSerifDevanagari-Bold.ttf"
-SANS_B="/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf"
-LAT_B="/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+TUNNEL=lp.tunnel_path()
+PY=lp.tts_python()
+SERIF_B=lp.font_path("NotoSerifDevanagari-Bold.ttf")
+SANS_B=lp.font_path("NotoSansDevanagari-Bold.ttf")  # unused, kept for compatibility/explicit
+LAT_B=lp.font_path("DejaVuSans-Bold.ttf")
 os.makedirs(os.path.join(ASSETS,"frames"),exist_ok=True)
 def clamp(v,a=0.0,b=1.0): return max(a,min(b,v))
 def ease(t): t=clamp(t); return t*t*(3-2*t)
