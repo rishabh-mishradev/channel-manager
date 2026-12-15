@@ -213,11 +213,15 @@ def pick_recipe(history=None, category=None, seed="", snapshots=None):
 
     recent = []
     for kind, style, ck, axes, recomputed in parsed_hist:
-        belongs = False
-        if kind == 'style':
+        # Include style/dict entries that match the category, and always include key-only entries.
+        if kind == 'key':
+            belongs = True
+        elif kind == 'style':
             belongs = (style == category)
         elif kind == 'dict':
             belongs = (style == category)
+        else:
+            belongs = False  # unknown kind, ignore
         if belongs:
             recent.append((kind, style, ck, axes, recomputed))
             if len(recent) > _COOLDOWN:
@@ -230,12 +234,18 @@ def pick_recipe(history=None, category=None, seed="", snapshots=None):
                 banned.add(recomputed)
             elif ck is not None:
                 banned.add(ck)
+        elif kind == 'key':
+            # For key-only history, ban the combo_key directly.
+            if ck is not None:
+                banned.add(ck)
+        # style entries are not directly banned (they are category-level)
 
     seed_eff = seed or "framewala"
     for counter in range(10000):
         r = _candidate(category, seed_eff, counter)
         if r["combo_key"] not in banned:
             r["cooldown_ok"] = True
+            r["unique"] = True
             return r
     raise RuntimeError("recipe cooldown mein combo nahi mila")
 
@@ -431,9 +441,15 @@ def append_history(state, recipe):
             if not isinstance(h, dict):
                 raise ValueError("framewalaHistory entries must be dicts")
     cat, ck, axes, rc = _validate_recipe(recipe, require_all_axes=True)
+    lv = recipe.get("line_variant")
+    if lv is not None and (isinstance(lv, bool)
+                           or not isinstance(lv, int) or not 0 <= lv < 6):
+        raise ValueError("line_variant galat hai")
     entry = {"category": cat, "combo_key": ck}
     entry.update({axis: axes[axis] for axis in _AXES})
     entry["style"] = cat
+    if lv is not None:
+        entry["line_variant"] = lv
     entry["at"] = int(time.time())
     if "framewalaHistory" not in state:
         state["framewalaHistory"] = []

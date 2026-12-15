@@ -1,11 +1,13 @@
-"""ChatGPT P0 amal (14 Dec): ek jagah pakke niyam.
+# pipeline/p0_amal.py (HARDENING DRAFT)
+"""ChatGPT P0 amal (hardened 15 Dec): ek jagah pakke niyam.
 - Long gaana 16:9 YouTube, IG teaser alag 9:16 (ek file dono nahi)
 - Novelty ledger last-60 har channel alag
 - Analytics channel-isolated (dusre channel ki row ghusegi nahi)
 - Schedule ek hi source: post.scheduleDate/Time
 - Visual conflict: 2D sirf snap comedy, shayari/gaana asal photo
+- Strict type checks, alias canonicalization, sha canonicalization
 """
-import hashlib, json, unicodedata
+import hashlib, json, re, unicodedata
 from datetime import date as _date
 
 COOLDOWN = 60
@@ -18,9 +20,48 @@ _KNOWN_KINDS = {"bakchodi", "comedy", "reel", "shayari", "song", "song-reel", "s
 _KNOWN_MODES = {"real-photo", "real", "shayari-photo", "song-video", "screen-recording", "motion-graphic", "mockup", "photo", "video"}
 _PAINTING_LIKE_MODES = {"painting", "anime", "cartoon", "illustration", "cgi", "digital-art", "sketch", "drawing", "watercolor", "stock-photo", "drawn", "drawn-fallback"}
 
+_ALLOWED_KINDS = {
+    "snap": {"bakchodi", "comedy", "shayari", "song", "song-reel", "song-long", "song-teaser", "reel", "thumbnail"},
+    "ramtech": {"reel", "thumbnail", "broll", "mockup"},
+    "framewala": {"reel", "thumbnail", "broll", "mockup", "template"},
+}
+
+# Channel alias canonicalization map (after _normalize_token)
+_CHANNEL_ALIASES = {
+    "snapbakchod": "snap",
+    "ramtechlabs": "ramtech",
+    "ramtech-labs": "ramtech",  # _normalize_token already turns hyphen, but keep for clarity
+    "editing": "framewala",
+    "framewala-editing": "framewala",
+}
+
 
 def song_outputs():
     return {"long": dict(_SONG_LONG), "teaser": dict(_SONG_TEASER)}
+
+
+def _is_int(value):
+    """True if value is an int (not bool) and not a float."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_finite_number(value):
+    """True if value is int/float (not bool) and finite."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    if isinstance(value, float) and (value != value or value in (float('inf'), float('-inf'))):
+        return False
+    return True
+
+
+def _canonical_sha(value):
+    """Return stripped+lower string if it's a 64-hex string, else None."""
+    if not isinstance(value, str):
+        return None
+    s = value.strip().lower()
+    if re.fullmatch(r'[0-9a-f]{64}', s):
+        return s
+    return None
 
 
 def validate_song_output_pair(long_meta: dict, teaser_meta: dict) -> dict:
@@ -44,8 +85,10 @@ def validate_song_output_pair(long_meta: dict, teaser_meta: dict) -> dict:
     # --- L (long)
     if L.get("platform") != "youtube":
         problems.append("long: platform must be youtube")
-    if L.get("w") != 1920 or L.get("h") != 1080:
-        problems.append(f"long: dims must be 1920x1080 got {L.get('w')}x{L.get('h')}")
+    if not _is_int(L.get("w")) or L.get("w") != 1920:
+        problems.append(f"long: w must be int 1920 got {L.get('w')!r}")
+    if not _is_int(L.get("h")) or L.get("h") != 1080:
+        problems.append(f"long: h must be int 1080 got {L.get('h')!r}")
     if L.get("aspect") != "16:9":
         problems.append(f"long: aspect must be 16:9 got {L.get('aspect')}")
     if L.get("kind") != "song_long":
@@ -54,26 +97,59 @@ def validate_song_output_pair(long_meta: dict, teaser_meta: dict) -> dict:
     # --- T (teaser)
     if T.get("platform") != "instagram":
         problems.append("teaser: platform must be instagram")
-    if T.get("w") != 1080 or T.get("h") != 1920:
-        problems.append(f"teaser: dims must be 1080x1920 got {T.get('w')}x{T.get('h')}")
+    if not _is_int(T.get("w")) or T.get("w") != 1080:
+        problems.append(f"teaser: w must be int 1080 got {T.get('w')!r}")
+    if not _is_int(T.get("h")) or T.get("h") != 1920:
+        problems.append(f"teaser: h must be int 1920 got {T.get('h')!r}")
     if T.get("aspect") != "9:16":
         problems.append(f"teaser: aspect must be 9:16 got {T.get('aspect')}")
     if T.get("kind") != "song_teaser":
         problems.append(f"teaser: kind must be song_teaser got {T.get('kind')}")
-    if int(T.get("max_sec") or 0) > 30:
-        problems.append(f"teaser: max_sec >30 got {T.get('max_sec')}")
     if T.get("derivative") is not True:
         problems.append("teaser: derivative flag must be True")
 
-    # --- same sha reject
+    # max_sec: required, int, 1..30
+    if "max_sec" not in T:
+        problems.append("teaser: max_sec missing")
+    else:
+        ms = T["max_sec"]
+        if not _is_int(ms):
+            problems.append(f"teaser: max_sec must be int got {ms!r}")
+        elif not (1 <= ms <= 30):
+            problems.append(f"teaser: max_sec must be 1..30 got {ms}")
+
+    # duration / duration_sec (optional, but if present must be finite >0; teaser <=30)
+    for dkey in ("duration", "duration_sec"):
+        if dkey in T:
+            dval = T[dkey]
+            if not _is_finite_number(dval):
+                problems.append(f"teaser: {dkey} must be finite number")
+            elif dval <= 0:
+                problems.append(f"teaser: {dkey} must be >0")
+            elif dval > 30:
+                problems.append(f"teaser: {dkey} must be <=30")
+    for dkey in ("duration", "duration_sec"):
+        if dkey in L:
+            dval = L[dkey]
+            if not _is_finite_number(dval):
+                problems.append(f"long: {dkey} must be finite number")
+            elif dval <= 0:
+                problems.append(f"long: {dkey} must be >0")
+
+    # --- same sha reject (canonical)
     sha_keys = ("sha256", "sha", "media_sha")
-    lhs = next((L.get(k) for k in sha_keys if L.get(k)), None)
-    rhs = next((T.get(k) for k in sha_keys if T.get(k)), None)
-    if lhs and rhs and lhs == rhs:
+    lhs = next((L.get(k) for k in sha_keys if k in L), None)
+    rhs = next((T.get(k) for k in sha_keys if k in T), None)
+    lhs_c = _canonical_sha(lhs) if lhs is not None else None
+    rhs_c = _canonical_sha(rhs) if rhs is not None else None
+    if lhs is not None and lhs_c is None:
+        problems.append("long: sha must be 64-hex string")
+    if rhs is not None and rhs_c is None:
+        problems.append("teaser: sha must be 64-hex string")
+    if lhs_c and rhs_c and lhs_c == rhs_c:
         problems.append("long and teaser share same sha")
 
     return {"ok": not problems, "problems": problems}
-
 
 
 def sig(*parts):
@@ -153,11 +229,17 @@ def novelty_record(state, channel, script="", visual="", audio="", hook="", job_
     return cm.novelty_record(state, channel, job_id=job_id, script=script, visual=visual, audio=audio, hook=hook)
 
 
+def _canonical_channel(s):
+    """Canonicalize channel name using aliases."""
+    s = _normalize_token(s)
+    return _CHANNEL_ALIASES.get(s, s)
+
+
 def isolated_rows(rows, channel):
     if not isinstance(rows, (list, tuple)):
         raise TypeError("rows must be a list or tuple")
     channel = _require_str(channel)
-    channel = channel.strip().lower()
+    channel = _canonical_channel(channel)
     if not channel:
         raise ValueError("channel must be non-empty")
     out = []
@@ -165,8 +247,10 @@ def isolated_rows(rows, channel):
         if not isinstance(r, dict):
             continue
         rc = r.get("channel")
-        if isinstance(rc, str) and rc.strip().lower() == channel:
-            out.append(dict(r))
+        if isinstance(rc, str):
+            rc_c = _canonical_channel(rc)
+            if rc_c == channel:
+                out.append(dict(r))
     return out
 
 
@@ -207,7 +291,7 @@ def schedule_of(post):
     else:
         time_str = raw_time.strip()
     if date_str:
-        if len(date_str) != 10 or date_str.count("-") != 2:
+        if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', date_str):
             raise ValueError("invalid date")
         try:
             y, m, d = (int(part) for part in date_str.split("-"))
@@ -215,7 +299,7 @@ def schedule_of(post):
         except (ValueError, TypeError):
             raise ValueError("invalid date")
     if time_str:
-        if len(time_str) != 5 or ":" not in time_str:
+        if not re.fullmatch(r'([01]\d|2[0-3]):[0-5]\d', time_str):
             raise ValueError("invalid time")
         try:
             hh, mm = (int(part) for part in time_str.split(":"))
@@ -230,18 +314,36 @@ def visual_allowed(channel, kind, mode):
     channel = _normalize_token(channel)
     kind = _normalize_token(kind)
     mode = _normalize_token(mode)
+
     if not channel or not kind or not mode:
         return False
     if channel not in _KNOWN_CHANNELS:
         return False
     if mode in _PAINTING_LIKE_MODES:
         return False
+
+    # Special: 2D/two-character/typography only for snap + bakchodi/comedy/reel
     if mode in ("2d", "two-character", "typography"):
         return channel == "snap" and kind in ("bakchodi", "comedy", "reel")
-    if kind in ("shayari", "song", "song-reel", "song-long", "song-teaser"):
-        if mode in ("real-photo", "shayari-photo", "song-video", "real"):
-            return True
+
+    # Mode must be a known mode
+    if mode not in _KNOWN_MODES:
         return False
-    if kind in _KNOWN_KINDS and mode in _KNOWN_MODES:
-        return True
-    return False
+
+    # Kind must be a known kind
+    if kind not in _KNOWN_KINDS:
+        return False
+
+    # Kind must be allowed for this channel
+    if kind not in _ALLOWED_KINDS.get(channel, set()):
+        return False
+
+    # Special: shayari/song kinds only allow real-photo/shayari-photo/song-video/real
+    if kind in ("shayari", "song", "song-reel", "song-long", "song-teaser"):
+        return mode in ("real-photo", "shayari-photo", "song-video", "real")
+
+    # Special: screen-recording/motion-graphic/mockup modes only for ramtech/framewala
+    if mode in ("screen-recording", "motion-graphic", "mockup"):
+        return channel in ("ramtech", "framewala")
+
+    return True

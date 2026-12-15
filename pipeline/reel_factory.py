@@ -712,10 +712,12 @@ def script_lines(job, history=None, hook=None):
     except Exception:
         pass
     if kind == "editing":
-        import framewala_variety
-        pick = framewala_variety.pick_next(
-            job.get("variety_history"), seed=job.get("id", ""))
-        job["variety"] = pick
+        pick = job.get("variety")
+        if not pick:
+            import framewala_variety
+            pick = framewala_variety.pick_next(
+                job.get("variety_history"), seed=job.get("id", ""))
+            job["variety"] = pick
         return list(pick["lines"]), f"framewala-variety:{pick['style']}"
     fall = {
         "song": list(LYRICS),
