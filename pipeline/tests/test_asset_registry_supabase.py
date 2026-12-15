@@ -16,10 +16,13 @@ def _entry(job="j1", channel="snap"):
 
 def test_insert_remote_asal_post():
     calls = []
+    entry = _entry()
     def opener(method, url, headers, body):
         calls.append((method, url, headers, json.loads(body)))
-        return 201, json.dumps([{"asset_id": "asset-x"}])
-    r = reg.insert_remote(_entry(), env=ENV, opener=opener)
+        # Asal PostgREST return=representation poori row deta hai;
+        # insert_remote ab wahi row verify karta hai (sakhti).
+        return 201, json.dumps([reg.db_row(entry)])
+    r = reg.insert_remote(entry, env=ENV, opener=opener)
     assert r["ok"] and r["status"] == "inserted", r
     m, url, h, row = calls[0]
     assert m == "POST" and url.endswith("/rest/v1/asset_registry")
@@ -50,9 +53,10 @@ def test_table_na_ho_saaf_error_jhootha_ok_nahi():
     assert not r["ok"] and r["status"] == "skipped", r
 
 def test_sync_state_remote_hisaab():
-    st = {"assetRegistry": [_entry()]}
+    entry = _entry()
+    st = {"assetRegistry": [entry]}
     def opener(method, url, headers, body):
-        return 201, json.dumps([{"asset_id": "asset-x"}])
+        return 201, json.dumps([reg.db_row(entry)])
     out = reg.sync_state_remote(st, env=ENV, opener=opener)
     assert out == {"ok": 1, "existing": 0, "errors": []}, out
     assert reg.sync_state_remote({}, env=ENV, opener=opener)["ok"] == 0

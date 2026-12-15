@@ -64,16 +64,19 @@ const FORMAT_RULES = {
 const PLATFORM_HI = { youtube:"YouTube", instagram:"Instagram", both:"+ Dono" };
 const STAGES = ["IDEA","SCRIPT","MAKING","READY","APPROVED","POSTED","ANALYSED","IMPROVE"];
 const STAGE_HI = {IDEA:"Idea",SCRIPT:"Script",MAKING:"Ban rahi",READY:"Ready",APPROVED:"Approved",POSTED:"Posted",ANALYSED:"Analysis",IMPROVE:"Sudhaar"};
+/* Text route asal code (dynamic_prompt_engine._llm) se mila hua:
+ Groq -> Gemini -> NVIDIA Nemotron. GLM/OpenRouter ka asal route/key
+ nahi hai, isliye naam bhi nahi dikhega — route bane toh naam judega. */
 const AI_ROUTING = [
- ["Har channel ke liye content/trend dhoondhna","Groq","Gemini","GLM"],
- ["Script / hook likhna","Gemini","Groq","OpenRouter"],
- ["Title + description","Groq","Gemini","GLM"],
- ["Caption + hashtag","Groq","Gemini","OpenRouter"],
- ["Comment/DM reply draft","Gemini","Groq","GLM"],
- ["Analysis review + sudhaar salah","Mercury (28 Dec tak)","Gemini","GLM"],
+ ["Har channel ke liye content/trend dhoondhna","Groq","Gemini","NVIDIA Nemotron"],
+ ["Script / hook likhna","Gemini","Groq","NVIDIA Nemotron"],
+ ["Title + description","Groq","Gemini","NVIDIA Nemotron"],
+ ["Caption + hashtag","Groq","Gemini","NVIDIA Nemotron"],
+ ["Comment/DM reply draft","Gemini","Groq","NVIDIA Nemotron"],
+ ["Analysis review + sudhaar salah","Mercury (28 Dec tak)","Gemini","NVIDIA Nemotron"],
  ["Image / thumbnail","Cloudflare","Meta AI","Pollinations"],
  ["AI video hero shot","Google Flow","Kling","Meta Animate"],
- ["Shayari Hinglish saaf karna","Gemini","GLM","Groq"],
+ ["Shayari Hinglish saaf karna","Gemini","NVIDIA Nemotron","Groq"],
 ];
 
 const uid = () =>Date.now().toString(36) + Math.random().toString(36).slice(2,8);
@@ -2147,13 +2150,38 @@ function chatAdd(text, who){
  box.scrollTop = box.scrollHeight;
  return div;
 }
+/* Chotu ki awaaz — browser speechSynthesis hi (phone/laptop storage zero,
+ koi local LLM/model download nahi). Hindi voice mile toh wahi, warna
+ hi-IN lang ke saath browser ki apni voice. Lamba jawab likha poora
+ aayega, awaaz mein pehle 600 akshar. Toggle chat ke upar + feature
+ flag "chotu_voice" (kill switch par awaaz bhi band). */
+function speakReply(text){
+ try{
+ if(!isFeatureOn("chotu_voice")) return false;
+ const synth=window.speechSynthesis;
+ if(!synth||typeof SpeechSynthesisUtterance==="undefined") return false;
+ const clean=String(text||"").replace(/[*_#>`•]/g," ").replace(/\s+/g," ").trim().slice(0,600);
+ if(!clean) return false;
+ synth.cancel();
+ const u=new SpeechSynthesisUtterance(clean);
+ u.lang="hi-IN"; u.rate=0.98; u.pitch=1.05;
+ const voices=synth.getVoices?synth.getVoices():[];
+ const v=voices.find(x=>/^hi([-_]|$)/i.test(x.lang||""))
+  ||voices.find(x=>/hindi/i.test(x.name||""))
+  ||voices.find(x=>/^en[-_]IN/i.test(x.lang||""));
+ if(v) u.voice=v;
+ synth.speak(u);
+ return true;
+ }catch{ return false; }
+}
+function stopSpeaking(){ try{ if(window.speechSynthesis) window.speechSynthesis.cancel(); }catch{} }
 function chatReply(text){
  const box = document.getElementById("chatMsgs");
  setMood("thinking");
  const typing = document.createElement("div");
  typing.className = "msg bot typing"; typing.innerHTML = "<i></i><i></i><i></i>";
  box.appendChild(typing); box.scrollTop = box.scrollHeight;
- setTimeout(()=>{ typing.remove(); chatAdd(text,"bot"); setMood("happy"); }, reducedMotion()?60:550);
+ setTimeout(()=>{ typing.remove(); chatAdd(text,"bot"); speakReply(text); setMood("happy"); }, reducedMotion()?60:550);
 }
 
 /* --- Asal data ke hisaab (koi number hawa se nahi) --- */
@@ -2560,7 +2588,7 @@ function ansPowers(){
  `Nahi kar sakta, aur kyun:\n`+
  `• Khud code nahi badalta — naya feature Muse banayega, main plan+queue pakka karta hoon.\n`+
  `• Bina tumhari haan post/upload/reply/delete nahi karta. Key nahi maangta, nahi deta.\n`+
- `• Bada AI (Groq → Gemini → GLM/OpenRouter) backend se chalega. Backend ${backendOn?"juda hai":"abhi juda nahi — mushkil sawal nightly queue mein jata hai, jawab raat ke pack se aata hai"}. Key GitHub Secrets/backend mein, browser/chat mein kabhi nahi.`;
+ `• Bada AI (Groq → Gemini → NVIDIA Nemotron) backend/nightly se chalega. Backend ${backendOn?"juda hai":"abhi juda nahi — mushkil sawal nightly queue mein jata hai, jawab raat ke pack se aata hai"}. Key GitHub Secrets/backend mein, browser/chat mein kabhi nahi.`;
 }
 function ansSearchPost(t){
  const words=normText(t).split(" ").filter(w=>w.length>2&&!["reel","video","wali","wala","kahan","hai","kya","stage","post","batao","kaunsi","meri"].includes(w));
@@ -2648,11 +2676,13 @@ function destructiveGuard(t){
 }
 
 /* ---------- 1) Free smartest AI router (key browser mein NAHI) ---------- */
+/* Asal text route dynamic_prompt_engine._llm wala hi hai. ACE-Step sirf
+ gaana generation hai, text ka fallback bilkul nahi. */
 const AI_ROUTER_CHAIN=[
- {name:"Groq",role:"sabse tez, roz ke mushkil sawal",where:"GitHub Secrets / backend"},
- {name:"Gemini",role:"gehra jawab, script/writing",where:"GitHub Secrets / backend"},
- {name:"GLM / OpenRouter",role:"backup free raasta, pehle do band hon toh",where:"GitHub Secrets / backend"},
- {name:"ACE-Step 1.5 Turbo",role:"gaana generation — lyrics se gaya gaana, Hindi, HF Space par",where:"HF token GitHub Secrets mein, ace-song workflow"},
+ {name:"Groq",role:"sabse tez, roz ke mushkil sawal (gpt-oss-120b)",where:"GitHub Secrets / backend"},
+ {name:"Gemini",role:"gehra jawab, script/writing (2.5 Flash)",where:"GitHub Secrets / backend"},
+ {name:"NVIDIA Nemotron",role:"backup free raasta, pehle do band hon toh (Nemotron 120B)",where:"GitHub Secrets / backend"},
+ {name:"ACE-Step 1.5 Turbo",role:"sirf gaana generation — lyrics se gaya gaana, Hindi (text fallback nahi)",where:"HF token GitHub Secrets mein, ace-song workflow"},
 ];
 const AI_QUEUE_KEY="mgmtAIQueue";
 function sanitizeAIQueue(q){
@@ -2680,7 +2710,45 @@ function ansAIRouter(){
  `• Backend endpoint: ${validBackendUrl(cfg.url)?"juda hai ("+cfg.url+") — mushkil sawal wahi se AI jawab layega":"abhi nahi juda — Settings mein backend URL daalo (key wahan bhi nahi, sirf URL)"}\n`+
  `• AI queue: ${pending.length} sawal jawab ke intezaar mein, ${answered.length} ka jawab aa chuka\n`+
  `• Nightly pack: ${(db.nightlyPrompts||[]).length} prompt import hai — raat ka cron (key GitHub Secrets mein) AI jawab pack mein dega, Settings se import karte hi main woh jawab yahi suna dunga.\n`+
+ `• Awaaz: browser ki speechSynthesis (storage zero, koi model download nahi) — ${isFeatureOn("chotu_voice")?"chalu hai, chat ke upar wale button se band ho jayegi":"band hai, chat ke upar wale button se chalu ho jayegi"}.\n`+
  `• Feature flag: backend AI ${isFeatureOn("ai_backend")?"chalu":"band"} hai.`;
+}
+/* Evidence saar backend/nightly AI ke liye — asal db keys se, sirf ginati
+ aur READY title. Script, reply ka text, private baat kabhi nahi jati;
+ title/trend mein phone/email scrub. Reply status bada "PENDING" hai. */
+const scrubEvidenceText=s=>String(s||"")
+ .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g,"[email]")
+ .replace(/(?:\+91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}/g,"[phone]")
+ .slice(0,120).trim();
+function chotuEvidence(){
+ const channels={};
+ for(const ch of Object.keys(CHANNELS)) channels[ch]={total:0,byStatus:{},readyTitles:[]};
+ for(const post of (db.posts||[])){
+  const bucket=channels[post.channel]; if(!bucket) continue;
+  bucket.total++;
+  const st=String(post.status||"IDEA").toUpperCase().slice(0,20);
+  bucket.byStatus[st]=(bucket.byStatus[st]||0)+1;
+  if(st==="READY"&&bucket.readyTitles.length<5){
+   const title=scrubEvidenceText(post.title);
+   if(title) bucket.readyTitles.push(title);
+  }
+ }
+ const pendingByChannel={};
+ for(const ch of Object.keys(CHANNELS)) pendingByChannel[ch]=0;
+ let pendingReplies=0;
+ for(const reply of (db.replies||[])){
+  if(reply.status!=="PENDING") continue;
+  pendingReplies++;
+  if(reply.channel in pendingByChannel) pendingByChannel[reply.channel]++;
+ }
+ const usage={};
+ for(const [name,val] of Object.entries(db.usage||{}).slice(0,10)){
+  if(val&&Number.isInteger(val.calls)&&val.calls>=0) usage[scrubEvidenceText(name).slice(0,30)]=val.calls;
+ }
+ return {channels,pendingReplies,pendingRepliesByChannel:pendingByChannel,
+  pausedChannels:Object.keys(CHANNELS).filter(ch=>db.paused&&db.paused[ch]===true),
+  trends:(db.trends||[]).slice(0,5).map(t=>scrubEvidenceText(t&&t.topic)).filter(Boolean),
+  nightlyPrompts:(db.nightlyPrompts||[]).length,aiUsageCalls:usage};
 }
 function aiRouterAsk(question){
  const q=loadAIQueue();
@@ -2689,11 +2757,14 @@ function aiRouterAsk(question){
  if(!dup){ q.unshift(entry); saveAIQueue(q); }
  const cfg=aiBackendCfg();
  if(isFeatureOn("ai_backend")&&validBackendUrl(cfg.url)){
- /* Backend ko sirf sawal jata hai, koi private data nahi. Key backend ke paas hai. */
+ /* Backend ko sawal + evidence saar jata hai (ginati/READY title/pending
+ reply/paused/trend — script ya reply-text nahi, phone/email scrub).
+ Key backend ke paas hai, browser mein kabhi nahi. Backend deploy owner
+ ki haan ke bina nahi hoga — tab tak ye rasta flag/URL ke bina band hai. */
  const ctrl=(typeof AbortController!=="undefined")?new AbortController():null;
  const timer=ctrl?setTimeout(()=>ctrl.abort(),20000):null;
  fetch(cfg.url,{method:"POST",headers:{"Content-Type":"application/json"},
- body:JSON.stringify({question,source:"channel-manager-chotu"}),
+ body:JSON.stringify({question,source:"channel-manager-chotu",evidence:chotuEvidence()}),
  ...(ctrl?{signal:ctrl.signal}:{})})
  .then(r=>{ if(!r.ok) throw new Error("backend "+r.status); return r.json(); })
  .then(data=>{
@@ -2702,6 +2773,7 @@ function aiRouterAsk(question){
  if(!ans) throw new Error("khaali jawab");
  saveAIQueue(loadAIQueue().map(x=>x.id===entry.id?{...x,status:"answered",answer:ans,provider:data.provider||data.model||"backend AI"}:x));
  chatAdd(`Smart AI jawab (${data.provider||data.model||"backend AI"}, key backend mein surakshit):\n${ans}`,"bot");
+ speakReply(ans);
  setMood("happy");
  })
  .catch(err=>{
@@ -2709,11 +2781,11 @@ function aiRouterAsk(question){
  chatAdd(`Backend AI se jawab nahi aaya (${err.message}). Sawal AI queue mein surakshit hai — raat ke nightly pack se jawab aayega, jhootha jawab main nahi bana raha.`,"bot");
  });
  return `Ye sawal mere local data se pakka nahi banta, isliye smart AI router ko bhej diya hai:\n“${question}”\n\n`+
- `Kram: Groq → Gemini → GLM/OpenRouter (sab free, key backend/GitHub Secrets mein, browser mein nahi). Jawab aate hi yahi suna dunga.`;
+ `Kram: Groq → Gemini → NVIDIA Nemotron (sab free, key backend/GitHub Secrets mein, browser mein nahi). Jawab aate hi yahi suna dunga.`;
  }
  return `Ye baat app ke data mein nahi hai, isliye andaze se jawab nahi dunga.\n\n`+
  `Mushkil sawal AI queue mein laga diya hai (${loadAIQueue().filter(x=>x.status!=="answered").length} intezaar mein):\n“${question}”\n\n`+
- `Router kram: Groq → Gemini → GLM/OpenRouter. Key browser mein nahi hai (suraksha pakki), isliye jawab raat ke nightly pack se aayega — pack import karte hi main suna dunga. `+
+ `Router kram: Groq → Gemini → NVIDIA Nemotron. Key browser mein nahi hai (suraksha pakki), isliye jawab raat ke nightly pack se aayega — pack import karte hi main suna dunga. `+
  `Backend endpoint Settings mein jod do toh jawab turant wahi se aayega.\n\n`+
  `Tab tak app ki baat puchho — “briefing do”, “sabse zaroori kaam”, “approval kitne”.`;
 }
@@ -2733,7 +2805,7 @@ function renderAIBackendState(){
  const el=document.getElementById("aiBackendState"); if(!el) return;
  const cfg=aiBackendCfg();
  el.textContent=validBackendUrl(cfg.url)
- ?`Backend juda hai: ${cfg.url} — mushkil sawal Groq → Gemini backup kram se wahi jayega. Key backend mein hai, yahan sirf URL hai.`
+ ?`Backend juda hai: ${cfg.url} — mushkil sawal Groq → Gemini → NVIDIA Nemotron kram se, evidence saar ke saath wahi jayega. Key backend mein hai, yahan sirf URL hai.`
  :"Backend abhi nahi juda — mushkil sawal nightly-pack AI queue mein jata hai. Backend bane toh uska HTTPS URL yahan daalo, API key yahan kabhi mat daalo.";
 }
 (function wireAIBackendForm(){
@@ -2752,6 +2824,7 @@ const FEATURES={
  animation:{name:"Chotu animation (uchhal-kood)",desc:"Band karne se Chotu shaant khada rahega",keys:["animation","uchhal","kood"]},
  alert_badge:{name:"Dhyaan wala badge/hop",desc:"Approval/reply atke toh Chotu dhyaan kheenche",keys:["badge","dhyaan wala","alert"]},
  ai_backend:{name:"Backend smart AI",desc:"Mushkil sawal backend endpoint ko jaye",keys:["backend ai","smart ai","ai backend"]},
+ chotu_voice:{name:"Chotu awaaz",desc:"Jawab browser ki awaaz mein bhi sunai de (storage zero)",keys:["awaaz","voice","bolkar sunao"]},
  health_autofix:{name:"Health auto-fix",desc:"Surakshit gadbad khud theek ho",keys:["auto fix","autofix","khud theek"]},
  trend_tab:{name:"Trend tab",desc:"Trend wala hissa dikhe",keys:["trend tab","trend wala"]},
  shayari_tab:{name:"Shayari Bank tab",desc:"Shayari Bank wala hissa dikhe",keys:["shayari tab","shayari bank tab"]},
@@ -3797,7 +3870,7 @@ function toggleChat(open){
  const willOpen = open !== undefined ? open : !panel.classList.contains("open");
  panel.classList.toggle("open", willOpen);
  if(willOpen){
- renderQueue(); setMood("happy");
+ renderQueue(); updateChatVoiceBtn(); setMood("happy");
  if(!chatWelcomed){
  chatWelcomed = true;
  const s=stats(), adv=adviceItems();
@@ -3811,6 +3884,28 @@ function toggleChat(open){
 }
 document.getElementById("chatFab").addEventListener("click",()=>toggleChat());
 document.getElementById("chatClose").addEventListener("click",()=>toggleChat(false));
+/* Awaaz toggle — feature flag chotu_voice, record ke saath, rollback mumkin.
+ CSP sakht hai, isliye inline handler nahi, addEventListener hi. */
+function updateChatVoiceBtn(){
+ const btn=document.getElementById("chatVoiceToggle"); if(!btn) return;
+ const on=isFeatureOn("chotu_voice");
+ btn.textContent=on?"Awaaz: chalu":"Awaaz: band";
+ if(btn.setAttribute){
+  btn.setAttribute("aria-pressed",on?"true":"false");
+  btn.setAttribute("aria-label",on?"Chotu ki awaaz band karo":"Chotu ki awaaz chalu karo");
+ }
+}
+(function wireChatVoiceToggle(){
+ const btn=document.getElementById("chatVoiceToggle"); if(!btn) return;
+ updateChatVoiceBtn();
+ btn.addEventListener("click",()=>{
+  const to=!isFeatureOn("chotu_voice");
+  setFeature("chotu_voice",to,"Chat toggle se, Rishabh ki haan");
+  if(!to) stopSpeaking();
+  updateChatVoiceBtn();
+  toast(to?"Chotu ki awaaz chalu ho gayi":"Chotu ki awaaz band ho gayi — likha jawab aata rahega");
+ });
+})();
 document.addEventListener("keydown",e=>{ if(e.key==="Escape") toggleChat(false); });
 document.getElementById("chatChips").addEventListener("click",e=>{
  const chip = e.target.closest("[data-q]"); if(!chip) return;

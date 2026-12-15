@@ -213,10 +213,20 @@ def _research_loop(rows, trends, today):
 
 
 def build_pack(history=None, hook_history=None, topics=None, today=None,
-               analytics=None, use_llm=True, history_source=None, posts=None):
+               analytics=None, use_llm=True, history_source=None, posts=None,
+               ai_queue=None, state=None, ai_llm=None):
     """history: pichhle prompt hash (purana->naya). hook_history:
     {channel: [hook_id...]}. Dono nightly_run state se deta hai;
-    na milein toh repo-file fallback (local) / khaali hook history."""
+    na milein toh repo-file fallback (local) / khaali hook history.
+
+    ai_queue/state (Chotu co-pilot, 15 Dec): AI queue ke pending sawal
+    diye jayein toh chotu_brain.answer_queue se pack["aiAnswers"] list
+    banti hai (app applyNightlyAIAnswers wahi padhta hai). ai_queue na
+    diya jaye toh aiAnswersStatus="SKIPPED" — band hi rehta hai, koi
+    LLM quota nahi jalta. Queue abhi device-local hai (mgmtAIQueue),
+    nightly tak sync ka rasta owner faisle ke baad hi judega; tab tak
+    ye code-ready, flag-off hai. ai_llm test ke liye mock hai, asal
+    signature _llm(prompt) -> (provider, text)."""
     # --- validate topics ---
     if topics is None or topics == {}:
         topics = TOPICS.copy()
@@ -423,6 +433,33 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
 
     learning, research_briefs = _research_loop(rows, trends, today)
 
+    # --- Chotu AI queue jawab (flag-off: ai_queue diye bina SKIPPED) ---
+    if ai_queue is None:
+        ai_result = {"aiAnswers": [], "errors": [], "status": "SKIPPED"}
+    else:
+        try:
+            from chotu_brain import answer_queue
+            ai_result = answer_queue(ai_queue, state=state, llm=ai_llm)
+            if not isinstance(ai_result, dict) \
+                    or not isinstance(ai_result.get("aiAnswers"), list) \
+                    or not isinstance(ai_result.get("errors"), list):
+                raise ValueError(_GENERIC_ERR)
+        except Exception:
+            ai_result = {"aiAnswers": [],
+                         "errors": [{"id": None, "error": _GENERIC_ERR}],
+                         "status": "FAILED"}
+    # usage mein asal LLM call gino, duplicate jawab nahi
+    provider_calls = ai_result.get("provider_calls")
+    if isinstance(provider_calls, dict):
+        for provider, calls in provider_calls.items():
+            if provider in USAGE_NAMES and isinstance(calls, int) \
+                    and not isinstance(calls, bool) and calls > 0:
+                name = USAGE_NAMES[provider]
+                if name not in usage:
+                    usage[name] = {"calls": 0, "last": now_utc}
+                usage[name]["calls"] += calls
+                usage[name]["last"] = now_utc
+
     pack = {
         "built": now_utc,
         "trends": trends,
@@ -438,6 +475,9 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
         "posting": post_status,
         "promptHistory": history,
         "hookHistory": hook_clean,
+        "aiAnswers": ai_result["aiAnswers"],
+        "aiAnswersStatus": ai_result.get("status", "FAILED"),
+        "aiAnswersErrors": ai_result["errors"],
         "historySource": history_source,
         "historyNote": history_note,
         "note": "key GitHub Secrets mein hai; ye pack bina key ke hai",

@@ -15,12 +15,30 @@ getUpdates padhna hi hai, offset nahi bhejte — matlab updates "confirm"
 nahi hote, bot ka koi message khaaya nahi jata. Webhook laga ho toh
 getUpdates khaali aayega; ye tool webhook hatata NAHI (woh Rishabh ka
 faisla hai), sirf bata deta hai.
+
+Semantic hardening (15-Dec-2026, corrected):
+  - chat_id 0 / abs > 10**18 reject (str/float cap ke barabar).
+  - Name/username/type mein control chars (newline, bidi, etc.) kabhi
+    output mein nahi — space se replace ya hata diya jata hai.
+  - Username Telegram rules ke hisaab se clean (ASCII alnum + '_',
+    digit se start nahi, length 5-32). Invalid username -> "" (chat
+    phir bhi dikhta hai). Note: "ab" jaise chhote (<5 chars) bhi "" ho
+    jate hain.
+  - Type sirf VALID_TYPES mein se; ajnabee type -> "?".
+    --private-only sirf exact "private" rakhta hai.
+  - Date sane range [0, 2e9] — bahar ka date 0 (purana) fallback.
+  - Token sirf ASCII: left = ASCII digits (5-15), right = [A-Za-z0-9_-].
+  - Name/title/username output mein "TELEGRAM_CHAT_ID=" pattern kabhi
+    nahi — case-insensitive neutralize ("=" ko space se replace karte
+    hain, case preserve, e.g. "TELEGRAM_CHAT_ID=999" ->
+    "TELEGRAM_CHAT_ID 999").
 """
 from collections.abc import Mapping
 import argparse
 import json
 import math
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -30,6 +48,24 @@ _MAX_READ = 64 * 1024
 
 VALID_TYPES = ("private", "group", "supergroup", "channel")
 
+# Chat ID ka absolute upper bound (Telegram real IDs isse bahut chhote hain).
+_MAX_CHAT_ID_ABS = 10**18
+
+# Date range: 1970-01-01 se 2033-05-18 tak (Unix 0 se 2e9).
+_MIN_DATE = 0
+_MAX_DATE = 2_000_000_000
+
+# Control chars jo output mein kabhi nahi aane chahiye.
+# ord < 32 (incl newline/CR/tab), DEL (127), aur bidi/format chars.
+_CONTROL_CHARS = (set(range(32)) | set(range(127, 160))
+                  | {0x200B, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C,
+                     0x202D, 0x202E, 0x2060, 0x2066, 0x2067, 0x2068,
+                     0x2069, 0xFEFF})
+
+# "TELEGRAM_CHAT_ID=" pattern — output mein kabhi nahi aana chahiye.
+# Case-insensitive neutralize: "=" ko space se replace karte hain.
+_SECRET_PATTERN = re.compile(r'(?i)TELEGRAM_CHAT_ID=')
+
 
 def _redact(text, token):
     out = str(text)
@@ -38,7 +74,14 @@ def _redact(text, token):
     return out
 
 
-def _safe_str(value, limit=200):
+def _neutralize_secret(text):
+    """'TELEGRAM_CHAT_ID=' pattern ko be-asar karo (case-insensitive).
+    '=' ko space se replace karte hain, case preserve karte hue."""
+    return _SECRET_PATTERN.sub(lambda m: m.group(0)[:-1] + ' ', text)
+
+
+def _clean_text(value, limit=200, replace_with_space=True):
+    """Control chars hatao/space karo. String nahi toh str() try karo."""
     if isinstance(value, str):
         out = value
     else:
@@ -46,19 +89,53 @@ def _safe_str(value, limit=200):
             out = str(value)
         except Exception:
             out = "<unprintable>"
-    out = "".join(ch if (ch == "\n" or ch == "\t" or ord(ch) >= 32)
-                   else "" for ch in out)
+    chars = []
+    for ch in out:
+        o = ord(ch)
+        if o in _CONTROL_CHARS:
+            if replace_with_space:
+                chars.append(" ")
+            # else: skip entirely
+        else:
+            chars.append(ch)
+    out = "".join(chars)
+    # TELEGRAM_CHAT_ID= pattern ko be-asar karo (case-insensitive)
+    out = _neutralize_secret(out)
+    # Multiple spaces collapse nahi karte (determinism ke liye simple).
     if len(out) > limit:
         out = out[:limit] + "…"
     return out
 
 
+def _clean_username(value):
+    """Telegram username rules: [A-Za-z][A-Za-z0-9_]*, length 5-32.
+    Invalid -> "" (chat phir bhi dikhta hai). Note: "ab" jaise
+    chhote (<5 chars) bhi "" ho jate hain."""
+    if not isinstance(value, str):
+        return ""
+    s = value.strip()
+    if not s:
+        return ""
+    if len(s) < 5 or len(s) > 32:
+        return ""
+    if not (s[0].isascii() and s[0].isalpha()):
+        return ""
+    for ch in s:
+        if not (ch.isascii() and (ch.isalnum() or ch == "_")):
+            return ""
+    return s
+
+
 def _canonical_chat_id(value):
-    """bool reject; int canonical; str/float se safe int; nahi to None."""
+    """bool reject; int/str/float se safe int (abs <= 10**18, != 0).
+    Nahi to None."""
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
-        return value
+        n = value
+        if n == 0 or abs(n) > _MAX_CHAT_ID_ABS:
+            return None
+        return n
     if isinstance(value, str):
         s = value.strip()
         if not s:
@@ -69,15 +146,18 @@ def _canonical_chat_id(value):
         else:
             body = s
             sign = 1
-        if not body or not body.isdigit():
+        if not body or not body.isascii() or not body.isdigit():
             return None
         body = body.lstrip("0") or "0"
-        if len(body) > 18:
+        if len(body) > 19:  # 10**18 khud 19 ank ka hai
             return None
         try:
-            return sign * int(body)
+            n = sign * int(body)
         except Exception:
             return None
+        if n == 0 or abs(n) > _MAX_CHAT_ID_ABS:
+            return None
+        return n
     if isinstance(value, float):
         if math.isnan(value) or math.isinf(value):
             return None
@@ -87,33 +167,42 @@ def _canonical_chat_id(value):
             n = int(value)
         except Exception:
             return None
-        if abs(n) > 10**18:
+        if n == 0 or abs(n) > _MAX_CHAT_ID_ABS:
             return None
         return n
     return None
 
 
 def _valid_date(value):
+    """Int/float/str se sane date. Bahar ya invalid -> None (caller 0 use
+    karega). bool reject."""
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
-        return value
-    if isinstance(value, float):
+        n = value
+    elif isinstance(value, float):
         if math.isnan(value) or math.isinf(value):
             return None
         if not value.is_integer():
             return None
-        return int(value)
-    if isinstance(value, str):
-        if not value.strip():
+        n = int(value)
+    elif isinstance(value, str):
+        s = value.strip()
+        if not s:
             return None
-        if not value.strip("-").isdigit():
+        body = s[1:] if s.startswith("-") else s
+        if not body or len(body) > 10 or not body.isascii() \
+                or not body.isdigit():
             return None
         try:
-            return int(value.strip())
+            n = int(s)
         except Exception:
             return None
-    return None
+    else:
+        return None
+    if n < _MIN_DATE or n > _MAX_DATE:
+        return None
+    return n
 
 
 def _extract_from_node(upd, key, chats):
@@ -135,8 +224,7 @@ def _extract_from_node(upd, key, chats):
     date = _valid_date(node.get("date"))
     if date is None:
         date = 0
-    username_raw = chat.get("username")
-    username = _safe_str(username_raw) if username_raw is not None else ""
+    username = _clean_username(chat.get("username"))
     title_raw = chat.get("title")
     first_raw = chat.get("first_name")
     if isinstance(title_raw, str) and title_raw.strip():
@@ -147,9 +235,12 @@ def _extract_from_node(upd, key, chats):
         name_raw = username
     else:
         name_raw = ""
-    name = _safe_str(name_raw)
+    name = _clean_text(name_raw)
     type_raw = chat.get("type")
-    chat_type = _safe_str(type_raw) if type_raw is not None else "?"
+    if isinstance(type_raw, str) and type_raw in VALID_TYPES:
+        chat_type = type_raw
+    else:
+        chat_type = "?"
     prev = chats.get(chat_id)
     if prev is None or date >= prev["last_date"]:
         chats[chat_id] = {
@@ -198,6 +289,8 @@ def extract_chats(updates):
 
 
 def _is_valid_token(token):
+    """Token sirf ASCII: left = ASCII digits (5-15), right = [A-Za-z0-9_-]
+    (20-80). Unicode digit/alnum reject."""
     if not isinstance(token, str):
         return False
     token = token.strip()
@@ -206,16 +299,17 @@ def _is_valid_token(token):
     if ":" not in token:
         return False
     left, right = token.split(":", 1)
-    # left must be digits, length 5..15
-    if not left or not left.isdigit():
+    # left must be ASCII digits, length 5..15
+    if not left or not left.isascii() or not left.isdigit():
         return False
     if not (5 <= len(left) <= 15):
         return False
     # right allowed chars [A-Za-z0-9_-], length 20..80
     if not right or not (20 <= len(right) <= 80):
         return False
-    if not all(c.isalnum() or c in '_-' for c in right):
-        return False
+    for ch in right:
+        if not (ch.isascii() and (ch.isalnum() or ch in '_-')):
+            return False
     return True
 
 
@@ -258,13 +352,11 @@ def fetch_chats(token, opener=None):
             hint = "Telegram ne mana kiya"
         return None, f"Telegram HTTP {code} — {hint}. Token print nahi kiya gaya."
     except Exception as e:
-        return None, f"network fail: {_redact(e, token)}"
+        return None, f"network fail: {_clean_text(_redact(e, token))}"
     if not isinstance(data, dict):
         return None, "Telegram jawab dict nahi hai."
     if data.get("ok") is not True:
-        desc = _redact(data.get("description", "?"), token)
-        if len(desc) > 200:
-            desc = desc[:200] + "…"
+        desc = _clean_text(_redact(data.get("description", "?"), token))
         return None, f"Telegram jawab ok nahi: {desc}"
     result = data.get("result")
     if not isinstance(result, list):

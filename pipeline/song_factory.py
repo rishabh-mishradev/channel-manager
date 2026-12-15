@@ -67,9 +67,32 @@ _TOKEN_RE = re.compile(
 
 _DEVA_RE = re.compile(r"[\u0900-\u097F]")
 
+# Hard caps (generous but bounded). No silent truncation.
+MAX_LINES = 500
+MAX_LINE_LEN = 2000
+MAX_TOTAL_CHARS = 50000
+MAX_TITLE_LEN = 200
+MAX_VERSION = 1000
+MIN_VERSION = 1
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+# For lyrics we allow newline and tab, but still reject NUL/other controls/DEL.
+_LYRICS_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
 
 def _is_devanagari_word(token: str) -> bool:
     return bool(_DEVA_RE.search(token)) and not re.search(r"[A-Za-z]", token)
+
+
+def _validate_text_field(value, field_name: str, max_len: int) -> None:
+    """Validate a text field: non-empty string, no control chars, length cap."""
+    if not isinstance(value, str):
+        raise ValueError(f"{field_name} must be a string")
+    if not value.strip():
+        raise ValueError(f"{field_name} must be a non-empty string")
+    if _CONTROL_RE.search(value):
+        raise ValueError(f"{field_name} must not contain control characters")
+    if len(value) > max_len:
+        raise ValueError(f"{field_name} exceeds maximum length {max_len}")
 
 
 def _line_pronunciation(line: str) -> tuple[list[str], bool]:
@@ -117,7 +140,7 @@ def canonical_lyrics_record(
       lines are rejected. Repeated lines are preserved.
     * `singing_lines`: optional list of same length as display_lines. When
       supplied it overrides the auto-generated singing text; length must
-      match exactly.
+      match exactly. ``None`` entries mean auto for that line.
     * Unknown Roman words are flagged ``pronunciation_status == "review"``.
       Known words and Devanagari are flagged ``"ok"``. We never guess.
     * ``display_lyrics_sha256`` / ``singing_lyrics_sha256`` are full sha256
@@ -125,23 +148,43 @@ def canonical_lyrics_record(
     * ``status`` is ``"approved-lyrics"`` if no review lines, otherwise
       ``"needs-pronunciation-review"``.
     """
-    if not isinstance(title, str) or not title.strip():
-        raise ValueError("title must be a non-empty string")
-    if not isinstance(author, str) or not author.strip():
-        raise ValueError("author must be a non-empty string")
+    # Reject bare string/bytes/dict to avoid character/key iteration.
+    if isinstance(display_lines, (str, bytes, dict)):
+        raise TypeError("display_lines must be an iterable of strings, not a string")
+    if isinstance(singing_lines, (str, bytes, dict)):
+        raise TypeError("singing_lines must be a list or None, not a string")
+
+    _validate_text_field(title, "title", MAX_TITLE_LEN)
+    _validate_text_field(author, "author", MAX_TITLE_LEN)
+
     if isinstance(pronunciation_version, bool) or not isinstance(
         pronunciation_version, int
     ):
         raise ValueError("pronunciation_version must be an int (not bool)")
+    if not (MIN_VERSION <= pronunciation_version <= MAX_VERSION):
+        raise ValueError(
+            f"pronunciation_version must be between {MIN_VERSION} and {MAX_VERSION}"
+        )
 
     lines = list(display_lines)
     if not lines:
         raise ValueError("display_lines must not be empty")
+    if len(lines) > MAX_LINES:
+        raise ValueError(f"display_lines exceeds maximum {MAX_LINES} lines")
+
+    total_chars = 0
     for idx, ln in enumerate(lines):
         if not isinstance(ln, str):
             raise ValueError(f"display_lines[{idx}] must be a string")
         if not ln.strip():
             raise ValueError(f"display_lines[{idx}] is empty/blank-only")
+        if _CONTROL_RE.search(ln):
+            raise ValueError(f"display_lines[{idx}] contains control characters")
+        if len(ln) > MAX_LINE_LEN:
+            raise ValueError(f"display_lines[{idx}] exceeds {MAX_LINE_LEN} chars")
+        total_chars += len(ln)
+    if total_chars > MAX_TOTAL_CHARS:
+        raise ValueError(f"total display characters exceed {MAX_TOTAL_CHARS}")
 
     if singing_lines is not None:
         singing_lines = list(singing_lines)
@@ -151,8 +194,21 @@ def canonical_lyrics_record(
                 f"display_lines length {len(lines)}"
             )
         for idx, sl in enumerate(singing_lines):
-            if not isinstance(sl, str):
-                raise ValueError(f"singing_lines[{idx}] must be a string")
+            if sl is not None:
+                if not isinstance(sl, str):
+                    raise ValueError(f"singing_lines[{idx}] must be a string or None")
+                # Section-header line ([Verse]) ki singing khaali hi hoti
+                # hai — supplied blank wahan asal shape hai, singable
+                # line par blank reject.
+                disp = lines[idx].strip()
+                is_section = (len(disp) >= 2 and disp.startswith("[")
+                              and disp.endswith("]"))
+                if not sl.strip() and not is_section:
+                    raise ValueError(f"singing_lines[{idx}] is empty/blank-only")
+                if _CONTROL_RE.search(sl):
+                    raise ValueError(f"singing_lines[{idx}] contains control characters")
+                if len(sl) > MAX_LINE_LEN:
+                    raise ValueError(f"singing_lines[{idx}] exceeds {MAX_LINE_LEN} chars")
     else:
         singing_lines = [None] * len(lines)
 
@@ -205,6 +261,10 @@ def canonical_lyrics_record(
             }
         )
 
+    # Require at least one singable (non-section) line.
+    if not any(r["singing_text"] for r in record_lines):
+        raise ValueError("lyrics must contain at least one non-section line")
+
     display_joined = "\n".join(lines)
     singing_joined = "\n".join(r["singing_text"] for r in record_lines)
     display_sha = hashlib.sha256(
@@ -213,6 +273,17 @@ def canonical_lyrics_record(
     singing_sha = hashlib.sha256(
         singing_joined.encode("utf-8")
     ).hexdigest()
+
+    # Determine singing_source (sirf singable lines par; section
+    # header ki khaali/None singing source nahi badalti)
+    singable = [sl for sl, r in zip(singing_lines, record_lines)
+                if r["singing_text"] or sl]
+    if all(sl is None or not str(sl).strip() for sl in singable):
+        singing_source = "auto"
+    elif all(sl is not None and str(sl).strip() for sl in singable):
+        singing_source = "supplied"
+    else:
+        singing_source = "mixed"
 
     return {
         "lyrics_id": display_sha,
@@ -226,7 +297,7 @@ def canonical_lyrics_record(
         "line_count": len(record_lines),
         "display_lyrics_sha256": display_sha,
         "singing_lyrics_sha256": singing_sha,
-        "singing_source": "supplied" if singing_lines[0] is not None else "auto",
+        "singing_source": singing_source,
         "status": (
             "approved-lyrics"
             if not overall_review
@@ -266,56 +337,213 @@ def weekly_song_id(moment=None) -> str:
 # Weekly job seeding (idempotent, compatible with nightly shapes)
 # ---------------------------------------------------------------------------
 
+_SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _validate_lyrics_record(lyrics_record) -> tuple[bool, str]:
+    """Validate a lyrics_record dict. Returns (ok, error_message)."""
+    if not isinstance(lyrics_record, dict):
+        return False, "lyrics_record must be a dict"
+
+    sha = lyrics_record.get("display_lyrics_sha256")
+    if not isinstance(sha, str) or not _SHA_RE.fullmatch(sha):
+        return False, "display_lyrics_sha256 must be lowercase 64 hex"
+
+    lines = lyrics_record.get("lines")
+    if not isinstance(lines, list) or not lines:
+        return False, "lines must be a non-empty list"
+    if len(lines) > MAX_LINES:
+        return False, f"lines exceed maximum {MAX_LINES}"
+
+    display_texts = []
+    has_singable = False
+    total_chars = 0
+    for i, line in enumerate(lines):
+        if not isinstance(line, dict):
+            return False, f"lines[{i}] must be a dict"
+        dt = line.get("display_text")
+        if not isinstance(dt, str) or not dt.strip():
+            return False, f"lines[{i}].display_text must be a non-empty string"
+        if _CONTROL_RE.search(dt):
+            return False, f"lines[{i}].display_text contains control characters"
+        if len(dt) > MAX_LINE_LEN:
+            return False, f"lines[{i}].display_text exceeds {MAX_LINE_LEN} chars"
+        total_chars += len(dt)
+        display_texts.append(dt)
+        # Non-section line = not starting with '[' and ending with ']'
+        stripped = dt.strip()
+        if not (len(stripped) >= 2 and stripped.startswith("[") and stripped.endswith("]")):
+            has_singable = True
+    if not has_singable:
+        return False, "lyrics must contain at least one non-section line"
+    if total_chars > MAX_TOTAL_CHARS:
+        return False, f"total display characters exceed {MAX_TOTAL_CHARS}"
+
+    expected_sha = hashlib.sha256(
+        "\n".join(display_texts).encode("utf-8")
+    ).hexdigest()
+    if sha != expected_sha:
+        return False, "display_lyrics_sha256 does not match lines"
+
+    lyrics_id = lyrics_record.get("lyrics_id")
+    if lyrics_id is not None and lyrics_id != sha:
+        return False, "lyrics_id does not match display_lyrics_sha256"
+    singing_sha = lyrics_record.get("singing_lyrics_sha256")
+    if singing_sha is not None:
+        singing_texts = [line.get("singing_text") for line in lines]
+        if not all(isinstance(t, str) for t in singing_texts):
+            return False, "singing_text must be a string on every line"
+        expected_singing = hashlib.sha256(
+            "\n".join(singing_texts).encode("utf-8")).hexdigest()
+        if singing_sha != expected_singing:
+            return False, "singing_lyrics_sha256 does not match lines"
+
+    title = lyrics_record.get("title")
+    if title is not None:
+        if not isinstance(title, str) or not title.strip():
+            return False, "title must be a non-empty string if present"
+        if _CONTROL_RE.search(title):
+            return False, "title contains control characters"
+        if len(title) > MAX_TITLE_LEN:
+            return False, f"title exceeds {MAX_TITLE_LEN} chars"
+
+    return True, ""
+
+
+def _normalize_status(status) -> str:
+    """Normalize a generation_status string: strip, lower."""
+    if not isinstance(status, str):
+        return ""
+    return status.strip().lower()
+
 
 def ensure_weekly_song_job(state, lyrics_record=None, moment=None) -> dict:
     """Seed (at most) one weekly song job; posts/generation_jobs LISTS hain.
     Missing lyrics -> WAITING_FOR_LYRICS, state untouched. Same week same
     lyrics -> EXISTS (done/queued/running dobara seed nahi; blocked/waiting
-    retry queued). Different lyrics -> CONFLICT, overwrite kabhi nahi."""
+    retry queued). Different lyrics -> CONFLICT, overwrite kabhi nahi.
+
+    Malformed state or record -> CONFLICT, no mutation.
+    """
     if not isinstance(state, dict):
         raise TypeError("state must be a dict")
     week_id = weekly_song_id(moment)
+
     if lyrics_record is None:
         return {"id": week_id, "seeded": False,
                 "status": "WAITING_FOR_LYRICS", "job": None}
-    if not isinstance(lyrics_record, dict):
-        raise TypeError("lyrics_record must be a canonical lyrics dict or None")
-    provided_sha = lyrics_record.get("display_lyrics_sha256")
-    if not isinstance(provided_sha, str) or not provided_sha:
-        raise ValueError("lyrics_record missing display_lyrics_sha256")
+
+    ok, err = _validate_lyrics_record(lyrics_record)
+    if not ok:
+        return {"id": week_id, "seeded": False, "status": "CONFLICT",
+                "wajah": err, "job": None}
+
+    provided_sha = lyrics_record["display_lyrics_sha256"]
+
+    # Validate containers without mutation.
+    # Missing keys are allowed (seed/retry par baneinge); only present
+    # non-list containers are malformed. CONFLICT/EXISTS par state
+    # mutation bilkul nahi — container bhi nahi banta.
     for key in ("posts", "generation_jobs"):
-        if not isinstance(state.get(key), list):
-            state[key] = []
-    def _find(container):
-        for item in state[container]:
-            if isinstance(item, dict) and item.get("id") == week_id:
-                return item
-        return None
-    existing_post, existing_job = _find("posts"), _find("generation_jobs")
-    existing = existing_post or existing_job
-    display = [r.get("display_text", "") for r in lyrics_record.get("lines", [])
-               if isinstance(r, dict) and r.get("display_text")]
+        if key in state and not isinstance(state[key], list):
+            return {"id": week_id, "seeded": False, "status": "CONFLICT",
+                    "wajah": f"{key} must be a list", "job": None}
+
+    # Collect all entries with this week id.
+    posts = [item for item in state.get("posts", []) if isinstance(item, dict) and item.get("id") == week_id]
+    jobs = [item for item in state.get("generation_jobs", []) if isinstance(item, dict) and item.get("id") == week_id]
+
+    # Divergence: multiple entries in same container.
+    if len(posts) > 1 or len(jobs) > 1:
+        return {"id": week_id, "seeded": False, "status": "CONFLICT",
+                "wajah": "multiple entries for same week found", "job": None}
+
+    # If both containers have an entry, they must agree.
+    if posts and jobs:
+        post, job = posts[0], jobs[0]
+        post_sha = post.get("lyrics_id")
+        job_sha = job.get("lyrics_id")
+        if post_sha != job_sha:
+            return {"id": week_id, "seeded": False, "status": "CONFLICT",
+                    "wajah": "posts and generation_jobs disagree on lyrics_id",
+                    "job": None}
+        post_st = _normalize_status(post.get("generation_status"))
+        job_st = _normalize_status(job.get("generation_status"))
+        if post_st != job_st:
+            # Mirror copies (posts/generation_jobs) ek hi job hain; asal
+            # flow mein ek copy blocked ho jaye aur dusri queued reh jaye
+            # toh ye divergence nahi, retry hai (nightly docstring: blocked
+            # retry wahi job queued). Done/rendered/running/waiting_for_*
+            # wali copy jeetegi — done gaana resurrect nahi hoga.
+            retryable = {"blocked", "waiting", "failed", "qa_failed"}
+            sts = {post_st, job_st}
+            if sts & {"done", "rendered", "running"} or \
+                    any(x.startswith("waiting_for_") for x in sts):
+                mirror_status = "done"
+            elif sts <= retryable | {"queued"} and sts & retryable:
+                mirror_status = post_st if post_st in retryable else job_st
+            else:
+                return {"id": week_id, "seeded": False, "status": "CONFLICT",
+                        "wajah": "posts and generation_jobs disagree on generation_status",
+                        "job": None}
+
+    existing = posts[0] if posts else (jobs[0] if jobs else None)
+    mirror_status = locals().get("mirror_status")
+
     if existing is not None:
         ex_sha = existing.get("lyrics_id")
-        if ex_sha and ex_sha != provided_sha:
+        if not isinstance(ex_sha, str) or not _SHA_RE.fullmatch(ex_sha):
             return {"id": week_id, "seeded": False, "status": "CONFLICT",
+                    "wajah": "existing entry has invalid lyrics_id", "job": None}
+        if ex_sha != provided_sha:
+            return {"id": week_id, "seeded": False, "status": "CONFLICT",
+                    "wajah": "existing entry has different lyrics_id",
                     "existing_job": existing, "provided_lyrics_id": provided_sha}
-        st = str(existing.get("generation_status") or "")
-        if st in ("done", "queued", "running") and ex_sha == provided_sha:
+
+        st = mirror_status or _normalize_status(existing.get("generation_status"))
+
+        if (st in ("done", "queued", "running", "rendered")
+                or st.startswith("waiting_for_")):
+            # Same sha, terminal/active/waiting (WAITING_FOR_FREE_QUOTA
+            # aadi asal persisted status hain) → EXISTS, no mutation,
+            # dobara seed/requeue nahi.
             return {"id": week_id, "seeded": False, "status": "EXISTS",
                     "job": existing}
-        for item in (existing_post, existing_job):
-            if item is None:
-                continue
-            item.update({"lyrics_record": lyrics_record,
-                         "lyrics_id": provided_sha, "lines": display,
-                         "lyrics": "\n".join(display),
-                         "script": "\n".join(display),
-                         "status": "MAKING", "generation_status": "queued",
-                         "generation_kind": "song_reel", "reel_kind": "song",
-                         "platform": item.get("platform", "")})
-        return {"id": week_id, "seeded": st not in ("done", "queued", "running"),
-                "status": "EXISTS", "job": existing_post or existing_job}
+
+        if st in ("blocked", "waiting", "failed", "qa_failed"):
+            # Retry: set both containers to queued, update record fields.
+            display = [r.get("display_text", "") for r in lyrics_record.get("lines", [])
+                       if isinstance(r, dict) and r.get("display_text")]
+            for item in (posts[0] if posts else None, jobs[0] if jobs else None):
+                if item is None:
+                    continue
+                item.update({"lyrics_record": lyrics_record,
+                             "lyrics_id": provided_sha, "lines": display,
+                             "lyrics": "\n".join(display),
+                             "script": "\n".join(display),
+                             "status": "MAKING", "generation_status": "queued",
+                             "generation_kind": "song_reel", "reel_kind": "song",
+                             "platform": item.get("platform", "")})
+            # If only one container had an entry, create the counterpart
+            # (missing container yahin, seed/retry par hi banta hai).
+            if not posts and jobs:
+                job = jobs[0]
+                post = dict(job); post["post_id"] = week_id
+                state.setdefault("posts", []).insert(0, post)
+            elif posts and not jobs:
+                post = posts[0]
+                job = dict(post); job["post_id"] = week_id
+                state.setdefault("generation_jobs", []).insert(0, job)
+            return {"id": week_id, "seeded": True, "status": "EXISTS",
+                    "job": posts[0] if posts else jobs[0]}
+
+        # Unknown status → CONFLICT.
+        return {"id": week_id, "seeded": False, "status": "CONFLICT",
+                "wajah": f"unknown generation_status: {st!r}", "job": None}
+
+    # No existing entry → create new.
+    display = [r.get("display_text", "") for r in lyrics_record.get("lines", [])
+               if isinstance(r, dict) and r.get("display_text")]
     created_at = datetime.now(IST).isoformat()
     post = {"id": week_id, "channel": "snap", "platform": "",
             "destinations": ["youtube", "instagram"],
@@ -328,8 +556,8 @@ def ensure_weekly_song_job(state, lyrics_record=None, moment=None) -> dict:
             "generation_kind": "song_reel", "reel_kind": "song",
             "requested_at": created_at[:10], "created_at": created_at}
     gen = dict(post); gen["post_id"] = week_id
-    state["posts"].insert(0, post)
-    state["generation_jobs"].insert(0, gen)
+    state.setdefault("posts", []).insert(0, post)
+    state.setdefault("generation_jobs", []).insert(0, gen)
     return {"id": week_id, "seeded": True, "status": "CREATED", "job": post}
 
 
@@ -360,6 +588,8 @@ SONG_PROVIDER_ORDER: tuple[str, ...] = (
 
 def providers_sharing_quota(provider: str) -> set[str]:
     """Providers sharing the same free quota bucket."""
+    if not isinstance(provider, str):
+        return set()
     if provider in ("hf_official", "hf_fallback_spaces"):
         return {"hf_official", "hf_fallback_spaces"}
     return {provider}
@@ -377,12 +607,26 @@ def song_provider_route(available: dict, last_error=None) -> dict:
     final wait state (``WAITING_FOR_FREE_QUOTA`` or ``WAITING_FOR_FREE_GPU``)
     plus a reason (``wajah``).
     """
+    if not isinstance(available, dict):
+        return {
+            "status": "wait",
+            "routes": [],
+            "eligible": [],
+            "unverified": [],
+            "quota_skip": [],
+            "final_state": "WAITING_FOR_FREE_GPU",
+            "reason": "available must be a dict",
+        }
+
     eligible = [
         p
         for p in SONG_PROVIDER_ORDER
         if isinstance(available.get(p), bool) and available[p] is True
     ]
-    unverified = [p for p in SONG_PROVIDER_ORDER if available.get(p) is None]
+    # None ke saath junk truthy/falsy value bhi unverified hai — sirf
+    # strict True eligible, sirf strict False quota-skip.
+    unverified = [p for p in SONG_PROVIDER_ORDER
+                  if not isinstance(available.get(p), bool)]
     quota_skip = [
         p for p in SONG_PROVIDER_ORDER if available.get(p) is False
     ]
@@ -435,18 +679,19 @@ def song_provider_route(available: dict, last_error=None) -> dict:
 # ---------------------------------------------------------------------------
 
 _QUOTA_RE = re.compile(
-    r"quota|limit|429|resource exhausted|insufficient quota|rate.?limit|"
-    r"too many requests|quota exceeded",
+    r"\b(?:quota|resource exhausted|too many requests|rate[ -]?limit|"
+    r"limits?|limited)\b|\b429\b",
     re.IGNORECASE,
 )
 _GPU_RE = re.compile(
-    r"gpu|cuda|capacity|zero.?gpu|no.?free|busy|out of capacity|"
-    r"backlog|queued",
+    r"\b(?:gpu|cuda|capacity|zero[ -]?gpu|no free|busy|"
+    r"out of capacity|backlog|queued)\b",
     re.IGNORECASE,
 )
-_LYRICS_RE = re.compile(r"lyric|sing|pronunciation", re.IGNORECASE)
+_LYRICS_RE = re.compile(r"\b(?:lyrics?|sing(?:ing)?|pronunciation)\b", re.IGNORECASE)
 _ELIG_RE = re.compile(
-    r"eligib|unverified|unknown provider|provider unknown", re.IGNORECASE
+    r"\b(?:eligib\w*|unverified|unknown provider|provider unknown)\b",
+    re.IGNORECASE,
 )
 
 _WAIT_STATES = {
@@ -465,7 +710,10 @@ def classify_song_failure(error_text="", status="") -> str:
     """
     if isinstance(status, str) and status in _WAIT_STATES:
         return status
-    combined = f"{error_text or ''} {status or ''}"
+    # Non-string inputs are treated as empty (no crash, no repr leak).
+    err = error_text if isinstance(error_text, str) else ""
+    st = status if isinstance(status, str) else ""
+    combined = f"{err} {st}"
     if _QUOTA_RE.search(combined):
         return "WAITING_FOR_FREE_QUOTA"
     if _GPU_RE.search(combined):
@@ -483,6 +731,14 @@ def classify_song_failure(error_text="", status="") -> str:
 
 ACE_MODEL = "acestep-v15-turbo"
 
+_ACE_ALLOWED_KEYS = {
+    "instrumental", "vocal_language", "model", "bpm",
+    "duration", "lyrics", "chorus_repeat",
+    "thinking", "steps", "batch_size", "style",
+}
+_ACE_MAX_LYRICS_LEN = 50000
+_ACE_MAX_STYLE_LEN = 2000
+
 
 def ace_payload_contract(payload) -> list[str]:
     """Validate an ACE payload dict. Returns list of problems (empty == OK)."""
@@ -490,8 +746,14 @@ def ace_payload_contract(payload) -> list[str]:
     if not isinstance(payload, dict):
         return ["payload must be a dict"]
 
+    # Instrumental must be first problem when missing/true.
     if payload.get("instrumental") is not False:
         problems.append("instrumental must be explicitly False")
+
+    # Reject unknown keys (especially fn_index).
+    extra = set(payload) - _ACE_ALLOWED_KEYS
+    if extra:
+        problems.append(f"unknown keys not allowed: {', '.join(sorted(extra))}")
 
     if payload.get("vocal_language") != "hi":
         problems.append("vocal_language must be 'hi'")
@@ -512,10 +774,41 @@ def ace_payload_contract(payload) -> list[str]:
     elif not (10 <= duration <= 600):
         problems.append("duration must be within 10..600 seconds (default 60)")
 
+    # Optional keys validation.
+    if "thinking" in payload and not isinstance(payload["thinking"], bool):
+        problems.append("thinking must be a bool if present")
+    if "steps" in payload:
+        steps = payload["steps"]
+        if isinstance(steps, bool) or not isinstance(steps, int):
+            problems.append("steps must be an int if present")
+        elif not (1 <= steps <= 64):
+            problems.append("steps must be within 1..64 if present")
+    if "batch_size" in payload:
+        bs = payload["batch_size"]
+        if isinstance(bs, bool) or not isinstance(bs, int):
+            problems.append("batch_size must be an int if present")
+        elif not (1 <= bs <= 16):
+            problems.append("batch_size must be within 1..16 if present")
+    if "style" in payload:
+        style = payload["style"]
+        if not isinstance(style, str) or not style.strip():
+            problems.append("style must be a non-empty string if present")
+        else:
+            if len(style) > _ACE_MAX_STYLE_LEN:
+                problems.append(f"style exceeds maximum length {_ACE_MAX_STYLE_LEN}")
+            if _CONTROL_RE.search(style):
+                problems.append("style must not contain control characters")
+    if "chorus_repeat" in payload and not isinstance(payload["chorus_repeat"], bool):
+        problems.append("chorus_repeat must be a bool if present")
+
     lyrics = payload.get("lyrics")
     if not isinstance(lyrics, str) or not lyrics.strip():
         problems.append("lyrics must be a non-empty string with section tags")
     else:
+        if len(lyrics) > _ACE_MAX_LYRICS_LEN:
+            problems.append(f"lyrics exceeds maximum length {_ACE_MAX_LYRICS_LEN}")
+        if _LYRICS_CONTROL_RE.search(lyrics):
+            problems.append("lyrics must not contain control characters (NUL, DEL, etc.)")
         if "[Verse]" not in lyrics and "[Chorus]" not in lyrics:
             problems.append("lyrics must contain section tags like [Verse]/[Chorus]")
         if payload.get("chorus_repeat") is not True:
@@ -544,34 +837,62 @@ def ace_payload_contract(payload) -> list[str]:
 # ACE fn index resolution (pure; no hardcoded fallback)
 # ---------------------------------------------------------------------------
 
+_MAX_DEPTH = 100
+_MAX_NODES = 10000
+
 
 def resolve_ace_fn_index(config_dict):
     """Return the index of ``generation_wrapper`` inside config_dict.
 
     No hardcoded 77 fallback. Returns ``None`` when not found — caller must
-    WAIT/BLOCK rather than guess.
+    WAIT/BLOCK rather than guess. Handles cyclic structures and huge configs
+    via visited set, depth limit, and node count limit.
     """
     if not isinstance(config_dict, dict):
         return None
+
+    # Preferred path: dependencies list with api_name.
     deps = config_dict.get("dependencies")
     if isinstance(deps, list):
+        if len(deps) > _MAX_NODES:
+            return None
         for i, dep in enumerate(deps):
             if isinstance(dep, dict) and dep.get("api_name") == "generation_wrapper":
                 return i
         return None
-    stack = [config_dict]
+
+    # Fallback DFS with guards.
+    visited = set()
+    stack = [(config_dict, 0)]
+    nodes = 0
     while stack:
-        obj = stack.pop()
+        obj, depth = stack.pop()
+        if depth > _MAX_DEPTH:
+            continue
+        nodes += 1
+        if nodes > _MAX_NODES:
+            return None
+        # Use id() to avoid treating equal-value objects as same (cycles).
+        obj_id = id(obj)
+        if obj_id in visited:
+            continue
+        visited.add(obj_id)
+
         if isinstance(obj, dict):
             if "generation_wrapper" in obj:
                 v = obj["generation_wrapper"]
                 if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
                     return v
-            stack.extend(v for v in obj.values() if isinstance(v, (dict, list)))
+            # Push children with depth+1
+            for v in obj.values():
+                if isinstance(v, (dict, list)):
+                    stack.append((v, depth + 1))
         elif isinstance(obj, list):
-            if "generation_wrapper" in obj:
+            if len(obj) <= _MAX_NODES and "generation_wrapper" in obj:
                 return obj.index("generation_wrapper")
-            stack.extend(v for v in obj if isinstance(v, (dict, list)))
+            for v in obj:
+                if isinstance(v, (dict, list)):
+                    stack.append((v, depth + 1))
     return None
 
 
@@ -580,7 +901,25 @@ route_provider = song_provider_route
 
 def arrange(lines, chorus_repeat=False):
     """Structured ACE lyrics; Verse+Chorus duplicate sirf explicit repeat par."""
-    clean = [str(x).strip() for x in (lines or []) if str(x).strip()]
+    if isinstance(lines, (str, bytes, dict)):
+        raise TypeError("lines must be an iterable of strings, not a string")
+    if lines is None:
+        lines = []
+    clean = []
+    total = 0
+    for x in lines:
+        if not isinstance(x, str):
+            raise TypeError(f"each line must be a string, got {type(x).__name__}")
+        if _LYRICS_CONTROL_RE.search(x):
+            raise ValueError("line contains control characters")
+        if len(x) > MAX_LINE_LEN:
+            raise ValueError(f"line exceeds {MAX_LINE_LEN} chars")
+        s = x.strip()
+        if s:
+            clean.append(s)
+            total += len(s)
+            if len(clean) > MAX_LINES or total > MAX_TOTAL_CHARS:
+                raise ValueError("lyrics caps se bahar hain")
     if not clean:
         raise ValueError("lines khaali hain")
     text = "[Verse]\n" + "\n".join(clean)

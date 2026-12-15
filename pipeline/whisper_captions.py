@@ -17,8 +17,19 @@ Dono na hon toh saaf {"error": wajah} — nakli timing kabhi nahi.
 Awaaz bahar sirf Groq transcription ko jati hai jab ye function bulaya
 jaye; bank/WhatsApp/document wala niyam yahan bhi hai — sirf reel ki
 apni awaaz/gaana bhejo, personal recording nahi.
+
+Hardening (15 Dec):
+- _clean_words: bool/string times reject, rounding ke baad zero-duration
+  reject, absurd word duration (>15s) reject, bidi/zero-width/ASS override
+  strip, duplicate (word,start,end) triples dedup, float dust round.
+- transcribe_words/_groq_words/_local_words: symlink audio reject.
+- Groq text bounded (_MAX_TEXT_CHARS + words-ratio) aur words se milan
+  jaancha jata hai.
+- WHISPER_MODEL canonical strip + validate; _groq_words aur status dono
+  ek jaise niyam use karte hain.
 """
 import json
+import math
 import os
 import re
 import subprocess
@@ -38,7 +49,20 @@ _SAFE_HEADER = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _MAX_WORDS = 20000
 _MAX_WORD_LEN = 500
 _MAX_SECONDS = 4 * 3600  # 4 hours
+_MAX_WORD_DURATION = 15.0  # ek shabd ki adhiktam lambai (seconds)
 _MAX_RESP_BYTES = 8 * 1024 * 1024  # 8MB
+_MAX_TEXT_CHARS = 500_000  # transcription text ki seema
+
+# Unsafe formatting/control/bidi/zero-width chars
+# (ZWNJ U+200C / ZWJ U+200D rakhe: Devanagari shaping inhi se banti hai)
+_UNSAFE_CHARS = re.compile(
+    r"[\x00-\x1f\x7f"
+    r"\u200b\u200e\u200f"
+    r"\u202a-\u202e"
+    r"\u2060-\u206f"
+    r"\ufeff\u061c]"
+)
+_ASS_OVERRIDE = re.compile(r"\{[^}]*\}")
 
 
 def _scrub(text, secret):
@@ -47,9 +71,19 @@ def _scrub(text, secret):
     return text
 
 
+def _env_get(env, key):
+    """Mapping .get exception de toh None (status/transcribe crash na ho)."""
+    if not isinstance(env, Mapping):
+        return None
+    try:
+        return env.get(key)
+    except Exception:
+        return None
+
+
 def _safe_env_value(env, key):
     """Return str value if it is a non-empty string; else None."""
-    val = env.get(key) if isinstance(env, Mapping) else None
+    val = _env_get(env, key)
     if isinstance(val, str) and val.strip():
         return val.strip()
     return None
@@ -57,7 +91,7 @@ def _safe_env_value(env, key):
 
 def _resolve_groq_key(env):
     """Validate GROQ_API_KEY. Returns (key_or_None, error_str)."""
-    val = env.get("GROQ_API_KEY") if isinstance(env, Mapping) else None
+    val = _env_get(env, "GROQ_API_KEY")
     if not isinstance(val, str):
         return None, "GROQ_API_KEY env mein nahi"
     key = val.strip()
@@ -69,11 +103,28 @@ def _resolve_groq_key(env):
     return key, None
 
 
+def _resolve_groq_model(env):
+    """Resolve WHISPER_MODEL canonically. Returns (model_or_None, err)."""
+    val = _env_get(env, "WHISPER_MODEL")
+    if val is None:
+        return GROQ_MODEL, None
+    if not isinstance(val, str):
+        return None, "WHISPER_MODEL string hona chahiye"
+    model = val.strip()
+    if not model:
+        return None, "WHISPER_MODEL khaali hai"
+    if not _SAFE_HEADER.match(model):
+        return None, "WHISPER_MODEL galat format mein hai"
+    return model, None
+
+
 def _clean_words(raw):
     """[{word,start,end}] saaf: invalid hatao, samay badhta kram, overlap kato.
     Ek samay par ek shabd — lyrics do baar kabhi nahi (Rishabh ka niyam).
     Hardened: non-list, non-dict, non-str word, non-finite times,
-    negative, huge, control chars, caps on count/length."""
+    negative, huge, control chars, caps on count/length, bool/str times,
+    rounding-zero-duration, absurd word duration, bidi/zero-width/ASS
+    spoofing, duplicate (word,start,end) triples."""
     if not isinstance(raw, list):
         return []
     valid = []
@@ -87,34 +138,55 @@ def _clean_words(raw):
         wrd = wrd.strip()
         if not wrd:
             continue
-        # strip control chars, NUL, newlines
-        wrd = re.sub(r"[\x00-\x1f\x7f]", "", wrd)
+        # strip unsafe formatting/control/bidi/zero-width chars
+        wrd = _UNSAFE_CHARS.sub("", wrd)
+        # strip ASS override sequences like {\an8}
+        wrd = _ASS_OVERRIDE.sub("", wrd)
+        wrd = wrd.strip()
         if not wrd:
             continue
         if len(wrd) > _MAX_WORD_LEN:
             continue
 
-        # times: must be finite numbers >=0 and end>start
-        try:
-            start = float(w["start"])
-            end = float(w["end"])
-        except (KeyError, TypeError, ValueError):
+        # times: must be real numbers (int/float, not bool, not str)
+        start_raw = w.get("start")
+        end_raw = w.get("end")
+        if isinstance(start_raw, bool) or isinstance(end_raw, bool):
             continue
-        if isinstance(start, bool) or isinstance(end, bool):
+        if not isinstance(start_raw, (int, float)) or not isinstance(end_raw, (int, float)):
             continue
-        if start != start or end != end or end in (float("inf"), float("-inf")) or start in (float("inf"), float("-inf")):
+        start = float(start_raw)
+        end = float(end_raw)
+        if not math.isfinite(start) or not math.isfinite(end):
             continue
         if start < 0 or end <= start:
             continue
         if end > _MAX_SECONDS:
             continue  # reject beyond sane cap
+        # Round before validating duration (fixes zero-duration after rounding)
+        start = round(start, 3)
+        end = round(end, 3)
+        if end <= start:
+            continue
+        # absurd single-word duration cap
+        if end - start > _MAX_WORD_DURATION:
+            continue
 
-        valid.append({"word": wrd, "start": round(start, 3),
-                      "end": round(end, 3)})
+        valid.append({"word": wrd, "start": start, "end": end})
         if len(valid) >= _MAX_WORDS:
             break
     # Sort first by (start, end) — fixes unsorted input
     valid.sort(key=lambda x: (x["start"], x["end"]))
+    # Deduplicate exact (word, start, end) triples
+    seen = set()
+    uniq = []
+    for item in valid:
+        key = (item["word"], item["start"], item["end"])
+        if key in seen:
+            continue
+        seen.add(key)
+        uniq.append(item)
+    valid = uniq
     # Now apply overlap-cutting in sorted order
     words = []
     for item in valid:
@@ -123,8 +195,11 @@ def _clean_words(raw):
         if words and start < words[-1]["end"]:
             start = words[-1]["end"]
             if end <= start:
-                end = start + 0.08
-        words.append({"word": item["word"], "start": start, "end": end})
+                end = round(start + 0.08, 3)
+            else:
+                end = round(end, 3)
+        words.append({"word": item["word"], "start": round(start, 3),
+                      "end": round(end, 3)})
     return words
 
 
@@ -158,11 +233,50 @@ def _halki_copy(path):
     return tmp, True
 
 
+def _bound_text(text, words):
+    """Text ki lambai seemit karo aur words se milan jaancho.
+    Returns (text, error_or_None)."""
+    if not isinstance(text, str):
+        return "", None
+    if len(text) > _MAX_TEXT_CHARS:
+        text = text[:_MAX_TEXT_CHARS]
+    if words:
+        words_total = sum(len(w["word"]) for w in words)
+        if words_total > 0:
+            bound = max(words_total * 50, 1000)
+            if len(text) > bound:
+                text = text[:bound]
+        if text:
+            t = re.sub(r"[^\w ]", " ", text.lower())
+            t = re.sub(r"\s+", " ", t).strip()
+            found = 0
+            checked = 0
+            for w in words[:20]:
+                wrd = re.sub(r"[^\w ]", " ", w["word"].lower()).strip()
+                if not wrd:
+                    continue
+                checked += 1
+                if wrd in t:
+                    found += 1
+            if checked and found == 0:
+                return text, "text aur words ka milan nahi hai"
+    return text, None
+
+
 def _groq_words(path, env, opener=None):
     key, key_err = _resolve_groq_key(env)
     if key is None:
         return None, key_err
     # key is never echoed in errors
+
+    if os.path.islink(path):
+        return None, "audio file symlink nahi ho sakti"
+
+    # Model pehle jaancho — galat model par file read/ffmpeg copy bekaar
+    # na ho (apply-lane sudhaar; pehle ye check copy ke baad tha).
+    model_val, model_err = _resolve_groq_model(env)
+    if model_err:
+        return None, model_err
 
     # path may be str; assume function validates
     try:
@@ -178,12 +292,6 @@ def _groq_words(path, env, opener=None):
                           "nahi bani — chhota audio do")
     try:
         boundary = uuid.uuid4().hex
-        # validate model
-        model = env.get("WHISPER_MODEL") if isinstance(env, Mapping) else None
-        if isinstance(model, str) and _SAFE_HEADER.match(model):
-            model_val = model.strip()
-        else:
-            model_val = GROQ_MODEL
         fields = [("model", model_val),
                   ("response_format", "verbose_json"),
                   ("timestamp_granularities[]", "word")]
@@ -237,19 +345,24 @@ def _groq_words(path, env, opener=None):
 
     if not isinstance(d, dict):
         return None, "Groq Whisper response galat format"
-    text = d.get("text")
-    if not isinstance(text, str):
-        text = ""
     if "words" not in d or not isinstance(d["words"], list):
         return None, "Whisper ne shabd-timing nahi di (awaaz saaf hai?)"
     words = _clean_words(d["words"])
     if not words:
         return None, "Whisper ne shabd-timing nahi di (awaaz saaf hai?)"
+    text = d.get("text")
+    if not isinstance(text, str):
+        text = ""
+    text, text_err = _bound_text(text, words)
+    if text_err:
+        return None, text_err
     return {"words": words, "text": text,
             "route": "groq-whisper", "model": fields[0][1]}, None
 
 
 def _local_words(path, env):
+    if os.path.islink(path):
+        return None, "audio file symlink nahi ho sakti"
     try:
         from faster_whisper import WhisperModel
     except ImportError:
@@ -274,7 +387,10 @@ def _local_words(path, env):
     words = _clean_words(raw)
     if not words:
         return None, "local Whisper ne shabd nahi diye"
-    return {"words": words, "text": " ".join(w["word"] for w in words),
+    text = " ".join(w["word"] for w in words)
+    if len(text) > _MAX_TEXT_CHARS:
+        text = text[:_MAX_TEXT_CHARS]
+    return {"words": words, "text": text,
             "route": "faster-whisper-local", "model": model_name}, None
 
 
@@ -295,6 +411,9 @@ def transcribe_words(audio_path, env=None, opener=None):
         if os.path.isdir(audio_path):
             return {"error": "audio file nahi mili: directory hai"}
         return {"error": f"audio file nahi mili: {audio_path}"}
+    # reject symlink (personal file leak ka raasta)
+    if os.path.islink(audio_path):
+        return {"error": "audio file symlink nahi ho sakti"}
     try:
         if os.path.getsize(audio_path) == 0:
             return {"error": f"audio file khaali hai: {audio_path}"}
@@ -355,6 +474,8 @@ def caption_video(video_path, out_mp4, audio_path=None, words=None,
             return {"error": "audio file nahi mili: invalid path"}
         if not os.path.isfile(audio_path) or os.path.getsize(audio_path) == 0:
             return {"error": f"audio file nahi mili: {audio_path}"}
+        if os.path.islink(audio_path):
+            return {"error": "audio file symlink nahi ho sakti"}
         try:
             if os.path.samefile(out_mp4, audio_path):
                 return {"error": "output audio jaisi nahi ho sakti"}
@@ -500,16 +621,16 @@ def status(env=None):
         local = True
     except ImportError:
         local = False
-    # validate model name with same rule as groq (invalid -> default)
-    model = env.get("WHISPER_MODEL") if isinstance(env, Mapping) else None
-    if isinstance(model, str) and _SAFE_HEADER.match(model):
-        groq_model = model.strip()
-    else:
-        groq_model = GROQ_MODEL
+    # validate model name with same rule as groq (canonical strip)
+    model_val, model_err = _resolve_groq_model(env)
     groq_key, _ = _resolve_groq_key(env)
-    return {"groq_key": groq_key is not None,
-            "groq_model": groq_model,
-            "local_faster_whisper": local,
-            "note": ("Groq pehla raasta (nightly key maujood); local sirf "
-                     "installed ho tab" if not local else
-                     "dono raaste taiyaar")}
+    result = {"groq_key": groq_key is not None,
+              "groq_model": model_val,
+              "local_faster_whisper": local,
+              "note": ("Groq pehla raasta (nightly key maujood); local sirf "
+                       "installed ho tab" if not local else
+                       "dono raaste taiyaar")}
+    if model_err:
+        result["groq_model_invalid"] = True
+        result["groq_model_error"] = model_err
+    return result

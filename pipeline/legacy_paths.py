@@ -2,10 +2,20 @@
 
 All functions are pure stdlib, offline, and accept an optional mapping-like
 environment (e.g. ``os.environ`` or ``types.MappingProxyType``).
+
+Hardening changes (15 Dec 2026):
+- Env must be a Mapping or None; non-mapping raises RuntimeError.
+- output_dir name and font filename are validated (relative, no traversal,
+  no absolute paths, no control chars, no NUL).
+- Backslashes in output_dir names are treated as separators on all platforms.
+- tts_python rejects executables that do not look like Python interpreters.
+- All failures raise RuntimeError (never TypeError).
 """
 
 import os
+import re
 import sys
+from collections.abc import Mapping
 
 
 # Repository root: parent of the `pipeline/` directory containing this module.
@@ -34,6 +44,17 @@ def _set_root_for_tests(path):
 # ---------------------------------------------------------------------------
 
 
+def _get_env(env):
+    """Return os.environ if env is None, else validate it is a Mapping."""
+    if env is None:
+        return os.environ
+    if not isinstance(env, Mapping):
+        raise RuntimeError(
+            f"Environment must be a mapping or None, got {type(env).__name__}."
+        )
+    return env
+
+
 def _clean_env_value(value, name):
     """Validate an env value: non-empty, no control chars, must be str."""
     if value is None:
@@ -45,9 +66,62 @@ def _clean_env_value(value, name):
     stripped = value.strip()
     if not stripped:
         raise RuntimeError(f"Environment variable {name} cannot be empty or whitespace only.")
-    if any(ord(ch) < 32 for ch in stripped):
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in stripped):
         raise RuntimeError(f"Environment variable {name} contains control characters.")
     return stripped
+
+
+def _validate_relative_segments(value, what):
+    """Validate a relative path (possibly multi-segment) for safety.
+
+    Accepts forward and backward slashes as separators. Rejects absolute paths,
+    drive letters, UNC, empty/whitespace/control-char strings, and any segment
+    that is empty, ".", or "..".
+    """
+    if not isinstance(value, str):
+        raise RuntimeError(f"{what} must be a string, got {type(value).__name__}.")
+    if not value:
+        raise RuntimeError(f"{what} cannot be empty.")
+    if value.strip() == "":
+        raise RuntimeError(f"{what} cannot be whitespace only.")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise RuntimeError(f"{what} contains control characters.")
+    if "\x00" in value:
+        raise RuntimeError(f"{what} contains NUL.")
+
+    # Reject absolute paths, drive letters, and UNC.
+    if os.path.isabs(value) or re.match(r"^[a-zA-Z]:", value) or value.startswith("\\\\"):
+        raise RuntimeError(f"{what} must be a relative path.")
+
+    # Split on both / and \ and validate each segment.
+    parts = re.split(r"[\\/]", value)
+    for part in parts:
+        # kinare whitespace wala segment ("a/ /b", " a") bhi invalid:
+        # Windows aise naam chupchaap badal deta hai
+        if part in ("", ".", "..") or part != part.strip():
+            raise RuntimeError(f"{what} contains invalid segment: {part!r}")
+    return value
+
+
+def _validate_basename(value, what):
+    """Validate a bare filename (no separators, no traversal, no control chars)."""
+    if not isinstance(value, str):
+        raise RuntimeError(f"{what} must be a string, got {type(value).__name__}.")
+    if not value:
+        raise RuntimeError(f"{what} cannot be empty.")
+    if value.strip() == "":
+        raise RuntimeError(f"{what} cannot be whitespace only.")
+    if value != value.strip():
+        raise RuntimeError(f"{what} cannot have leading/trailing whitespace.")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise RuntimeError(f"{what} contains control characters.")
+    if "\x00" in value:
+        raise RuntimeError(f"{what} contains NUL.")
+    if "/" in value or "\\" in value:
+        raise RuntimeError(f"{what} must be a bare filename (no path separators).")
+    if value in (".", ".."):
+        raise RuntimeError(f"{what} cannot be '.' or '..'.")
+    return value
 
 
 def _find_file_recursive(root, target):
@@ -70,6 +144,14 @@ def _is_executable(path):
     return os.path.isfile(path) and os.access(path, os.X_OK)
 
 
+def _is_python_executable(path):
+    """Return True if the basename looks like a Python interpreter."""
+    base = os.path.basename(path).lower()
+    # Matches: python, python3, python3.11, pythonw, python.exe,
+    #          python3.exe, python3.11.exe, pythonw.exe, etc.
+    return re.match(r"^python(\d+(\.\d+)*)?(w)?(\.exe)?$", base) is not None
+
+
 # ---------------------------------------------------------------------------
 # public API
 # ---------------------------------------------------------------------------
@@ -81,19 +163,28 @@ def output_dir(name, env=None):
     If ``CM_OUTPUT_ROOT`` is set, it is used as the parent directory;
     otherwise ``ROOT/output/<name>`` is used.
     Directory is NOT created.
+
+    `name` must be a safe relative path (may contain '/' or '\\' as
+    separators, but no absolute paths, no '..' or '.' segments, and no
+    control characters). Backslashes are normalized to the platform's
+    separator so that behaviour is identical on all OSes.
     """
-    env = os.environ if env is None else env
+    env = _get_env(env)
+    name = _validate_relative_segments(name, "output directory name")
+    # Normalize backslashes to platform separator.
+    parts = re.split(r"[\\/]", name)
+    normalized_name = os.path.join(*parts)
     key = "CM_OUTPUT_ROOT"
     if key in env:
         root = _clean_env_value(env[key], key)
         root = os.path.abspath(root)  # relative → absolute
-        return os.path.join(root, name)
-    return os.path.join(_current_root(), "output", name)
+        return os.path.join(root, normalized_name)
+    return os.path.join(_current_root(), "output", normalized_name)
 
 
 def legacy_assets(env=None):
     """Return path to the legacy shared assets directory (system_v5)."""
-    env = os.environ if env is None else env
+    env = _get_env(env)
     key = "CM_LEGACY_ASSETS"
     if key in env:
         val = _clean_env_value(env[key], key)
@@ -111,7 +202,7 @@ def tunnel_path(env=None):
 
     The file must exist; otherwise a loud RuntimeError is raised.
     """
-    env = os.environ if env is None else env
+    env = _get_env(env)
     path = os.path.join(_current_root(), "pipeline", "edge_tts_tunnel.py")
     if not os.path.isfile(path):
         raise RuntimeError(
@@ -128,9 +219,11 @@ def tts_python(env=None):
     2. /tmp/ttsvenv/bin/python if it exists and is executable.
     3. sys.executable (the current interpreter).
 
-    Never returns a nonexistent path.
+    Never returns a nonexistent path. The executable must look like a
+    Python interpreter (basename python, python3, python3.x, python.exe,
+    pythonw.exe variants).
     """
-    env = os.environ if env is None else env
+    env = _get_env(env)
     key = "CM_TTS_PYTHON"
     if key in env:
         val = _clean_env_value(env[key], key)
@@ -140,24 +233,26 @@ def tts_python(env=None):
             candidates = []
             if sys.platform.startswith("win"):
                 candidates.append(os.path.join(val, "Scripts", "python.exe"))
+                candidates.append(os.path.join(val, "Scripts", "pythonw.exe"))
             else:
                 candidates.append(os.path.join(val, "bin", "python"))
+                candidates.append(os.path.join(val, "bin", "python3"))
             for cand in candidates:
-                if _is_executable(cand):
+                if _is_executable(cand) and _is_python_executable(cand):
                     return cand
             raise RuntimeError(
                 f"CM_TTS_PYTHON points to directory but no python executable found inside. "
                 f"Searched: {candidates}."
             )
-        if _is_executable(val):
+        if _is_executable(val) and _is_python_executable(val):
             return val
         raise RuntimeError(
-            f"CM_TTS_PYTHON value does not point to an existing executable: {val}"
+            f"CM_TTS_PYTHON value does not point to an existing Python executable: {val}"
         )
 
     # Default fallback
     default = "/tmp/ttsvenv/bin/python"
-    if _is_executable(default):
+    if _is_executable(default) and _is_python_executable(default):
         return default
     return sys.executable
 
@@ -181,9 +276,16 @@ def font_path(filename, env_var=None, env=None):
     The search under every existing directory is recursive for the exact
     filename. If not found, a loud RuntimeError is raised without silently
     substituting any other font.
+
+    `filename` must be a bare basename (no path separators, no traversal).
     """
-    env = os.environ if env is None else env
+    env = _get_env(env)
+    filename = _validate_basename(filename, "font filename")
     if env_var is not None:
+        if not isinstance(env_var, str) or not env_var.strip():
+            raise RuntimeError(
+                f"font env_var must be a non-empty string, got {type(env_var).__name__}."
+            )
         if env_var in env:
             override = _clean_env_value(env[env_var], env_var)
             override = os.path.abspath(override)  # relative → absolute
@@ -237,7 +339,7 @@ def voice_src(env=None):
     Otherwise the legacy default path is used; if that does not exist,
     a loud error is raised asking the user to set CM_VOICE_SRC.
     """
-    env = os.environ if env is None else env
+    env = _get_env(env)
     key = "CM_VOICE_SRC"
     if key in env:
         val = _clean_env_value(env[key], key)

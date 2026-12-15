@@ -928,6 +928,9 @@ class SupabaseState:
             if not (env2.get("SUPABASE_SERVICE_KEY") or "").strip():
                 env2["SUPABASE_SERVICE_KEY"] = self._key
             env2["SUPABASE_URL"] = self.url
+            # Asal upload wala bucket hi signed path mein mile — custom
+            # bucket par env ka purana bucket mismatch na kare (15 Dec).
+            env2["SUPABASE_MEDIA_BUCKET"] = bucket
             signed = supabase_signed_url(object_path, expires_in=604800,
                                          env=env2)
             if isinstance(signed, dict) and signed.get("url"):

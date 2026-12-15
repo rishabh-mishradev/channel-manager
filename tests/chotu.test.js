@@ -67,7 +67,8 @@ const has = (s, sub) => assert.ok(String(s).includes(sub), `jawab mein "${sub}" 
     const a = t.botAnswer("meri powers batao");
     has(a, "Kar sakta hoon"); has(a, "Nahi kar sakta");
     has(a, "Khud code nahi badalta"); has(a, "Bina tumhari haan post");
-    has(a, "Groq"); has(a, "Gemini"); has(a, "GLM/OpenRouter");
+    has(a, "Groq"); has(a, "Gemini"); has(a, "NVIDIA Nemotron");
+    assert.ok(!a.includes("GLM/OpenRouter"), "jhootha GLM/OpenRouter naam ab bhi hai");
     has(a, "backend"); has(a, "juda nahi"); has(a, "GitHub Secrets");
   });
   check("powers chhota jawab (bakwas nahi)", () => {

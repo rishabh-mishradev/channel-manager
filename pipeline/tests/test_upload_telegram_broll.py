@@ -213,7 +213,8 @@ class BrollFallback(Base):
 
     def test_clip_mile_toh_wahi_credit_ke_saath(self):
         clip = {"url": "https://cdn.example/c.mp4", "source": "pixabay",
-                "credit": "B-roll: koi / Pixabay", "page": "https://p"}
+                "credit": "B-roll: koi / Pixabay", "page": "https://p",
+                "width": 1080, "height": 1920}
         with tempfile.TemporaryDirectory() as td:
             r = bm.resolve_broll("ramtech", "cafe", td,
                                  search_fn=lambda q: [clip])

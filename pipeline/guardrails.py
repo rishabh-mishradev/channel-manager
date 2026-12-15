@@ -4,9 +4,9 @@ import collections.abc
 import datetime
 import json
 import os
+import re
 import tempfile
 import time
-import unicodedata
 
 from brand_bible import channel_brand
 
@@ -18,8 +18,18 @@ SENTINEL = 10**9
 MAX_LOG_SIZE = 1000
 MAX_TITLE_LEN = 300
 MAX_FILE_SIZE = 5 * 1024 * 1024
+MAX_COUNTS_KEYS = 10000
+MAX_COUNT_VALUE = 10**9
+LOCK_TIMEOUT = 10
+LOCK_STALE_AFTER = 300
 
 KILL_ON_VALUES = ("1", "true", "yes", "on")
+
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
+_LONG_TOKEN_RE = re.compile(r"\b[A-Za-z0-9_\-]{40,}\b")
+_SECRET_RE = re.compile(r"\b(?:[A-Za-z0-9+/]{40,}={0,2})\b")
+_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+_PHONE_RE = re.compile(r"(?<!\w)(?:\+?91[\s-]?)?\d{10,}(?!\w)")
 
 
 def _today_ist(now=None):
@@ -37,6 +47,48 @@ def _today_ist(now=None):
     return now.astimezone(IST).date().isoformat()
 
 
+def _valid_iso_date(s):
+    """Return True if s is a valid ISO date string (real calendar date)."""
+    if not isinstance(s, str):
+        return False
+    try:
+        datetime.date.fromisoformat(s)
+        return True
+    except ValueError:
+        return False
+
+
+def _valid_count_key(key):
+    """Validate a counts key format and date."""
+    if not isinstance(key, str):
+        return False
+    m = re.fullmatch(
+        r"(\d{4}-\d{2}-\d{2}):(snap|ramtech|editing):(youtube|instagram)",
+        key)
+    if not m:
+        return False
+    return _valid_iso_date(m.group(1))
+
+
+def _valid_log_entry(entry):
+    """Validate a log entry exactly like __init__ does."""
+    if not isinstance(entry, dict):
+        return False
+    if set(entry.keys()) != {"date_ist", "channel", "platform", "title"}:
+        return False
+    d = entry.get("date_ist")
+    ch = entry.get("channel")
+    pl = entry.get("platform")
+    ti = entry.get("title")
+    if not isinstance(d, str) or not _valid_iso_date(d):
+        return False
+    if ch not in VALID_CHANNELS or pl not in VALID_PLATFORMS:
+        return False
+    if not isinstance(ti, str) or len(ti) > MAX_TITLE_LEN:
+        return False
+    return True
+
+
 def kill_switch_on(kill_file=None, env=None):
     """Check whether the kill switch is active (fail-closed).
 
@@ -46,7 +98,7 @@ def kill_switch_on(kill_file=None, env=None):
     if env is None:
         env = os.environ
     if not isinstance(env, collections.abc.Mapping):
-        env = {}
+        return True, "kill switch env invalid type (fail-closed)"
 
     sw = env.get("PUBLISH_KILL_SWITCH", "")
     if isinstance(sw, str):
@@ -59,12 +111,16 @@ def kill_switch_on(kill_file=None, env=None):
         return True, "kill switch unrecognized value (fail-closed)"
 
     kf = kill_file if kill_file is not None else env.get("PUBLISH_KILL_FILE")
-    if kf is not None and isinstance(kf, str) and kf.strip():
-        try:
-            if os.path.exists(kf.strip()):
-                return True, "kill file present"
-        except Exception:
-            return True, "kill file existence check failed"
+    if kf is not None:
+        if isinstance(kf, str):
+            if kf.strip():
+                try:
+                    if os.path.exists(kf.strip()):
+                        return True, "kill file present"
+                except Exception:
+                    return True, "kill file existence check failed"
+        else:
+            return True, "kill file invalid type (fail-closed)"
 
     return False, ""
 
@@ -117,8 +173,18 @@ class PublishLedger:
             self._mark_broken()
             return
 
-        for val in counts.values():
-            if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+        if len(counts) > MAX_COUNTS_KEYS:
+            self._mark_broken()
+            return
+
+        for key, val in counts.items():
+            if not _valid_count_key(key):
+                self._mark_broken()
+                return
+            if isinstance(val, bool) or not isinstance(val, int):
+                self._mark_broken()
+                return
+            if val < 0 or val > MAX_COUNT_VALUE:
                 self._mark_broken()
                 return
 
@@ -126,8 +192,12 @@ class PublishLedger:
             self._mark_broken()
             return
 
+        if len(log) > MAX_LOG_SIZE:
+            self._mark_broken()
+            return
+
         for entry in log:
-            if not isinstance(entry, dict):
+            if not _valid_log_entry(entry):
                 self._mark_broken()
                 return
 
@@ -177,7 +247,10 @@ class PublishLedger:
         """
         if self.broken:
             return SENTINEL
-        if channel not in VALID_CHANNELS or platform not in VALID_PLATFORMS:
+        try:
+            if channel not in VALID_CHANNELS or platform not in VALID_PLATFORMS:
+                return SENTINEL
+        except TypeError:
             return SENTINEL
         try:
             key = f"{_today_ist(now)}:{channel}:{platform}"
@@ -187,7 +260,7 @@ class PublishLedger:
         val = self.data["counts"].get(key)
         if val is None:
             return 0
-        if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+        if isinstance(val, bool) or not isinstance(val, int) or val < 0 or val > MAX_COUNT_VALUE:
             return SENTINEL
         return val
 
@@ -203,9 +276,18 @@ class PublishLedger:
         if killed:
             reasons.append(f"kill switch active: {why}")
 
-        if channel not in VALID_CHANNELS:
+        try:
+            channel_valid = channel in VALID_CHANNELS
+        except TypeError:
+            channel_valid = False
+        try:
+            platform_valid = platform in VALID_PLATFORMS
+        except TypeError:
+            platform_valid = False
+
+        if not channel_valid:
             reasons.append(f"unknown channel: {channel}")
-        if platform not in VALID_PLATFORMS:
+        if not platform_valid:
             reasons.append(f"unknown platform: {platform}")
 
         try:
@@ -215,10 +297,11 @@ class PublishLedger:
             date_ist = None
 
         brand = None
-        try:
-            brand = channel_brand(channel)
-        except Exception:
-            reasons.append(f"brand lookup failed for {channel}")
+        if channel_valid:
+            try:
+                brand = channel_brand(channel)
+            except Exception:
+                reasons.append(f"brand lookup failed for {channel}")
 
         cap = None
         if brand is not None and not isinstance(brand, dict):
@@ -227,7 +310,7 @@ class PublishLedger:
         if brand is not None:
             dc = brand.get("daily_cap", {})
             if isinstance(dc, dict):
-                cap = dc.get(platform)
+                cap = dc.get(platform) if platform_valid else None
             else:
                 reasons.append(f"daily_cap invalid for {channel}")
 
@@ -255,6 +338,40 @@ class PublishLedger:
             "date_ist": date_ist,
         }
 
+    def _acquire_lock(self, lock_path):
+        """Acquire an exclusive lock file. Returns True on success."""
+        deadline = time.time() + LOCK_TIMEOUT
+        while True:
+            try:
+                fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+                with os.fdopen(fd, "w") as f:
+                    f.write(str(os.getpid()))
+                return True
+            except FileExistsError:
+                try:
+                    st = os.stat(lock_path)
+                except OSError:
+                    st = None
+                if st is not None and time.time() - st.st_mtime > LOCK_STALE_AFTER:
+                    try:
+                        os.unlink(lock_path)
+                    except OSError:
+                        pass
+                    if time.time() >= deadline:
+                        return False
+                    continue
+                if time.time() >= deadline:
+                    return False
+                time.sleep(0.05)
+            except OSError:
+                return False
+
+    def _release_lock(self, lock_path):
+        try:
+            os.unlink(lock_path)
+        except OSError:
+            pass
+
     def record_publish(self, channel, platform, title="", now=None):
         """Record a publish. Raises ValueError on invalid state/params.
 
@@ -277,27 +394,81 @@ class PublishLedger:
                 title = str(title)
             except Exception:
                 title = ""
-        title = "".join(ch for ch in title if unicodedata.category(ch) != "Cc")
+        title = _CONTROL_RE.sub("", title)
+        title = _SECRET_RE.sub("[REDACTED]", title)
+        title = _EMAIL_RE.sub("[REDACTED]", title)
+        title = _PHONE_RE.sub("[REDACTED]", title)
+        title = _LONG_TOKEN_RE.sub("[REDACTED]", title)
         title = title[:MAX_TITLE_LEN]
 
         key = f"{d}:{channel}:{platform}"
-        old_counts = dict(self.data["counts"])
-        old_log = list(self.data["log"])
 
-        old_count = old_counts.get(key, 0)
-        self.data["counts"][key] = old_count + 1
-        self.data["log"] = old_log + [
-            {"date_ist": d, "channel": channel, "platform": platform,
-             "title": title}
-        ]
-        if len(self.data["log"]) > MAX_LOG_SIZE:
-            self.data["log"] = self.data["log"][-MAX_LOG_SIZE:]
+        directory = os.path.dirname(os.path.abspath(self.path))
+        try:
+            os.makedirs(directory, exist_ok=True)
+        except OSError:
+            raise RuntimeError("could not create ledger directory") from None
+        lock_path = self.path + ".lock"
+        if not self._acquire_lock(lock_path):
+            raise RuntimeError("could not acquire ledger lock (timeout)")
 
         try:
-            self._save()
-        except BaseException:
-            self.data["counts"] = old_counts
-            self.data["log"] = old_log
-            raise
+            try:
+                if os.path.islink(self.path):
+                    raise RuntimeError("ledger corrupt during concurrent read")
+                if os.path.exists(self.path):
+                    try:
+                        with open(self.path, encoding="utf-8") as f:
+                            fresh = json.load(f)
+                    except Exception:
+                        raise RuntimeError("ledger corrupt during concurrent read") from None
+                    if not isinstance(fresh, dict):
+                        raise RuntimeError("ledger corrupt during concurrent read")
+                    fcounts = fresh.get("counts")
+                    flog = fresh.get("log")
+                    if not isinstance(fcounts, dict) or not isinstance(flog, list):
+                        raise RuntimeError("ledger corrupt during concurrent read")
+                    if len(fcounts) > MAX_COUNTS_KEYS:
+                        raise RuntimeError("ledger corrupt during concurrent read")
+                    for k, v in fcounts.items():
+                        if not _valid_count_key(k):
+                            raise RuntimeError("ledger corrupt during concurrent read")
+                        if isinstance(v, bool) or not isinstance(v, int) or v < 0 or v > MAX_COUNT_VALUE:
+                            raise RuntimeError("ledger corrupt during concurrent read")
+                    if len(flog) > MAX_LOG_SIZE:
+                        raise RuntimeError("ledger corrupt during concurrent read")
+                    for entry in flog:
+                        if not _valid_log_entry(entry):
+                            raise RuntimeError("ledger corrupt during concurrent read")
+                    self.data = dict(fresh)
+                    self.data["counts"] = fcounts
+                    self.data["log"] = flog
+            except OSError:
+                raise RuntimeError("could not read ledger for concurrent update") from None
+
+            old_counts = dict(self.data["counts"])
+            old_log = list(self.data["log"])
+            old_count = self.data["counts"].get(key, 0)
+            new_count = old_count + 1
+            if new_count > MAX_COUNT_VALUE:
+                self.data["counts"] = old_counts
+                self.data["log"] = old_log
+                raise RuntimeError("count exceeds maximum allowed value")
+            self.data["counts"][key] = new_count
+            self.data["log"] = self.data["log"] + [
+                {"date_ist": d, "channel": channel, "platform": platform,
+                 "title": title}
+            ]
+            if len(self.data["log"]) > MAX_LOG_SIZE:
+                self.data["log"] = self.data["log"][-MAX_LOG_SIZE:]
+
+            try:
+                self._save()
+            except BaseException:
+                self.data["counts"] = old_counts
+                self.data["log"] = old_log
+                raise
+        finally:
+            self._release_lock(lock_path)
 
         return self.data["counts"][key]

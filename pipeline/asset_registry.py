@@ -5,6 +5,18 @@ Append-only: entry kabhi badli/miti nahi, wahi SHA dobara register
 URL/job-id hash kabhi nahi. DB table schema.sql mein hai
 (public.asset_registry, update/delete revoke) — yahan state wala
 registry + DB row ka shape ek saath rehta hai taaki dono milein.
+
+Semantic hardening (15 Dec 2026 apply):
+- Fail-closed: malformed registry/entry/sha/channel/job/metadata par
+  blocked ya error — skip karke ok nahi.
+- Exact-asset repeat: sha+job+channel same = purani entry (append-only),
+  par metadata/rights/source conflict ho toh blocked/chetaavni.
+- Empty job_id: repeat blocked (khaali job pehchan nahi hai).
+- Secret/PII meta mein store nahi hota — redact/block.
+- insert_remote: response row verify hota hai, sirf non-empty list
+  nahi.
+- _is_public_https: sirf saaf https origin (host, koi path/query/
+  fragment/userinfo nahi, port sirf 443 ya na ho).
 """
 import datetime, hashlib, json, os
 import collections.abc
@@ -23,9 +35,36 @@ _META_KEYS = ("content_type", "source", "rights", "media_ref",
 _MAX_META_VAL = 2000
 _MAX_ERROR_TEXT = 300
 
+# Secret/PII pattern detection (FAKE markers in tests, asal nahi)
+_SECRET_PATTERNS = [
+    re.compile(r'\b(?:sk|pk|service|secret|token|key)[_-][A-Za-z0-9]{8,}\b'),
+    re.compile(r'\b(?:eyJ|ghp_|github_pat_)[A-Za-z0-9_\-\.]{20,}\b'),
+    re.compile(r'\b(?:\+?[1-9][0-9]{0,2}[\s\-\.]?)?'
+               r'(?:\(?[0-9]{3}\)?[\s\-\.]?)'
+               r'[0-9]{3}[\s\-\.]?[0-9]{4}\b'),
+    re.compile(r'\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b'),
+    re.compile(r'\b(?:BEGIN (?:RSA|EC|OPENSSH|PGP) PRIVATE KEY)\b'),
+]
+
 
 def _hex_ok(s):
-    return len(s) == 64 and all(c in "0123456789abcdef" for c in s)
+    """64 hex chars, case-insensitive."""
+    if not isinstance(s, str) or len(s) != 64:
+        return False
+    return all(c in "0123456789abcdefABCDEF" for c in s)
+
+
+def _normalize_sha(s):
+    """sha256- prefix + lowercase hex."""
+    if not isinstance(s, str):
+        return None
+    s = s.strip()
+    if not s.lower().startswith("sha256-"):
+        return None
+    hexpart = s[7:]
+    if not _hex_ok(hexpart):
+        return None
+    return "sha256-" + hexpart.lower()
 
 
 def _cap_text(t, limit=_MAX_ERROR_TEXT):
@@ -38,7 +77,60 @@ def _cap_text(t, limit=_MAX_ERROR_TEXT):
 
 
 def _valid_sha(s):
-    return isinstance(s, str) and s.startswith("sha256-") and _hex_ok(s[7:])
+    return _normalize_sha(s) is not None
+
+
+def _contains_secret(text):
+    """Return True if text looks like a secret/PII."""
+    if not isinstance(text, str):
+        return False
+    return any(p.search(text) for p in _SECRET_PATTERNS)
+
+
+def _redact_secret(text):
+    """Redact detected secrets/PII with [REDACTED]."""
+    if not isinstance(text, str):
+        return text
+    out = text
+    for p in _SECRET_PATTERNS:
+        out = p.sub("[REDACTED]", out)
+    return out
+
+
+def _normalize_meta_sha(value):
+    """thumbnail/audio sha ke asal do shape: "sha256-<hex>" (linkage)
+    aur bare "<hex>" (song_audio_quality/song_video audio_sha256).
+    Dono normalize hokar "sha256-<lower hex>"; junk -> None."""
+    if not isinstance(value, str):
+        return None
+    v = value.strip()
+    if _hex_ok(v):
+        return "sha256-" + v.lower()
+    return _normalize_sha(v)
+
+
+def _validate_meta_value(key, value):
+    """Return (clean_value, error_or_None)."""
+    if value is None:
+        return "", None
+    if key in ("thumbnail_sha", "audio_sha"):
+        if value == "":
+            return "", None
+        norm = _normalize_meta_sha(value)
+        if norm is None:
+            return None, f"{key} SHA-256 format galat hai"
+        return norm, None
+    if not isinstance(value, str):
+        try:
+            value = str(value)
+        except Exception:
+            return None, f"{key} string nahi hai"
+    if len(value) > _MAX_META_VAL:
+        return None, f"{key} {_MAX_META_VAL} chars se lamba hai"
+    if key in ("source", "media_ref", "rights", "content_type"):
+        if _contains_secret(value):
+            return _redact_secret(value), None
+    return value, None
 
 
 def sha_of_bytes(data):
@@ -71,46 +163,91 @@ def sha_of_file(path):
 
 
 def metadata_sha(meta):
-    """Canonical metadata hash — key order se farak nahi padta."""
+    """Canonical metadata hash — key order se farak nahi padta.
+
+    Values > _MAX_META_VAL reject hoti hain (truncate nahi) — collision
+    se bachne ke liye. Secret/PII redact hone ke baad hash hota hai.
+    """
     if not isinstance(meta, dict):
-        meta = {}
+        return ""
     canon = {}
     for k in _META_KEYS:
         v = meta.get(k)
-        if not isinstance(v, str):
-            try:
-                v = str(v) if v is not None else ""
-            except Exception:
-                v = ""
-        canon[k] = v[:_MAX_META_VAL]
+        clean, err = _validate_meta_value(k, v)
+        if err is not None:
+            return ""
+        canon[k] = clean
     return "sha256-" + hashlib.sha256(
         json.dumps(canon, sort_keys=True).encode()).hexdigest()
 
 
+def _valid_entry(e):
+    """Return (is_valid, error_msg)."""
+    if not isinstance(e, dict):
+        return False, "entry dict nahi hai"
+    sha = _normalize_sha(e.get("sha"))
+    if sha is None:
+        return False, "entry sha galat hai"
+    job_id = e.get("job_id")
+    if not isinstance(job_id, str):
+        return False, "entry job_id string nahi hai"
+    channel = e.get("channel")
+    if channel not in CHANNELS:
+        return False, "entry channel galat hai"
+    for k in _META_KEYS:
+        v = e.get(k)
+        if v is None:
+            continue
+        if not isinstance(v, str):
+            return False, f"{k} string nahi hai"
+        clean, err = _validate_meta_value(k, v)
+        if err is not None:
+            return False, err
+    return True, ""
+
+
 def check(state, sha, job_id="", channel=None):
-    """Wahi exact file dusre job/channel par = blocked."""
+    """Wahi exact file dusre job/channel par = blocked.
+
+    Fail-closed: malformed registry/entry/sha/job par blocked.
+    Empty job_id: repeat blocked (khaali job pehchan nahi hai).
+    """
     if not isinstance(state, dict):
         return {"ok": False, "status": "blocked",
                 "wajah": "asset registry nahi mila — register band"}
-    if not isinstance(sha, str) or not isinstance(job_id, str):
+    norm_sha = _normalize_sha(sha)
+    if norm_sha is None:
         return {"ok": False, "status": "blocked",
-                "wajah": "asset SHA/job id galat — register band"}
+                "wajah": "asset SHA-256 galat — register band"}
+    if not isinstance(job_id, str):
+        return {"ok": False, "status": "blocked",
+                "wajah": "job_id string hona chahiye"}
+    if channel is not None and channel not in CHANNELS:
+        return {"ok": False, "status": "blocked",
+                "wajah": f"channel galat: {_cap_text(channel)}"}
     reg = state.get("assetRegistry")
     if not isinstance(reg, list):
         return {"ok": False, "status": "blocked",
                 "wajah": "asset registry nahi mila — register band"}
     for e in reg:
-        if not isinstance(e, dict):
+        valid, err = _valid_entry(e)
+        if not valid:
+            return {"ok": False, "status": "blocked",
+                    "wajah": f"registry entry malformed: {err}"}
+        if _normalize_sha(e.get("sha")) != norm_sha:
             continue
-        if e.get("sha") != sha:
-            continue
-        # If sha matches, check if it's the same job/channel.
-        if (e.get("job_id") != job_id
-                or (channel is not None and e.get("channel") != channel)):
+        # Same sha found — check job/channel
+        e_job = e.get("job_id", "")
+        e_chan = e.get("channel")
+        if not job_id.strip():
+            return {"ok": False, "status": "blocked",
+                    "wajah": "exact asset repeat (job_id khaali hai — "
+                             "pehchan nahi)"}
+        if e_job != job_id or (channel is not None and e_chan != channel):
             return {"ok": False, "status": "blocked",
                     "wajah": f"exact asset repeat (pehle job "
-                             f"{_cap_text(e.get('job_id'))}, channel "
-                             f"{_cap_text(e.get('channel'))})"}
+                             f"{_cap_text(e_job)}, channel "
+                             f"{_cap_text(e_chan)})"}
     return {"ok": True}
 
 
@@ -118,39 +255,44 @@ def register(state, sha, channel, job_id="", **meta):
     if channel not in CHANNELS:
         return {"ok": False, "status": "blocked",
                 "wajah": f"channel galat: {_cap_text(channel)}"}
-    if not _valid_sha(sha):
+    norm_sha = _normalize_sha(sha)
+    if norm_sha is None:
         return {"ok": False, "status": "blocked",
                 "wajah": "asset SHA-256 sahi nahi — register band"}
     if not isinstance(job_id, str):
         return {"ok": False, "status": "blocked",
                 "wajah": "job_id string hona chahiye"}
+    if not job_id.strip():
+        return {"ok": False, "status": "blocked",
+                "wajah": "job_id khaali nahi ho sakta — register band"}
     if not isinstance(state, dict):
         return {"ok": False, "status": "blocked",
                 "wajah": "state dict nahi hai — register band"}
+
+    # Validate and clean meta values (state mutation se PEHLE)
+    clean_meta = {}
+    for k in _META_KEYS:
+        if k in meta:
+            clean, err = _validate_meta_value(k, meta[k])
+            if err is not None:
+                return {"ok": False, "status": "blocked",
+                        "wajah": err}
+            clean_meta[k] = clean
+
     if "assetRegistry" not in state:
         state["assetRegistry"] = []
-    r = check(state, sha, job_id, channel=channel)
+    r = check(state, norm_sha, job_id, channel=channel)
     if not r["ok"]:
         return r
     reg = state["assetRegistry"]
 
-    # Cap and stringify meta values.
-    clean_meta = {}
-    for k in _META_KEYS:
-        if k in meta:
-            v = meta[k]
-            if not isinstance(v, str):
-                try:
-                    v = str(v)
-                except Exception:
-                    v = ""
-            clean_meta[k] = v[:_MAX_META_VAL]
-
     existing = next((e for e in reg
-                     if isinstance(e, dict) and e.get("sha") == sha),
+                     if isinstance(e, dict)
+                     and _normalize_sha(e.get("sha")) == norm_sha),
                     None)
     if existing is None:
-        entry = {"asset_id": "asset-" + sha[7:23], "sha": sha,
+        entry = {"asset_id": "asset-" + norm_sha[7:23],
+                 "sha": norm_sha,
                  "channel": channel, "job_id": job_id,
                  "registered_at": datetime.datetime.now(IST).isoformat(),
                  "metadata_sha": metadata_sha(clean_meta),
@@ -158,27 +300,78 @@ def register(state, sha, channel, job_id="", **meta):
         reg.append(entry)
         r["entry"] = entry
     else:
+        # Append-only: same sha+job+channel = old entry.
+        # Metadata conflict → blocked, chupchaap ok nahi. Conflict sirf
+        # supplied key par: jo key is call mein di hi nahi, woh purani
+        # entry se takraati nahi (asal idempotent re-register bina
+        # meta ke bhi ok — phase13). Purani value khaali ho toh nayi
+        # supplied value additive hai, purani entry hi sach rehti hai.
+        for k, new_val in clean_meta.items():
+            if k == "media_ref":
+                # media_ref locator hai, pehchan nahi: wahi asset pehle
+                # media_url se, phir song package ref se register hota
+                # hai (generation_jobs -> song_asset_linkage, batch18
+                # test_song_two_mp4 saboot). Alag ref conflict nahi;
+                # purani entry hi sach rehti hai. Rights/source/
+                # content_type/thumbnail/audio sha par conflict barkarar.
+                continue
+            old_raw = existing.get(k)
+            if not isinstance(old_raw, str) or not old_raw:
+                continue
+            old_val, _err = _validate_meta_value(k, old_raw)
+            if old_val is not None and old_val != new_val:
+                return {"ok": False, "status": "blocked",
+                        "wajah": "metadata conflict — exact asset repeat "
+                                 f"par {k} badal nahi sakta"}
+        if (clean_meta
+                and not any(k in existing for k in _META_KEYS)
+                and existing.get("metadata_sha")
+                and metadata_sha(clean_meta)
+                != existing.get("metadata_sha")):
+            return {"ok": False, "status": "blocked",
+                    "wajah": "metadata conflict — exact asset repeat par "
+                             "metadata badal nahi sakta"}
         r["entry"] = existing
     return r
 
 
+def _safe_str(value):
+    return value if isinstance(value, str) else ""
+
+
 def db_row(entry):
     """schema.sql public.asset_registry wali row ka shape.
-    If entry is not a dict, return a safe empty row."""
+
+    Fail-closed: malformed entry → safe empty row (caller verify karega).
+    asset_id hamesha sha se derived hota hai — entry wala kabhi use
+    nahi hota (spoof se bachav).
+    """
     if not isinstance(entry, dict):
         entry = {}
-    return {"asset_id": entry.get("asset_id") or
-            "asset-" + str(entry.get("sha") or "")[7:23],
-            "sha256": entry.get("sha") or "",
-            "channel": entry.get("channel") or "",
-            "job_id": entry.get("job_id") or "",
-            "content_type": entry.get("content_type") or "",
-            "source": entry.get("source") or "",
-            "rights": entry.get("rights") or "",
-            "media_ref": entry.get("media_ref") or "",
-            "thumbnail_sha": entry.get("thumbnail_sha") or "",
-            "audio_sha": entry.get("audio_sha") or "",
-            "metadata_sha": entry.get("metadata_sha") or ""}
+    sha = _normalize_sha(entry.get("sha")) or ""
+    job_id = _safe_str(entry.get("job_id"))
+    channel = entry.get("channel")
+    if channel not in CHANNELS:
+        channel = ""
+    asset_id = "asset-" + sha[7:23] if sha else ""
+    # Purani entry mein secret/phone verbatim ho toh DB tak na jaye;
+    # thumbnail/audio bare-hex shape normalize, junk khaali.
+    return {"asset_id": asset_id,
+            "sha256": sha,
+            "channel": channel,
+            "job_id": job_id,
+            "content_type": _redact_secret(
+                _safe_str(entry.get("content_type"))),
+            "source": _redact_secret(_safe_str(entry.get("source"))),
+            "rights": _redact_secret(_safe_str(entry.get("rights"))),
+            "media_ref": _redact_secret(
+                _safe_str(entry.get("media_ref"))),
+            "thumbnail_sha": _normalize_meta_sha(
+                entry.get("thumbnail_sha")) or "",
+            "audio_sha": _normalize_meta_sha(
+                entry.get("audio_sha")) or "",
+            "metadata_sha": _normalize_sha(
+                entry.get("metadata_sha")) or ""}
 
 
 def _remote_cfg(env=None):
@@ -197,40 +390,35 @@ def _remote_cfg(env=None):
 def _is_noncanonical_ip(host):
     """Return True if host is a numeric IP representation that is not a
     canonical public dotted-quad (i.e., potentially obfuscated form)."""
-    # single integer like "2130706433"
+    if not isinstance(host, str):
+        return True
     if host.isdigit():
         return True
-    # hex integer like "0x7f000001"
     if re.fullmatch(r'0[xX][0-9a-fA-F]+', host):
         return True
-    # split by dots
     parts = host.split('.')
     if not parts:
         return False
-    # all parts must be numeric (digits) to be suspicious
     if all(p.isdigit() for p in parts):
         if len(parts) != 4:
-            # e.g., 127.1, 127.0.1
             return True
-        # exactly 4 parts; check for leading zeros (octal)
         for p in parts:
             if len(p) > 1 and p[0] == '0':
                 return True
-        # canonical dotted quad, but we need to check if it's a valid IP
         try:
             ipaddress.ip_address(host)
         except ValueError:
-            # invalid, e.g., out-of-range octet
             return True
-        # valid canonical dotted quad; allowed later if public
         return False
-    # hex dotted like "0x7f.0x0.0x0.0x1"
     if re.fullmatch(r'(0[xX][0-9a-fA-F]+\.)+0[xX][0-9a-fA-F]+', host):
         return True
     return False
 
 
 def _is_public_https(url):
+    """Sirf saaf https origin: host, koi path/query/fragment/userinfo
+    nahi, port sirf 443 ya na ho. DNS rebinding offline verify nahi
+    ho sakta — caller ko NOT VERIFIED maanna chahiye."""
     if not isinstance(url, str) or not url:
         return False
     try:
@@ -241,16 +429,32 @@ def _is_public_https(url):
         return False
     if parts.username is not None or parts.password is not None:
         return False
+    # No path/query/fragment
+    if parts.path not in ("", "/"):
+        return False
+    if parts.query or parts.fragment:
+        return False
+    # Port: sirf 443 ya absent (galat port par .port ValueError deta hai)
+    try:
+        port = parts.port
+    except ValueError:
+        return False
+    if port is not None and port != 443:
+        return False
     host = parts.hostname
     if not host:
         return False
-    host = host.lower()
+    host = host.lower().rstrip(".")
+    if not host:
+        return False
     if host == "localhost" or host.endswith((".local", ".localhost")):
         return False
-    # Reject control/space
+    if ":" not in host and not re.fullmatch(
+            r"[a-z0-9]([a-z0-9-]*[a-z0-9])?"
+            r"(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*", host):
+        return False
     if any(c.isspace() or ord(c) < 33 or ord(c) > 126 for c in host):
         return False
-    # Block non-canonical numeric IP forms
     if _is_noncanonical_ip(host):
         return False
     try:
@@ -284,7 +488,10 @@ def _default_opener(method, url, headers, body):
 
 
 def insert_remote(entry, env=None, opener=None):
-    """Ek entry public.asset_registry mein. -> {ok, status, ...}"""
+    """Ek entry public.asset_registry mein. -> {ok, status, ...}
+
+    Response row verify hota hai: sirf non-empty list nahi.
+    """
     url, key = _remote_cfg(env)
     if not url or not key:
         return {"ok": False, "status": "skipped",
@@ -294,6 +501,9 @@ def insert_remote(entry, env=None, opener=None):
     if not _valid_sha(row["sha256"]) or row["channel"] not in CHANNELS:
         return {"ok": False, "status": "blocked",
                 "error": "asset row adhoori (sha/channel) — insert band"}
+    if not row["job_id"].strip():
+        return {"ok": False, "status": "blocked",
+                "error": "asset row job_id khaali hai — insert band"}
     if not _is_public_https(url):
         return {"ok": False, "status": "blocked",
                 "error": "SUPABASE_URL sahi nahi (https public host "
@@ -315,6 +525,9 @@ def insert_remote(entry, env=None, opener=None):
         msg = _redact(msg, key)
         return {"ok": False, "status": "error", "error": msg}
 
+    if isinstance(status, bool):
+        return {"ok": False, "status": "error",
+                "error": "response status galat hai"}
     if not isinstance(status, int):
         try:
             status = int(status)
@@ -348,6 +561,25 @@ def insert_remote(entry, env=None, opener=None):
                 "error": "asset_registry insert response list nahi hai"}
 
     if got:
+        # Verify returned row matches what we sent
+        ret = got[0]
+        if not isinstance(ret, dict):
+            return {"ok": False, "status": "error",
+                    "error": "asset_registry insert response row dict "
+                             "nahi hai"}
+        if ret.get("sha256") != row["sha256"]:
+            return {"ok": False, "status": "error",
+                    "error": "asset_registry insert response sha mismatch"}
+        if ret.get("channel") != row["channel"]:
+            return {"ok": False, "status": "error",
+                    "error": "asset_registry insert response channel mismatch"}
+        if ret.get("job_id") != row["job_id"]:
+            return {"ok": False, "status": "error",
+                    "error": "asset_registry insert response job_id mismatch"}
+        if ret.get("asset_id") != row["asset_id"]:
+            return {"ok": False, "status": "error",
+                    "error": "asset_registry insert response asset_id "
+                             "mismatch"}
         return {"ok": True, "status": "inserted",
                 "asset_id": row["asset_id"]}
 
@@ -364,6 +596,9 @@ def insert_remote(entry, env=None, opener=None):
         msg = _redact(msg, key)
         return {"ok": False, "status": "error", "error": msg}
 
+    if isinstance(s2, bool):
+        return {"ok": False, "status": "error",
+                "error": "duplicate GET status galat hai"}
     if not isinstance(s2, int):
         try:
             s2 = int(s2)
@@ -403,16 +638,30 @@ def insert_remote(entry, env=None, opener=None):
 
 def sync_state_remote(state, env=None, opener=None):
     """state.assetRegistry ki saari entry DB mein (idempotent).
+
     Nightly yahi bulata hai; table na ho toh errors mein saaf wajah,
-    state wala registry phir bhi sach rehta hai — daava nahi badhta."""
+    state wala registry phir bhi sach rehta hai — daava nahi badhta.
+    Fail-closed: malformed entry skip nahi hoti — error count hota hai.
+    """
     if not isinstance(state, dict):
-        return {"ok": 0, "existing": 0, "errors": []}
+        return {"ok": 0, "existing": 0,
+                "errors": ["state dict nahi hai"]}
     reg = state.get("assetRegistry")
-    if not isinstance(reg, list) or not reg:
+    if reg is None and "assetRegistry" not in state:
+        return {"ok": 0, "existing": 0, "errors": []}
+    if not isinstance(reg, list):
+        return {"ok": 0, "existing": 0,
+                "errors": ["assetRegistry list nahi hai"]}
+    if not reg:
         return {"ok": 0, "existing": 0, "errors": []}
     out = {"ok": 0, "existing": 0, "errors": []}
     for e in reg:
         if not isinstance(e, dict):
+            out["errors"].append("registry entry dict nahi hai")
+            continue
+        valid, err = _valid_entry(e)
+        if not valid:
+            out["errors"].append(f"registry entry malformed: {err}")
             continue
         r = insert_remote(e, env=env, opener=opener)
         if r.get("ok") and r.get("status") == "inserted":

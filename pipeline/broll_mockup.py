@@ -11,14 +11,13 @@ clip_engine mein search/ken-burns/before-after pehle se hai; yahan:
 """
 import hashlib
 import ipaddress
-import math
 import os
 import re
 import tempfile
 import urllib.parse
 from types import MappingProxyType
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 from brand_bible import channel_brand
 from channel_formats import check_format
 
@@ -65,6 +64,106 @@ def _single_field(value, limit, empty_ok=False, name="text"):
     return s
 
 
+def _canonical_topic(topic):
+    """Normalize topic: lowercase, collapse whitespace, strip bidi/zero-width."""
+    if not isinstance(topic, str):
+        raise TypeError("topic string hona chahiye")
+    # Remove bidi control chars and zero-width chars
+    topic = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]", "", topic)
+    # Control chars to space, then collapse
+    topic = _CONTROL_RE.sub(" ", topic)
+    topic = " ".join(topic.split())
+    canon = topic.lower().strip(" !?.,;:")
+    if not canon:
+        # "!!!"/sirf bidi-zero-width wala topic: khaali query plan na bane
+        raise ValueError("topic mein asal akshar nahi hai")
+    return canon
+
+
+def _canonical_url_key(url):
+    """Canonical URL for dedup: lowercase host, strip UTM/tracking params,
+    strip trailing slash."""
+    if not isinstance(url, str) or not url.strip():
+        return None
+    try:
+        p = urllib.parse.urlsplit(url.strip())
+    except ValueError:
+        return url.strip()
+    host = (p.hostname or "").lower()
+    if not host:
+        return url.strip()
+    # Filter query params: drop tracking/utm
+    keep = []
+    if p.query:
+        for pair in p.query.split("&"):
+            if "=" in pair:
+                k, v = pair.split("=", 1)
+            else:
+                k, v = pair, ""
+            kl = k.lower()
+            if kl in ("utm_source", "utm_medium", "utm_campaign", "utm_term",
+                      "utm_content", "utm_id", "fbclid", "gclid", "mc_cid",
+                      "mc_eid", "igshid", "ref", "ref_src", "ref_url",
+                      "source", "src", "campaign", "term", "content"):
+                continue
+            if pair:
+                keep.append(pair)
+    # param order se wahi clip dobara na aaye
+    query = "&".join(sorted(keep))
+    path = p.path
+    # strip trailing slashes (except root)
+    if len(path) > 1:
+        path = path.rstrip("/") or "/"
+    # rebuild; fragment server tak jata hi nahi, dedup mein nahi ginna
+    try:
+        port = p.port
+    except ValueError:
+        return url.strip()
+    netloc = host
+    if port:
+        netloc = f"{host}:{port}"
+    new_url = urllib.parse.urlunsplit((p.scheme.lower(), netloc, path, query, ""))
+    return new_url
+
+
+def _strict_int_positive(value, name="value"):
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{name} integer hona chahiye")
+    if value <= 0:
+        raise ValueError(f"{name} positive hona chahiye")
+    return value
+
+
+def _scrub_for_render(text, limit, name="text", empty_ok=False):
+    """Scrub secrets, control chars, collapse whitespace, truncate."""
+    if not isinstance(text, str):
+        raise TypeError(f"{name} string hona chahiye")
+    s = _scrub_text(text)
+    s = _CONTROL_RE.sub(" ", s)
+    s = " ".join(s.split())
+    if len(s) > limit:
+        s = s[:limit]
+    if not empty_ok and not s:
+        raise ValueError(f"{name} khaali nahi ho sakta")
+    return s
+
+
+def _variant_rank(width, height, size, tiebreak):
+    """9:16 reel ke liye variant rank (chhota = behtar).
+
+    Asal usable chaudaai crop ke baad ki hai: min(width, height*9/16).
+    Isi se 1080x240 landscape (usable 135) 720x1280 portrait (usable
+    720) se haar jata hai — sirf width-1080 closeness se woh jeet
+    jata tha. 1080 se zyada usable par extra fayda nahi, phir portrait,
+    width closeness aur chhota size dekha jata hai."""
+    usable = min(width, height * 9 // 16)
+    return (-min(usable, 1080),
+            0 if height >= width else 1,
+            abs(width - 1080),
+            size if size is not None else float("inf"),
+            tiebreak)
+
+
 def _valid_https_url(url):
     if not isinstance(url, str) or not url:
         return False
@@ -97,18 +196,6 @@ def _valid_https_url(url):
     except ValueError:
         return False
     return True
-
-
-def _finite_number(value):
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    try:
-        f = float(value)
-    except (TypeError, ValueError):
-        return None
-    if not math.isfinite(f) or f < 0:
-        return None
-    return f
 
 
 def _validate_input_file(path, what="file"):
@@ -153,14 +240,25 @@ def _atomic_save_pil(img, out_path, fmt="PNG"):
 def _load_image_rgb(path):
     _validate_input_file(path, "screenshot")
     try:
-        img = Image.open(path)
-        img.verify()
-        img = Image.open(path)
+        with Image.open(path) as probe:
+            probe.verify()
     except Exception as e:
         raise ValueError("image khol nahi paya") from e
-    if img.width * img.height > 50_000_000:
-        raise ValueError("image bahut badi hai")
-    return img.convert("RGB")
+    try:
+        with Image.open(path) as img:
+            # Animated GIF/WebP guard
+            if getattr(img, "is_animated", False):
+                raise ValueError("animated image nahi chalega (GIF/WebP)")
+            # pixel cap transpose/convert se pehle (badi image allocate na ho)
+            if img.width * img.height > 50_000_000:
+                raise ValueError("image bahut badi hai")
+            # EXIF orientation saare 8 case (mirror wale bhi) PIL se
+            img = ImageOps.exif_transpose(img)
+            return img.convert("RGB")
+    except ValueError:
+        raise
+    except Exception as e:
+        raise ValueError("image khol nahi paya") from e
 
 
 def _hexcolor(s):
@@ -208,13 +306,27 @@ def broll_plan(channel, topic, history=None, count=3):
     check_format(channel, "broll_real" if channel == "ramtech" else
                  "before_after" if channel == "editing" else "ken_burns")
     topic = _single_field(topic, 200, name="topic")
+    canon_topic = _canonical_topic(topic)
     if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 10:
         raise ValueError("count 1..10 integer hona chahiye")
     hist = _normalize_history(history)
     seeds = QUERY_SEEDS[channel]
-    start = int(hashlib.sha256((channel + topic).encode()).hexdigest()[:4], 16)
-    queries = [f"{topic} {seeds[(start + i) % len(seeds)]}" for i in range(count)]
-    return {"channel": channel, "topic": topic, "queries": queries,
+    # Deterministic seed from canonical topic
+    digest = hashlib.sha256((channel + canon_topic).encode()).hexdigest()
+    start = int(digest[:4], 16)
+    # Build a shuffled seed order (deterministic, no repeats until exhausted)
+    seed_order = list(range(len(seeds)))
+    # Fisher-Yates with digest-derived randomness
+    for i in range(len(seed_order) - 1, 0, -1):
+        j = (start + i) % (i + 1)
+        seed_order[i], seed_order[j] = seed_order[j], seed_order[i]
+    queries = []
+    for i in range(count):
+        seed_idx = seed_order[i % len(seed_order)]
+        # If we loop past all seeds, add a suffix to avoid exact repetition
+        suffix = "" if i < len(seed_order) else f" (variant {i // len(seed_order) + 1})"
+        queries.append(f"{canon_topic} {seeds[seed_idx]}{suffix}")
+    return {"channel": channel, "topic": canon_topic, "queries": queries,
             "exclude_ids": hist,
             "note": "Pixabay key env mein ho tabhi asal clip; warna fallback card",
             "credit_rule": "source + creator caption/description mein rakho"}
@@ -240,23 +352,29 @@ def pick_pixabay_variant(hit, max_bytes=40 * 1024 * 1024):
         url = v.get("url")
         if not _valid_https_url(url):
             continue
-        width = _finite_number(v.get("width"))
-        height = _finite_number(v.get("height"))
-        size = None if v.get("size") is None else _finite_number(v.get("size"))
-        if not width or not height or (v.get("size") is not None and size is None):
+        # Strict int dims
+        try:
+            width = _strict_int_positive(v.get("width"), "width")
+            height = _strict_int_positive(v.get("height"), "height")
+        except (TypeError, ValueError):
             continue
-        if size is not None and size > max_bytes:
+        size = None
+        if v.get("size") is not None:
+            try:
+                size = _strict_int_positive(v.get("size"), "size")
+            except (TypeError, ValueError):
+                continue
+            if size > max_bytes:
+                continue
+        # Reject tiny dimensions (< 100px either side)
+        if width < 100 or height < 100:
             continue
         cands.append({"variant": str(name), "url": url, "width": width,
                       "height": height, "size": size})
     if not cands:
         return None
-    cands.sort(key=lambda c: (
-        abs(c["width"] - 1080),
-        0 if c["height"] >= c["width"] else 1,
-        c["size"] if c["size"] is not None else float("inf"),
-        c["variant"],
-    ))
+    cands.sort(key=lambda c: _variant_rank(
+        c["width"], c["height"], c["size"], c["variant"]))
     best = cands[0]
     page = hit.get("pageURL", "")
     if not _valid_https_url(page):
@@ -283,23 +401,27 @@ def pick_pexels_variant(video, max_bytes=40 * 1024 * 1024):
         link = f.get("link")
         if not _valid_https_url(link):
             continue
-        width = _finite_number(f.get("width"))
-        height = _finite_number(f.get("height"))
-        size = None if f.get("size") is None else _finite_number(f.get("size"))
-        if not width or not height or (f.get("size") is not None and size is None):
+        try:
+            width = _strict_int_positive(f.get("width"), "width")
+            height = _strict_int_positive(f.get("height"), "height")
+        except (TypeError, ValueError):
             continue
-        if size is not None and size > max_bytes:
+        size = None
+        if f.get("size") is not None:
+            try:
+                size = _strict_int_positive(f.get("size"), "size")
+            except (TypeError, ValueError):
+                continue
+            if size > max_bytes:
+                continue
+        if width < 100 or height < 100:
             continue
         cands.append({"url": link, "width": width, "height": height,
                       "size": size})
     if not cands:
         return None
-    cands.sort(key=lambda f: (
-        abs(f["width"] - 1080),
-        0 if f["height"] >= f["width"] else 1,
-        f["width"], f["height"],
-        f["size"] if f["size"] is not None else float("inf"), f["url"],
-    ))
+    cands.sort(key=lambda f: _variant_rank(
+        f["width"], f["height"], f["size"], f["url"]))
     best = cands[0]
     page = video.get("url", "")
     if not _valid_https_url(page):
@@ -322,16 +444,25 @@ def pick_pexels_variant(video, max_bytes=40 * 1024 * 1024):
 def dedup_clips(clips, history=None):
     if not isinstance(clips, (list, tuple)):
         raise TypeError("clips list/tuple hona chahiye")
+    if len(clips) > 1000:
+        raise ValueError("clips 1000 se zyada nahi ho sakte")
     hist = _normalize_history(history)
-    seen = set(hist)
+    # Canonicalize history entries too
+    seen = set()
+    for h in hist:
+        canon = _canonical_url_key(h)
+        if canon:
+            seen.add(canon)
     out = []
-    for c in clips[:1000]:
+    for c in clips:
         if not isinstance(c, dict):
             continue
-        key = c.get("url") or c.get("page")
-        if not isinstance(key, str) or not key.strip():
+        raw_key = c.get("url") or c.get("page")
+        if not isinstance(raw_key, str) or not raw_key.strip():
             continue
-        key = key.strip()
+        key = _canonical_url_key(raw_key)
+        if not key:
+            continue
         if key not in seen:
             seen.add(key)
             out.append(dict(c))
@@ -352,7 +483,7 @@ def phone_mockup(screenshot, out_png, caption="", bg="#0b1020", accent="#35d0ba"
     check_format("ramtech", "mini_mockup")
     if not isinstance(caption, str):
         raise TypeError("caption string hona chahiye")
-    caption = _single_field(caption, 60, empty_ok=True, name="caption")
+    caption = _scrub_for_render(caption, 60, empty_ok=True, name="caption")
     bg_c = _hexcolor(bg)
     accent_c = _hexcolor(accent)
     shot = _fit(_load_image_rgb(screenshot), 640, 1340)
@@ -373,7 +504,7 @@ def browser_mockup(screenshot, out_png, url_label="", bg="#0b1020", accent="#35d
     check_format("ramtech", "mini_mockup")
     if not isinstance(url_label, str):
         raise TypeError("url_label string hona chahiye")
-    url_label = _single_field(url_label, 50, empty_ok=True, name="url_label")
+    url_label = _scrub_for_render(url_label, 50, empty_ok=True, name="url_label")
     bg_c = _hexcolor(bg)
     accent_c = _hexcolor(accent)
     shot = _fit(_load_image_rgb(screenshot), 1120, 500)
@@ -408,7 +539,7 @@ def fallback_card(out_png, title, channel="ramtech"):
     elif not isinstance(title, str):
         raise TypeError("title string hona chahiye")
     else:
-        title = _single_field(title, 200, name="title")
+        title = _scrub_for_render(title, 200, name="title")
     brand = channel_brand(channel)
     try:
         bg_c = _hexcolor(brand["colors"]["bg"])
@@ -457,7 +588,8 @@ def _append_wajah(wajah, msg):
 def resolve_broll(channel, topic, out_dir, history=None, screenshot=None,
                   search_fn=None):
     """B-roll pakka milega — raasta jo bhi ho, reel rukegi nahi:
-    1. Pixabay/Pexels asal clip (plan ki har query, dedup ke saath)
+    1. Pixabay/Pexels asal clip (plan ki har query, dedup ke saath);
+       clip tabhi accept hoga jab source+credit+width/height sab ho
     2. RamTech + asal screenshot ho toh phone mockup (asal UI)
     3. Warna brand fallback card
     Wapas: {kind: clip|mockup|fallback_card, source, path|url, credit,
@@ -504,13 +636,41 @@ def resolve_broll(channel, topic, out_dir, history=None, screenshot=None,
             for k in ("source", "page", "credit", "width", "height", "size", "variant"):
                 if k in r:
                     clip[k] = r[k]
+            # STRICT: source + credit + width/height required
             src = clip.get("source", "")
-            clip["source"] = _scrub_cap(src, 100) if isinstance(src, str) else ""
+            if not isinstance(src, str) or not src.strip():
+                _append_wajah(wajah, f"{url[:60]}...: source missing — skip")
+                continue
+            cred = clip.get("credit", "")
+            if not isinstance(cred, str) or not cred.strip():
+                _append_wajah(wajah, f"{url[:60]}...: credit missing — skip")
+                continue
+            try:
+                w = _strict_int_positive(clip.get("width"), "width")
+                h = _strict_int_positive(clip.get("height"), "height")
+            except (TypeError, ValueError) as e:
+                _append_wajah(wajah, f"{url[:60]}...: {e} — skip")
+                continue
+            clip["width"] = w
+            clip["height"] = h
+            if clip.get("size") is not None:
+                try:
+                    clip["size"] = _strict_int_positive(clip["size"], "size")
+                except (TypeError, ValueError) as e:
+                    _append_wajah(wajah, f"{url[:60]}...: {e} — skip")
+                    continue
+            if "variant" in clip and not isinstance(clip["variant"], str):
+                del clip["variant"]
+            clip["source"] = _scrub_cap(src, 100)
             page = clip.get("page", "")
             clip["page"] = page if _valid_https_url(page) else ""
-            cred = clip.get("credit", "")
-            clip["credit"] = _scrub_cap(cred, 200) if isinstance(cred, str) else ""
+            clip["credit"] = _scrub_cap(cred, 200)
             candidates.append(clip)
+        if len(candidates) > 1000:
+            # dedup_clips >1000 par ValueError deta hai; resolve kabhi
+            # crash na kare, pehle 1000 jaancho aur wajah likho
+            _append_wajah(wajah, "1000 se zyada candidate — pehle 1000 jaanche")
+            candidates = candidates[:1000]
         clips = dedup_clips(candidates, history=hist)
         if clips:
             top = clips[0]
@@ -520,6 +680,9 @@ def resolve_broll(channel, topic, out_dir, history=None, screenshot=None,
         for e in error_strings:
             _append_wajah(wajah, e)
     slug = hashlib.sha256((channel + topic).encode()).hexdigest()[:8]
+    if screenshot and channel != "ramtech":
+        _append_wajah(wajah, "screenshot sirf ramtech mockup ke liye hai — "
+                             "is channel par fallback card lagega")
     if channel == "ramtech" and screenshot and os.path.isfile(screenshot):
         path = phone_mockup(screenshot,
                             os.path.join(out_dir, f"broll-mockup-{slug}.png"),
