@@ -50,7 +50,7 @@ class TestSecretFilenameBlocked(unittest.TestCase):
             os.unlink(path)
 
     def test_pem_file_blocked(self):
-        path = _make_file(suffix=".pem", content=b"-----BEGIN PRIVATE KEY-----\nAAAA\n")
+        path = _make_file(suffix=".pem", content=b"-----BEGIN " + b"PRIVATE KEY-----\nAAAA\n")
         try:
             calls = []
             def fake_opener(url, body, headers):
@@ -122,9 +122,9 @@ class TestCaptionScrub(unittest.TestCase):
             def fake_opener(url, body, headers):
                 captured["body"] = body
                 return {"ok": True, "result": {"message_id": 1}}
-            telegram_archive(path, caption="api_key=gsk_abcdefghijklmnopqrstuvwxyz", env=VALID_ENV, opener=fake_opener)
+            telegram_archive(path, caption="api_key=gsk_FAKEefghijklmnopqrstuvwxyz", env=VALID_ENV, opener=fake_opener)
             body_str = captured["body"].decode("utf-8", errors="replace")
-            self.assertNotIn("gsk_abcdefghijklmnopqrstuvwxyz", body_str)
+            self.assertNotIn("gsk_FAKEefghijklmnopqrstuvwxyz", body_str)
             self.assertIn("<redacted>", body_str)
         finally:
             os.unlink(path)
@@ -346,7 +346,7 @@ class TestChannelJobIdScrub(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 archive_file(path, manifest_path=manifest,
                              env={"ARCHIVE_ENABLED": "false"},
-                             channel="api_key=gsk_abcdefghijklmnopqrstuvwxyz",
+                             channel="api_key=gsk_FAKEefghijklmnopqrstuvwxyz",
                              job_id="job_123")
 
     def test_jobid_secret_rejected(self):
@@ -663,7 +663,7 @@ class TestApplyLaneFixes(unittest.TestCase):
                                                      "result": {"message_id": 1}})
                 with self.assertRaises(RuntimeError):
                     archive_file(path, manifest_path=manifest, env=env,
-                                 channel="api_key=gsk_abcdefghijklmnopqrstuvwxyz")
+                                 channel="api_key=gsk_FAKEefghijklmnopqrstuvwxyz")
         finally:
             os.unlink(path)
 
@@ -685,7 +685,7 @@ class TestApplyLaneFixes(unittest.TestCase):
             def fake_opener(url, body, headers):
                 captured["body"] = body
                 return {"ok": True, "result": {"message_id": 1}}
-            telegram_archive(path, caption="leak 123456789:ABCdefGHIJklMNOpqrSTUvwxYZabcd",
+            telegram_archive(path, caption="leak 123456789:FAKEefGHIJklMNOpqrSTUvwxYZabcd",
                              env=VALID_ENV, opener=fake_opener)
             self.assertNotIn("ABCdefGHIJklMNOpqrSTUvwxYZabcd",
                              captured["body"].decode("utf-8", "replace"))

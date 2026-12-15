@@ -60,8 +60,9 @@ class TestPromptDedupeHook(unittest.TestCase):
     def test_chaar_raat_prompt_hook_repeat_nahi(self):
         hist, hooks, seen_hash, seen_hooks = [], {}, set(), {}
         state = {"noveltyLedger": [], "posts": []}
-        for day in ("2026-12-14", "2026-12-15", "2026-12-16",
-                    "2026-12-17"):
+        # future date ab band hai (nightly hardening) — pichhli 4 raatein
+        for day in ("2026-12-11", "2026-12-12", "2026-12-13",
+                    "2026-12-14"):
             pack = _pack(hist, hooks, day)
             for pr in pack["prompts"]:
                 self.assertFalse(pr["repeat_90d"])

@@ -449,7 +449,7 @@ class TestBrandSetupPack(unittest.TestCase):
         pack = brand_setup_pack(str(self.asset_root))
         pack["meta"]["publishing_permission"] = True
         pack["channels"]["snapbakchod"]["instagram_setup_spec"]["handle"] = "@wrong"
-        pack["channels"]["snapbakchod"]["bio_options"] = ["api_key=sk-abcdefghijklmnop"]
+        pack["channels"]["snapbakchod"]["bio_options"] = ["api_key=sk-FAKEefghijklmnop"]
         pack["channels"]["snapbakchod"]["profile"]["dimensions"] = (800, 800)
         result = validate_pack(pack)
         self.assertEqual(result["status"], "BLOCKED")
@@ -547,7 +547,7 @@ class TestBrandSetupPack(unittest.TestCase):
 
     def test_bio_secret_like_blocked(self):
         pack = brand_setup_pack(str(self.asset_root))
-        pack["channels"]["snapbakchod"]["bio_options"] = ["my api_key=sk-abcdefghijklmnop"]
+        pack["channels"]["snapbakchod"]["bio_options"] = ["my api_key=sk-FAKEefghijklmnop"]
         result = validate_pack(pack)
         self.assertEqual(result["status"], "BLOCKED")
         self.assertTrue(any("secret" in e for e in result["errors"]))
@@ -641,7 +641,7 @@ class TestBrandSetupPack(unittest.TestCase):
 
     def test_parse_bios_secret_skipped(self):
         md = self.asset_root / "PROFILE-DRAFTS.md"
-        md.write_text("## SnapBakchod @snapbakchod\n- api_key=sk-abcdefghijklmnop\n",
+        md.write_text("## SnapBakchod @snapbakchod\n- api_key=sk-FAKEefghijklmnop\n",
                       encoding="utf-8")
         bios = parse_bios(str(md))
         self.assertEqual(bios["snapbakchod"], [])
@@ -778,7 +778,7 @@ class TestRenderChecklist(unittest.TestCase):
         # - bearer <long token> (pattern 8)
         # - URL userinfo (pattern 7)
         secrets = [
-            "my api_key=sk-abcdefghijklmnop",
+            "my api_key=sk-FAKEefghijklmnop",
             "api-key=secret123",
             "password = hunter2",
             "bearer " "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THs48",
@@ -910,7 +910,7 @@ class TestWriteOutputs(unittest.TestCase):
     def test_write_outputs_no_secrets_in_manifest(self):
         # Secret-like bio makes the pack BLOCKED; write_outputs must refuse.
         pack = brand_setup_pack(str(self.asset_root))
-        pack["channels"]["snapbakchod"]["bio_options"] = ["api_key=sk-abcdefghijklmnop"]
+        pack["channels"]["snapbakchod"]["bio_options"] = ["api_key=sk-FAKEefghijklmnop"]
         out_dir = Path(self.tmp.name) / "output5"
         with self.assertRaises(ValueError):
             write_outputs(pack, str(out_dir))
@@ -1001,8 +1001,8 @@ class TestApplyAdapt(unittest.TestCase):
             "## SnapBakchod @snapbakchod\n"
             "- Pehla bio\n"
             "- Dusra bio\n"
-            "  api_key=sk-abcdefghijklmnop\n"
-            "- api_key=sk-abcdefghijklmnop\n"
+            "  api_key=sk-FAKEefghijklmnop\n"
+            "- api_key=sk-FAKEefghijklmnop\n"
             "  ye continuation kahin nahi judni chahiye\n",
             encoding="utf-8")
         self.assertEqual(parse_bios(str(md))["snapbakchod"], ["Pehla bio"])
@@ -1021,7 +1021,7 @@ class TestApplyAdapt(unittest.TestCase):
     def test_render_not_verified_not_mangled_and_ig_secret_redacted(self):
         pack = brand_setup_pack(str(self.asset_root))
         pack["channels"]["snapbakchod"]["instagram_setup_spec"]["category"] = \
-            "api_key=sk-abcdefghijklmnop"
+            "api_key=sk-FAKEefghijklmnop"
         md = render_setup_checklist_md(pack)
         self.assertIn("NOT_VERIFIED", md)
         self.assertNotIn("NOT\\_VERIFIED", md)

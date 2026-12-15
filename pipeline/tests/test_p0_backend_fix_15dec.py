@@ -225,8 +225,8 @@ class TestPrivacyTags(EnvCase):
         def yt(*a, **k):
             captured.update(k)
             captured["tags"] = a[3]
-            return {"dry_run": False, "video_id": "abc",
-                    "url": "https://youtu.be/abc"}
+            return {"dry_run": False, "video_id": "dQw4w9WgXcQ",
+                    "url": "https://youtu.be/dQw4w9WgXcQ"}
 
         def dl(url):
             fd, path = tempfile.mkstemp(suffix=".mp4")

@@ -38,6 +38,7 @@ import math
 import os
 import re
 import sys
+import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import supabase_sync
@@ -58,8 +59,55 @@ _CHANNEL_KIND = {"snap": "shayari", "ramtech": "ramtech",
                  "editing": "editing"}
 _REEL_KINDS = ("song", "shayari", "bakchodi", "ramtech", "editing")
 
+# batch22 pair4 (MERCURY-GENERATION-JOBS-HARDENING-15DEC): extra override
+# se asal status/file/bytes kabhi nahi badlenge. _song_wait mein file/
+# artifact asal QA-review raasta hai (caller deta hai), isliye wahan sirf
+# status/error/media_url/song_wait_status protected hain.
+_DONE_PROTECTED_KEYS = frozenset({
+    "generation_status", "generation_error", "media_url", "file",
+    "artifact", "bytes", "song_wait_status"})
+_WAIT_PROTECTED_KEYS = frozenset({
+    "generation_status", "generation_error", "media_url",
+    "song_wait_status"})
+_CONTROL_CHARS = frozenset(chr(c) for c in range(0x00, 0x20)) | \
+    frozenset(chr(c) for c in range(0x7F, 0xA0))
+_BIDI_CHARS = frozenset(
+    "\u200e\u200f\u202a\u202b\u202c\u202d\u202e"
+    "\u2066\u2067\u2068\u2069\u061c")
+_ZERO_WIDTH_REMOVE_CHARS = frozenset("\u200b\u200c\u2060\ufeff")
+# ZWJ (U+200D) jaan-bujh kar nahi hataya — Devanagari conjunct barkarar.
+
+
+def _strip_control(text):
+    """Bidi/zero-width/control/lone-surrogate saaf; ZWJ+Hindi barkarar.
+    Tab shabd jod na de, isliye space banta hai."""
+    if not isinstance(text, str):
+        return text
+    return "".join(
+        " " if ch == "\t" else ch for ch in text
+        if ch == "\t" or (ch not in _CONTROL_CHARS
+                           and ch not in _BIDI_CHARS
+                           and ch not in _ZERO_WIDTH_REMOVE_CHARS
+                           and not (0xD800 <= ord(ch) <= 0xDFFF)))
+
+
+def _safe_extra(extra, protected):
+    if not isinstance(extra, dict):
+        return None
+    out = {k: v for k, v in extra.items()
+           if isinstance(k, str) and k not in protected}
+    return out or None
+
+
+def _is_positive_int_or_none(limit):
+    return limit is None or (isinstance(limit, int)
+                             and not isinstance(limit, bool)
+                             and limit > 0)
+
 
 def job_kind(item):
+    if not isinstance(item, dict):
+        return None                      # ajnabee item — blocked hoga
     raw = str(item.get("generation_kind") or item.get("kind")
               or item.get("type") or "").strip().lower()
     if raw in _KIND_ALIASES:
@@ -74,13 +122,22 @@ def job_kind(item):
 
 
 def _lines(item, limit=6):
+    """Sirf list/str lines; malformed item/field ya invalid limit par
+    fail-closed [] (apply note: ValueError nahi, asal signature
+    _lines(item, limit=6) barkarar). limit=None = poori lyrics,
+    positive int = cap. Bidi/control saaf, ZWJ barkarar."""
+    if not isinstance(item, dict) or not _is_positive_int_or_none(limit):
+        return []
     raw = item.get("lines") or item.get("lyrics") or item.get("script") or ""
     if isinstance(raw, list):
-        lines = [str(x).strip() for x in raw if str(x).strip()]
+        lines = [y for x in raw if isinstance(x, str)
+                 for y in (_strip_control(x).strip(),) if y]
+    elif isinstance(raw, str):
+        lines = [y for ln in raw.splitlines() if ln.strip()
+                 for y in (_strip_control(ln.strip(" -*#")).strip(),) if y]
     else:
-        lines = [ln.strip(" -*#") for ln in str(raw).splitlines()
-                 if ln.strip()]
-    return lines[:limit] if limit else lines
+        return []
+    return lines if limit is None else lines[:limit]
 
 
 def _blocked(wajah):
@@ -101,6 +158,8 @@ def _phase5_status(new_status, env):
     song_wait_status field mein."""
     if isinstance(env, dict) and env.get("PHASE5_NEW_STATUSES") == "true":
         return new_status
+    if not isinstance(new_status, str):
+        return new_status
     return {"WAITING_FOR_LYRICS": "waiting",
             "WAITING_FOR_VOCAL_REVIEW": "waiting",
             "WAITING_FOR_LYRIC_ALIGNMENT": "waiting",
@@ -110,17 +169,27 @@ def _phase5_status(new_status, env):
 def _song_wait(new_status, wajah, env, extra=None):
     out = _waiting(_phase5_status(new_status, env), wajah)
     out["song_wait_status"] = new_status
-    out.update(extra or {})
+    safe = _safe_extra(extra, _WAIT_PROTECTED_KEYS)
+    if safe:
+        out.update(safe)
     return out
 
 
 def _done(path, artifact, extra=None):
-    if not path or not os.path.isfile(path) or os.path.getsize(path) == 0:
+    if not isinstance(path, str) or not path or not os.path.isfile(path):
+        return _blocked(f"file bani hi nahi / khaali hai: {path}")
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return _blocked(f"file read nahi hui: {path}")
+    if size == 0:
         return _blocked(f"file bani hi nahi / khaali hai: {path}")
     out = {"generation_status": "done", "generation_error": "",
            "media_url": "", "file": path, "artifact": artifact,
-           "bytes": os.path.getsize(path)}
-    out.update(extra or {})
+           "bytes": size}
+    safe = _safe_extra(extra, _DONE_PROTECTED_KEYS)
+    if safe:
+        out.update(safe)
     return out
 
 
@@ -1345,7 +1414,7 @@ def _run_template(item, out_dir, env):
     for field in ("image", "raw", "edited", "video", "audio_path",
                   "clips", "screenshots", "title", "subtitle", "words",
                   "composition", "props", "seconds", "demo_name",
-                  "channel"):
+                  "channel", "preview"):
         if item.get(field) not in (None, ""):
             kw[field] = item[field]
     # file wale field asal mein hain ya nahi — pehle saaf jaanch
@@ -2687,6 +2756,8 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
 # ---------------- posting P0: ledger + result save ----------------
 
 def _ledger(state):
+    if not isinstance(state, dict):
+        return []
     led = state.get("postingLedger")
     if not isinstance(led, list):
         led = []
@@ -2695,6 +2766,8 @@ def _ledger(state):
 
 
 def _ledger_entry(state, post_id, platform):
+    if not isinstance(state, dict):
+        return None
     for e in _ledger(state):
         if isinstance(e, dict) and e.get("post_id") == post_id \
                 and e.get("platform") == platform:
@@ -2856,20 +2929,95 @@ def _download_media(url, dest_dir=None):
         raise ValueError("Download fail hua")
 
 
+_ALLOWED_PLATFORMS = ("youtube", "instagram")
+_YOUTUBE_URL_HOSTS = ("youtube.com", "www.youtube.com",
+                      "youtu.be", "m.youtube.com")
+_INSTAGRAM_URL_HOSTS = ("instagram.com", "www.instagram.com")
+_YOUTUBE_VIDEO_ID_RE = r"^[A-Za-z0-9_-]{11}$"
+_INSTAGRAM_MEDIA_ID_RE = r"^[A-Za-z0-9_-]{5,64}$"
+
+
+def _is_valid_https_url(url, allowed_hosts):
+    """https + allowed host hi; userinfo/port wala URL bhi nahi."""
+    if not isinstance(url, str):
+        return False
+    url = url.strip()
+    if not url.startswith("https://"):
+        return False
+    try:
+        parsed = urllib.parse.urlparse(url)
+        _ = parsed.port
+    except Exception:
+        return False
+    if parsed.scheme != "https" or parsed.username or parsed.password:
+        return False
+    host = (parsed.hostname or "").rstrip(".").lower()
+    return host in allowed_hosts and parsed.port is None
+
+
+def _extract_youtube_video_id(url):
+    if not _is_valid_https_url(url, _YOUTUBE_URL_HOSTS):
+        return None
+    parsed = urllib.parse.urlparse(url.strip())
+    host = (parsed.hostname or "").lower()
+    if host == "youtu.be":
+        vid = parsed.path.lstrip("/").split("/", 1)[0]
+        return vid if re.match(_YOUTUBE_VIDEO_ID_RE, vid) else None
+    vids = urllib.parse.parse_qs(parsed.query).get("v")
+    if vids and isinstance(vids[0], str) \
+            and re.match(_YOUTUBE_VIDEO_ID_RE, vids[0]):
+        return vids[0]
+    parts = [x for x in parsed.path.split("/") if x]
+    if len(parts) >= 2 and parts[0] in ("shorts", "embed") \
+            and re.match(_YOUTUBE_VIDEO_ID_RE, parts[1]):
+        return parts[1]
+    return None
+
+
 def _save_publish_result(state, post, platform, result):
     """Asal publish safal ho toh POSTED/posted_url/posted_at post
-    mein + ledger mein. Dry-run/error par kuch nahi badalta."""
-    if not isinstance(result, dict) or result.get("dry_run") \
-            or result.get("error"):
+    mein + ledger mein. Dry-run/error par kuch nahi badalta.
+    Hardened (batch22): sirf youtube/instagram, https+allowed-host
+    URL ya asal pattern media_id; nakli par post/state bilkul
+    mutate nahi, False. Asal shapes: posting.py YT
+    {dry_run:False, video_id, url:https://youtu.be/<11>}, IG
+    {dry_run:False, media_id:<str>}."""
+    if not isinstance(result, dict) or not isinstance(post, dict) \
+            or not isinstance(state, dict):
+        return False
+    if result.get("dry_run") is not False \
+            and result.get("dry_run") is not None:
+        return False
+    if result.get("error") or result.get("status") in (
+            "error", "blocked", "failed"):
+        return False
+    if platform not in _ALLOWED_PLATFORMS:
         return False
     url = result.get("url") or ""
     media_id = result.get("video_id") or result.get("media_id") or ""
-    if platform == "youtube" and not (url or media_id):
+    if not isinstance(url, str) or not isinstance(media_id, str):
         return False
-    if platform == "instagram" and not media_id:
-        return False
-    if platform == "instagram" and not url:
-        url = f"https://www.instagram.com/reel/{media_id}/"
+    url, media_id = url.strip(), media_id.strip()
+    if platform == "youtube":
+        if url:
+            if not _is_valid_https_url(url, _YOUTUBE_URL_HOSTS):
+                return False
+            vid = _extract_youtube_video_id(url)
+            if vid is None or (media_id and media_id != vid):
+                return False
+            media_id = vid
+        elif re.match(_YOUTUBE_VIDEO_ID_RE, media_id):
+            url = f"https://www.youtube.com/watch?v={media_id}"
+        else:
+            return False
+    else:  # instagram
+        if not re.match(_INSTAGRAM_MEDIA_ID_RE, media_id):
+            return False
+        if url:
+            if not _is_valid_https_url(url, _INSTAGRAM_URL_HOSTS):
+                return False
+        else:
+            url = f"https://www.instagram.com/reel/{media_id}/"
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
     urls = post.get("posted_urls")
     if not isinstance(urls, dict):
@@ -2890,11 +3038,14 @@ def _save_publish_result(state, post, platform, result):
 
 
 def _already_posted(state, post, platform):
+    if not isinstance(state, dict) or not isinstance(post, dict):
+        return None
     led = _ledger_entry(state, post.get("id"), platform)
     if led and led.get("status") in ("posted", "attempting"):
         return led
     urls = post.get("posted_urls") or {}
-    if isinstance(urls, dict) and urls.get(platform):
+    if isinstance(urls, dict) and isinstance(urls.get(platform), str) \
+            and urls[platform].strip():
         return {"status": "posted", "posted_url": urls[platform]}
     return None
 
@@ -2929,7 +3080,7 @@ def _yt_tags_from_caption(caption):
     for tok in caption.split():
         if not tok.startswith("#"):
             continue
-        tag = tok.lstrip("#").strip(".,!?;:\"'()[]{}")
+        tag = _strip_control(tok.lstrip("#").strip(".,!?;:\"'()[]{}"))
         if not tag or tag.lower() in seen:
             continue
         seen.add(tag.lower())
@@ -3319,7 +3470,18 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
                     continue  # attempting barkarar, duplicate rok
                 if isinstance(res, dict):
                     if _is_success(res) and not str(res.get("status", "")).startswith("already-"):
-                        _save_publish_result(state, post, platform, res)
+                        if not _save_publish_result(state, post, platform, res):
+                            # Nakli/adhura publish result: POSTED kabhi
+                            # nahi, entry blocked + attempting failed.
+                            entry[platform] = {
+                                "status": "blocked",
+                                "error": "poster result asal publish "
+                                         "saboot nahi (url/media_id "
+                                         "jaanch fail)"}
+                            _led = _ledger_entry(state, _pid, platform)
+                            if _led and _led.get("status") == "attempting":
+                                _led["status"] = "failed"
+                                _led["error"] = "invalid publish result"
                     else:
                         if not (res.get("error") or res.get("status") == "blocked"):
                             entry[platform] = {

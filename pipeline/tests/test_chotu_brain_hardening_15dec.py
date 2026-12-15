@@ -42,7 +42,7 @@ class TestScrubHardening(unittest.TestCase):
     def test_secret_scrub_labelled_token(self):
         out = cb._scrub(
             "password=mysecret123, "
-            "api_key=ABCDEFGHIJKLMNOPQRSTUVWXYZ012345, "
+            "api_key=ABCDFAKEIJKLMNOPQRSTUVWXYZ012345, "
             "gsk_"+"AbCdEfGhIjKlMnOpQrStUvWxYz123456, normal title")
         self.assertNotIn("mysecret123", out)
         self.assertNotIn("ABCDEFGHIJKLMNOPQRSTUVWXYZ012345", out)

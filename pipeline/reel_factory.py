@@ -746,6 +746,32 @@ def line_duration(line):
     return round(min(max(2.8, 0.45 * n + 0.9), 30.0), 2)
 
 
+def _has_dangerous_chars(text):
+    """Bidi/zero-width (ZWJ chhodkar)/lone-surrogate/control hai?"""
+    for ch in text:
+        o = ord(ch)
+        if o == 0x200D:            # ZWJ allowed (Devanagari conjunct)
+            continue
+        if 0x200B <= o <= 0x200F or 0x202A <= o <= 0x202E \
+                or 0x2066 <= o <= 0x2069 or 0xD800 <= o <= 0xDFFF \
+                or o < 0x20 or 0x7F <= o <= 0x9F:
+            return True
+    return False
+
+
+def _looks_like_secret(text):
+    return bool(
+        re.search(r"(?i)(api[_-]?key|secret|token|password|passwd)"
+                  r"\s*[=:]", text)
+        or re.search(r"\b(sk-[A-Za-z0-9]{10,}|gsk_[A-Za-z0-9]{10,})\b",
+                     text))
+
+
+def _safe_line_repr(line):
+    """Reasons mein line; secret-like ho toh kabhi echo nahi."""
+    return "[redacted]" if _looks_like_secret(line) else repr(line)
+
+
 def word_timings(line, duration, voice_start=None, voice_dur=None):
     if not isinstance(line, str):
         raise TypeError("line must be a string")
@@ -768,6 +794,12 @@ def word_timings(line, duration, voice_start=None, voice_dur=None):
         vs = _strict_float(voice_start, "voice_start", low=0.0)
         vd = _strict_float(voice_dur, "voice_dur", low=0.0,
                             exclude_zero=True)
+        # Fail-closed: voice window duration ke andar hi. Asal caller
+        # dur = max(2.8, VOICE_LEAD+voice+pause) banata hai, isliye
+        # asal render par ye kabhi nahi lagega; lage toh dur hisaab
+        # galat hai, gate dheela mat karo.
+        if vs + vd > dur:
+            raise ValueError("voice_start + voice_dur exceeds duration")
         weights = [min(2, len(word)) for word in words]
         total_w = sum(weights)
         out, acc = [], 0
@@ -815,9 +847,25 @@ def layout_boxes(line, kind):
 
 
 def boxes_in_safe_zone(boxes):
-    return all(SAFE["x0"] <= b["x"] and b["x"] + b["w"] <= SAFE["x1"]
-               and SAFE["y0"] <= b["y"] and b["y"] + b["h"] <= SAFE["y1"]
-               for b in boxes)
+    """Khaali list / nakli size (negative/NaN/bool) kabhi safe nahi."""
+    if not isinstance(boxes, list) or not boxes:
+        return False
+    for b in boxes:
+        if not isinstance(b, dict):
+            return False
+        try:
+            x, y, w, h = b["x"], b["y"], b["w"], b["h"]
+        except KeyError:
+            return False
+        if any(isinstance(v, bool) or not isinstance(v, (int, float))
+               or not math.isfinite(v) for v in (x, y, w, h)):
+            return False
+        if w <= 0 or h <= 0:
+            return False
+        if x < SAFE["x0"] or y < SAFE["y0"] or x + w > SAFE["x1"] \
+                or y + h > SAFE["y1"]:
+            return False
+    return True
 
 
 # ------------------------------------------------------------- backgrounds
@@ -2281,6 +2329,8 @@ def quality_gate(bg_images, lines, kind, audio_meta=None,
                 "bg_detail": details, "words_timed": 0}
     if len(bg_images) != len(lines):
         reasons.append(f"bg_images count {len(bg_images)} != lines count {len(lines)}")
+    if not bg_images or not lines:
+        reasons.append("empty bg_images or lines")
 
     # Validate kind
     if kind not in ("song", "shayari", "bakchodi", "editing", "ramtech"):
@@ -2325,25 +2375,36 @@ def quality_gate(bg_images, lines, kind, audio_meta=None,
     words = 0
     for line in lines:
         if not isinstance(line, str):
-            reasons.append(f"line not str: {line!r}")
+            reasons.append(f"line not str: {type(line).__name__}")
+            continue
+        if not line.strip():
+            reasons.append("blank line")
+            continue
+        if _has_dangerous_chars(line.strip()):
+            reasons.append("line contains bidi/control/zero-width "
+                           f"characters: {_safe_line_repr(line)}")
+            continue
+        if _looks_like_secret(line.strip()):
+            reasons.append("line contains secret-like content: "
+                           f"{_safe_line_repr(line)}")
             continue
         timings = word_timings(line, line_duration(line))
         words += len(timings)
         if len(timings) != len(line.split()):
-            reasons.append(f"word-timing adhura: {line!r}")
+            reasons.append(f"word-timing adhura: {_safe_line_repr(line)}")
         for t in timings:
             if not isinstance(t, dict) or "start" not in t or "end" not in t:
-                reasons.append(f"malformed timing in {line!r}")
+                reasons.append(f"malformed timing in {_safe_line_repr(line)}")
                 continue
             try:
                 s = float(t["start"]); e = float(t["end"])
             except (TypeError, ValueError):
-                reasons.append(f"non-numeric timing in {line!r}")
+                reasons.append(f"non-numeric timing in {_safe_line_repr(line)}")
                 continue
             if not math.isfinite(s) or not math.isfinite(e) or s >= e:
-                reasons.append(f"word-timing ulta: {line!r}")
+                reasons.append(f"word-timing ulta: {_safe_line_repr(line)}")
         if not boxes_in_safe_zone(layout_boxes(line, kind)):
-            reasons.append(f"text safe zone se bahar: {line!r}")
+            reasons.append(f"text safe zone se bahar: {_safe_line_repr(line)}")
 
     # WP7: gaane mein voice + vocal_verified + lyric alignment
     # teeno asal jaanch se True lazmi — daava kabhi nahi
@@ -2393,19 +2454,26 @@ def quality_gate(bg_images, lines, kind, audio_meta=None,
                                 for i in range(len(offs) - 1)):
                         reasons.append("voice_offsets badhte hue nahi hain")
                 mix_peak = audio_meta.get("mix_peak", 0)
-                bed_peak = audio_meta.get("bed_peak_dbfs", -99)
+                # bed_peak missing = naapa hi nahi gaya, range jaanch
+                # skip (asal caller kabhi nahi deta toh har shayari
+                # fail hoti); present ho toh [-60,-24] lazmi.
+                bed_peak = audio_meta.get("bed_peak_dbfs")
                 if isinstance(mix_peak, bool) or \
                         not isinstance(mix_peak, (int, float)) or \
                         not math.isfinite(mix_peak):
                     reasons.append("mix_peak non-finite")
-                elif mix_peak > 0.97:
-                    reasons.append(f"audio clipping: peak {mix_peak}")
-                if isinstance(bed_peak, bool) or \
-                        not isinstance(bed_peak, (int, float)) or \
-                        not math.isfinite(bed_peak):
+                elif mix_peak < 0 or mix_peak > 0.97:
+                    reasons.append(
+                        f"audio peak out of range: {mix_peak}")
+                if bed_peak is not None and (
+                        isinstance(bed_peak, bool) or
+                        not isinstance(bed_peak, (int, float)) or
+                        not math.isfinite(bed_peak)):
                     reasons.append("bed_peak_dbfs non-finite")
-                elif bed_peak > -24:
-                    reasons.append(f"music-bed awaaz par bhaari: {bed_peak}dBFS")
+                elif bed_peak is not None and \
+                        (bed_peak < -60 or bed_peak > -24):
+                    reasons.append(
+                        f"music-bed level out of range: {bed_peak}dBFS")
 
     return {"ok": not reasons, "reasons": reasons,
             "bg_detail": details, "words_timed": words}

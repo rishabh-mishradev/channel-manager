@@ -19,11 +19,28 @@ wapas nahi jata) — matlab har raat wahi prompt, wahi hook. Ab:
   merge use state mein likh sake. Bina Supabase ke ye history sirf
   pack artifact mein rahegi — agle CI run ko woh nahi milegi, ye
   seema pack ke historyNote mein saaf likhti hai.
+
+Semantic hardening (security):
+- generate() result par channel/topic match lazmi; publishing_permission
+  hamesha False; post_now/publish jaise keys pack mein kabhi nahi.
+- Teeno channel hamesha pack mein hote hain; missing topic = TOPICS default.
+- Future/very old date reject (ValueError).
+- history_source sach bolta hai — galat type = state nahi mila.
+- Env secrets segment-based detect; text mein secret patterns bhi scrub.
+- Hash validation strict (safe charset, no bidi/control/space/secret).
+- _hook_scores: missing metric = None (count nahi), duplicate rows skip.
+- _scrub: tuple→list, set→sorted list, bidi/control hatao,
+  Devanagari ZWJ rakho, dict key collision handled.
+- ai_result status allowlist, provider_calls limited int.
+- Hardlink/symlink/FIFO par history write band.
+- Har bade pack hisse par cap + note.
 """
 import datetime
 import json
 import math
 import os
+import re
+import stat
 import tempfile
 
 from analytics_api import pull_all, winner_flop
@@ -41,11 +58,88 @@ TOPICS = {"snap": "shayari intezaar", "ramtech": "cafe QR ordering demo", "editi
 _KNOWN_CHANNELS = {"snap", "ramtech", "editing"}
 _GENERIC_ERR = "operation failed"
 
+_AI_STATUS_ALLOWLIST = {"SKIPPED", "DONE", "PARTIAL", "FAILED"}
+_MAX_PROVIDER_CALLS = 1000
+
+_MAX_TRENDS = 2000
+_MAX_REPLY_DRAFTS = 5000
+_MAX_ANALYTICS_ROWS = 5000
+_MAX_RESEARCH_BRIEFS = 500
+
+_SENSITIVE_SEGMENTS = {
+    "KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL",
+    "URL", "COOKIE", "AUTH", "BEARER", "PRIVATE", "SESSION", "DSN",
+}
+_SAFE_ENV_NAMES = {
+    "PATH", "HOME", "SHELL", "TERM", "USER", "LOGNAME", "HOSTNAME",
+    "HOST", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "PWD", "OLDPWD",
+    "SHLVL", "_", "DISPLAY", "EDITOR", "PAGER", "TMPDIR", "TEMP",
+    "TMP", "SYSTEMROOT", "WINDIR", "PROGRAMFILES", "PROGRAMDATA",
+    "USERPROFILE", "APPDATA", "LOCALAPPDATA", "COMSPEC", "PATHEXT",
+    "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS",
+    "COMPUTERNAME", "USERDOMAIN", "SESSIONNAME", "PSModulePath",
+}
+
+_SCRUB_PATTERNS = [
+    re.compile(r'(?i)(api[_-]?key|token|password|secret|credential|auth)\s*=\s*["\']?[^\s"\'&]+'),
+    re.compile(r'\bgh[pousr]_[A-Za-z0-9]{4,}\b'),
+    re.compile(r'\bgsk_[A-Za-z0-9]{4,}\b'),
+    re.compile(r'\bAIza[0-9A-Za-z_-]{4,}\b'),
+    re.compile(r'[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+:[^/\s@]+@'),
+    re.compile(r'\bBearer\s+[A-Za-z0-9._~+/=-]{10,}\b'),
+]
+
+_HASH_SAFE_CHARS = set(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._~-+/=")
+
+
+def _clean_text(s):
+    """Remove bidi/zero-width/control chars, keep \n/\t and ZWJ (U+200D)."""
+    out = []
+    for c in s:
+        o = ord(c)
+        if o == 10 or o == 9:
+            out.append(c)
+        elif o < 32 or o == 127 or 0xD800 <= o <= 0xDFFF:
+            continue
+        elif o in (0x200B, 0x200C, 0xFEFF):
+            continue
+        elif 0x202A <= o <= 0x202E or 0x2066 <= o <= 0x2069:
+            continue
+        else:
+            out.append(c)
+    return ''.join(out)
+
+
+def _scrub_string_patterns(text):
+    for pat in _SCRUB_PATTERNS:
+        text = pat.sub("[redacted]", text)
+    return text
+
 
 def _valid_hash(s):
     if not isinstance(s, str) or not (1 <= len(s) <= 128):
         return False
-    return not any(ord(c) < 32 or ord(c) == 127 for c in s)
+    if any(ord(c) < 32 or ord(c) == 127 for c in s):
+        return False
+    if any(c not in _HASH_SAFE_CHARS for c in s):
+        return False
+    if any(0x202A <= ord(c) <= 0x202E or 0x2066 <= ord(c) <= 0x2069
+           or ord(c) in (0x200B, 0x200C, 0x200D, 0xFEFF) for c in s):
+        return False
+    if _scrub_string_patterns(s) != s:
+        return False
+    return True
+
+
+def _valid_topic(t):
+    if not isinstance(t, str) or not t.strip() or len(t) > 200:
+        return False
+    if _clean_text(t) != t:
+        return False
+    if _scrub_string_patterns(t) != t:
+        return False
+    return True
 
 
 def _sanitize_hash_list(items, cap):
@@ -66,7 +160,10 @@ def _history_hashes():
     try:
         if os.path.islink(path):
             return []
-        if os.path.getsize(path) > 1_000_000:
+        st = os.stat(path)
+        if stat.S_ISFIFO(st.st_mode) or st.st_nlink > 1:
+            return []
+        if st.st_size > 1_000_000:
             return []
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
@@ -84,10 +181,25 @@ def _save_history(hashes):
         if os.path.islink(path):
             return
         directory = os.path.dirname(path) or "."
+        if os.path.islink(directory):
+            return
+        if os.path.exists(path):
+            st = os.stat(path)
+            if stat.S_ISFIFO(st.st_mode) or st.st_nlink > 1:
+                return
         fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=".prompt_history.", suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump({"hashes": clean}, f, ensure_ascii=False)
+            # re-check before replace
+            if os.path.islink(path):
+                os.unlink(tmp_path)
+                return
+            if os.path.exists(path):
+                st = os.stat(path)
+                if stat.S_ISFIFO(st.st_mode) or st.st_nlink > 1:
+                    os.unlink(tmp_path)
+                    return
             os.replace(tmp_path, path)
         except Exception:
             try:
@@ -100,23 +212,27 @@ def _save_history(hashes):
 
 
 def _hook_scores(rows):
-    """Analytics rows mein hook_id ho tabhi winner-hook wazan milega."""
+    """Analytics rows mein hook_id ho tabhi winner-hook wazan milega.
+
+    Missing metric (None) = count nahi; duplicate (hook_id+views+shares+
+    saves same) row skip; koi asal metric na ho toh scores None."""
     if rows is None or not isinstance(rows, (list, tuple)):
         return None
     scores = {}
+    seen = set()
 
     def _num(val):
-        if isinstance(val, bool):
-            return 0.0
+        if val is None or isinstance(val, bool):
+            return None
         if isinstance(val, (int, float)):
             try:
                 num = float(val)
             except Exception:
-                return 0.0
+                return None
             if not math.isfinite(num) or num < 0:
-                return 0.0
+                return None
             return min(num, 1e12)
-        return 0.0
+        return None
 
     for r in rows:
         if not isinstance(r, dict):
@@ -127,6 +243,12 @@ def _hook_scores(rows):
         views = _num(r.get("views"))
         shares = _num(r.get("shares"))
         saves = _num(r.get("saves"))
+        if views is None or shares is None or saves is None:
+            continue  # missing metric → count nahi
+        dup_key = (hid, views, shares, saves)
+        if dup_key in seen:
+            continue
+        seen.add(dup_key)
         scores[hid] = scores.get(hid, 0) + views + 20 * shares + 20 * saves
     return scores or None
 
@@ -135,7 +257,10 @@ def _sensitive_values():
     vals = []
     for name, value in os.environ.items():
         upper = name.upper()
-        if any(seg in upper for seg in ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")):
+        if upper in _SAFE_ENV_NAMES:
+            continue
+        segments = set(p for p in re.split(r'[^A-Z0-9]+', upper) if p)
+        if segments & _SENSITIVE_SEGMENTS:
             if isinstance(value, str) and len(value) >= 8:
                 vals.append(value)
     return vals
@@ -154,13 +279,21 @@ def _scrub(obj, sensitive, depth=0):
         return obj
     if isinstance(obj, str):
         text = obj[:50000]
+        text = _clean_text(text)
         for secret in sensitive:
             if secret in text:
                 text = text.replace(secret, "[redacted]")
+        text = _scrub_string_patterns(text)
         return text
-    if isinstance(obj, list):
+    if isinstance(obj, (list, tuple)):
         result = []
         for item in obj[:5000]:
+            result.append(_scrub(item, sensitive, depth + 1))
+        return result
+    if isinstance(obj, set):
+        items = sorted(obj, key=lambda x: str(x))
+        result = []
+        for item in items[:5000]:
             result.append(_scrub(item, sensitive, depth + 1))
         return result
     if isinstance(obj, dict):
@@ -171,20 +304,42 @@ def _scrub(obj, sensitive, depth=0):
                 break
             count += 1
             if isinstance(key, str):
-                safe_key = key
+                safe_key = _clean_text(key)
                 for secret in sensitive:
                     if secret in safe_key:
                         safe_key = safe_key.replace(secret, "[redacted]")
+                safe_key = _scrub_string_patterns(safe_key)
+                if not safe_key:
+                    safe_key = "[empty-key]"
             else:
                 safe_key = _scrub(key, sensitive, depth + 1)
+                if not isinstance(safe_key, (str, int, float, bool)) \
+                        and safe_key is not None:
+                    safe_key = str(safe_key)
+            if safe_key in result:
+                n = 1
+                while f"{safe_key}__redacted_{n}" in result:
+                    n += 1
+                safe_key = f"{safe_key}__redacted_{n}"
             result[safe_key] = _scrub(value, sensitive, depth + 1)
         return result
     # fallback non-JSON -> scrubbed string
     text = str(obj)[:50000]
+    text = _clean_text(text)
     for secret in sensitive:
         if secret in text:
             text = text.replace(secret, "[redacted]")
+    text = _scrub_string_patterns(text)
     return text
+
+
+def _cap_list(items, cap, label, notes):
+    if not isinstance(items, list):
+        return items
+    if len(items) > cap:
+        notes[label] = f"{label} capped at {cap} (had {len(items)})"
+        return items[:cap]
+    return items
 
 
 def _research_loop(rows, trends, today):
@@ -210,8 +365,6 @@ def _research_loop(rows, trends, today):
                 "publishing_permission": False}, {}
 
 
-
-
 def build_pack(history=None, hook_history=None, topics=None, today=None,
                analytics=None, use_llm=True, history_source=None, posts=None,
                ai_queue=None, state=None, ai_llm=None):
@@ -227,20 +380,25 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
     nightly tak sync ka rasta owner faisle ke baad hi judega; tab tak
     ye code-ready, flag-off hai. ai_llm test ke liye mock hai, asal
     signature _llm(prompt) -> (provider, text)."""
+    notes = {}
+
     # --- validate topics ---
     if topics is None or topics == {}:
         topics = TOPICS.copy()
     elif not isinstance(topics, dict):
         raise ValueError(_GENERIC_ERR)
     else:
+        topics = dict(topics)
         for ch in topics:
             if ch not in _KNOWN_CHANNELS:
                 raise ValueError(_GENERIC_ERR)
-            t = topics[ch]
-            if not isinstance(t, str) or not t.strip() or len(t) > 200:
+            if not _valid_topic(topics[ch]):
                 raise ValueError(_GENERIC_ERR)
-            if any(ord(c) < 32 or ord(c) == 127 for c in t):
-                raise ValueError(_GENERIC_ERR)
+            topics[ch] = topics[ch].strip()
+        # fill missing channels from TOPICS
+        for ch in _KNOWN_CHANNELS:
+            if ch not in topics:
+                topics[ch] = TOPICS[ch]
 
     # --- validate today ---
     if today is None:
@@ -257,12 +415,18 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
     else:
         raise ValueError(_GENERIC_ERR)
 
+    today_date = datetime.date.fromisoformat(today)
+    if today_date > datetime.date.today():
+        raise ValueError(_GENERIC_ERR)
+    if today_date < datetime.date(2000, 1, 1):
+        raise ValueError(_GENERIC_ERR)
+
     # --- validate use_llm ---
     if not isinstance(use_llm, bool):
         raise ValueError(_GENERIC_ERR)
 
     # --- history ---
-    provided_history = history is not None
+    provided_history = history is not None and isinstance(history, (list, tuple))
     if history is None:
         history = _history_hashes()
     elif isinstance(history, (list, tuple)):
@@ -271,7 +435,7 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
         history = []
 
     # --- hook_history ---
-    provided_hook_history = hook_history is not None
+    provided_hook_history = hook_history is not None and isinstance(hook_history, dict)
     if hook_history is None or not isinstance(hook_history, dict):
         hook_history = {}
     hook_clean = {}
@@ -288,8 +452,8 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
             analytics = pull_all(days=14, posts=posts if isinstance(posts, (list, tuple)) else None)
         except Exception:
             analytics = {"error": _GENERIC_ERR}
-        if not isinstance(analytics, dict):
-            analytics = {"error": _GENERIC_ERR}
+    if not isinstance(analytics, dict):
+        analytics = {"error": _GENERIC_ERR}
 
     rows = []
     if isinstance(analytics, dict):
@@ -297,6 +461,21 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
             rows = analytics["rows"]
         elif isinstance(analytics.get("youtube_videos"), dict) and isinstance(analytics["youtube_videos"].get("rows"), list):
             rows = analytics["youtube_videos"]["rows"]
+
+    # cap analytics rows
+    if isinstance(rows, list) and len(rows) > _MAX_ANALYTICS_ROWS:
+        notes["analyticsRowsCapped"] = (
+            f"analytics rows capped at {_MAX_ANALYTICS_ROWS} "
+            f"(had {len(rows)})")
+        rows = rows[:_MAX_ANALYTICS_ROWS]
+        analytics = dict(analytics)
+        if isinstance(analytics.get("rows"), list):
+            analytics["rows"] = rows
+        elif isinstance(analytics.get("youtube_videos"), dict) \
+                and isinstance(analytics["youtube_videos"].get("rows"), list):
+            analytics["youtube_videos"] = dict(analytics["youtube_videos"])
+            analytics["youtube_videos"]["rows"] = rows
+
     score_rows = [r for r in rows if isinstance(r, dict)][:5000]
     scores = _hook_scores(score_rows)
 
@@ -349,6 +528,17 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
                             "error": _GENERIC_ERR, "hook": hook})
             continue
 
+        # channel/topic match check (fail-closed)
+        if result.get("channel") != channel or result.get("topic") != topic:
+            prompts.append({"channel": channel, "topic": topic, "status": "blocked",
+                            "error": _GENERIC_ERR, "hook": hook})
+            continue
+
+        # force publishing_permission False, strip dangerous keys
+        result["publishing_permission"] = False
+        for k in ("post_now", "publish", "publishing"):
+            result.pop(k, None)
+
         result["hook"] = hook
         prompts.append(result)
 
@@ -385,6 +575,8 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
         trends_error = _GENERIC_ERR
         trends = []
 
+    trends = _cap_list(trends, _MAX_TRENDS, "trendsCapped", notes)
+
     reply_drafts = []
     reply_status = {"ok": False, "error": _GENERIC_ERR}
     try:
@@ -393,6 +585,8 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
             reply_drafts, reply_status = result
     except Exception:
         pass
+
+    reply_drafts = _cap_list(reply_drafts, _MAX_REPLY_DRAFTS, "replyDraftsCapped", notes)
 
     try:
         wf = winner_flop(rows)
@@ -419,19 +613,20 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
     except Exception:
         post_status = {"error": _GENERIC_ERR}
 
-    if history_source not in ("supabase-state", "repo-file-local"):
-        history_source = "supabase-state" if from_state else "repo-file-local"
-
     if from_state:
+        history_source = "supabase-state"
         history_note = ("history Supabase state se aayi aur wahi wapas likhi "
                         "jayegi — dedupe/hook rotation raat-dar-raat chalega")
     else:
+        history_source = "repo-file-local"
         history_note = ("Supabase state nahi mila — history sirf is pack/"
                         "repo-file mein hai, agla CI run use nahi dekhega; "
                         "dedupe tabhi pakka hoga jab SUPABASE secrets lagein")
 
-
     learning, research_briefs = _research_loop(rows, trends, today)
+    if isinstance(research_briefs, list):
+        research_briefs = _cap_list(research_briefs, _MAX_RESEARCH_BRIEFS,
+                                    "researchBriefsCapped", notes)
 
     # --- Chotu AI queue jawab (flag-off: ai_queue diye bina SKIPPED) ---
     if ai_queue is None:
@@ -448,12 +643,17 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
             ai_result = {"aiAnswers": [],
                          "errors": [{"id": None, "error": _GENERIC_ERR}],
                          "status": "FAILED"}
+
+    ai_status = ai_result.get("status")
+    if ai_status not in _AI_STATUS_ALLOWLIST:
+        ai_status = "FAILED"
+
     # usage mein asal LLM call gino, duplicate jawab nahi
     provider_calls = ai_result.get("provider_calls")
     if isinstance(provider_calls, dict):
         for provider, calls in provider_calls.items():
             if provider in USAGE_NAMES and isinstance(calls, int) \
-                    and not isinstance(calls, bool) and calls > 0:
+                    and not isinstance(calls, bool) and 0 < calls <= _MAX_PROVIDER_CALLS:
                 name = USAGE_NAMES[provider]
                 if name not in usage:
                     usage[name] = {"calls": 0, "last": now_utc}
@@ -495,12 +695,15 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
         "promptHistory": history,
         "hookHistory": hook_clean,
         "aiAnswers": ai_result["aiAnswers"],
-        "aiAnswersStatus": ai_result.get("status", "FAILED"),
+        "aiAnswersStatus": ai_status,
         "aiAnswersErrors": ai_result["errors"],
         "historySource": history_source,
         "historyNote": history_note,
         "note": "key GitHub Secrets mein hai; ye pack bina key ke hai",
     }
+
+    if notes:
+        pack["caps"] = notes
 
     if trends_error:
         pack["trendsError"] = trends_error

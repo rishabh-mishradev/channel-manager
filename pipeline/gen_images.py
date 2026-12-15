@@ -35,14 +35,26 @@ MIN_DIM = 64
 MAX_DIM = 4096
 MAX_RETRY = 90
 DEFAULT_THROTTLE = 46.0
+MAX_SEED = 2**31 - 1
+DEAD_ROUTE_TTL = 300
+ASPECT_RATIO_TOLERANCE = 0.25
+MIN_RELATIVE_DIM = 0.25
 
 _last_pollinations = 0.0
-_dead_routes = set()
+_dead_routes = {}  # route name -> timestamp when marked dead
 _opener = None
+_last_cf_model = "flux-2-klein-4b"
+
+_INVISIBLE_REJECT = {
+    0x200B, 0x200E, 0x200F,
+    0x202A, 0x202B, 0x202C, 0x202D, 0x202E,
+    0x2060, 0x2066, 0x2067, 0x2068, 0x2069,
+    0xFEFF,
+}
 
 
 class _ConfigError(RuntimeError):
-    """Missing or invalid configuration; treated as permanent route failure."""
+    """Missing or invalid configuration; NOT treated as permanent route failure."""
 
 
 def _reject_control(prompt):
@@ -50,6 +62,10 @@ def _reject_control(prompt):
         o = ord(ch)
         if o < 32 or o == 127:
             raise ValueError("prompt contains control characters")
+        if o in _INVISIBLE_REJECT:
+            raise ValueError("prompt contains bidi/invisible characters")
+        if 0xD800 <= o <= 0xDFFF:
+            raise ValueError("prompt contains invalid surrogate")
     return prompt
 
 
@@ -69,6 +85,8 @@ def _validate_common(prompt, w, h, seed):
         raise TypeError("seed must be int")
     if not (MIN_DIM <= w <= MAX_DIM) or not (MIN_DIM <= h <= MAX_DIM):
         raise ValueError(f"w/h must be within {MIN_DIM}-{MAX_DIM}")
+    if not (0 <= seed <= MAX_SEED):
+        raise ValueError(f"seed must be between 0 and {MAX_SEED}")
     return prompt
 
 
@@ -101,7 +119,6 @@ def _host_blocked(host):
     else:
         return _blocked_ip(ip)
 
-    # Noncanonical numeric forms: all are treated as disallowed.
     if re.fullmatch(r"[0-9]+", h):
         return True
     if re.fullmatch(r"0[xX][0-9a-fA-F]+", h):
@@ -139,6 +156,11 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
         if new_req is not None:
             _verify_url(new_req.full_url)
+            old_host = req.host
+            new_host = urllib.parse.urlsplit(newurl).hostname
+            if old_host and new_host and old_host.lower() != new_host.lower():
+                new_req.headers.pop("Authorization", None)
+                new_req.unredirected_hdrs.pop("Authorization", None)
         return new_req
 
 
@@ -252,9 +274,30 @@ def _retry_seconds(value, default=DEFAULT_THROTTLE):
     return min(v, float(MAX_RETRY))
 
 
+def _check_safe_path(path):
+    """Refuse to overwrite symlinks, hardlinks, or sensitive files."""
+    if os.path.islink(path):
+        raise ValueError("refusing to overwrite symlink")
+    try:
+        st = os.stat(path)
+        if st.st_nlink > 1:
+            raise ValueError("refusing to overwrite hardlinked file")
+    except FileNotFoundError:
+        pass
+    basename = os.path.basename(path)
+    if basename == ".env" or basename.startswith(".env."):
+        raise ValueError("refusing to overwrite sensitive file")
+    if basename in (".git", ".gitconfig", ".ssh", ".aws", ".npmrc", ".pypirc",
+                    "credentials.json", "token.json", ".credentials",
+                    "id_rsa", "id_ed25519"):
+        raise ValueError("refusing to overwrite sensitive file")
+    return True
+
+
 def _write_atomic(path, data):
     if not isinstance(data, (bytes, bytearray)):
         raise TypeError("atomic write requires bytes")
+    _check_safe_path(path)
     d = os.path.dirname(os.path.abspath(path)) or "."
     os.makedirs(d, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".mercury-", suffix=".tmp")
@@ -298,6 +341,22 @@ def _scrub_secrets(text):
         r"\1=[REDACTED]",
         text,
     )
+    text = re.sub(
+        r"(?i)(api[_-]?key|access[_-]?token|auth[_-]?token|secret|password)\s*:\s*[^\s,;]+",
+        r"\1: [REDACTED]",
+        text,
+    )
+    text = re.sub(r"(?i)ghp_[A-Za-z0-9]{20,}", "[REDACTED]", text)
+    text = re.sub(r"(?i)github_pat_[A-Za-z0-9_]{20,}", "[REDACTED]", text)
+    text = re.sub(r"(?i)gsk_[A-Za-z0-9]{20,}", "[REDACTED]", text)
+    text = re.sub(r"(?i)AIza[0-9A-Za-z_-]{35}", "[REDACTED]", text)
+    text = re.sub(r"(?i)\bsk-[A-Za-z0-9_-]{20,}", "[REDACTED]", text)
+    text = re.sub(r"(?i)xox[baprs]-[A-Za-z0-9-]{10,}", "[REDACTED]", text)
+    text = re.sub(
+        r"(?i)(https?://)[^/@\s]+@",
+        r"\1[REDACTED]@",
+        text,
+    )
     return text
 
 
@@ -331,6 +390,7 @@ def _rollback_backups(backups):
 
 
 def _replace_with_backup(path, data, backups):
+    _check_safe_path(path)
     d = os.path.dirname(os.path.abspath(path)) or "."
     os.makedirs(d, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".mercury-", suffix=".tmp")
@@ -359,28 +419,47 @@ def _replace_with_backup(path, data, backups):
 
 
 def _check_geometry(data, w, h):
-    """PIL decode + orientation jaanch, fail-closed. Square tasveer
-    portrait maang par pass nahi hogi."""
+    """PIL decode + orientation + min-dim + aspect-ratio check, fail-closed."""
+    if w <= 0 or h <= 0:
+        raise ValueError("invalid requested dimensions")
     try:
         from PIL import Image
         import io as _io
         with Image.open(_io.BytesIO(data)) as im:
             im.verify()
         with Image.open(_io.BytesIO(data)) as im:
+            exif = im.getexif()
+            orientation = exif.get(274, 1)
             iw, ih = im.size
+            if orientation in (5, 6, 7, 8):
+                iw, ih = ih, iw
     except Exception as exc:
-        raise ValueError("image decode/geometry jaanch fail") from exc
+        raise ValueError("image decode/geometry check fail") from exc
+
+    if min(iw, ih) < MIN_DIM:
+        raise ValueError(f"image too small: {iw}x{ih}")
+    if iw < w * MIN_RELATIVE_DIM or ih < h * MIN_RELATIVE_DIM:
+        raise ValueError(f"image too small for request: {iw}x{ih} vs {w}x{h}")
+
+    req_ratio = w / h
+    actual_ratio = iw / ih
+    if abs(req_ratio - actual_ratio) / req_ratio > ASPECT_RATIO_TOLERANCE:
+        raise ValueError(
+            f"aspect ratio mismatch: requested {w}x{h}, got {iw}x{ih}"
+        )
+
     if w < h and not iw < ih:
-        raise ValueError(f"geometry portrait chahiye, mila {iw}x{ih}")
+        raise ValueError(f"portrait requested, got {iw}x{ih}")
     if w > h and not iw > ih:
-        raise ValueError(f"geometry landscape chahiye, mila {iw}x{ih}")
+        raise ValueError(f"landscape requested, got {iw}x{ih}")
     if w == h and iw != ih:
-        raise ValueError(f"geometry square chahiye, mila {iw}x{ih}")
+        raise ValueError(f"square requested, got {iw}x{ih}")
     return iw, ih
 
 
 def cloudflare(prompt, w=768, h=1344, seed=42):
     """Asal photo route: FLUX.2 klein-4b with safe multipart + fallback."""
+    global _last_cf_model
     prompt = _validate_common(prompt, w, h, seed)
     acc = os.environ.get("CLOUDFLARE_ACCOUNT_ID") or os.environ.get("CF_ACCOUNT_ID")
     tok = os.environ.get("CLOUDFLARE_API_TOKEN") or os.environ.get("CF_API_TOKEN")
@@ -391,7 +470,6 @@ def cloudflare(prompt, w=768, h=1344, seed=42):
     base = f"https://api.cloudflare.com/client/v4/accounts/{acc}/ai/run/"
     auth = {"Authorization": f"Bearer {tok}"}
 
-    # Primary: flux-2-klein-4b multipart
     try:
         body, boundary = _multipart_form(
             [("prompt", prompt), ("width", str(w)),
@@ -415,9 +493,10 @@ def cloudflare(prompt, w=768, h=1344, seed=42):
         img = _b64_strict(img_b64)
         _check_image(img)
         _check_geometry(img, w, h)
+        _last_cf_model = "flux-2-klein-4b"
         return img
     except Exception:
-        # Fallback: flux-1-schnell (JSON)
+        _last_cf_model = "flux-1-schnell"
         payload = {"prompt": prompt, "steps": 8, "seed": seed,
                    "width": w, "height": h}
         try:
@@ -460,6 +539,7 @@ def zhipu(prompt, w=768, h=1344, seed=42):
 
 
 def ovh(prompt, w=1024, h=1536, seed=42):
+    """ovh ignores w/h/seed; always requests 1024x1536."""
     prompt = _validate_common(prompt, w, h, seed)
     data = _post(
         "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/images/generations",
@@ -476,6 +556,7 @@ def ovh(prompt, w=1024, h=1536, seed=42):
     if item.get("b64_json"):
         img = _b64_strict(item["b64_json"])
         _check_image(img)
+        _check_geometry(img, 1024, 1536)
         return img
     url = item.get("url")
     if not isinstance(url, str):
@@ -483,6 +564,7 @@ def ovh(prompt, w=1024, h=1536, seed=42):
     _verify_url(url)
     img = _urlopen(url, timeout=120, max_bytes=MAX_IMAGE_BYTES)
     _check_image(img)
+    _check_geometry(img, 1024, 1536)
     return img
 
 
@@ -507,6 +589,7 @@ def pollinations(prompt, w=768, h=1344, seed=42):
                 max_bytes=MAX_IMAGE_BYTES,
             )
             _check_image(data)
+            _check_geometry(data, w, h)
             _last_pollinations = time.time()
             return data
         except urllib.error.HTTPError as exc:
@@ -519,15 +602,19 @@ def pollinations(prompt, w=768, h=1344, seed=42):
                 continue
             raise
         except Exception:
-            # non-HTTP errors are not temporary pacing failures
             raise
 
 
 def _is_permanent(exc):
-    if isinstance(exc, _ConfigError):
-        return True
-    if isinstance(exc, urllib.error.HTTPError):
-        return exc.code in (401, 402, 403)
+    # Walk the cause chain: cloudflare() wraps the fallback HTTPError in a
+    # RuntimeError, so a wrapped 401/402/403 must still mark the route dead.
+    seen = set()
+    cur = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, urllib.error.HTTPError):
+            return cur.code in (401, 402, 403)
+        cur = cur.__cause__ or cur.__context__
     return False
 
 
@@ -535,13 +622,27 @@ PHOTO_QUALITY_ROUTES = {"cloudflare", "zhipu"}
 
 
 def _route_provenance_model(name, fn):
-    """WP2e: model hardcode nahi — route fn ka asal model ya unknown."""
     model = getattr(fn, "_provenance_model", None)
     if model is None:
         model = getattr(fn, "_MODEL", None)
     if isinstance(model, str) and model.strip():
         return model.strip()
     return "unknown"
+
+
+_KNOWN_ROUTE_FNS = {
+    "cloudflare": cloudflare,
+    "zhipu": zhipu,
+    "pollinations": pollinations,
+    "ovh-sdxl": ovh,
+}
+
+_ROUTE_DEFAULTS = {
+    "cloudflare": (768, 1344),
+    "zhipu": (768, 1344),
+    "pollinations": (768, 1344),
+    "ovh-sdxl": (1024, 1536),
+}
 
 
 def generate(prompt, out_path, seed=42):
@@ -557,6 +658,12 @@ def generate(prompt, out_path, seed=42):
         raise ValueError("out_path must not be blank")
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise TypeError("seed must be int")
+    if not (0 <= seed <= MAX_SEED):
+        raise ValueError(f"seed must be between 0 and {MAX_SEED}")
+
+    _check_safe_path(out_path)
+    _check_safe_path(out_path + ".route")
+    _check_safe_path(out_path + ".json")
 
     prompt = ensure_real_photo_prompt(prompt)
     _reject_control(prompt)
@@ -565,24 +672,47 @@ def generate(prompt, out_path, seed=42):
     backups = {}
     route_path = out_path + ".route"
     sidecar_path = out_path + ".json"
+    now = time.time()
 
-    for name, fn in ROUTES:
-        # WP2a: draft route (pollinations/ovh) default band — asal
-        # photo sirf cloudflare/zhipu se; draft sirf jaan-boojh kar
+    try:
+        route_entries = list(ROUTES)
+    except Exception as exc:
+        raise RuntimeError("all routes failed: ROUTES tampered") from exc
+    for entry in route_entries:
+        try:
+            name, fn = entry
+        except Exception:
+            errors.append("malformed route entry")
+            continue
+        if not isinstance(name, str) or not callable(fn):
+            errors.append("malformed route entry")
+            continue
+        if name not in _KNOWN_ROUTE_FNS:
+            errors.append(f"{name}: unknown route")
+            continue
+        if fn is not _KNOWN_ROUTE_FNS[name]:
+            errors.append(f"{name}: route function tampered")
+            continue
+
         if name in ("pollinations", "ovh-sdxl") and \
                 os.environ.get("REEL_FACTORY_DRAFT_ROUTES") != "1":
             errors.append(f"{name}: draft route band "
                           "(REEL_FACTORY_DRAFT_ROUTES=1 bina nahi)")
             continue
+
         if name in _dead_routes:
-            errors.append(f"{name}: skipped (permanent failure this run)")
-            continue
+            if now - _dead_routes[name] > DEAD_ROUTE_TTL:
+                del _dead_routes[name]
+            else:
+                errors.append(f"{name}: skipped (permanent failure)")
+                continue
 
         try:
             data = fn(prompt, seed=seed)
             _check_image(data)
-            # WP2e provenance sidecar — image/route ke saath ek
-            # backup/rollback unit; fail par teeno purane barkarar
+            dw, dh = _ROUTE_DEFAULTS.get(name, (768, 1344))
+            _check_geometry(data, dw, dh)
+
             try:
                 from PIL import Image
                 import io as _io
@@ -593,9 +723,15 @@ def generate(prompt, out_path, seed=42):
             import hashlib as _hl
             import json as _json
             from datetime import datetime as _dt, timezone as _tz
+
+            if name == "cloudflare":
+                model = _last_cf_model
+            else:
+                model = _route_provenance_model(name, fn)
+
             _payload = {
                 "version": 1, "route": name,
-                "model": _route_provenance_model(name, fn),
+                "model": model,
                 "width": _w, "height": _h,
                 "sha256": _hl.sha256(data).hexdigest(),
                 "bytes": len(data),
@@ -616,7 +752,7 @@ def generate(prompt, out_path, seed=42):
             _rollback_backups(backups)
             errors.append(f"{name}: {_redact_exc(exc)}")
             if _is_permanent(exc):
-                _dead_routes.add(name)
+                _dead_routes[name] = time.time()
             continue
 
         for bak in backups.values():

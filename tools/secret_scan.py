@@ -92,6 +92,19 @@ ALLOWLIST_FILES = {
     "pipeline/tests/test_secret_scan_guard.py",
 }
 
+# Test fixture files: inmein sirf wohi secret-shape allow hai jiske matched
+# value mein saaf "FAKE" likha ho (scan_file ki shart). Bina FAKE wala
+# shape test file mein bhi pakda jayega, aur asal code file mein FAKE
+# wala shape bhi pakda jayega — chhoot sirf nakli fixture tak hai.
+FIXTURE_PATH_RE = re.compile(
+    r"^(?:pipeline/tests/test_[^/]+\.py|tests/[^/]+\.test\.js)$"
+)
+
+
+def is_fixture_file(rel_str):
+    """Return True for scanner/test fixture files (FAKE-only chhoot)."""
+    return rel_str in ALLOWLIST_FILES or bool(FIXTURE_PATH_RE.match(rel_str))
+
 # Binary / media extensions to skip entirely.
 SKIP_EXTENSIONS = {
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".tiff",
@@ -221,6 +234,11 @@ def scan_file(path, rel_path, fixture_file=False):
                 # wala shape bhi pakda jayega.
                 if "FAKE" in matched and (fixture_file or str(rel_path).endswith(".md")):
                     break
+                if "FAKE" in matched:
+                    # Asal code mein FAKE shape bhi finding hai; neeche
+                    # wala placeholder-allow use chhod na de.
+                    findings.append((lineno, name))
+                    break
                 if name == "credit_card" and (fixture_file or str(rel_path).endswith(".md")) and re.sub(r"\D", "", matched) in TEST_PANS:
                     break
                 if name == "credit_card" and not luhn_ok(re.sub(r"\D", "", matched)):
@@ -235,6 +253,9 @@ def scan_file(path, rel_path, fixture_file=False):
         if m:
             val = m.group(1)
             if "FAKE" in val and (fixture_file or str(rel_path).endswith(".md")):
+                continue
+            if "FAKE" in val:
+                findings.append((lineno, "generic_assignment"))
                 continue
             if TIMESTAMP_RE.match(val):
                 continue
@@ -280,7 +301,7 @@ def main():
             rel_path = path
 
         rel_str = str(rel_path).replace("\\", "/")
-        fixture_file = rel_str in ALLOWLIST_FILES
+        fixture_file = is_fixture_file(rel_str)
         try:
             if path.stat().st_size > MAX_FILE_SIZE:
                 continue

@@ -99,7 +99,7 @@ class TestEffectRecipe(unittest.TestCase):
             "haldi token=abc123",
             "haldi password=secret",
             "haldi bearer tok123",
-            "haldi 123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij",
+            "haldi 123456789:FAKEEFGHIJKLMNOPQRSTUVWXYZabcdefghij",
             "haldi https://user:pass123@example.com/x",
         ]
         for text in cases:

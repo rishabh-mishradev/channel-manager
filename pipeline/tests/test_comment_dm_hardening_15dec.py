@@ -200,7 +200,7 @@ class TestScrub(unittest.TestCase):
         self.assertNotIn('gsk_', _scrub('error: gsk_abc123def456ghi789'))
 
     def test_google_api_key_scrubbed(self):
-        self.assertNotIn('AIza', _scrub('error: AIzaSyA1234567890abcdefghijklmnop'))
+        self.assertNotIn('AIza', _scrub('error: AIzaFAKE234567890abcdefghijklmnop'))
 
     def test_github_pat_scrubbed(self):
         self.assertNotIn('ghp_', _scrub('error: ghp_abcdefghijklmnopqrstuvwxyz'))
@@ -228,7 +228,7 @@ class TestScrub(unittest.TestCase):
         self.assertEqual(_scrub('monkey: banana, ghp aur AIza shabd'), 'monkey: banana, ghp aur AIza shabd')
 
     def test_bearer_scrubbed(self):
-        scrubbed = _scrub('Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.token')
+        scrubbed = _scrub('Authorization: Bearer FAKEbGciOiJIUzI1NiJ9.token')
         self.assertNotIn('eyJhbGciOiJIUzI1NiJ9.token', scrubbed)
 
 

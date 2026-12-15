@@ -67,9 +67,13 @@ class FfmpegTemplates(Base):
 
     def test_before_after_asal_render(self):
         out = self.p("ba.mp4")
+        # bina audio final band (clip hardening): preview=True hi chalega
         r = ce.render_template("before_after", out,
                                raw=self._png("r.png", "gray"),
-                               edited=self._png("e.png", "green"))
+                               edited=self._png("e.png", "green"),
+                               preview=True)
+        self.assertEqual(r["qa"]["status"], "waiting")
+        self.assertEqual(r["qa"]["final_or_intermediate"], "intermediate")
         self.assertGreater(r["bytes"], 0)
         self.assertEqual((r["probe"]["width"], r["probe"]["height"]),
                          (1080, 1920))
@@ -364,16 +368,16 @@ class TempHostWiring(Base):
 
         def ig(channel, url, caption, today=None):
             seen["ig_url"] = url
-            return {"dry_run": False, "media_id": "m1"}
+            return {"dry_run": False, "media_id": "17900000000000001"}
         plans = gj.posting_plans(
             self._state(), local_files={"p1": os.path.join(tempfile.gettempdir(), "x.mp4")},
             today=datetime.datetime(2026, 12, 17, 19, 30),
             poster={"host": host, "ig": ig,
                     "yt": lambda *a, **k: {"dry_run": False,
-                                           "video_id": "v1"}})
+                                           "video_id": "dQw4w9WgXcQ"}})
         self.assertEqual(seen["ig_url"],
                          "https://litter.catbox.moe/abc.mp4")
-        self.assertEqual(plans[0]["instagram"]["media_id"], "m1")
+        self.assertEqual(plans[0]["instagram"]["media_id"], "17900000000000001")
         self.assertEqual(plans[0]["instagram_host"]["route"], "litterbox")
 
     def test_temp_host_fail_ig_blocked_yt_chalta(self):
@@ -387,9 +391,9 @@ class TempHostWiring(Base):
             today=datetime.datetime(2026, 12, 17, 19, 30),
             poster={"host": host, "ig": boom,
                     "yt": lambda *a, **k: {"dry_run": False,
-                                           "video_id": "v1"}})
+                                           "video_id": "dQw4w9WgXcQ"}})
         self.assertEqual(plans[0]["instagram"]["status"], "blocked")
-        self.assertEqual(plans[0]["youtube"]["video_id"], "v1")
+        self.assertEqual(plans[0]["youtube"]["video_id"], "dQw4w9WgXcQ")
 
 
 @unittest.skipUnless(FF, "ffmpeg nahi hai")

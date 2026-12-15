@@ -107,11 +107,11 @@ def main():
     def _yt(*a, **k):
         _calls["yt"] += 1
         assert k["video_path"] and os.path.isfile(k["video_path"])
-        return {"dry_run": False, "video_id": "abc",
-                "url": "https://youtu.be/abc"}
+        return {"dry_run": False, "video_id": "dQw4w9WgXcQ",
+                "url": "https://youtu.be/dQw4w9WgXcQ"}
     def _ig(*a, **k):
         _calls["ig"] += 1
-        return {"dry_run": False, "media_id": "m1"}
+        return {"dry_run": False, "media_id": "17900000000000001"}
     def _dl(url):
         fd, path = _tf.mkstemp(suffix=".mp4")
         os.write(fd, b"x" * 20000); os.close(fd); return path

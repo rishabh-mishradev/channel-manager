@@ -310,7 +310,7 @@ class TestFetchChats(unittest.TestCase):
         self.assertNotIn("bad_token", err)
 
     def test_network_error_redacts_token(self):
-        token = "12345:AA-fake-IJKLMNOPQRSTUVWXYZabcdefghij"
+        token = "1234567:-fake-IJKLMNOPQRSTUVWXYZabcdefghij"
 
         def bad_opener(url):
             raise ConnectionError(f"failed to connect to {url}")
@@ -320,7 +320,7 @@ class TestFetchChats(unittest.TestCase):
         self.assertIn("<token-redacted>", err)
 
     def test_http_error_no_token_leak(self):
-        token = "12345:AA-fake-IJKLMNOPQRSTUVWXYZabcdefghij"
+        token = "1234567:-fake-IJKLMNOPQRSTUVWXYZabcdefghij"
 
         def http_opener(url):
             raise urllib.error.HTTPError(url, 401, "Unauthorized", {}, None)
@@ -330,7 +330,7 @@ class TestFetchChats(unittest.TestCase):
         self.assertIn("HTTP 401", err)  # asal HTTP path, NameError nahi
 
     def test_response_too_large(self):
-        token = "12345:AA-fake-IJKLMNOPQRSTUVWXYZabcdefghij"
+        token = "1234567:-fake-IJKLMNOPQRSTUVWXYZabcdefghij"
 
         def raise_opener(url):
             raise ValueError("response too large")
@@ -339,7 +339,7 @@ class TestFetchChats(unittest.TestCase):
         self.assertIn("network fail", err)
 
     def test_success_path(self):
-        token = "12345:AA-fake-IJKLMNOPQRSTUVWXYZabcdefghij"
+        token = "1234567:-fake-IJKLMNOPQRSTUVWXYZabcdefghij"
 
         def ok_opener(url):
             return {"ok": True, "result": [
@@ -354,7 +354,7 @@ class TestFetchChats(unittest.TestCase):
 class TestMainOutput(unittest.TestCase):
     def test_main_json_output(self):
         import io
-        token = "12345:AA-fake-IJKLMNOPQRSTUVWXYZabcdefghij"
+        token = "1234567:-fake-IJKLMNOPQRSTUVWXYZabcdefghij"
 
         def ok_opener(url):
             return {"ok": True, "result": [
@@ -370,7 +370,7 @@ class TestMainOutput(unittest.TestCase):
 
     def test_main_plain_output_no_token(self):
         import io
-        token = "12345:AA-fake-IJKLMNOPQRSTUVWXYZabcdefghij"
+        token = "1234567:-fake-IJKLMNOPQRSTUVWXYZabcdefghij"
 
         def ok_opener(url):
             return {"ok": True, "result": [
@@ -387,7 +387,7 @@ class TestMainOutput(unittest.TestCase):
 
     def test_main_no_chats_returns_1(self):
         import io
-        token = "12345:AA-fake-IJKLMNOPQRSTUVWXYZabcdefghij"
+        token = "1234567:-fake-IJKLMNOPQRSTUVWXYZabcdefghij"
 
         def empty_opener(url):
             return {"ok": True, "result": []}
@@ -419,7 +419,7 @@ class TestApplyCorrections(unittest.TestCase):
         self.assertIsNone(tg._valid_date("-1"))
 
     def test_error_description_cannot_forge_line(self):
-        token = "12345:AA-fake-IJKLMNOPQRSTUVWXYZabcdefghij"
+        token = "1234567:-fake-IJKLMNOPQRSTUVWXYZabcdefghij"
 
         def opener(url):
             return {"ok": False,
@@ -430,7 +430,7 @@ class TestApplyCorrections(unittest.TestCase):
         self.assertNotIn("TELEGRAM_CHAT_ID=", err.upper())
 
     def test_response_too_large_real_opener_path(self):
-        token = "12345:AA-fake-IJKLMNOPQRSTUVWXYZabcdefghij"
+        token = "1234567:-fake-IJKLMNOPQRSTUVWXYZabcdefghij"
 
         class FakeResp:
             def __enter__(self):

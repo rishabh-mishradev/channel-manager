@@ -29,12 +29,16 @@ assert nr.ensure_song_reel_job(st,_env)["seeded"] is True
 assert nr.ensure_song_reel_job({"posts":[],"generation_jobs":[]},
     {"ENSURE_REEL_JOB":"true"})["song_wait_status"]=="WAITING_FOR_LYRICS"
 assert nr.ensure_song_reel_job({"posts":[]},{}) is None
-# test reel done ho toh force seed dobara queue
+# Batch22 (nightly hardening): done test reel force par bhi dobara
+# seed NAHI; force sirf blocked/failed retry karta hai. Id IST date se.
 st2={"posts":[{"id":"x","generation_status":"done"}],"generation_jobs":[]}
 import datetime
-tid="test-reel-"+datetime.date.today().strftime("%Y%m%d")
+_ist=datetime.timezone(datetime.timedelta(hours=5,minutes=30))
+tid="test-reel-"+datetime.datetime.now(_ist).strftime("%Y%m%d")
 st2["posts"]=[{"id":tid,"generation_status":"done"}]
 assert nr.ensure_reel_job(st2,{"ENSURE_REEL_JOB":"true"})["seeded"] is False
+assert nr.ensure_reel_job(st2,{"ENSURE_REEL_JOB":"true"},force=True)["seeded"] is False
+st2["posts"]=[{"id":tid,"generation_status":"blocked"}]
 assert nr.ensure_reel_job(st2,{"ENSURE_REEL_JOB":"true"},force=True)["seeded"] is True
 # workflow ACE skip sirf done/quota par
 wf=open(os.path.join(os.path.dirname(__file__),"..","..",".github","workflows","nightly.yml"),encoding="utf-8").read()

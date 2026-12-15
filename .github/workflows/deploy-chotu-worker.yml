@@ -1,5 +1,7 @@
 # Chotu instant Worker deploy — faisla 15 Dec 2026 (Cloudflare free).
 # Secrets GitHub se Worker secrets mein jate hain, value kabhi print nahi.
+# CHOTU_OWNER_EMAIL lazmi hai: GitHub secret na ho toh worker 503 fail-closed
+# rahega (ajnabee login quota nahi jala payega) — push se pehle set karo.
 name: deploy-chotu-worker
 on:
   push:
@@ -22,9 +24,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Worker deploy
-        working-directory: worker
-        run: npx --yes wrangler@4 deploy
       - name: Worker secrets (value print nahi)
         working-directory: worker
         env:
@@ -33,9 +32,10 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          CHOTU_OWNER_EMAIL: ${{ secrets.CHOTU_OWNER_EMAIL }}
         run: |
           set -euo pipefail
-          for name in NVIDIA_API_KEY GROQ_API_KEY GEMINI_API_KEY SUPABASE_URL SUPABASE_ANON_KEY; do
+          for name in NVIDIA_API_KEY GROQ_API_KEY GEMINI_API_KEY SUPABASE_URL SUPABASE_ANON_KEY CHOTU_OWNER_EMAIL; do
             val="${!name:-}"
             if [ -n "$val" ]; then
               printf '%s' "$val" | npx --yes wrangler@4 secret put "$name" >/dev/null
@@ -44,5 +44,8 @@ jobs:
               echo "::warning::$name GitHub secret khaali hai — ye route Worker mein band rahega"
             fi
           done
+      - name: Worker deploy
+        working-directory: worker
+        run: npx --yes wrangler@4 deploy
       - name: Worker URL saboot
         run: echo "Worker deploy ho gaya — URL upar wrangler output mein hai, Settings mein wahi daalo (key kabhi nahi)"

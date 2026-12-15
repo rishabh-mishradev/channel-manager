@@ -15,10 +15,19 @@ from datetime import date, datetime, timedelta, timezone
 
 IST = timezone(timedelta(hours=5, minutes=30), "Asia/Kolkata")
 CHANNELS = ("snap", "editing", "ramtech")
+# Public constants kept for backward compatibility but never used internally.
 REGULAR_PER_CHANNEL = 4
 SPECIAL_TOTAL = 4
 TOTAL_SLOTS = 16
 FLAG = "LONG_VIDEO_PLANNER_ENABLED"
+
+# Private immutable values used by all internal logic (public tamper beasar).
+_IST = IST
+_CHANNELS = CHANNELS
+_FLAG = FLAG
+_REGULAR_PER_CHANNEL = 4
+_SPECIAL_TOTAL = 4
+_TOTAL_SLOTS = 16
 
 _MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 _SLOT_RE = re.compile(
@@ -45,33 +54,73 @@ _LONG_VALUES = {"long", "long_video", "youtube_long", "song_long_yt"}
 _SPECIAL_VALUES = {"special", "maha", "monthly_special", "special_long"}
 
 
+def _safe_get(mapping, key, default=None):
+    """Return mapping[key] or default, never raising."""
+    try:
+        return mapping.get(key, default)
+    except Exception:
+        return default
+
+
 def _clean(value):
     return value.strip().lower() if isinstance(value, str) else ""
+
+
+def _is_aware(value):
+    try:
+        return value.tzinfo is not None and value.tzinfo.utcoffset(value) is not None
+    except Exception:
+        return False
+
+
+def _has_valid_id(item):
+    item_id = _safe_get(item, "id")
+    if item_id is None or isinstance(item_id, bool):
+        return False
+    return not (isinstance(item_id, str) and not item_id.strip())
 
 
 def _env(env):
     if env is None:
         return os.environ
-    return env if isinstance(env, Mapping) else None
+    if isinstance(env, Mapping):
+        # Verify that .get works (some evil mappings may raise).
+        try:
+            _ = env.get(_FLAG)
+            return env
+        except Exception:
+            return None
+    return None
 
 
 def _enabled(env):
     env = _env(env)
-    return bool(env is not None and env.get(FLAG) == "true")
+    if env is None:
+        return False
+    return _safe_get(env, _FLAG) == "true"
 
 
 def _coerce_now(now):
     """Return aware IST datetime, or None for naive/malformed input."""
     if now is None:
-        return datetime.now(IST)
+        return datetime.now(_IST)
     if isinstance(now, bool):
         return None
     if isinstance(now, datetime):
-        if now.tzinfo is None or now.tzinfo.utcoffset(now) is None:
+        if not _is_aware(now):
             return None
-        return now.astimezone(IST)
+        # Year range check BEFORE astimezone (avoids OverflowError for
+        # extreme years like 1 or 9999).
+        if now.year < 2000 or now.year > 2100:
+            return None
+        try:
+            return now.astimezone(_IST)
+        except Exception:
+            return None
     if isinstance(now, date):
-        return datetime(now.year, now.month, now.day, tzinfo=IST)
+        if now.year < 2000 or now.year > 2100:
+            return None
+        return datetime(now.year, now.month, now.day, tzinfo=_IST)
     if isinstance(now, str):
         text = now.strip()
         if not text:
@@ -80,9 +129,14 @@ def _coerce_now(now):
             parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
         except ValueError:
             return None
-        if parsed.tzinfo is None or parsed.tzinfo.utcoffset(parsed) is None:
+        if not _is_aware(parsed):
             return None
-        return parsed.astimezone(IST)
+        if parsed.year < 2000 or parsed.year > 2100:
+            return None
+        try:
+            return parsed.astimezone(_IST)
+        except Exception:
+            return None
     return None
 
 
@@ -98,10 +152,17 @@ def _parse_date_value(value):
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, datetime):
-        if value.tzinfo is None or value.tzinfo.utcoffset(value) is None:
+        if not _is_aware(value):
             return None
-        return value.astimezone(IST).date()
+        if value.year < 2000 or value.year > 2100:
+            return None
+        try:
+            return value.astimezone(_IST).date()
+        except Exception:
+            return None
     if isinstance(value, date):
+        if value.year < 2000 or value.year > 2100:
+            return None
         return value
     if not isinstance(value, str):
         return None
@@ -110,16 +171,24 @@ def _parse_date_value(value):
         return None
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
         try:
-            return date.fromisoformat(text)
+            d = date.fromisoformat(text)
         except ValueError:
             return None
+        if d.year < 2000 or d.year > 2100:
+            return None
+        return d
     try:
         parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError:
         return None
-    if parsed.tzinfo is None or parsed.tzinfo.utcoffset(parsed) is None:
+    if not _is_aware(parsed):
         return None
-    return parsed.astimezone(IST).date()
+    if parsed.year < 2000 or parsed.year > 2100:
+        return None
+    try:
+        return parsed.astimezone(_IST).date()
+    except Exception:
+        return None
 
 
 def _item_month(item):
@@ -129,10 +198,10 @@ def _item_month(item):
     If a higher-precedence field is present but invalid, the month is
     unknown; a lower field must not silently fill the target month.
     """
-    if "month_key" in item and item.get("month_key") not in (None, ""):
-        return _parse_month_key(item.get("month_key"))
+    if _safe_get(item, "month_key") not in (None, ""):
+        return _parse_month_key(_safe_get(item, "month_key"))
     for field in ("scheduleDate", "requested_at", "created"):
-        value = item.get(field)
+        value = _safe_get(item, field)
         if value in (None, ""):
             continue
         parsed = _parse_date_value(value)
@@ -142,7 +211,7 @@ def _item_month(item):
 
 def _structured_values(item):
     return {
-        _clean(item.get(field))
+        _clean(_safe_get(item, field))
         for field in ("format", "kind", "generation_kind", "reel_kind", "slot_type")
     } - {""}
 
@@ -165,7 +234,7 @@ def _is_long(item):
 
 def _statuses(item):
     return {
-        _clean(item.get(field))
+        _clean(_safe_get(item, field))
         for field in ("status", "generation_status")
     } - {""}
 
@@ -180,7 +249,7 @@ def _counts_as_filled(item):
 
 def _slot_identity(item):
     for field in ("slot_id", "id"):
-        value = item.get(field)
+        value = _safe_get(item, field)
         if not isinstance(value, str):
             continue
         match = _SLOT_RE.fullmatch(value.strip())
@@ -195,16 +264,23 @@ def _slot_identity(item):
 
 
 def _iter_items(state):
+    """Yield items that are mappings, skipping bool ids.
+
+    Items with no id (None) are yielded but will be excluded from
+    existing-slot counting by the caller.
+    """
     seen_ids = set()
     for list_name in ("posts", "generation_jobs", "generationQueue", "weekly_queue"):
-        values = state.get(list_name)
+        values = _safe_get(state, list_name)
         if not isinstance(values, list):
             continue
         for item in values:
             if not isinstance(item, Mapping):
                 continue
-            item_id = item.get("id")
-            if item_id is not None and not isinstance(item_id, bool):
+            item_id = _safe_get(item, "id")
+            if isinstance(item_id, bool):
+                continue  # bool ids are invalid, skip entirely
+            if _has_valid_id(item):
                 key = str(item_id)
                 if key in seen_ids:
                     continue
@@ -220,14 +296,14 @@ def _reserved_ids(state):
     """
     reserved = set()
     for list_name in ("posts", "generation_jobs", "generationQueue", "weekly_queue"):
-        values = state.get(list_name)
+        values = _safe_get(state, list_name)
         if not isinstance(values, list):
             continue
         for item in values:
             if not isinstance(item, Mapping):
                 continue
             for field in ("id", "slot_id"):
-                value = item.get(field)
+                value = _safe_get(item, field)
                 if value is None or isinstance(value, bool):
                     continue
                 key = value.strip() if isinstance(value, str) else str(value)
@@ -239,10 +315,10 @@ def _reserved_ids(state):
 def _special_assignment(month_key):
     """Deterministic suggestion for *new* special slots only."""
     year, month = map(int, month_key.split("-"))
-    base = (year * 12 + month) % len(CHANNELS)
+    base = (year * 12 + month) % len(_CHANNELS)
     return {
-        index: CHANNELS[(base + index - 1) % len(CHANNELS)]
-        for index in range(1, SPECIAL_TOTAL + 1)
+        index: _CHANNELS[(base + index - 1) % len(_CHANNELS)]
+        for index in range(1, _SPECIAL_TOTAL + 1)
     }
 
 
@@ -266,11 +342,11 @@ def _empty_plan(now_dt, env, error):
         "enabled": _enabled(env),
         "error": error,
         "channels": {},
-        "total_slots": TOTAL_SLOTS,
+        "total_slots": _TOTAL_SLOTS,
         "total_existing": 0,
-        "total_missing": TOTAL_SLOTS,
+        "total_missing": _TOTAL_SLOTS,
         "special_existing": 0,
-        "special_missing": SPECIAL_TOTAL,
+        "special_missing": _SPECIAL_TOTAL,
         "special_assignment": {},
         "warnings": [error],
         "publishing_permission": False,
@@ -287,12 +363,18 @@ def monthly_long_plan(state, now=None, env=None):
     if _env(env) is None:
         return _empty_plan(now_dt, env, "malformed_env")
 
+    # Verify state is safe to read (some mappings raise on .get).
+    try:
+        _ = state.get("posts")
+    except Exception:
+        return _empty_plan(now_dt, env, "malformed_state")
+
     month_key = now_dt.strftime("%Y-%m")
     reserved_ids = _reserved_ids(state)
     assignment = _special_assignment(month_key)
     channels = {
         channel: {
-            "regular_target": REGULAR_PER_CHANNEL,
+            "regular_target": _REGULAR_PER_CHANNEL,
             "assigned_special": sum(1 for ch in assignment.values() if ch == channel),
             "existing_regular": 0,
             "existing_special": 0,
@@ -300,18 +382,21 @@ def monthly_long_plan(state, now=None, env=None):
             "all_time_long": 0,
             "over_regular": 0,
             "over_special_assigned": 0,
-            "missing_regular": REGULAR_PER_CHANNEL,
+            "missing_regular": _REGULAR_PER_CHANNEL,
             "missing_special_assigned": 0,
             "slots": [],
         }
-        for channel in CHANNELS
+        for channel in _CHANNELS
     }
-    occupied = {channel: {"regular": set(), "special": set()} for channel in CHANNELS}
-    unslotted = {channel: {"regular": [], "special": []} for channel in CHANNELS}
+    occupied = {channel: {"regular": set(), "special": set()} for channel in _CHANNELS}
+    unslotted = {channel: {"regular": [], "special": []} for channel in _CHANNELS}
 
     for item in _iter_items(state):
-        channel = _clean(item.get("channel"))
-        if channel not in CHANNELS or not _is_long(item):
+        # Items without a valid id (None or bool) must not fill monthly target.
+        has_valid_id = _has_valid_id(item)
+
+        channel = _clean(_safe_get(item, "channel"))
+        if channel not in _CHANNELS or not _is_long(item):
             continue
         if not _counts_as_filled(item):
             continue
@@ -322,6 +407,9 @@ def monthly_long_plan(state, now=None, env=None):
             continue
         if item_month != month_key:
             continue
+        if not has_valid_id:
+            # No valid id: do not count as existing, do not occupy slots.
+            continue
         slot_type = "special" if _is_special(item) else "regular"
         channels[channel][f"existing_{slot_type}"] += 1
         identity = _slot_identity(item)
@@ -331,7 +419,7 @@ def monthly_long_plan(state, now=None, env=None):
             and identity["channel"] == channel
             and identity["type"] == slot_type
             and 1 <= identity["index"] <= (
-                REGULAR_PER_CHANNEL if slot_type == "regular" else SPECIAL_TOTAL
+                _REGULAR_PER_CHANNEL if slot_type == "regular" else _SPECIAL_TOTAL
             )
         ):
             occupied[channel][slot_type].add(identity["index"])
@@ -339,17 +427,17 @@ def monthly_long_plan(state, now=None, env=None):
             unslotted[channel][slot_type].append(item)
 
     # Existing work without slot identity fills the first free slots.
-    for channel in CHANNELS:
+    for channel in _CHANNELS:
         for slot_type in ("regular", "special"):
-            limit = REGULAR_PER_CHANNEL if slot_type == "regular" else SPECIAL_TOTAL
+            limit = _REGULAR_PER_CHANNEL if slot_type == "regular" else _SPECIAL_TOTAL
             for _item in unslotted[channel][slot_type]:
                 for index in range(1, limit + 1):
                     if index not in occupied[channel][slot_type]:
                         occupied[channel][slot_type].add(index)
                         break
 
-    special_existing = sum(channels[ch]["existing_special"] for ch in CHANNELS)
-    special_missing_global = max(0, SPECIAL_TOTAL - special_existing)
+    special_existing = sum(channels[ch]["existing_special"] for ch in _CHANNELS)
+    special_missing_global = max(0, _SPECIAL_TOTAL - special_existing)
 
     # New special slots are suggested only up to the global shortage.
     # Existing special work on an unassigned channel still counts.
@@ -368,33 +456,33 @@ def monthly_long_plan(state, now=None, env=None):
         suggested_ids.add(slot_id)
         return True
 
-    for index in range(1, SPECIAL_TOTAL + 1):
+    for index in range(1, _SPECIAL_TOTAL + 1):
         if len(suggested_special) >= special_missing_global:
             break
         _try_special(index, assignment[index])
     if len(suggested_special) < special_missing_global:
-        for index in range(1, SPECIAL_TOTAL + 1):
+        for index in range(1, _SPECIAL_TOTAL + 1):
             if len(suggested_special) >= special_missing_global:
                 break
-            for channel in CHANNELS:
+            for channel in _CHANNELS:
                 if _try_special(index, channel):
                     break
-    index = SPECIAL_TOTAL + 1
+    index = _SPECIAL_TOTAL + 1
     while len(suggested_special) < special_missing_global:
-        for channel in CHANNELS:
+        for channel in _CHANNELS:
             if len(suggested_special) >= special_missing_global:
                 break
             _try_special(index, channel)
         index += 1
 
     total_missing = special_missing_global
-    for channel in CHANNELS:
+    for channel in _CHANNELS:
         data = channels[channel]
         data["missing_regular"] = max(
-            0, REGULAR_PER_CHANNEL - data["existing_regular"]
+            0, _REGULAR_PER_CHANNEL - data["existing_regular"]
         )
         data["over_regular"] = max(
-            0, data["existing_regular"] - REGULAR_PER_CHANNEL
+            0, data["existing_regular"] - _REGULAR_PER_CHANNEL
         )
         data["missing_special_assigned"] = sum(
             1 for _index, ch in suggested_special if ch == channel
@@ -441,13 +529,13 @@ def monthly_long_plan(state, now=None, env=None):
 
     total_existing = sum(
         channels[ch]["existing_regular"] + channels[ch]["existing_special"]
-        for ch in CHANNELS
+        for ch in _CHANNELS
     )
     return {
         "month_key": month_key,
         "enabled": _enabled(env),
         "channels": channels,
-        "total_slots": TOTAL_SLOTS,
+        "total_slots": _TOTAL_SLOTS,
         "total_existing": total_existing,
         "total_missing": total_missing,
         "special_existing": special_existing,
@@ -460,7 +548,7 @@ def monthly_long_plan(state, now=None, env=None):
             for index, channel in suggested_special
         ],
         "unknown_month": {
-            channel: channels[channel]["unknown_month"] for channel in CHANNELS
+            channel: channels[channel]["unknown_month"] for channel in _CHANNELS
         },
         "warnings": [
             "Weekly song long counted toward special total: owner decision pending, NOT VERIFIED.",
@@ -532,26 +620,60 @@ def apply_monthly_long_plan(state, now=None, env=None):
     plan = monthly_long_plan(state, now=now_dt, env=env)
     if "error" in plan:
         return {"applied": False, "reason": plan["error"], "added": []}
-    posts = state.get("posts")
+    posts = _safe_get(state, "posts")
+    created_posts_key = False
     if posts is None:
         posts = []
-        state["posts"] = posts
+        try:
+            state["posts"] = posts
+        except Exception:
+            return {"applied": False, "reason": "malformed_state", "added": []}
+        created_posts_key = True
     if not isinstance(posts, list):
         return {"applied": False, "reason": "malformed_posts", "added": []}
 
     existing_ids = _reserved_ids(state)
-    added = []
-    for channel in CHANNELS:
+    new_posts = []
+    added_ids = []
+    for channel in _CHANNELS:
         for slot in plan["channels"][channel]["slots"]:
             if slot["status"] != "missing" or slot["slot_id"] in existing_ids:
                 continue
-            posts.append(_planning_post(slot, plan["month_key"], now_dt))
+            new_posts.append(_planning_post(slot, plan["month_key"], now_dt))
             existing_ids.add(slot["slot_id"])
-            added.append(slot["slot_id"])
+            added_ids.append(slot["slot_id"])
+
+    if not new_posts:
+        return {
+            "applied": False,
+            "reason": "already_complete",
+            "added": [],
+            "month_key": plan["month_key"],
+            "publishing_permission": False,
+        }
+
+    # Atomic-ish append: roll back on any failure.
+    original_len = len(posts)
+    try:
+        for post in new_posts:
+            posts.append(post)
+    except Exception:
+        # Roll back any partial additions.
+        try:
+            del posts[original_len:]
+        except Exception:
+            pass
+        if created_posts_key and not posts:
+            try:
+                del state["posts"]
+            except Exception:
+                pass
+        return {"applied": False, "reason": "append_failed", "added": []}
+
     return {
-        "applied": bool(added),
-        "reason": "ok" if added else "already_complete",
-        "added": added,
+        "applied": True,
+        "reason": "ok",
+        "added": added_ids,
         "month_key": plan["month_key"],
         "publishing_permission": False,
     }
@@ -566,10 +688,10 @@ def monthly_long_report(state, now=None, env=None):
         f"Enabled: {plan['enabled']}",
         f"Existing: {plan['total_existing']}/{plan['total_slots']}; "
         f"missing: {plan['total_missing']}",
-        f"Special: {plan['special_existing']}/{SPECIAL_TOTAL}; "
+        f"Special: {plan['special_existing']}/{_SPECIAL_TOTAL}; "
         f"missing: {plan['special_missing']}",
     ]
-    for channel in CHANNELS:
+    for channel in _CHANNELS:
         data = plan["channels"][channel]
         lines.append(
             f"{channel}: regular {data['existing_regular']}/"

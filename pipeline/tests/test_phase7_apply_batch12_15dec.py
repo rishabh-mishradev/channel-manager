@@ -120,9 +120,9 @@ os.environ["POSTING_ENABLED"] = "true"
 os.environ.pop("POSTING_NOT_BEFORE", None)
 calls = {"yt": 0, "ig": 0}
 def yt(*a, **k):
-    calls["yt"] += 1; return {"dry_run": False, "video_id": "v1"}
+    calls["yt"] += 1; return {"dry_run": False, "video_id": "dQw4w9WgXcQ"}
 def ig(*a, **k):
-    calls["ig"] += 1; return {"dry_run": False, "media_id": "m1"}
+    calls["ig"] += 1; return {"dry_run": False, "media_id": "17900000000000001"}
 def dl(url):
     import tempfile
     fd, path = tempfile.mkstemp(suffix=".mp4")

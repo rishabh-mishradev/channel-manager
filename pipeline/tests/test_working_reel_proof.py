@@ -46,7 +46,8 @@ def test_seed_only_on_dispatch_and_once():
     assert post["generation_status"] == "queued"
     assert post["lines"] == nightly_run.TEST_REEL_LINES
     r2 = nightly_run.ensure_reel_job(state, {"ENSURE_REEL_JOB": "true"})
-    assert r2["seeded"] is True  # dobara seed, par ek hi post (dedupe)
+    # Batch22: queued same-id dobara seed/overwrite nahi, ek hi post
+    assert r2["seeded"] is False
     assert len([p for p in state["posts"]
                 if p["id"].startswith("test-reel-")]) == 1
 

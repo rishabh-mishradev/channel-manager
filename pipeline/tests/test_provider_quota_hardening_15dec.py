@@ -185,7 +185,7 @@ class TestProviderQuota(unittest.TestCase):
 
     def test_record_usage_unknown_route_no_secret_leak(self):
         ledger = {}
-        secret = "api_key=<secret>"
+        secret = "api_FAKE<secret>"
         with self.assertRaises(ValueError) as cm:
             record_usage(ledger, secret, 1)
         self.assertNotIn(secret, str(cm.exception))

@@ -17,6 +17,7 @@ us hisse mein aati hai wahi dikhegi, samay jhootha nahi kheenchta.
 """
 import hashlib
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -38,6 +39,21 @@ MAX_FILE_SIZE = 1 << 30          # 1 GiB
 MAX_IMAGE_PIXELS = 50_000_000    # 50 MP
 MAX_BG_COUNT = 100
 MAX_BG_SOURCE_LEN = 200
+
+# Bidi / zero-width control characters that are dangerous in labels
+# (spoofing / hidden text).  ZWJ (U+200D) and ZWNJ (U+200C) are
+# intentionally allowed because they are required for Devanagari
+# conjuncts.
+_BIDI_CONTROL_CODEPOINTS = frozenset({
+    0x200E, 0x200F,          # LRM, RLM
+    0x202A, 0x202B, 0x202C, 0x202D, 0x202E,  # LRE, RLE, PDF, LRO, RLO
+    0x2066, 0x2067, 0x2068, 0x2069,  # LRI, RLI, FSI, PDI
+    0x061C,                   # ALM
+})
+_ZERO_WIDTH_BANNED = frozenset({0x200B, 0xFEFF, 0x2060})  # ZWSP, BOM, WJ
+
+# Characters that must be escaped inside an ffmpeg filter argument.
+_FF_FILTER_SPECIAL = frozenset("':,;[]()%!^|&<>={}$@#`~*?")
 
 
 def _regular_file_size(path):
@@ -135,6 +151,13 @@ def _validate_label_safe(label, field="label"):
         raise ValueError(f"{field} too long")
     if any(ord(c) < 32 and c not in "\n\t" for c in label):
         raise ValueError(f"{field} contains control characters")
+    for ch in label:
+        o = ord(ch)
+        if o in _BIDI_CONTROL_CODEPOINTS or o in _ZERO_WIDTH_BANNED:
+            raise ValueError(
+                f"{field} contains bidi/zero-width control characters")
+        if 0xD800 <= o <= 0xDFFF:
+            raise ValueError(f"{field} contains lone surrogate")
     return label
 
 
@@ -182,11 +205,11 @@ def _word_layout(line, w, h):
     if not words:
         raise ValueError("empty lyrics line")
 
-    for size in range(base, 40, -4):
+    rows = None
+    for size in range(base, 39, -4):
         font = ImageFont.truetype(rf.SERIF, size)
         space = probe.textlength(" ", font=font)
         rows, cur, cur_w = [], [], 0.0
-        ok = True
         for word in words:
             ww = probe.textlength(word, font=font)
             if ww > max_w:
@@ -201,6 +224,8 @@ def _word_layout(line, w, h):
         rows.append((cur, cur_w))
         if len(rows) <= 2:
             break
+    else:
+        raise ValueError("lyrics line too long for caption zone")
 
     line_h = int(size * 1.32)
     y = int(h * 0.76) - line_h * len(rows) // 2
@@ -215,15 +240,21 @@ def _word_layout(line, w, h):
 
 
 def _ff_path(path, base):
-    """ffmpeg filter ke andar path: Windows C: wala colon filter
-    parser ko todta hai, escape bhi nahi chalta (laptop ffmpeg 9
-    par naapa) — tmp se relative path hi chalega, ffmpeg cwd=tmp
-    rakha jata hai. Linux par bhi wahi raasta, koi farak nahi."""
+    """Escape a path for use inside an ffmpeg filter argument.
+
+    ffmpeg filter grammar treats ``:`` `,`` ``;`` ``[`` ``]`` ``'``
+    ``(`` ``)`` ``%`` ``!`` ``^`` ``|`` ``&`` ``<`` ``>`` ``=``
+    ``{`` ``}`` ``$`` ``@`` ``#`` `` ` `` ``~`` ``*`` ``?`` as
+    special.  Escape all of them so a path like ``x:y,z[0].txt``
+    cannot break out of the filter or inject new filter clauses.
+    """
     try:
         rel = os.path.relpath(path, base)
     except ValueError:            # alag drive — asal path hi do
         rel = str(path)
-    return rel.replace("\\", "/").replace("'", "\\'")
+    rel = rel.replace("\\", "/")
+    return "".join("\\" + ch if ch in _FF_FILTER_SPECIAL else ch
+                   for ch in rel)
 
 
 def _drawtext_chain(line, duration, tmp, w, h):
@@ -328,10 +359,13 @@ def _segments_for(lines, audio_dur, window_sec, strict_all=False):
 
 def _safe_stem(raw):
     s = str(raw)
+    # Append a short digest of the raw value so that distinct inputs
+    # (e.g. "a/b" vs "a_b") never map to the same stem.
+    digest = hashlib.sha256(s.encode("utf-8", "replace")).hexdigest()[:8]
     s = s.replace("..", "").replace("/", "_").replace("\\", "_")
     s = "".join(ch for ch in s if ch.isalnum() or ch in "-_.")
-    s = s[:MAX_STEM_LEN].strip(".")
-    return s or "song"
+    s = s[:MAX_STEM_LEN - 9].strip(".")
+    return (s or "song") + "_" + digest
 
 
 def _validate_bgs(bgs):
@@ -436,6 +470,142 @@ def _cleanup_partial_files(out_dir, stem):
             pass
 
 
+def _scrub_reason(text):
+    if not isinstance(text, str):
+        text = str(text)
+    text = re.sub(r'(?i)(bearer\s+)[A-Za-z0-9._~+/-]+',
+                  r'\1[REDACTED]', text)
+    text = re.sub(r'\b(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b',
+                  '[REDACTED]', text)
+    text = re.sub(r'\b(AKIA[0-9A-Z]{16})\b',
+                  '[REDACTED]', text)
+    text = re.sub(r'\b(aws_secret_access_key|secret_access_key)\s*[:=]\s*\S+',
+                  r'\1=[REDACTED]', text, flags=re.I)
+    text = re.sub(r'\b(sk-[A-Za-z0-9_-]{12,})\b',
+                  '[REDACTED]', text)
+    text = re.sub(r'\b(gsk_[A-Za-z0-9_-]{20,})\b',
+                  '[REDACTED]', text)
+    text = re.sub(r'\b(AIza[0-9A-Za-z_-]{20,})\b',
+                  '[REDACTED]', text)
+    text = re.sub(r'\b(\d{8,10}:[A-Za-z0-9_-]{35})\b',
+                  '[REDACTED]', text)
+    text = re.sub(r'(?i)\b((?:x-api-key|api[_-]?key|apikey|api_token|'
+                  r'access_token|auth_token))\s*[:=]\s*\S+',
+                  r'\1=[REDACTED]', text)
+    text = re.sub(r'(?i)([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@',
+                  r'\1[REDACTED]:[REDACTED]@', text)
+    text = re.sub(r'(?<![\w])/(?:[A-Za-z0-9._~-]+/)+[A-Za-z0-9._~-]+',
+                  '[PATH]', text)
+    text = re.sub(r'(?i)\b[a-z]:\\[^"\s<>|?*]+',
+                  '[PATH]', text)
+    text = re.sub(r'-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----',
+                  '[REDACTED]', text, flags=re.S)
+    text = re.sub(r'\b[A-Za-z0-9+/_-]{40,}\b',
+                  '[REDACTED]', text)
+    return text
+
+
+# Batch22 adaptation vs draft, verified against real code:
+# reel_factory.backgrounds() manifest entries carry an absolute
+# "path" (song_photo_gate opens it) and a "prompt" of ~750-920
+# chars.  The draft scrubbed paths to "[PATH]" and capped every
+# string at MAX_LABEL_LEN=200, which would have blocked every
+# real snap song render.  So: manifest strings get their own
+# cap, path/hash values stay verbatim (secret patterns still
+# redact them), and sensitive key names redact regardless of
+# the value's shape.
+MAX_MANIFEST_ENTRIES = 500
+MAX_MANIFEST_STR_LEN = 4000
+MAX_MANIFEST_DEPTH = 4
+_SENSITIVE_MANIFEST_KEY = re.compile(
+    r"(?i)(api[_-]?key|apikey|access[_-]?token|auth[_-]?token|"
+    r"secret|password|passwd|credential|private[_-]?key)")
+_VERBATIM_MANIFEST_KEYS = frozenset(
+    {"path", "sha256", "audio_sha", "audio_sha256", "hash"})
+
+
+def _validate_manifest_str(value, path):
+    if len(value) > MAX_MANIFEST_STR_LEN:
+        raise ValueError(f"{path} too long")
+    for ch in value:
+        o = ord(ch)
+        if o < 32 and ch not in "\n\t":
+            raise ValueError(f"{path} contains control characters")
+        if o in _BIDI_CONTROL_CODEPOINTS or o in _ZERO_WIDTH_BANNED:
+            raise ValueError(
+                f"{path} contains bidi/zero-width control characters")
+        if 0xD800 <= o <= 0xDFFF:
+            raise ValueError(f"{path} contains lone surrogate")
+    return value
+
+
+def _sanitize_manifest_value(value, path, key="", depth=0):
+    if depth > MAX_MANIFEST_DEPTH:
+        raise ValueError(f"{path} nested too deep")
+    if _SENSITIVE_MANIFEST_KEY.search(key or ""):
+        return "[REDACTED]"
+    if isinstance(value, str):
+        _validate_manifest_str(value, path)
+        if key in _VERBATIM_MANIFEST_KEYS:
+            # Real local paths / sha256 hex stay verbatim; only a
+            # secret-shaped value is redacted (generic long-token
+            # and [PATH] scrub rules would break the photo gate).
+            if re.search(
+                    r"(?i)(bearer\s+\S+|ghp_[A-Za-z0-9]{20,}|"
+                    r"github_pat_\S+|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{12,}|"
+                    r"gsk_[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{20,}|"
+                    r"\d{8,10}:[A-Za-z0-9_-]{35}|"
+                    r"(?:api[_-]?key|access_token)\s*[:=])", value):
+                return "[REDACTED]"
+            return value
+        return _scrub_reason(value)
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        if value != value or value in (float("inf"), float("-inf")):
+            raise ValueError(f"{path} non-finite number")
+        return value
+    if isinstance(value, list):
+        if len(value) > MAX_MANIFEST_ENTRIES:
+            raise ValueError(f"{path} too many entries")
+        return [_sanitize_manifest_value(v, f"{path}[{i}]", "", depth + 1)
+                for i, v in enumerate(value)]
+    if isinstance(value, dict):
+        if len(value) > 50:
+            raise ValueError(f"{path} too many keys")
+        clean = {}
+        for k, v in value.items():
+            if not isinstance(k, str):
+                raise ValueError(f"{path} key must be string")
+            _validate_manifest_str(k, f"{path}.key")
+            clean[k] = _sanitize_manifest_value(
+                v, f"{path}.{k}", k, depth + 1)
+        return clean
+    raise ValueError(f"{path} has unsupported type")
+
+
+def _validate_photo_manifest(manifest):
+    if manifest is None:
+        return []
+    if not isinstance(manifest, list):
+        raise ValueError("photo_manifest must be a list")
+    if len(manifest) > MAX_MANIFEST_ENTRIES:
+        raise ValueError("photo_manifest too many entries")
+    result = []
+    for i, entry in enumerate(manifest):
+        if isinstance(entry, dict):
+            result.append(_sanitize_manifest_value(
+                entry, f"photo_manifest[{i}]"))
+        elif isinstance(entry, str):
+            _validate_manifest_str(entry, f"photo_manifest[{i}]")
+            result.append(_scrub_reason(entry))
+        else:
+            raise ValueError(f"photo_manifest[{i}] must be dict or string")
+    return result
+
+
 def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
                 audio_dur, label):
     # Real spec key -> expected exact spec values.
@@ -476,6 +646,12 @@ def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
     audio_dur = float(audio_dur)
     if not (audio_dur > 0 and audio_dur < float("inf")):
         raise ValueError("audio duration invalid")
+
+    # Early rejection: long video must not exceed LONG_MAX_SEC.
+    # Without this we would render the whole thing and only then fail
+    # the probe — wasting quota and time.
+    if spec_key == "long" and audio_dur > LONG_MAX_SEC:
+        raise ValueError("audio duration exceeds maximum for long video")
 
     window = (min(TEASER_MAX_SEC, audio_dur) if spec_key == "teaser"
               else audio_dur)
@@ -681,32 +857,6 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
     import p0_amal
     import reel_factory as rf
     from media_probe import probe_audio
-    import re
-
-    def _scrub_reason(text):
-        if not isinstance(text, str):
-            text = str(text)
-        text = re.sub(r'(?i)(bearer\s+)[A-Za-z0-9._~+/-]+',
-                      r'\1[REDACTED]', text)
-        text = re.sub(r'\b(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b',
-                      '[REDACTED]', text)
-        text = re.sub(r'\b(AKIA[0-9A-Z]{16})\b',
-                      '[REDACTED]', text)
-        text = re.sub(r'\b(aws_secret_access_key|secret_access_key)\s*[:=]\s*\S+',
-                      r'\1=[REDACTED]', text, flags=re.I)
-        text = re.sub(r'\b(sk-[A-Za-z0-9_-]{12,})\b',
-                      '[REDACTED]', text)
-        text = re.sub(r'(?i)([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@',
-                      r'\1[REDACTED]:[REDACTED]@', text)
-        text = re.sub(r'(?<![\w])/(?:[A-Za-z0-9._~-]+/)+[A-Za-z0-9._~-]+',
-                      '[PATH]', text)
-        text = re.sub(r'(?i)\b[a-z]:\\[^"\s<>|?*]+',
-                      '[PATH]', text)
-        text = re.sub(r'-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----',
-                      '[REDACTED]', text, flags=re.S)
-        text = re.sub(r'\b[A-Za-z0-9+/_-]{40,}\b',
-                      '[REDACTED]', text)
-        return text
 
     # ── job validation ────────────────────────────────────────────────
     if not isinstance(job, dict):
@@ -723,6 +873,12 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
         if not isinstance(ch, str) or not ch:
             raise ValueError("invalid channel")
         _validate_label_safe(ch, "channel")
+    else:
+        raise ValueError("channel is required")
+
+    # Unknown channel must not silently fall back to SnapBakchod.
+    if job["channel"] not in rf.CHANNEL_NAMES:
+        raise ValueError(f"unknown channel: {job['channel']}")
 
     # ── lines validation ──────────────────────────────────────────────
     if not isinstance(lines, list):
@@ -782,6 +938,10 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
         raise ValueError("invalid duration")
     if not (audio_dur > 0 and audio_dur < float("inf")):
         raise ValueError("invalid duration")
+    # Batch22: >LONG_MAX_SEC pehle hi reject — backgrounds (photo
+    # quota) aur render dono se pehle, sirf probe par nahi.
+    if audio_dur > LONG_MAX_SEC:
+        raise ValueError("audio duration exceeds maximum for long video")
 
     # ── backgrounds ───────────────────────────────────────────────────
     _bgs_injected = bgs is not None
@@ -802,10 +962,35 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
     background_assets = []
     if _bgs_injected:
         _bg_dir = os.path.join(out_dir, "assets")
-        os.makedirs(_bg_dir, exist_ok=True)
+        if os.path.islink(_bg_dir):
+            raise ValueError("assets directory must not be a symlink")
+        try:
+            os.makedirs(_bg_dir, exist_ok=True)
+        except OSError:
+            raise ValueError("assets directory could not be created")
+        if os.path.islink(_bg_dir):
+            raise ValueError("assets directory must not be a symlink")
         for _i, _img in enumerate(bgs):
             _p = os.path.join(_bg_dir, f"song-bg-{_i + 1}.jpg")
-            _img.convert("RGB").save(_p, quality=92)
+            if os.path.islink(_p):
+                raise ValueError("background asset path must not be a symlink")
+            try:
+                st = os.lstat(_p)
+            except FileNotFoundError:
+                st = None
+            if st is not None and not stat.S_ISREG(st.st_mode):
+                raise ValueError("background asset path must be a regular file or absent")
+            fd, _tmp = tempfile.mkstemp(dir=_bg_dir, prefix=".song-bg-",
+                                        suffix=".jpg")
+            os.close(fd)
+            try:
+                _img.convert("RGB").save(_tmp, quality=92)
+                os.replace(_tmp, _p)
+            finally:
+                try:
+                    os.unlink(_tmp)
+                except OSError:
+                    pass
             background_assets.append({
                 "path": _p,
                 "source": bg_source or "injected-background",
@@ -855,9 +1040,12 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
 
     # ── stem and label ────────────────────────────────────────────────
     stem = _safe_stem(job.get("id") or "song")
-    label = (f"{rf.CHANNEL_NAMES.get(job.get('channel'), 'SnapBakchod')}"
-             f"  ·  {rf.KIND_LABELS.get('song', 'Gaana')}")
+    channel_name = rf.CHANNEL_NAMES[job["channel"]]
+    label = f"{channel_name}  ·  {rf.KIND_LABELS.get('song', 'Gaana')}"
     label = _validate_label_safe(label, "label")
+
+    # ── photo_manifest validation ─────────────────────────────────────
+    photo_manifest = _validate_photo_manifest(job.get("photo_manifest"))
 
     # ── render both ───────────────────────────────────────────────────
     from concurrent.futures import ThreadPoolExecutor
@@ -882,6 +1070,7 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
 
     # ── validate outputs ───────────────────────────────────────────────
     entry_valid = {"long": False, "teaser": False}
+    out_dir_abs = os.path.realpath(out_dir)
     for key in ("long", "teaser"):
         entry = outputs.get(key)
         if not isinstance(entry, dict):
@@ -902,6 +1091,19 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
         if valid:
             try:
                 _regular_file_size(entry["file"])
+                # File must be inside out_dir.
+                file_abs = os.path.realpath(entry["file"])
+                if not (file_abs == out_dir_abs
+                        or file_abs.startswith(out_dir_abs + os.sep)):
+                    reasons.append(f"{key} output file outside out_dir")
+                    valid = False
+                else:
+                    # Recompute sha256 from the actual file — the entry
+                    # alone is not proof.
+                    actual_sha = _sha256_file(entry["file"])
+                    if actual_sha != entry["sha256"]:
+                        reasons.append(f"{key} sha256 mismatch")
+                        valid = False
             except Exception:
                 reasons.append(f"{key} output file missing or invalid")
                 valid = False
@@ -961,7 +1163,7 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
             "vocal_verified": _vocal,
             "lyric_alignment_verified": _align,
             "audio_duration_sec": audio_dur,
-            "photo_manifest": list(job.get("photo_manifest") or []),
+            "photo_manifest": photo_manifest,
             "background_assets": background_assets,
             "caption_segments": (
                 __import__("song_lyric_alignment").caption_segments(alignment)

@@ -25,6 +25,10 @@ from types import MappingProxyType
 from channel_formats import check_format
 
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_BIDI_RE = re.compile(r"[\u202a-\u202e\u2066-\u2069]")
+_ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200e\u200f\ufeff]")
+_SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
+
 _SECRET_RE = re.compile(
     r"(?i)(api[_-]?key|key|token|authorization|bearer|secret|password)"
     r"\s*[:=]\s*[^\s&]+"
@@ -34,6 +38,15 @@ _SECRET_QUERY_RE = re.compile(
 )
 _SECRET_HEX_RE = re.compile(r"\b[0-9a-fA-F]{16,}\b")
 _SECRET_B64_RE = re.compile(r"\b[A-Za-z0-9+/]{24,}={0,2}\b")
+_SECRET_GSK_RE = re.compile(r"\bgsk_[A-Za-z0-9]{4,}\b")
+_SECRET_GHP_RE = re.compile(r"\bgh[pousr]_[A-Za-z0-9]{4,}\b")
+_SECRET_AIZA_RE = re.compile(r"\bAIza[0-9A-Za-z_-]{4,}\b")
+_SECRET_TELEGRAM_RE = re.compile(r"\b\d{6,}:[A-Za-z0-9_-]{8,}\b")
+
+_MEDIA_EXTS = (
+    ".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif",
+    ".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v",
+)
 
 
 def _scrub_text(text):
@@ -42,6 +55,10 @@ def _scrub_text(text):
     text = _SECRET_RE.sub(r"\1REDACTED", text)
     text = _SECRET_QUERY_RE.sub(r"\1REDACTED", text)
     text = _SECRET_HEX_RE.sub("REDACTED", text)
+    text = _SECRET_GSK_RE.sub("REDACTED", text)
+    text = _SECRET_GHP_RE.sub("REDACTED", text)
+    text = _SECRET_AIZA_RE.sub("REDACTED", text)
+    text = _SECRET_TELEGRAM_RE.sub("REDACTED", text)
     text = _SECRET_B64_RE.sub("REDACTED", text)
     return text
 
@@ -58,6 +75,10 @@ def _single_field(value, limit, empty_ok=False, name="text"):
         raise TypeError(f"{name} string hona chahiye")
     if any(ord(c) < 32 or ord(c) == 127 for c in value):
         raise ValueError(f"{name} mein control/CRLF nahi chalega")
+    if _BIDI_RE.search(value) or _ZERO_WIDTH_RE.search(value) \
+            or _SURROGATE_RE.search(value):
+        raise ValueError(
+            f"{name} mein bidi/zero-width/surrogate characters nahi chalenge")
     s = " ".join(value.split())
     if len(s) > limit:
         raise ValueError(f"{name} {limit} akshar se lamba hai")
@@ -119,8 +140,28 @@ def _validate_out_path(path):
     if os.path.isdir(path):
         raise ValueError("output directory nahi ho sakta")
     parent = os.path.dirname(os.path.abspath(path))
+    if os.path.islink(parent):
+        raise ValueError("output parent directory symlink nahi ho sakta")
     os.makedirs(parent, exist_ok=True)
     return path
+
+
+def _ensure_no_overwrite(out_path, *inputs):
+    """Output kabhi kisi input file ko overwrite nahi karega."""
+    if out_path is None:
+        return
+    out_abs = os.path.abspath(out_path)
+    for inp in inputs:
+        if inp is None or not isinstance(inp, str) or not inp:
+            continue
+        inp_abs = os.path.abspath(inp)
+        if out_abs == inp_abs:
+            raise ValueError("output input file ko overwrite nahi kar sakta")
+        try:
+            if os.path.exists(out_path) and os.path.samefile(out_path, inp):
+                raise ValueError("output input ka hardlink nahi ho sakta")
+        except OSError:
+            pass
 
 
 def _atomic_write_text(path, content):
@@ -177,6 +218,7 @@ def ken_burns_clip(image, out_mp4, seconds=4, zoom_in=True):
         raise TypeError("zoom_in bool hona chahiye")
     _validate_input_media(image, "image")
     _validate_out_path(out_mp4)
+    _ensure_no_overwrite(out_mp4, image)
     frames = int(seconds * 30)
     z = f"min(zoom+{0.12 / frames:.6f},1.12)" if zoom_in else \
         f"max(1.12-{0.12 / frames:.6f}*on,1.0)"
@@ -241,6 +283,16 @@ def _env_key(name):
     if not v or any(ord(ch) < 32 or ch.isspace() for ch in v):
         return None
     return v
+
+
+def _hit_url(hit):
+    if not isinstance(hit, dict):
+        return None
+    for key in ("url", "link", "video_url", "download_url", "page_url", "id"):
+        val = hit.get(key)
+        if isinstance(val, str) and val:
+            return val
+    return None
 
 
 def broll_search(query, per_page=5, opener=None):
@@ -319,6 +371,21 @@ def broll_search(query, per_page=5, opener=None):
     else:
         wajah.append("pexels: PEXELS_API_KEY env mein nahi")
 
+    # Dedupe by URL
+    seen = set()
+    deduped = []
+    for hit in out:
+        url = _hit_url(hit)
+        if url is None:
+            continue
+        if url in seen:
+            continue
+        seen.add(url)
+        deduped.append(hit)
+
+    # Cap results to per_page
+    out = deduped[:per_page]
+
     if not out:
         msg = "; ".join(wajah) + " — scraping nahi hogi, fallback card/mockup lagega"
         out = [{"error": _scrub_cap(msg, 2000)}]
@@ -326,7 +393,9 @@ def broll_search(query, per_page=5, opener=None):
 
 
 def editing_intake(folder):
-    """FrameWala input: raw + edited jodi dhoondho (Drive folder ka local roop)."""
+    """FrameWala input: raw + edited jodi dhoondho (Drive folder ka local roop).
+    Sirf asal image/video media, alag content/hash, sahi raw/edited pairing;
+    text/empty/same reject."""
     check_format("editing", "before_after")
     if not isinstance(folder, str) or not folder.strip():
         raise ValueError("folder path chahiye")
@@ -344,6 +413,9 @@ def editing_intake(folder):
         full = os.path.join(folder, name)
         if os.path.islink(full) or not os.path.isfile(full):
             continue
+        ext = os.path.splitext(name)[1].lower()
+        if ext not in _MEDIA_EXTS:
+            continue
         try:
             if os.path.getsize(full) <= 0:
                 continue
@@ -352,8 +424,29 @@ def editing_intake(folder):
         files.append(name)
     raw = [f for f in files if f.lower().startswith("raw")]
     edited = [f for f in files if f.lower().startswith(("edited", "final"))]
+
+    # Verify content differs for at least one raw/edited pair
+    ready = False
+    if raw and edited:
+        hashes = {}
+        for f in raw + edited:
+            fp = os.path.join(folder, f)
+            try:
+                hashes[f] = _file_sha256_stream(fp)
+            except OSError:
+                hashes[f] = None
+        for r in raw:
+            if hashes.get(r) is None:
+                continue
+            for e in edited:
+                if hashes.get(e) is not None and hashes[r] != hashes[e]:
+                    ready = True
+                    break
+            if ready:
+                break
+
     return {"folder": folder, "raw": raw, "edited": edited,
-            "ready": bool(raw and edited),
+            "ready": ready,
             "note": "jodi mile tabhi before/after reel; personal photo par Rishabh ki haan pakki"}
 
 
@@ -379,42 +472,70 @@ def _clean_word(word):
 
 def word_captions_ass(words, out_ass):
     """Whisper shabd-timing [{word,start,end}] -> ek-line word-by-word ASS.
-    Ek samay par ek shabd highlight — lyrics do baar/overlap kabhi nahi."""
+    Ek samay par ek shabd highlight — lyrics do baar/overlap kabhi nahi.
+    Malformed → clear TypeError/ValueError; empty/all-blank fail;
+    bidi/zero-width/surrogate reject; Devanagari ZWJ conjunct preserve."""
     if not isinstance(words, (list, tuple)):
         raise TypeError("words list/tuple hona chahiye")
     if len(words) > 5000:
         raise ValueError("max 5000 words")
+    if not words:
+        raise ValueError("words khaali nahi ho sakta")
+
+    # FIX (ERROR1): validate every word is a dict BEFORE sorting —
+    # otherwise sorted() calls .get() on str and raises AttributeError
+    for i, w in enumerate(words):
+        if not isinstance(w, dict):
+            raise TypeError(f"words[{i}] dict hona chahiye")
+
     _validate_out_path(out_ass)
+
     lines = ["[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920", "",
              "[V4+ Styles]",
              "Format: Name, Fontname, Fontsize, PrimaryColour, Alignment, MarginV",
              "Style: Word,Noto Sans Devanagari,84,&H00FFFFFF,2,420", "", "[Events]",
              "Format: Layer, Start, End, Style, Text"]
     prev_end = 0.0
-    for w in sorted(words, key=lambda x: x["start"]):
-        if not isinstance(w, dict):
-            raise TypeError("har word dict hona chahiye")
-        text = _clean_word(w.get("word", ""))
+    for i, w in enumerate(words):
+        for _k in ("start", "end"):
+            if _k in w and (isinstance(w[_k], bool)
+                            or not isinstance(w[_k], (int, float))):
+                raise TypeError(f"words[{i}] {_k} number hona chahiye")
+    written = False
+    for i, w in enumerate(sorted(words, key=lambda x: x.get("start", 0))):
+        text_raw = w.get("word")
+        if not isinstance(text_raw, str):
+            raise TypeError(f"words[{i}]['word'] string hona chahiye")
+        if _BIDI_RE.search(text_raw) or _ZERO_WIDTH_RE.search(text_raw) \
+                or _SURROGATE_RE.search(text_raw):
+            raise ValueError(
+                f"words[{i}] mein bidi/zero-width/surrogate characters nahi chalenge")
+        text = _clean_word(text_raw)
         if not text:
             continue
         start = w.get("start")
         end = w.get("end")
         if isinstance(start, bool) or not isinstance(start, (int, float)) or \
            isinstance(end, bool) or not isinstance(end, (int, float)):
-            raise TypeError("start/end number hona chahiye")
+            raise TypeError(f"words[{i}] start/end number hona chahiye")
         start, end = float(start), float(end)
         if not math.isfinite(start) or not math.isfinite(end) or start < 0:
-            raise ValueError("start/end galat hai")
+            raise ValueError(f"words[{i}] start/end galat hai")
         if end <= start:
             end = start + 0.08
         if start > 86400 or end > 86400:
-            raise ValueError("time 86400 se zyada nahi ho sakta")
+            raise ValueError(f"words[{i}] time 86400 se zyada nahi ho sakta")
         if start < prev_end:
             start = prev_end
         if end <= start:
             end = start + 0.08
         lines.append(f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Word,{text}")
         prev_end = end
+        written = True
+
+    if not written:
+        raise ValueError("koi valid word nahi mila — sab blank/empty")
+
     _atomic_write_text(out_ass, "\n".join(lines) + "\n")
     return out_ass
 
@@ -429,9 +550,6 @@ WAN_NOTE = ("Wan 2.2 TI2V-5B Apache-2.0 hai, par official 720p ke liye 24GB VRAM
             "offload se chal sakta hai par dheema hoga (RTX 4090 par bhi ~9 min/clip) "
             "— roz ka engine nahi, hafte ka 1-2 hero clip batch prayog. "
             "Roz ka raasta FLUX scene + Ken Burns hi hai.")
-
-import shutil
-import tempfile
 
 _FONT_CANDIDATES = (
     "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf",
@@ -452,7 +570,6 @@ def _font():
 def _ff_path(p):
     """drawtext ke andar path — Windows C:\\ ko C\\:/ banana padta hai."""
     return str(p).replace("\\", "/").replace(":", "\\:")
-
 
 
 def probe(path):
@@ -553,6 +670,7 @@ def _vertical(label=None):
 def _segment(src, out_mp4, seconds, label=None):
     _validate_input_media(src, "src")
     _validate_out_path(out_mp4)
+    _ensure_no_overwrite(out_mp4, src)
     secs = _coerce_seconds(seconds, minv=0.1, maxv=600.0, name="seconds")
     vf = _vertical(label)
     ext = os.path.splitext(src)[1].lower().lstrip(".")
@@ -592,6 +710,7 @@ def concat_clips(clips, out_mp4, audio_path=None):
                 f"concat audio silent/invalid hai: {audio_path} "
                 f"(max_volume {_mv} dB)")
     _validate_out_path(out_mp4)
+    _ensure_no_overwrite(out_mp4, *clips, audio_path)
     with tempfile.TemporaryDirectory() as td:
         segments = []
         for i, clip in enumerate(clips):
@@ -644,6 +763,8 @@ def before_after_reel(raw, edited, out_mp4, raw_seconds=2.5,
     check_format("editing", "before_after")
     _validate_input_media(raw, "raw")
     _validate_input_media(edited, "edited")
+    _validate_out_path(out_mp4)
+    _ensure_no_overwrite(out_mp4, raw, edited, audio_path)
     if os.path.realpath(raw) == os.path.realpath(edited):
         raise ValueError("before/after ek hi file hai — nakli jodi band")
     if _file_sha256_stream(raw) == _file_sha256_stream(edited):
@@ -674,6 +795,7 @@ def apply_loudnorm(video, out_mp4):
     if os.path.isdir(video):
         raise ValueError(f"video path is a directory: {video}")
     _validate_out_path(out_mp4)
+    _ensure_no_overwrite(out_mp4, video)
     try:
         size = os.path.getsize(video)
     except OSError as e:
@@ -724,7 +846,6 @@ def apply_loudnorm(video, out_mp4):
     if max_volume is None or mean_volume is None:
         raise ValueError("volumedetect could not parse volume levels")
 
-    # Self-contained finite check; no math import needed.
     for name, value in (("max_volume", max_volume), ("mean_volume", mean_volume)):
         try:
             is_finite = value == value and value != float('inf') and value != float('-inf')
@@ -756,6 +877,7 @@ def hook_card(title, out_mp4, subtitle="", seconds=3, channel="snap"):
         font_path = None
     if not isinstance(font_path, str) or not os.path.isfile(font_path):
         raise RuntimeError("font nahi mili")
+    _validate_out_path(out_mp4)
     with tempfile.TemporaryDirectory() as td:
         title_file = os.path.join(td, "title.txt")
         with open(title_file, "w", encoding="utf-8") as f:
@@ -867,12 +989,17 @@ def _tpl_before_after(out_mp4=None, **kw):
         raise ValueError("raw key chahiye")
     if "edited" not in kw:
         raise ValueError("edited key chahiye")
+    audio_path = kw.get("audio_path")
+    preview = kw.get("preview", False)
+    if not audio_path and not preview:
+        raise ValueError(
+            "before_after final reel bina audio band — audio_path do ya preview=True")
     return before_after_reel(raw=kw["raw"], edited=kw["edited"],
                              out_mp4=out_mp4,
                              raw_seconds=kw.get("raw_seconds", 2.5),
                              edited_seconds=kw.get("edited_seconds", 3.5),
-                             audio_path=kw.get("audio_path"),
-                             require_audio=bool(kw.get("audio_path")))
+                             audio_path=audio_path,
+                             require_audio=bool(audio_path))
 
 
 def _tpl_hook_card(out_mp4=None, **kw):
@@ -906,35 +1033,24 @@ def _tpl_caption(out_mp4=None, **kw):
         raise ValueError("video key chahiye")
     if "words" not in kw:
         raise ValueError("words key chahiye")
-    words = kw["words"]
-    if not isinstance(words, (list, tuple)) or not all(
-            isinstance(w, str) for w in words):
-        raise TypeError("words list of strings hona chahiye")
     video = kw["video"]
+    words = kw["words"]
+    _validate_input_media(video, "video")
+    if not isinstance(words, (list, tuple)):
+        raise TypeError("words list/tuple hona chahiye")
+    if not words:
+        raise ValueError("words khaali nahi ho sakta")
+    for i, w in enumerate(words):
+        if not isinstance(w, dict):
+            raise TypeError(
+                f"words[{i}] dict hona chahiye — timed words [{{word,start,end}}] chahiye, string nahi")
+        if "word" not in w or "start" not in w or "end" not in w:
+            raise ValueError(f"words[{i}] mein word/start/end keys chahiye")
+    _validate_out_path(out_mp4)
+    _ensure_no_overwrite(out_mp4, video)
     with tempfile.TemporaryDirectory() as td:
         ass_path = os.path.join(td, "caption.ass")
-        try:
-            result = word_captions_ass(video, words, ass_path)
-        except TypeError:
-            try:
-                result = word_captions_ass(video=video, words=words,
-                                           out_ass=ass_path)
-            except Exception as e:
-                raise RuntimeError(
-                    f"caption fail: {_scrub_cap(str(e), 160)}")
-        except Exception as e:
-            raise RuntimeError(f"caption fail: {_scrub_cap(str(e), 160)}")
-        if isinstance(result, dict):
-            if result.get("error"):
-                raise RuntimeError(
-                    f"caption error: {_scrub_cap(str(result['error']), 160)}")
-            res_file = result.get("file")
-            if isinstance(res_file, str) and os.path.isfile(res_file):
-                ass_path = res_file
-        elif isinstance(result, str) and os.path.isfile(result):
-            ass_path = result
-        if not os.path.isfile(ass_path):
-            raise RuntimeError("caption file nahi bani")
+        word_captions_ass(words, ass_path)
         esc_ass = ass_path.replace(":", "\\:").replace("'", "\\'")
         _run(["ffmpeg", "-y", "-i", video,
                "-vf", f"ass='{esc_ass}'",
@@ -1036,24 +1152,32 @@ def render_template(name, out_mp4, **kw):
         raise
     pr = probe(out_file)
     # WP9 qa manifest: silent/concept final nahi, waiting/intermediate
+    preview_mode = name == "before_after" and bool(kw.get("preview"))
     audio_expected = bool(kw.get("audio_path")) or name in (
         "loudnorm", "caption", "word_caption")
     audio_ok = pr.get("has_audio") is True
-    if name == "ramtech_demo" or (not audio_expected and not audio_ok):
+    width = pr.get("width", 0)
+    height = pr.get("height", 0)
+    duration = pr.get("duration", 0.0)
+    has_video = pr.get("has_video") is True
+
+    if preview_mode:
+        qa_status = "waiting"
+        final_or_intermediate = "intermediate"
+    elif name == "ramtech_demo" or (not audio_expected and not audio_ok):
         qa_status = "waiting"
         final_or_intermediate = "intermediate"
     elif audio_expected and not audio_ok:
         qa_status = "blocked"
         final_or_intermediate = "intermediate"
-    elif pr.get("has_video") is not True:
+    elif not has_video or width != 1080 or height != 1920 or duration <= 0:
         qa_status = "blocked"
         final_or_intermediate = "intermediate"
     else:
         qa_status = "ready"
         final_or_intermediate = "final"
     qa = {"audio_expected": audio_expected, "audio_ok": audio_ok,
-          "width": pr.get("width", 0), "height": pr.get("height", 0),
-          "duration": pr.get("duration", 0.0),
+          "width": width, "height": height, "duration": duration,
           "final_or_intermediate": final_or_intermediate,
           "status": qa_status}
     return {

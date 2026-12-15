@@ -54,7 +54,11 @@ class RealPhotoRules(unittest.TestCase):
             img.save(buf, "JPEG", quality=95)
             return buf.getvalue()
         old = gen_images.ROUTES
-        gen_images.ROUTES = [("fake", fake_route)]
+        old_known = dict(gen_images._KNOWN_ROUTE_FNS)
+        # batch22: generate() sirf known route + asal fn identity chalata
+        # hai; test fake ko known table mein bhi register karo.
+        gen_images.ROUTES = [("cloudflare", fake_route)]
+        gen_images._KNOWN_ROUTE_FNS["cloudflare"] = fake_route
         try:
             with tempfile.TemporaryDirectory() as d:
                 out = os.path.join(d, "dog.jpg")
@@ -69,6 +73,8 @@ class RealPhotoRules(unittest.TestCase):
                 self.assertEqual(seen, {})
         finally:
             gen_images.ROUTES = old
+            gen_images._KNOWN_ROUTE_FNS.clear()
+            gen_images._KNOWN_ROUTE_FNS.update(old_known)
 
     def test_check_format_roop_bhi_pakde(self):
         self.assertTrue(check_format("snap", "real_life_photo"))

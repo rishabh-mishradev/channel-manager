@@ -25,6 +25,10 @@ Secret (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY) na ho toh sync saaf
 skip hota hai aur nightly-pack.json artifact fallback bana rehta hai —
 run fail nahi hota, par summary mein wajah saaf likhti hai. Secret
 value kabhi print/log nahi hoti.
+
+Hardening (batch 17): corrupt fetch fail-closed, thumbnail URL
+validation, env-read safety, secret scrubbing, NaN-safe writes,
+posting-plan skip on first-upsert failure, IST dates, symlink refusal.
 """
 import json
 import collections.abc
@@ -32,6 +36,7 @@ import os
 import re
 import sys
 import tempfile
+import ipaddress
 from urllib.parse import urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -40,11 +45,95 @@ import supabase_sync
 import weekly_queue
 
 
+# --- internal helpers -----------------------------------------------------
+
+_SECRET_PATTERNS = [
+    re.compile(r'gsk_[A-Za-z0-9_-]{10,}'),
+    re.compile(r'ghp_[A-Za-z0-9]{20,}'),
+    re.compile(r'AIza[A-Za-z0-9_-]{20,}'),
+    re.compile(r'Bearer\s+[A-Za-z0-9._~+/=-]{10,}', re.I),
+    re.compile(r'(?:https?://)([^:@/\s]+):([^@/\s]+)@'),
+    re.compile(r'api_key\s*=\s*["\']?[A-Za-z0-9_-]{8,}', re.I),
+    re.compile(r'api_key\s*:\s*["\']?[A-Za-z0-9_-]{8,}', re.I),
+    re.compile(r'sk-[A-Za-z0-9_-]{12,}'),
+    re.compile(r'github_pat_[A-Za-z0-9_]{20,}'),
+    re.compile(r'\b\d{8,10}:[A-Za-z0-9_-]{35}\b'),
+]
+
+
+def _scrub_secrets(text):
+    """Replace known secret patterns with [REDACTED]."""
+    if not isinstance(text, str):
+        return text
+    result = text
+    for pat in _SECRET_PATTERNS:
+        result = pat.sub('[REDACTED]', result)
+    return result
+
+
+def _scrub_recursive(obj, max_len=1000):
+    """Recursively scrub secret-like strings; cap string lengths."""
+    if isinstance(obj, str):
+        s = _scrub_secrets(obj)
+        if len(s) > max_len:
+            s = s[:max_len] + "...[truncated]"
+        return s
+    if isinstance(obj, dict):
+        return {
+            _scrub_secrets(str(k)): _scrub_recursive(v, max_len)
+            for k, v in obj.items()
+        }
+    if isinstance(obj, list):
+        return [_scrub_recursive(v, max_len) for v in obj]
+    if isinstance(obj, tuple):
+        return tuple(_scrub_recursive(v, max_len) for v in obj)
+    return obj
+
+
+def _env_get(env, key, default=None):
+    """Safe env read: never raises, never echoes secret values."""
+    if not isinstance(env, collections.abc.Mapping):
+        return default
+    try:
+        val = env.get(key)
+    except Exception:
+        return default
+    if val is None:
+        return default
+    return val
+
+
+def _valid_lyric_line(line):
+    """Reject control/bidi/surrogate/secret-like; allow Devanagari/ZWJ."""
+    if not isinstance(line, str):
+        return False
+    for ch in line:
+        cp = ord(ch)
+        if cp < 0x20 or 0x7f <= cp <= 0x9f:  # C0 + DEL + C1
+            return False
+        if 0x202A <= cp <= 0x202E:
+            return False
+        if 0xD800 <= cp <= 0xDFFF:
+            return False
+    if _scrub_secrets(line) != line:
+        return False
+    return True
+
+
+# --- public functions -----------------------------------------------------
+
 def _nightly_thumbnails(pack, env, uploader, out_dir, runner=None):
     """Har prompt ka thumbnail; URL prompt mein wapas (merge use IDEA
     post tak le jata hai). THUMBNAIL_NIGHTLY=true bina band — FLUX
-    quota bina bole nahi jalega."""
-    if not isinstance(env, collections.abc.Mapping) or env.get("THUMBNAIL_NIGHTLY") != "true":
+    quota bina bole nahi jalega.
+
+    Hardening: unknown channel → blocked, runner NOT called; dedupe
+    identical (channel, prompt-text); cap 12 attempts; result channel
+    forced to prompt channel; only validated public URL enters pack.
+    """
+    MAX_THUMBNAIL_ATTEMPTS = 12
+    if not isinstance(env, collections.abc.Mapping) or \
+            _env_get(env, "THUMBNAIL_NIGHTLY") != "true":
         return []
     if not isinstance(pack, dict):
         return []
@@ -56,12 +145,46 @@ def _nightly_thumbnails(pack, env, uploader, out_dir, runner=None):
     prompts = pack.get("prompts")
     if not isinstance(prompts, list):
         prompts = []
+    seen = set()
+    seen_results = {}
+    attempts = 0
     for pr in prompts:
+        if attempts >= MAX_THUMBNAIL_ATTEMPTS:
+            break
         if not isinstance(pr, dict):
             continue
         channel = pr.get("channel")
         if channel not in allowed:
-            channel = "snap"
+            results.append({"channel": str(channel),
+                            "generation_status": "blocked",
+                            "route": "", "note": "unknown channel",
+                            "artifact": "", "thumbnail_url": ""})
+            continue
+        # Batch22 vs real code: dynamic_prompt_engine result key
+        # "prompt" hai; make_prompt_thumbnail topic/hook_line/
+        # image_prompt padhta hai.  Blocked prompt (sirf topic/
+        # status, prompt khaali) par runner/FLUX quota nahi jalega.
+        if pr.get("status") == "blocked" or not (
+                pr.get("prompt") or pr.get("image_prompt")
+                or pr.get("hook_line") or pr.get("topic")
+                or pr.get("text")):
+            results.append({"channel": channel,
+                            "generation_status": "blocked",
+                            "route": "", "note": "prompt blocked/empty",
+                            "artifact": "", "thumbnail_url": ""})
+            continue
+        prompt_text = (pr.get("prompt") or pr.get("image_prompt")
+                       or pr.get("hook_line") or pr.get("topic")
+                       or pr.get("text") or "")
+        key = (str(channel), str(prompt_text))
+        if key in seen:
+            # Copy validated thumbnail_url from first occurrence
+            prev = seen_results.get(key)
+            if prev and prev.get("thumbnail_url"):
+                pr["thumbnail_url"] = prev["thumbnail_url"]
+            continue
+        seen.add(key)
+        attempts += 1
         thumb_dir = os.path.join(out_dir, "thumbnails", channel)
         try:
             r = runner(pr, thumb_dir, env=env, uploader=uploader)
@@ -73,20 +196,39 @@ def _nightly_thumbnails(pack, env, uploader, out_dir, runner=None):
             r = {"channel": channel, "generation_status": "blocked",
                  "route": "", "note": "thumbnail fail: non-dict return",
                  "artifact": "", "thumbnail_url": ""}
+        # Force result channel to prompt channel (no misattribution)
+        r["channel"] = channel
         url = r.get("thumbnail_url")
         if isinstance(url, str) and url and _valid_thumbnail_url(url):
             pr["thumbnail_url"] = url
         else:
             r["thumbnail_url"] = ""
+        seen_results[key] = r
         results.append(r)
     return results
 
 
 def _valid_thumbnail_url(url):
+    """Validate https public thumbnail URL.
+
+    Rejects: non-https, no netloc, userinfo, whitespace, control chars,
+    bidi, zero-width, surrogates, fragment, invalid port, private/
+    loopback/link-local/reserved/multicast IPs, localhost, *.local.
+    """
     if not isinstance(url, str) or not url:
         return False
-    if re.search(r'\s', url) or any(c in url for c in '\r\n\t'):
+    if re.search(r'\s', url):
         return False
+    for ch in url:
+        cp = ord(ch)
+        if cp < 0x20 or cp == 0x7f:
+            return False
+        if 0x202A <= cp <= 0x202E:  # bidi LRE/RLE/LRO/RLO/PDF
+            return False
+        if 0x200B <= cp <= 0x200F:  # zero-width space/ZWNJ/ZWJ/LRM/RLM
+            return False
+        if 0xD800 <= cp <= 0xDFFF:  # surrogates
+            return False
     try:
         parts = urlparse(url)
     except Exception:
@@ -95,6 +237,38 @@ def _valid_thumbnail_url(url):
         return False
     if parts.username or parts.password:
         return False
+    if parts.fragment:
+        return False
+    try:
+        port = parts.port
+    except ValueError:
+        return False
+    if port is not None and (port < 1 or port > 65535):
+        return False
+    host = parts.hostname
+    if not host:
+        return False
+    host = host.rstrip('.')
+    if "%" in host:
+        return False  # zone index (e.g. fe80::1%eth0)
+    if host == "localhost" or host.endswith(".local"):
+        return False
+    # Batch22: integer/hex IP forms (2130706433, 0x7f000001,
+    # 0177.0.0.1) ipaddress nahi pakadta.
+    if re.fullmatch(r"[0-9]+", host) or re.fullmatch(
+            r"0[xX][0-9a-fA-F]+", host):
+        return False
+    if all(part.isdigit() or re.fullmatch(r"0[xX][0-9a-fA-F]+", part)
+           for part in host.split(".")):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        pass  # hostname, not an IP
+    else:
+        if ip.is_private or ip.is_loopback or ip.is_link_local or \
+           ip.is_reserved or ip.is_multicast:
+            return False
     return True
 
 
@@ -114,7 +288,7 @@ def _phase5_status(new_status, env):
     """Naye status DB schema migration (Rishabh SQL kadam) ke baad hi;
     tab tak flag-off par purana safe status + asal wajah alag field mein."""
     if isinstance(env, collections.abc.Mapping) and \
-            env.get("PHASE5_NEW_STATUSES") == "true":
+            _env_get(env, "PHASE5_NEW_STATUSES") == "true":
         return new_status
     return {"WAITING_FOR_LYRICS": "waiting",
             "WAITING_FOR_VOCAL_REVIEW": "waiting",
@@ -122,35 +296,66 @@ def _phase5_status(new_status, env):
             "QA_FAILED": "blocked"}.get(new_status, new_status)
 
 
+MAX_LYRICS_LINES = 40
+MAX_LYRIC_LINE_LEN = 500
+
+
 def ensure_song_reel_job(state, env):
     """Weekly song seed: IST hafte mein ek master (snap-song-YYYY-Www),
     canonical lyrics env ACE_LYRICS se; lyrics na hon toh
     WAITING_FOR_LYRICS (flag-off: waiting) + state untouched — purana
     gaana default dobara nahi. Done/queued/running dobara seed nahi,
-    blocked retry wahi job queued, alag lyrics CONFLICT overwrite nahi."""
-    if not isinstance(env, collections.abc.Mapping) or env.get("ENSURE_REEL_JOB") != "true":
+    blocked retry wahi job queued, alag lyrics CONFLICT overwrite nahi.
+
+    Hardening: cap lines (40) and line length (500); reject bidi/
+    control/surrogate/secret-like in lyrics and title; keep Devanagari/
+    ZWJ working.
+    """
+    if not isinstance(env, collections.abc.Mapping) or \
+            _env_get(env, "ENSURE_REEL_JOB") != "true":
         return None
     if not isinstance(state, dict):
         return {"seeded": False, "id": "", "wajah": "invalid state"}
     import song_factory
     week_id = song_factory.weekly_song_id()
-    raw = env.get("ACE_LYRICS")
+    raw = _env_get(env, "ACE_LYRICS")
     lines = []
     if isinstance(raw, str) and raw.strip():
-        lines = [ln.strip() for ln in raw.replace("|", "\n").splitlines()
-                 if ln.strip()]
+        raw_lines = [ln.strip() for ln in raw.replace("|", "\n").splitlines()
+                     if ln.strip()]
+        if len(raw_lines) > MAX_LYRICS_LINES:
+            # Batch22: chup-chaap kaatna nahi — gaana adhoora
+            # seed hone se blocked saaf behtar hai.
+            return {"seeded": False, "id": week_id,
+                    "status": "blocked",
+                    "wajah": "lyrics lines zyada hain (max 40)"}
+        for ln in raw_lines:
+            if len(ln) > MAX_LYRIC_LINE_LEN:
+                return {"seeded": False, "id": week_id,
+                        "status": "blocked",
+                        "wajah": "lyric line too long"}
+            if not _valid_lyric_line(ln):
+                return {"seeded": False, "id": week_id,
+                        "status": "blocked",
+                        "wajah": "lyric line contains invalid characters"}
+            lines.append(ln)
     if not lines:
         return {"seeded": False, "id": week_id,
                 "status": _phase5_status("WAITING_FOR_LYRICS", env),
                 "song_wait_status": "WAITING_FOR_LYRICS",
                 "wajah": "weekly gaane ke lyrics nahi diye — "
                          "WAITING_FOR_LYRICS, purana gaana dobara nahi"}
+    title = _env_get(env, "SONG_TITLE") or "Gaana — Rishabh ke shabd"
+    if not _valid_lyric_line(str(title)):
+        return {"seeded": False, "id": week_id,
+                "status": "blocked",
+                "wajah": "song title contains invalid characters"}
     try:
         record = song_factory.canonical_lyrics_record(
-            lines, str(env.get("SONG_TITLE") or "Gaana — Rishabh ke shabd"))
-    except Exception as e:
+            lines, str(title))
+    except Exception as e:  # noqa: BLE001
         return {"seeded": False, "id": week_id, "status": "blocked",
-                "wajah": f"canonical lyrics fail: {e}"[:300]}
+                "wajah": f"canonical lyrics fail: {type(e).__name__}"[:300]}
     if record.get("status") == "needs-pronunciation-review":
         return {"seeded": False, "id": week_id,
                 "status": _phase5_status("WAITING_FOR_LYRICS", env),
@@ -165,34 +370,51 @@ def ensure_song_reel_job(state, env):
         out["wajah"] = "is hafte ka gaana pehle se queued/done hai"
     return out
 
+
 def ensure_reel_job(state, env, force=False):
     """ENSURE_REEL_JOB=true (workflow_dispatch) aur queue mein koi
     reel job na ho toh ek asal test-reel job seed karo — warna khaali
     queue par run 'success' hokar bhi koi MP4 nahi banta tha aur
     saboot kabhi milta hi nahi tha (14 Dec, ChatGPT QA). Din mein ek
     hi test reel (id tareekh se), done ho chuka ho toh dobara nahi.
-    Wapas seed summary ya None."""
-    if not isinstance(env, collections.abc.Mapping) or env.get("ENSURE_REEL_JOB") != "true":
+    Wapas seed summary ya None.
+
+    Hardening: existing queued/running/done same-id → seeded False;
+    force only retries blocked/failed; rights='yellow' (pending-review),
+    not green; IST date via fixed UTC+5:30 offset.
+    """
+    if not isinstance(env, collections.abc.Mapping) or \
+            _env_get(env, "ENSURE_REEL_JOB") != "true":
         return None
     if not isinstance(state, dict):
         return {"seeded": False, "id": "", "wajah": "invalid state"}
     import datetime
-    today = datetime.date.today().isoformat()
+    IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+    today = datetime.datetime.now(IST).date().isoformat()
     job_id = f"test-reel-{today.replace('-', '')}"
     for container in ("generation_jobs", "posts"):
         items = state.get(container)
         if not isinstance(items, list):
             continue
         for item in items:
-            if not force and isinstance(item, dict) \
-                    and item.get("id") == job_id and \
-                    item.get("generation_status") == "done":
-                return {"seeded": False, "wajah": "aaj ki test reel ban chuki hai"}
-    post = {"id": job_id, "channel": "snap", "platform": "", "destinations": ["youtube", "instagram"],
+            if not isinstance(item, dict) or item.get("id") != job_id:
+                continue
+            status = item.get("generation_status")
+            if status in ("blocked", "failed"):
+                if not force:
+                    return {"seeded": False,
+                            "wajah": "aaj ki test reel blocked/failed hai — force chahiye"}
+                continue
+            # done/queued/running ke saath unknown/None status bhi:
+            # same-id duplicate seed kabhi nahi (batch22).
+            return {"seeded": False,
+                    "wajah": "aaj ki test reel pehle se hai"}
+    post = {"id": job_id, "channel": "snap", "platform": "",
+            "destinations": ["youtube", "instagram"],
             "title": "Test reel — asal MP4 saboot",
             "script": "\n".join(TEST_REEL_LINES),
             "lines": TEST_REEL_LINES, "description": "", "caption": "",
-            "source": "workflow_dispatch test", "rights": "green",
+            "source": "workflow_dispatch test", "rights": "yellow",
             "status": "MAKING", "generation_status": "queued",
             "generation_kind": "reel", "reel_kind": "shayari",
             "requested_at": today}
@@ -221,12 +443,17 @@ def run(env=None, pack=None, client=None, runners=None,
             try:
                 state = client.fetch()
             except Exception as e:  # noqa: BLE001
-                state = {}
-                summary = {"pack_built": False, "error": type(e).__name__}
+                summary = {"pack_built": False,
+                           "error": type(e).__name__,
+                           "supabase": {"synced": False}}
                 _write(summary_path, summary)
                 return summary
             if not isinstance(state, dict):
-                state = {}
+                summary = {"pack_built": False,
+                           "error": "fetch returned non-dict state",
+                           "supabase": {"synced": False}}
+                _write(summary_path, summary)
+                return summary
             hashes, hooks = supabase_sync.extract_histories(state)
             # Chotu queue state se (app db.aiQueue sync) — pending
             # sawal nightly jawab payenge, pack merge answered wapas
@@ -246,10 +473,10 @@ def run(env=None, pack=None, client=None, runners=None,
     reply_drafts = pack.get("replyDrafts") if isinstance(pack.get("replyDrafts"), list) else []
     prompt_history = pack.get("promptHistory") if isinstance(pack.get("promptHistory"), list) else []
     hook_history = pack.get("hookHistory") if isinstance(pack.get("hookHistory"), dict) else {}
-    summary = {"pack_built": pack.get("built"),
+    summary = {"pack_built": True if pack.get("built") is True else False,
                "prompts": len(prompts),
                "reply_drafts": len(reply_drafts),
-               "posting": pack.get("posting"),
+               "posting": _scrub_recursive(pack.get("posting")),
                "history_source": pack.get("historySource"),
                "history_note": pack.get("historyNote"),
                "prompt_history": len(prompt_history),
@@ -268,7 +495,7 @@ def run(env=None, pack=None, client=None, runners=None,
         summary["supabase"] = {
             "synced": False, "skipped": True,
             "wajah": "GitHub Secret nahi hai: "
-                     + ", ".join(str(x) for x in missing)
+                     + ", ".join(_scrub_secrets(str(x)) for x in missing)
                      + " — pack sirf artifact mein gaya, app mein "
                        "haath se import karna padega. Secret dalte hi "
                        "manual upload khatm ho jayega.",
@@ -282,8 +509,8 @@ def run(env=None, pack=None, client=None, runners=None,
                 "SUPABASE_URL/SERVICE_ROLE secret jaancho",
                 kind="error")
             if isinstance(alert, dict):
-                summary["telegram_alert"] = {
-                    k: v for k, v in alert.items() if k != "payload"}
+                summary["telegram_alert"] = _scrub_recursive({
+                    k: v for k, v in alert.items() if k != "payload"})
             else:
                 summary["telegram_alert"] = {"error": "non-dict alert"}
         except Exception as e:  # noqa: BLE001
@@ -299,12 +526,15 @@ def run(env=None, pack=None, client=None, runners=None,
         try:
             state = client.fetch()
         except Exception as e:  # noqa: BLE001
-            state = {}
             summary["error"] = type(e).__name__
+            summary["supabase"] = {"synced": False}
             _write(summary_path, summary)
             return summary
         if not isinstance(state, dict):
-            state = {}
+            summary["error"] = "fetch returned non-dict state"
+            summary["supabase"] = {"synced": False}
+            _write(summary_path, summary)
+            return summary
     if not isinstance(out_dir, str) or not out_dir:
         out_dir = "output/generation"
     summary["thumbnails"] = _nightly_thumbnails(
@@ -312,15 +542,19 @@ def run(env=None, pack=None, client=None, runners=None,
         runner=thumbnail_runner)
     try:
         state, merge_summary = supabase_sync.merge_pack_into_state(state, pack)
-        if not isinstance(state, dict):
-            state = {}
         if not isinstance(merge_summary, dict):
             merge_summary = {"error": "non-dict merge"}
         summary["merge"] = merge_summary
     except Exception as e:  # noqa: BLE001
         summary["merge"] = {"error": type(e).__name__}
-        if not isinstance(state, dict):
-            state = {}
+        summary["supabase"] = {"synced": False}
+        _write(summary_path, summary)
+        return summary
+    if not isinstance(state, dict):
+        summary["merge"] = {"error": "merge returned non-dict state"}
+        summary["supabase"] = {"synced": False}
+        _write(summary_path, summary)
+        return summary
     # Phase-6 weekly queue anchor: merge ke baad, pehle upsert se
     # pehle — seeded posts usi upsert mein persist hon. Flag exact
     # "true" module khud jaanchta hai; OFF par 0, state untouched.
@@ -374,13 +608,19 @@ def run(env=None, pack=None, client=None, runners=None,
             state, out_dir, env=env, runners=runners, uploader=uploader,
             on_status=lambda st: client.upsert(st))
         if not isinstance(jobs, list):
-            jobs = [j for j in jobs] if jobs else []
+            jobs = [{"generation_status": "blocked",
+                     "note": "run_queued_jobs returned non-list",
+                     "id": "unknown"}]
     except Exception as e:  # noqa: BLE001
-        jobs = [{"generation_status": "blocked", "note": type(e).__name__, "id": "unknown"}]
+        jobs = [{"generation_status": "blocked", "note": type(e).__name__,
+                 "id": "unknown"}]
     # sanitize jobs list
-    jobs = [j if isinstance(j, dict) else {"generation_status": "blocked", "note": "non-dict job", "id": "unknown"} for j in jobs]
-    summary["generation_jobs"] = jobs
-    if env.get("ENSURE_REEL_JOB") == "true" and not any(
+    jobs = [j if isinstance(j, dict) else {"generation_status": "blocked",
+                                            "note": "non-dict job",
+                                            "id": "unknown"}
+            for j in jobs]
+    summary["generation_jobs"] = _scrub_recursive(jobs)
+    if _env_get(env, "ENSURE_REEL_JOB") == "true" and not any(
             str(j.get("generation_status")) == "done"
             and str(j.get("artifact") or "").endswith(".mp4")
             for j in jobs if isinstance(j, dict)):
@@ -393,36 +633,42 @@ def run(env=None, pack=None, client=None, runners=None,
             if not isinstance(extra, list):
                 extra = []
         except Exception as e:  # noqa: BLE001
-            extra = [{"generation_status": "blocked", "note": type(e).__name__, "id": "test-reel-"}]
+            extra = [{"generation_status": "blocked",
+                      "note": type(e).__name__, "id": "test-reel-"}]
         extra = [x for x in extra if isinstance(x, dict)]
         jobs = jobs + [j for j in extra
                        if str(j.get("id") or "").startswith("test-reel-")]
-        summary["generation_jobs"] = jobs
+        summary["generation_jobs"] = _scrub_recursive(jobs)
     # WP11: waiting sach summary mein — count + wajah + on_status error
     _waiting_jobs = [j for j in jobs if str(
         j.get("generation_status") or "").lower().startswith("waiting")]
     summary["waiting_count"] = len(_waiting_jobs)
     summary["waiting_reasons"] = [
         {"id": j.get("id"), "status": j.get("generation_status"),
-         "reason": str(j.get("error") or j.get("note") or "")[:300]}
+         "reason": _scrub_secrets(str(j.get("error") or j.get("note") or ""))[:300]}
         for j in _waiting_jobs]
     summary["on_status_errors"] = [
-        {"id": j.get("id"), "error": str(j.get("on_status_error"))[:200]}
+        {"id": j.get("id"),
+         "error": _scrub_secrets(str(j.get("on_status_error")))[:200]}
         for j in jobs if j.get("on_status_error")]
     # Phase-6 nightly_report wiring — flag exact "true" par hi,
     # scrubbed text summary mein; OFF par kuch nahi judta.
     # Router quotas/conflicts generation_jobs state mein rakhta hai
     # (nightlyRouterSelections) — report ko wahi pass hota hai.
-    if env.get("NIGHTLY_REPORT_ENABLED") == "true":
+    if _env_get(env, "NIGHTLY_REPORT_ENABLED") == "true":
         try:
             import nightly_report as _nr
             _sel = state.get("nightlyRouterSelections") \
                 if isinstance(state, dict) else None
+            try:
+                _env_dict = dict(env)
+            except Exception:
+                _env_dict = {}
             summary["phase6_report"] = _nr.build_text_report(
                 _nr.build_summary(
                     state,
                     selections=_sel if isinstance(_sel, dict) else None,
-                    env=dict(env)))
+                    env=_env_dict))
         except Exception as e:  # noqa: BLE001
             summary["phase6_report_error"] = type(e).__name__
     # Phase-9 shadow harness wiring (batch16): flag exact "1" par hi
@@ -437,23 +683,27 @@ def run(env=None, pack=None, client=None, runners=None,
                                  "verdict": "NOT_EXECUTED",
                                  "error": type(e).__name__,
                                  "publishing_permission": False}
-    if env.get("SHADOW_RUN_ENABLED") == "1":
+    if _env_get(env, "SHADOW_RUN_ENABLED") == "1":
         try:
             import shadow_day_runner as _sdr
-            _plan = _sdr.run_shadow_plan(state, env=dict(env))
+            try:
+                _env_dict = dict(env)
+            except Exception:
+                _env_dict = {}
+            _plan = _sdr.run_shadow_plan(state, env=_env_dict)
             if not isinstance(_plan, dict):
                 _plan = {"verdict": "FAIL",
                          "problems": ["shadow plan non-dict"]}
             _plan["posting_attempts"] = 0
             _plan["publishing_permission"] = False
-            summary["shadow_plan"] = _plan
+            summary["shadow_plan"] = _scrub_recursive(_plan)
             # CAS-safe persist: nightly* key rebase mein local
             # jeet-ta hai, final upsert ise state mein le jayega.
             # Evidence hash-chain yahan nahi banti: run_shadow per-day
             # verdict/repeat/quota deta hi nahi, woh invent karna
             # jhootha saboot hoga — plan jaisa hai waisa persist.
             if isinstance(state, dict):
-                state["nightlyShadowPlan"] = _plan
+                state["nightlyShadowPlan"] = _scrub_recursive(_plan)
         except Exception as e:  # noqa: BLE001
             summary["shadow_plan"] = {
                 "verdict": "FAIL", "error": type(e).__name__,
@@ -466,7 +716,8 @@ def run(env=None, pack=None, client=None, runners=None,
             errors = []
             for x in ledger:
                 if not isinstance(x, dict) or not x.get("ok"):
-                    errors.append(str(x) if not isinstance(x, dict) else "error")
+                    errors.append(_scrub_secrets(
+                        str(x) if not isinstance(x, dict) else "error"))
             summary["generation_ledger"] = {"ok": ok, "errors": errors[:5]}
     except Exception as e:  # noqa: BLE001
         summary["generation_ledger"] = {"error": type(e).__name__}
@@ -475,7 +726,7 @@ def run(env=None, pack=None, client=None, runners=None,
         ar = _areg.sync_state_remote(state, env=env)
         if not isinstance(ar, dict):
             ar = {"ok": 0, "existing": 0, "errors": ["non-dict return"]}
-        summary["asset_registry_db"] = ar
+        summary["asset_registry_db"] = _scrub_recursive(ar)
     except Exception as e:  # noqa: BLE001
         summary["asset_registry_db"] = {"ok": 0, "existing": 0,
                                         "errors": [type(e).__name__]}
@@ -490,28 +741,48 @@ def run(env=None, pack=None, client=None, runners=None,
                     continue
                 if jid in ("", ".", "..") or "/" in jid or "\\" in jid:
                     continue
-                path = os.path.join(out_dir, jid, art)
+                job_dir = os.path.join(out_dir, jid)
+                # Reject symlinked job dir
+                if os.path.islink(job_dir):
+                    continue
+                path = os.path.join(job_dir, art)
+                # Reject symlinked artifact
+                if os.path.islink(path):
+                    continue
                 if os.path.isfile(path):
                     local_files[jid] = path
-    try:
-        from comment_dm_engine import process_approved_replies
-        summary["reply_sends"] = process_approved_replies(state, persist=client.upsert)
-    except Exception as e:  # noqa: BLE001
-        summary["reply_sends"] = [{"status": "failed", "error": type(e).__name__}]
-    try:
-        plans = generation_jobs.posting_plans(
-            state, local_files=local_files, persist=client.upsert)
-        if not isinstance(plans, list):
-            plans = []
-    except Exception as e:  # noqa: BLE001
-        plans = [{"error": type(e).__name__}]
-    summary["posting_plans"] = plans
+    if not _first_upsert_failed:
+        try:
+            from comment_dm_engine import process_approved_replies
+            summary["reply_sends"] = _scrub_recursive(
+                process_approved_replies(state, persist=client.upsert))
+        except Exception as e:  # noqa: BLE001
+            summary["reply_sends"] = [{"status": "failed",
+                                       "error": type(e).__name__}]
+    else:
+        summary["reply_sends"] = [{"status": "skipped",
+                                   "error": "first upsert failed"}]
+    if not _first_upsert_failed:
+        try:
+            plans = generation_jobs.posting_plans(
+                state, local_files=local_files, persist=client.upsert)
+            if not isinstance(plans, list):
+                plans = []
+        except Exception as e:  # noqa: BLE001
+            plans = [{"error": type(e).__name__}]
+    else:
+        plans = [{"error": "first upsert failed — posting plans skipped"}]
+        summary["posting_skipped"] = True
+    summary["posting_plans"] = _scrub_recursive(plans)
     if isinstance(state, dict):
-        state["nightlyPostingPlans"] = [
-            {k: v for k, v in p.items() if k not in ("youtube", "instagram")}
-            | {"youtube_dry_run": (p.get("youtube") if isinstance(p.get("youtube"), dict) else {}).get("dry_run"),
-               "instagram_dry_run": (p.get("instagram") if isinstance(p.get("instagram"), dict) else {}).get("dry_run")}
-            for p in plans if isinstance(p, dict)]
+        if _first_upsert_failed:
+            state["nightlyPostingPlans"] = []
+        else:
+            state["nightlyPostingPlans"] = _scrub_recursive([
+                {k: v for k, v in p.items() if k not in ("youtube", "instagram")}
+                | {"youtube_dry_run": (p.get("youtube") if isinstance(p.get("youtube"), dict) else {}).get("dry_run"),
+                   "instagram_dry_run": (p.get("instagram") if isinstance(p.get("instagram"), dict) else {}).get("dry_run")}
+                for p in plans if isinstance(p, dict)])
     try:
         from telegram_alert import send_alert
         done_n = sum(1 for j in jobs
@@ -519,17 +790,28 @@ def run(env=None, pack=None, client=None, runners=None,
         blocked_n = sum(1 for j in jobs
                         if j.get("generation_status") == "blocked")
         waiting_n = summary.get("waiting_count") or 0
-        posting_allowed = bool(plans and isinstance(plans[0], dict) and plans[0].get("posting_allowed"))
-        alert = send_alert(
-            f"nightly ho gaya: {done_n} job done, {blocked_n} blocked, "
-            f"{waiting_n} waiting, "
-            f"{len(plans)} posting plan "
-            f"({'dry-run' if not posting_allowed else 'asal'})"
-            " — approval ke liye Channel Manager kholo",
-            kind="approval")
+        posting_allowed = any(
+            isinstance(p, dict) and bool(p.get("posting_allowed"))
+            for p in plans
+        )
+        if _first_upsert_failed:
+            alert_text = (
+                f"nightly ho gaya (posting skip: first upsert fail): "
+                f"{done_n} job done, {blocked_n} blocked, "
+                f"{waiting_n} waiting — approval ke liye Channel Manager kholo"
+            )
+        else:
+            alert_text = (
+                f"nightly ho gaya: {done_n} job done, {blocked_n} blocked, "
+                f"{waiting_n} waiting, "
+                f"{len(plans)} posting plan "
+                f"({'dry-run' if not posting_allowed else 'asal'})"
+                " — approval ke liye Channel Manager kholo"
+            )
+        alert = send_alert(alert_text, kind="approval")
         if isinstance(alert, dict):
-            summary["telegram_alert"] = {
-                k: v for k, v in alert.items() if k != "payload"}
+            summary["telegram_alert"] = _scrub_recursive({
+                k: v for k, v in alert.items() if k != "payload"})
         else:
             summary["telegram_alert"] = {"error": "non-dict alert"}
     except Exception as e:  # noqa: BLE001
@@ -543,8 +825,8 @@ def run(env=None, pack=None, client=None, runners=None,
             "final_upsert_ok": True,
             "first_upsert_error": summary.get("upsert_error"),
             "state_id": getattr(client, "state_id", None),
-                               "state_row_source": getattr(client, "row_source", None),
-                               "updated_at": state.get("updatedAt") if isinstance(state, dict) else None}
+            "state_row_source": getattr(client, "row_source", None),
+            "updated_at": state.get("updatedAt") if isinstance(state, dict) else None}
         if isinstance(_up, dict) and _up.get("cas_retries"):
             summary["supabase"]["cas_retries"] = _up["cas_retries"]
             summary["supabase"]["rebase_notes"] = _up.get("rebase_notes") or []
@@ -560,11 +842,18 @@ def _write(path, data):
         return
     if os.path.islink(path):
         return
-    try:
-        payload = json.dumps(data, ensure_ascii=False, indent=2)
-    except Exception:
-        return
     directory = os.path.dirname(os.path.abspath(path)) or "."
+    if os.path.islink(directory):
+        return
+    data = _scrub_recursive(data)
+    try:
+        payload = json.dumps(data, ensure_ascii=False, indent=2,
+                             allow_nan=False)
+    except (ValueError, TypeError):
+        payload = json.dumps(
+            {"write_error": "non-serializable data (NaN/inf)",
+             "data_scrubbed": True},
+            ensure_ascii=False, indent=2)
     fd, tmp = tempfile.mkstemp(dir=directory, suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -579,3 +868,4 @@ def _write(path, data):
 if __name__ == "__main__":
     result = run()
     print(json.dumps(result, ensure_ascii=False, indent=2))
+

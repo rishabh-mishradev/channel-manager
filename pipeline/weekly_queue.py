@@ -1,60 +1,62 @@
 """
 pipeline/weekly_queue.py
-Weekly queue planner — Phase 6 Bulk 3.
+Weekly queue planner — Phase 6 Bulk 3 (hardened).
 
-Contract (Bulk 2 + Bulk 3):
+Contract (Bulk 2 + Bulk 3 + hardening):
   - FLAG_NAME = "WEEKLY_QUEUE_ENABLED"; only exact lowercase "true" enables
     (case-sensitive; "True"/"TRUE"/" TRUE " all rejected).
   - env None -> os.environ; env={} -> no flag; non-Mapping -> fail-closed ([]).
   - IST (UTC+5:30) ISO week key zero-padded "2026-W51".
-  - WEEKLY_TARGETS: snap shayari 3, comedy 4, song_master 1; editing reels 6;
-    ramtech reels 6 (total 20).
+  - WEEKLY_TARGETS and SONG_DERIVATIVES are public read-only snapshots; internal
+    canonical targets are private and immutable.
   - Song derivatives metadata ["song_teaser_ig","song_long_yt"] are attached to
     song_master jobs, NOT separate jobs.
   - Deterministic job ids. compute_weekly_plan / apply_weekly_plan are pure;
     apply_weekly_plan is idempotent (no duplicate ids).
   - Malformed state []/0 -> empty plan. No I/O, no network.
-
-Bulk 3 fixes:
-  - _collect_existing handles real item shapes:
-      {"id":..., "channel":"snap", "generation_kind":"song_reel",
-       "reel_kind":"song", "requested_at":"2026-12-15"}
-      {"generation_kind":"reel", "reel_kind":"shayari",
-       "requested_at":"2026-12-15"}
-      + legacy bulk2 shape {"kind":..., "requested_at": <float>}
-  - requested_at accepted as: float epoch, "YYYY-MM-DD" date-string (IST calendar),
-    ISO datetime string (Z or +05:30).
-  - Invalid/missing/bool/NaN requested_at -> item skipped, no crash.
-  - Unknown/missing channel -> item skipped (unless inferable).
-  - Same id in posts and generation_jobs counted once (dedupe by id).
-  - Blocked/failed/error/retry status items are NOT counted as existing.
-    queued/running/done/rendered/uploaded/WAITING_* are counted.
-    generation_status wins over status.
-  - _generate_job emits real shape with correct generation_kind/reel_kind,
-    IST date-string requested_at, and legacy "kind" for compatibility.
-  - Song master jobs carry WAITING_FOR_LYRICS status; no lyric lookup in compute.
-  - apply_weekly_plan appends to state["posts"] (bulk2 contract; ensure_*
-    also seed posts). Idempotent via id dedupe across posts + generation_jobs.
+  - Hardening:
+      * Items without a valid id (non-empty str without whitespace/control/bidi,
+        or int not bool) are never counted as existing.
+      * Status must be a non-empty string from a whitelist (queued/running/done/
+        rendered/uploaded/WAITING_*); blocked/failed/error/retry are excluded.
+        Unknown non-empty statuses do NOT count. generation_status overrides
+        status unless blank.
+      * Dedupe by id only among items that are in the current week and pass
+        status/date filters; all valid ids are reserved for slot allocation.
+      * requested_at must be a strict zero-padded YYYY-MM-DD real date (or
+        epoch/ISO datetime); future dates (after IST today) do not count.
+      * Channel/kind fields are stripped/lowered; bidi/control characters are
+        rejected (any field containing them makes the item unclassifiable).
+      * All external lookups (env/state) are exception-safe; invalid now values
+        (bool/NaN/inf/huge/str) fail-closed to []/0.
+      * apply_weekly_plan never replaces non-list 'posts' and never crashes on
+        immutable mappings; returns 0 in those cases.
 """
 
 import os
 import math
 import datetime
+import unicodedata
 from collections.abc import Mapping
 
 # ---------------------------------------------------------------------------
-# Public constants
+# Public constants (read-only snapshots)
 # ---------------------------------------------------------------------------
 
 FLAG_NAME = "WEEKLY_QUEUE_ENABLED"
 
-WEEKLY_TARGETS = {
+# Internal canonical targets (immutable by convention, never exposed)
+_WEEKLY_TARGETS = {
     "snap": {"shayari": 3, "comedy": 4, "song_master": 1},
     "editing": {"reels": 6},
     "ramtech": {"reels": 6},
 }
 
-SONG_DERIVATIVES = ["song_teaser_ig", "song_long_yt"]
+_SONG_DERIVATIVES = ("song_teaser_ig", "song_long_yt")
+
+# Public copies – tampering with these does NOT affect planning.
+WEEKLY_TARGETS = {k: dict(v) for k, v in _WEEKLY_TARGETS.items()}
+SONG_DERIVATIVES = list(_SONG_DERIVATIVES)
 
 # ---------------------------------------------------------------------------
 # Internal helpers
@@ -63,20 +65,99 @@ SONG_DERIVATIVES = ["song_teaser_ig", "song_long_yt"]
 _IST_TZ = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 _SUFFIX_LIST_NAMES = ("posts", "generation_jobs")
 _BLOCKED_STATUSES = frozenset({"blocked", "failed", "error", "retry"})
+# Real status shapes (verified vs app.js STAGES + generation_jobs allowed set,
+# 15 Dec apply): bare "waiting", "generated", and editorial MAKING/READY/
+# APPROVED/POSTED/ANALYSED/IMPROVE posts are existing content. IDEA/SCRIPT
+# are not counted (generation still needed); QA_FAILED is not counted.
+_GOOD_STATUSES = frozenset({
+    "queued", "running", "done", "rendered", "uploaded",
+    "waiting", "generated", "making", "ready", "approved",
+    "posted", "analysed", "improve",
+})
+
+
+def _safe_get(mapping, key, default=None):
+    """Return mapping[key] or default if key missing or mapping.get raises."""
+    try:
+        return mapping.get(key, default)
+    except Exception:
+        return default
+
+
+def _has_bidi_or_control(s):
+    """Return True if s contains any bidi, control, or zero-width character."""
+    for ch in s:
+        cat = unicodedata.category(ch)
+        if cat.startswith('C') or cat in ('Zl', 'Zp'):
+            return True
+    return False
+
+
+def _is_valid_id(item_id):
+    """
+    Return True if item_id is a valid id:
+      - int (not bool)
+      - str that after stripping is non-empty and contains no whitespace,
+        control, or bidi characters.
+    """
+    if isinstance(item_id, bool):
+        return False
+    if isinstance(item_id, int):
+        return True
+    if isinstance(item_id, str):
+        s = item_id.strip()
+        if not s:
+            return False
+        for ch in s:
+            if ch.isspace():
+                return False
+            cat = unicodedata.category(ch)
+            if cat.startswith('C') or cat in ('Zl', 'Zp'):
+                return False
+        return True
+    return False
+
+
+def _clean_str(value):
+    """Strip, lowercase, and reject whitespace/control/bidi; return None if invalid."""
+    if not isinstance(value, str):
+        return None
+    s = value.strip().lower()
+    if not s:
+        return None
+    for ch in s:
+        if ch.isspace():
+            return None
+        cat = unicodedata.category(ch)
+        if cat.startswith('C') or cat in ('Zl', 'Zp'):
+            return None
+    return s
 
 
 def _ist_now(now):
-    """Return a timezone-aware IST datetime from any accepted 'now' form."""
+    """
+    Return an IST-aware datetime for a valid 'now' input, else None.
+    Valid: None (current time), datetime (aware or naive UTC), int/float epoch
+    (not bool, not NaN/inf, within range).
+    """
     if now is None:
-        now = datetime.datetime.now(datetime.timezone.utc)
-    if isinstance(now, (int, float)) and not isinstance(now, bool):
-        now = datetime.datetime.fromtimestamp(now, tz=datetime.timezone.utc)
-    elif isinstance(now, datetime.datetime):
-        if now.tzinfo is None:
-            now = now.replace(tzinfo=datetime.timezone.utc)
-    else:
-        now = datetime.datetime.now(datetime.timezone.utc)
-    return now.astimezone(_IST_TZ)
+        return datetime.datetime.now(datetime.timezone.utc).astimezone(_IST_TZ)
+    if isinstance(now, bool):
+        return None
+    if isinstance(now, datetime.datetime):
+        dt = now
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        return dt.astimezone(_IST_TZ)
+    if isinstance(now, (int, float)):
+        if math.isnan(now) or math.isinf(now):
+            return None
+        try:
+            dt = datetime.datetime.fromtimestamp(now, tz=datetime.timezone.utc)
+        except (OverflowError, ValueError, OSError):
+            return None
+        return dt.astimezone(_IST_TZ)
+    return None
 
 
 def _iso_week_key(ist_dt):
@@ -99,9 +180,9 @@ def _parse_requested_at(value):
 
     Accepts:
       - int/float epoch (seconds since Unix epoch)
-      - "YYYY-MM-DD" string (treated as IST calendar date)
+      - "YYYY-MM-DD" string (strict, zero-padded, real date, no bidi/control)
       - ISO datetime string: "2026-12-15T10:00:00.000Z" or "+05:30" offset
-    Rejects: None, bool, NaN, inf, unparseable strings.
+    Rejects: None, bool, NaN, inf, unparseable strings, bidi/control.
     """
     if value is None or isinstance(value, bool):
         return None, False
@@ -116,15 +197,23 @@ def _parse_requested_at(value):
         return ist_dt.strftime("%Y-%m-%d"), True
     if isinstance(value, str):
         s = value.strip()
-        # "YYYY-MM-DD" -> IST calendar date
+        # Reject bidi/control characters
+        if _has_bidi_or_control(s):
+            return None, False
+        # Strict date-only format
+        if len(s) == 10 and s[4] == '-' and s[7] == '-':
+            try:
+                datetime.datetime.strptime(s, "%Y-%m-%d")
+                return s, True
+            except ValueError:
+                pass
+        # ISO datetime string: strict zero-padded date + 'T' separator only
+        # (fromisoformat alone would accept "20261215" / "2026-W51-2").
+        if not (len(s) > 11 and s[4] == '-' and s[7] == '-'
+                and s[10] == 'T' and s[:10].replace('-', '').isdigit()):
+            return None, False
         try:
-            datetime.datetime.strptime(s, "%Y-%m-%d")
-            return s, True
-        except ValueError:
-            pass
-        # ISO datetime string
-        try:
-            iso_s = s.replace("Z", "+00:00")
+            iso_s = s[:-1] + "+00:00" if s.endswith("Z") else s
             dt = datetime.datetime.fromisoformat(iso_s)
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=datetime.timezone.utc)
@@ -136,18 +225,28 @@ def _parse_requested_at(value):
 
 
 def _status_allowed(status):
-    """Return True if item status counts as existing (not blocked/failed)."""
-    if status is None:
-        return True
+    """
+    Return True if status is a non-empty string that is in the whitelist
+    (queued/running/done/rendered/uploaded/WAITING_*) and not blocked.
+    """
     if not isinstance(status, str):
-        return True
-    if status.lower() in _BLOCKED_STATUSES:
         return False
-    return True
+    s = status.strip().lower()
+    if not s:
+        return False
+    if s in _BLOCKED_STATUSES:
+        return False
+    if s in _GOOD_STATUSES or s.startswith("waiting_"):
+        return True
+    return False
 
 
-def _get_str_lower(value):
-    return value.lower() if isinstance(value, str) else None
+def _get_effective_status(item):
+    """Return generation_status if non-empty string, else status."""
+    gen = _safe_get(item, "generation_status")
+    if isinstance(gen, str) and gen.strip():
+        return gen
+    return _safe_get(item, "status")
 
 
 def _classify_item(item):
@@ -164,14 +263,25 @@ def _classify_item(item):
       ramtech + (reel_kind ramtech OR generation_kind reel) -> ('ramtech','reels')
       Legacy bulk2 "kind" field also accepted.
       Channel may be inferred from kind/reel_kind when missing.
+      All string fields are stripped/lowered; bidi/control rejected.
     """
     if not isinstance(item, Mapping):
         return None
 
-    channel = _get_str_lower(item.get("channel"))
-    generation_kind = _get_str_lower(item.get("generation_kind"))
-    reel_kind = _get_str_lower(item.get("reel_kind"))
-    kind = _get_str_lower(item.get("kind"))
+    # Raw values – reject if any contains bidi/control/zero-width
+    raw_channel = _safe_get(item, "channel")
+    raw_generation_kind = _safe_get(item, "generation_kind")
+    raw_reel_kind = _safe_get(item, "reel_kind")
+    raw_kind = _safe_get(item, "kind")
+
+    for raw in (raw_channel, raw_generation_kind, raw_reel_kind, raw_kind):
+        if isinstance(raw, str) and _has_bidi_or_control(raw):
+            return None
+
+    channel = _clean_str(raw_channel)
+    generation_kind = _clean_str(raw_generation_kind)
+    reel_kind = _clean_str(raw_reel_kind)
+    kind = _clean_str(raw_kind)
 
     # Infer channel from reel_kind / generation_kind / kind if absent
     if channel is None:
@@ -222,40 +332,40 @@ def _classify_item(item):
 
 def _collect_all_ids(state):
     """
-    Return a set of all hashable IDs found in posts and generation_jobs.
-    Unhashable IDs (e.g. lists) are ignored (not added, no crash).
+    Return a set of all valid ids found in posts and generation_jobs.
+    Invalid/unhashable ids are ignored (not added, no crash).
     """
     ids = set()
     if not isinstance(state, Mapping):
         return ids
     for list_name in _SUFFIX_LIST_NAMES:
-        lst = state.get(list_name)
+        lst = state.get(list_name)  # direct access – exceptions propagate
         if not isinstance(lst, list):
             continue
         for item in lst:
             if not isinstance(item, Mapping):
                 continue
-            item_id = item.get("id")
-            if item_id is None:
+            item_id = _safe_get(item, "id")
+            if not _is_valid_id(item_id):
                 continue
+            # Normalize string ids by stripping
+            if isinstance(item_id, str):
+                item_id = item_id.strip()
             try:
-                # Test hashability
                 hash(item_id)
             except TypeError:
-                continue  # unhashable -> ignore
+                continue
             ids.add(item_id)
     return ids
 
 
 def _collect_existing(state, ist_now):
     """
-    Count items per bucket that exist within the current IST week.
+    Count items per bucket that exist within the current IST week and are not
+    future-dated. Only items with valid ids and allowed statuses count.
+    Dedupe by id among counted items.
 
     Returns dict {(channel, kind): count}.
-    Idempotent dedupe via item id across posts + generation_jobs.
-    Items with blocked/failed/error/retry status are ignored.
-    Items with invalid/missing requested_at are ignored.
-    Items with unhashable ids are ignored (not counted, no crash).
     """
     buckets = {}
     seen_ids = set()
@@ -264,46 +374,48 @@ def _collect_existing(state, ist_now):
         return buckets
 
     current_week = _iso_week_key(ist_now)
+    today_str = ist_now.strftime("%Y-%m-%d")
 
     for list_name in _SUFFIX_LIST_NAMES:
-        lst = state.get(list_name)
+        lst = state.get(list_name)  # direct access – exceptions propagate
         if not isinstance(lst, list):
             continue
         for item in lst:
             if not isinstance(item, Mapping):
                 continue
 
-            item_id = item.get("id")
+            item_id = _safe_get(item, "id")
+            if not _is_valid_id(item_id):
+                continue
+            if isinstance(item_id, str):
+                item_id = item_id.strip()
 
-            # status: generation_status first, then status
-            status = item.get("generation_status")
-            if status is None:
-                status = item.get("status")
+            # Status check
+            status = _get_effective_status(item)
             if not _status_allowed(status):
                 continue
 
-            # dedupe by id (skip unhashable ids)
-            if item_id is not None:
-                try:
-                    if item_id in seen_ids:
-                        continue
-                    seen_ids.add(item_id)
-                except TypeError:
-                    # unhashable id -> treat as malformed, skip item
-                    continue
-
-            # parse + validate requested_at
-            date_str, valid = _parse_requested_at(item.get("requested_at"))
+            # Parse requested_at
+            date_str, valid = _parse_requested_at(_safe_get(item, "requested_at"))
             if not valid:
                 continue
 
-            # week filter
+            # Week filter
             if _week_key_from_date_str(date_str) != current_week:
                 continue
 
+            # Future-dated items do not count
+            if date_str > today_str:
+                continue
+
+            # Dedupe by id among counted items only: an unclassifiable
+            # first occurrence must not block a classifiable duplicate.
+            if item_id in seen_ids:
+                continue
             bucket = _classify_item(item)
             if bucket is None:
                 continue
+            seen_ids.add(item_id)
 
             buckets[bucket] = buckets.get(bucket, 0) + 1
 
@@ -329,7 +441,7 @@ def _generate_job(channel, kind, week_key, date_str, slot):
     elif channel == "snap" and kind == "song_master":
         generation_kind, reel_kind, kind_field = "song_reel", "song", "song_master"
         job_status = "WAITING_FOR_LYRICS"
-        derivatives = list(SONG_DERIVATIVES)
+        derivatives = list(_SONG_DERIVATIVES)
     elif channel == "editing" and kind == "reels":
         generation_kind, reel_kind, kind_field = "reel", "editing", "reels"
         job_status = "queued"
@@ -367,49 +479,55 @@ def compute_weekly_plan(state, env=None, now=None):
     - env must be a Mapping; env=None -> os.environ; non-Mapping -> fail-closed.
     - Flag must be exactly lowercase "true" (case-sensitive; "True"/"TRUE" rejected).
     - now is an optional UTC datetime, float epoch, or none (uses current time).
-
-    Slot allocation: for each bucket, the smallest slot >= 0 whose generated ID
-    is not already present in state (posts + generation_jobs, any status/week)
-    and not already used earlier in this plan is selected.
+      Invalid now values -> [].
+    - Slot allocation: for each bucket, the smallest slot >= 0 whose generated ID
+      is not already present in state (posts + generation_jobs, any status/week)
+      and not already used earlier in this plan is selected.
     """
-    if not isinstance(state, Mapping):
+    try:
+        if not isinstance(state, Mapping):
+            return []
+
+        if env is None:
+            env = os.environ
+        if not isinstance(env, Mapping):
+            return []
+
+        flag_value = env.get(FLAG_NAME, "")  # direct access – exceptions propagate
+        if not isinstance(flag_value, str) or flag_value != "true":
+            return []
+
+        ist_now = _ist_now(now)
+        if ist_now is None:
+            return []
+
+        week_key = _iso_week_key(ist_now)
+        date_str = ist_now.strftime("%Y-%m-%d")
+
+        existing = _collect_existing(state, ist_now)
+        reserved_ids = _collect_all_ids(state)
+
+        plan = []
+        plan_ids = set()
+        for channel, kinds in _WEEKLY_TARGETS.items():
+            for kind, target in kinds.items():
+                existing_count = existing.get((channel, kind), 0)
+                needed = target - existing_count
+                if needed <= 0:
+                    continue
+                slot = 0
+                generated = 0
+                while generated < needed:
+                    candidate_id = f"{channel}-{kind}-{week_key}-{slot}"
+                    if candidate_id not in reserved_ids and candidate_id not in plan_ids:
+                        plan.append(_generate_job(channel, kind, week_key,
+                                                  date_str, slot))
+                        plan_ids.add(candidate_id)
+                        generated += 1
+                    slot += 1
+        return plan
+    except Exception:
         return []
-
-    if env is None:
-        env = os.environ
-    if not isinstance(env, Mapping):
-        return []
-
-    flag_value = env.get(FLAG_NAME, "")
-    if not isinstance(flag_value, str) or flag_value != "true":
-        return []
-
-    ist_now = _ist_now(now)
-    week_key = _iso_week_key(ist_now)
-    date_str = ist_now.strftime("%Y-%m-%d")
-
-    existing = _collect_existing(state, ist_now)
-    reserved_ids = _collect_all_ids(state)
-
-    plan = []
-    plan_ids = set()
-    for channel, kinds in WEEKLY_TARGETS.items():
-        for kind, target in kinds.items():
-            existing_count = existing.get((channel, kind), 0)
-            needed = target - existing_count
-            if needed <= 0:
-                continue
-            slot = 0
-            generated = 0
-            while generated < needed:
-                candidate_id = f"{channel}-{kind}-{week_key}-{slot}"
-                if candidate_id not in reserved_ids and candidate_id not in plan_ids:
-                    plan.append(_generate_job(channel, kind, week_key,
-                                              date_str, slot))
-                    plan_ids.add(candidate_id)
-                    generated += 1
-                slot += 1
-    return plan
 
 
 def apply_weekly_plan(state, env=None, now=None):
@@ -419,40 +537,53 @@ def apply_weekly_plan(state, env=None, now=None):
     Returns the number of jobs actually added (0 if already present).
     Idempotent: calling twice on the same state adds nothing the second time.
     Malformed state ([], 0, None, non-Mapping) -> 0, no crash.
-    If state['posts'] is missing/not a list, a new list is created
-    (only when state is a Mapping).
+    If state['posts'] exists and is not a list -> return 0 without modifying.
+    If state is immutable and cannot be assigned -> return 0.
     """
-    if not isinstance(state, Mapping):
+    try:
+        if not isinstance(state, Mapping):
+            return 0
+
+        plan = compute_weekly_plan(state, env, now)
+        if not plan:
+            return 0
+
+        # Check if 'posts' exists and is not a list -> do not mutate
+        posts = state.get("posts")  # direct access – exceptions propagate
+        if posts is not None and not isinstance(posts, list):
+            return 0
+
+        existing_ids = set()
+        for list_name in _SUFFIX_LIST_NAMES:
+            lst = state.get(list_name)  # direct access – exceptions propagate
+            if isinstance(lst, list):
+                for item in lst:
+                    if isinstance(item, Mapping):
+                        iid = _safe_get(item, "id")
+                        if not _is_valid_id(iid):
+                            continue
+                        if isinstance(iid, str):
+                            iid = iid.strip()
+                        try:
+                            hash(iid)
+                        except TypeError:
+                            continue
+                        existing_ids.add(iid)
+
+        # If posts is missing, try to create it; if immutable, catch and return 0
+        if posts is None:
+            try:
+                state["posts"] = []
+                posts = state["posts"]
+            except Exception:
+                return 0
+
+        added = 0
+        for job in plan:
+            if job["id"] not in existing_ids:
+                posts.append(job)
+                existing_ids.add(job["id"])
+                added += 1
+        return added
+    except Exception:
         return 0
-
-    plan = compute_weekly_plan(state, env, now)
-    if not plan:
-        return 0
-
-    existing_ids = set()
-    for list_name in _SUFFIX_LIST_NAMES:
-        lst = state.get(list_name)
-        if isinstance(lst, list):
-            for item in lst:
-                if isinstance(item, Mapping):
-                    iid = item.get("id")
-                    if iid is None:
-                        continue
-                    try:
-                        hash(iid)
-                    except TypeError:
-                        continue  # unhashable -> ignore
-                    existing_ids.add(iid)
-
-    posts = state.get("posts")
-    if not isinstance(posts, list):
-        posts = []
-        state["posts"] = posts
-
-    added = 0
-    for job in plan:
-        if job["id"] not in existing_ids:
-            posts.append(job)
-            existing_ids.add(job["id"])
-            added += 1
-    return added

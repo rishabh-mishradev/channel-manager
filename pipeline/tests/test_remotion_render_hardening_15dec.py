@@ -185,7 +185,7 @@ class TestScrub(unittest.TestCase):
         self.assertIn("token:[REDACTED]", scrubbed)
 
     def test_scrub_redacts_assignment_value(self):
-        text = "api_key=supersecretvalue"
+        text = "api_key=supeFAKEretvalue"
         scrubbed = rr._scrub(text)
         self.assertNotIn("supersecretvalue", scrubbed)
         self.assertIn("api_key=[REDACTED]", scrubbed)

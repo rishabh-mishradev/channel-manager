@@ -230,6 +230,32 @@ def test_four_markers_fail():
     print("PASS: 4 marker fail")
 
 
+def test_fake_fixture_only_in_tests():
+    fake = "gsk_" + "FAKE" + "12345678901234567890"
+    real_shape = "gsk_" + "abcd1234efgh5678ijkl9012"
+    # FAKE wala shape test fixture mein allow
+    with tempfile.TemporaryDirectory() as td:
+        repo = Path(td) / "repo"; repo.mkdir(); make_repo(repo)
+        d = repo / "pipeline" / "tests"; d.mkdir(parents=True)
+        (d / "test_x_15dec.py").write_text(f'X = "{fake}"\n')
+        code, out = run_scanner(repo)
+        assert code == 0, f"FAKE fixture test mein pakda gaya: {out!r}"
+    # bina FAKE wala shape test fixture mein bhi pakda jaye
+    with tempfile.TemporaryDirectory() as td:
+        repo = Path(td) / "repo"; repo.mkdir(); make_repo(repo)
+        d = repo / "pipeline" / "tests"; d.mkdir(parents=True)
+        (d / "test_x_15dec.py").write_text(f'X = "{real_shape}"\n')
+        code, out = run_scanner(repo)
+        assert code == 1 and "groq_api_key" in out, out
+    # FAKE wala shape asal code file mein bhi pakda jaye
+    with tempfile.TemporaryDirectory() as td:
+        repo = Path(td) / "repo"; repo.mkdir(); make_repo(repo)
+        (repo / "src" / "cfg.py").write_text(f'X = "{fake}"\n')
+        code, out = run_scanner(repo)
+        assert code == 1 and "groq_api_key" in out, out
+    print("PASS: FAKE fixture sirf test file mein, baaki sab pakda")
+
+
 def main():
     print("=== secret_scan_guard tests ===")
     test_clean_repo()
@@ -244,6 +270,7 @@ def main():
     test_test_word_line_still_caught()
     test_timestamp_token_allowed()
     test_four_markers_fail()
+    test_fake_fixture_only_in_tests()
     print("\nAll tests passed.")
     return 0
 

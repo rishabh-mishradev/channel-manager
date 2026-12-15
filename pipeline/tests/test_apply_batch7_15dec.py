@@ -37,10 +37,13 @@ def main():
             raise RuntimeError("route down")
         return fn
     old_routes = gen_images.ROUTES
+    old_known = dict(gen_images._KNOWN_ROUTE_FNS)
     gen_images.ROUTES = [("cloudflare", fake("cloudflare")),
                          ("zhipu", fake("zhipu")),
                          ("pollinations", fake("pollinations")),
                          ("ovh-sdxl", fake("ovh-sdxl"))]
+    # batch22: tamper-identity jaanch — test fake known table mein bhi
+    gen_images._KNOWN_ROUTE_FNS.update(dict(gen_images.ROUTES))
     os.environ.pop("REEL_FACTORY_DRAFT_ROUTES", None)
     try:
         with tempfile.TemporaryDirectory() as d:
@@ -50,6 +53,8 @@ def main():
                 pass
     finally:
         gen_images.ROUTES = old_routes
+        gen_images._KNOWN_ROUTE_FNS.clear()
+        gen_images._KNOWN_ROUTE_FNS.update(old_known)
     ok("draft route call nahi hue", calls == ["cloudflare", "zhipu"])
 
     # WP2b geometry

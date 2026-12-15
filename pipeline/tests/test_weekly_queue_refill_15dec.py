@@ -18,7 +18,8 @@ def shayari_plan(state):
 
 def manual(iid, status="done", when="2026-12-15"):
     item = {"channel": "snap", "reel_kind": "shayari",
-            "requested_at": when, "generation_status": status}
+            "requested_at": when, "generation_status": status,
+            "status": status}
     if iid is not Ellipsis:
         item["id"] = iid
     return item
@@ -87,10 +88,12 @@ class WeeklyQueueRefillTests(unittest.TestCase):
                  "generation_jobs": [{"id": {"a": 1}}]}
         self.assertEqual(w.apply_weekly_plan(state, ENV, NOW), 20)
 
-    def test_int_id_dedupe_and_none_id_counts(self):
+    def test_int_id_dedupe_and_none_id_ignored(self):
+        # Hardened (batch22): bina valid id wala item existing nahi gina
+        # jata — int 7 dedupe = 1 existing, no-id ignored, needed 2.
         state = {"posts": [manual(7), manual(7), manual(Ellipsis)],
                  "generation_jobs": []}
-        self.assertEqual(len(shayari_plan(state)), 1)
+        self.assertEqual(len(shayari_plan(state)), 2)
 
     def test_other_week_id_reserved(self):
         state = {"posts": [manual("snap-shayari-2026-W51-0",

@@ -199,7 +199,11 @@ def t_gen_images_sidecar():
     Image.new("RGB", (540, 960), (200, 30, 30)).save(buf, "JPEG")
     data = buf.getvalue()
     orig = gen_images.ROUTES
-    gen_images.ROUTES = [("cloudflare", lambda prompt, seed=42: data)]
+    orig_known = dict(gen_images._KNOWN_ROUTE_FNS)
+    fake_fn = lambda prompt, seed=42: data
+    gen_images.ROUTES = [("cloudflare", fake_fn)]
+    # batch22: tamper-identity jaanch — test fake known table mein bhi
+    gen_images._KNOWN_ROUTE_FNS["cloudflare"] = fake_fn
     try:
         with tempfile.TemporaryDirectory() as d:
             out = os.path.join(d, "img.jpg")
@@ -212,6 +216,8 @@ def t_gen_images_sidecar():
             assert open(out + ".route").read() == "cloudflare"
     finally:
         gen_images.ROUTES = orig
+        gen_images._KNOWN_ROUTE_FNS.clear()
+        gen_images._KNOWN_ROUTE_FNS.update(orig_known)
 
 
 def t_template_waiting_and_remotion():
