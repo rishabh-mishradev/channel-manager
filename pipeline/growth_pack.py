@@ -1,3 +1,4 @@
+# growth_pack.py
 """#26/#27 YT + IG growth checklist automation — code pack generator.
 
 API connect hone par yahi pack seedha upload payload banega; tab tak
@@ -9,6 +10,7 @@ copy-paste pack. Niyam pakke:
 """
 import math
 import re
+import unicodedata
 
 from brand_bible import channel_brand
 
@@ -24,15 +26,43 @@ _MAX_ALT_LEN = 500
 _MAX_DM_TEXT = 1000
 _MAX_SEG_TITLE = 100
 _MAX_SEG_START = 86400
+_MAX_ID_LEN = 32
+_YT_TAG_BUDGET = 500
 
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
+_CTRL_RE_NONL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+_BIDI_RE = re.compile(r"[\u202a-\u202e\u2066-\u2069]")
+_SECRET_PATTERNS = [
+    re.compile(r"(?i)api[_-]?key\s*=\s*\S+"),
+    re.compile(r"(?i)secret\s*=\s*\S+"),
+    re.compile(r"(?i)password\s*=\s*\S+"),
+    re.compile(r"(?i)token\s*=\s*\S+"),
+    re.compile(r"(?i)bearer\s+\S+"),
+]
+_PHONE_RE = re.compile(r"(?<!\d)\+?\d[\d\s\-()]{6,}\d(?!\d)")
+_URL_RE = re.compile(r"(?i)\bhttps?://\S+|www\.\S+")
 _FULLWIDTH_DIGITS = str.maketrans("０１２３４５６７８９", "0123456789")
+
+
+def _is_allowed_tag_char(ch):
+    """Allow letters (incl. Devanagari), digits, underscore, and combining marks."""
+    if ch == "_":
+        return True
+    cat = unicodedata.category(ch)
+    return cat.startswith("L") or cat.startswith("N") or cat.startswith("M")
 
 
 def _ensure_channel(channel):
     if type(channel) is not str or channel not in _VALID_CHANNELS:
         raise ValueError("channel galat hai — sirf snap/ramtech/editing chalega")
     return channel
+
+
+def _has_secret_pattern(value):
+    for pat in _SECRET_PATTERNS:
+        if pat.search(value):
+            return True
+    return False
 
 
 def _ensure_text(value, field, max_len, allow_newline=False):
@@ -42,10 +72,18 @@ def _ensure_text(value, field, max_len, allow_newline=False):
         raise ValueError(f"{field} khaali nahi ho sakta")
     if len(value) > max_len:
         raise ValueError(f"{field} {max_len} akshar se zyada nahi ho sakta")
-    if _CTRL_RE.search(value):
-        raise ValueError(f"{field} mein control characters nahi ho sakte")
-    if not allow_newline and "\n" in value:
-        raise ValueError(f"{field} ek line mein hona chahiye")
+    if allow_newline:
+        if _CTRL_RE_NONL.search(value):
+            raise ValueError(f"{field} mein control characters nahi ho sakte")
+    else:
+        if _CTRL_RE.search(value):
+            raise ValueError(f"{field} mein control characters nahi ho sakte")
+        if "\n" in value:
+            raise ValueError(f"{field} ek line mein hona chahiye")
+    if _BIDI_RE.search(value):
+        raise ValueError(f"{field} mein bidi characters nahi ho sakte")
+    if _has_secret_pattern(value):
+        raise ValueError(f"{field} mein secret pattern nahi ho sakta")
     return value
 
 
@@ -56,16 +94,41 @@ def _ensure_clean_hash(value, field):
         raise ValueError(f"{field} {_MAX_KW_LEN} akshar se zyada nahi ho sakta")
     if _CTRL_RE.search(value) or "\n" in value:
         raise ValueError(f"{field} mein control characters/CRLF nahi ho sakte")
+    if _BIDI_RE.search(value):
+        raise ValueError(f"{field} mein bidi characters nahi ho sakte")
+    if _has_secret_pattern(value):
+        raise ValueError(f"{field} mein secret pattern nahi ho sakta")
     cleaned = value.lstrip("#").strip().replace(" ", "").replace("\t", "")
     if not cleaned:
         raise ValueError(f"{field} sirf hashtag nahi ho sakta")
+    for ch in cleaned:
+        if not _is_allowed_tag_char(ch):
+            raise ValueError(f"{field} mein sirf akshar/ank/underscore/matra ho sakte hain")
     return cleaned
+
+
+def _default_keywords_from_topic(topic):
+    """Split topic into clean words (each <=50, only allowed chars)."""
+    words = topic.split()
+    result = []
+    seen = set()
+    for w in words:
+        if len(w) > _MAX_KW_LEN:
+            w = w[:_MAX_KW_LEN]
+        try:
+            k = _ensure_clean_hash(w, "keyword")
+        except ValueError:
+            continue
+        if k.lower() not in seen:
+            seen.add(k.lower())
+            result.append(k)
+    return result
 
 
 def _clean_keywords(keywords, topic, brand_name):
     raw = []
     if keywords is None:
-        raw = [topic, brand_name, "hindi", "hinglish"]
+        raw = _default_keywords_from_topic(topic) + [brand_name, "hindi", "hinglish"]
     elif isinstance(keywords, (list, tuple)):
         raw = list(keywords)
     else:
@@ -79,7 +142,17 @@ def _clean_keywords(keywords, topic, brand_name):
             continue
         seen.add(k.lower())
         cleaned.append(k)
-    return cleaned[:_MAX_KW_TAGS]
+
+    # YouTube tag budget (500 chars including commas) — poore tag chhodo
+    result = []
+    total_len = 0
+    for k in cleaned[:_MAX_KW_TAGS]:
+        add_len = len(k) + (1 if result else 0)
+        if total_len + add_len > _YT_TAG_BUDGET:
+            break
+        total_len += add_len
+        result.append(k)
+    return result
 
 
 def _ensure_segments(segments):
@@ -104,6 +177,9 @@ def _ensure_segments(segments):
             raise ValueError(f"segment {idx} ka start_s negative nahi ho sakta")
         if start > _MAX_SEG_START:
             raise ValueError(f"segment {idx} ka start_s 86400 se zyada nahi ho sakta")
+        if not float(start).is_integer():
+            raise ValueError(f"segment {idx} ka start_s integer hona chahiye (fractional reject)")
+        start = int(start)
         title = _ensure_text(seg.get("title", ""), f"segment {idx} title", _MAX_SEG_TITLE)
         if prev_start is not None and start < prev_start:
             raise ValueError("segments start_s ke hisaab se badhte hue hone chahiye")
@@ -124,12 +200,18 @@ def _format_chapter_time(start_s):
 
 
 def _chapters(segments):
-    """segments: [{start_s,title}] -> description chapters (0:00 se shuru)."""
+    """segments: [{start_s,title}] -> description chapters (0:00 se shuru).
+    YouTube chapters sirf tab jab >=3 chapters, pehla 0:00, har gap >=10s."""
     if not segments:
         return []
     segs = sorted(segments, key=lambda s: s["start_s"])
     if segs[0]["start_s"] != 0:
         segs = [{"start_s": 0, "title": "Shuruaat"}] + segs
+    if len(segs) < 3:
+        return []
+    for i in range(1, len(segs)):
+        if segs[i]["start_s"] - segs[i - 1]["start_s"] < 10:
+            return []
     out = []
     for s in segs:
         out.append(f"{_format_chapter_time(s['start_s'])} {s['title']}")
@@ -157,10 +239,18 @@ def _ensure_instagram_location(location_id, location_name):
     if isinstance(location_id, int) and not isinstance(location_id, bool):
         if location_id <= 0:
             raise ValueError("location_id positive int hona chahiye")
+        if len(str(location_id)) > _MAX_ID_LEN:
+            raise ValueError(f"location_id {_MAX_ID_LEN} digit se zyada nahi ho sakta")
         loc_id = str(location_id)
     elif isinstance(location_id, str):
         if not location_id or not location_id.isdigit():
             raise ValueError("location_id sirf digit string honi chahiye")
+        if location_id == "0":
+            raise ValueError("location_id positive hona chahiye")
+        if len(location_id) > 1 and location_id[0] == "0":
+            raise ValueError("location_id leading zero nahi ho sakta")
+        if len(location_id) > _MAX_ID_LEN:
+            raise ValueError(f"location_id {_MAX_ID_LEN} digit se zyada nahi ho sakta")
         loc_id = location_id
     else:
         raise ValueError("location_id digit string ya positive int hona chahiye")
@@ -173,12 +263,31 @@ def _ensure_positive_id(value, field):
     if isinstance(value, int) and not isinstance(value, bool):
         if value <= 0:
             raise ValueError(f"{field} positive int hona chahiye")
+        if len(str(value)) > _MAX_ID_LEN:
+            raise ValueError(f"{field} {_MAX_ID_LEN} digit se zyada nahi ho sakta")
         return str(value)
     if isinstance(value, str):
         if not value or not value.isdigit():
             raise ValueError(f"{field} sirf digit string honi chahiye")
+        if value == "0":
+            raise ValueError(f"{field} positive hona chahiye")
+        if len(value) > 1 and value[0] == "0":
+            raise ValueError(f"{field} leading zero nahi ho sakta")
+        if len(value) > _MAX_ID_LEN:
+            raise ValueError(f"{field} {_MAX_ID_LEN} digit se zyada nahi ho sakta")
         return value
     raise ValueError(f"{field} digit string ya positive int hona chahiye")
+
+
+def _truncate_at_word_boundary(text, max_len):
+    """Truncate text at word boundary, not mid-word."""
+    if len(text) <= max_len:
+        return text
+    cut = text[:max_len]
+    last_space = cut.rfind(" ")
+    if last_space > 0:
+        return cut[:last_space].rstrip()
+    return cut.rstrip()
 
 
 def youtube_pack(channel, topic, hook_line, segments=None, long_video_title=None,
@@ -205,9 +314,18 @@ def youtube_pack(channel, topic, hook_line, segments=None, long_video_title=None
     kw = _clean_keywords(keywords, topic, name)
     desc_tags = ["#" + k for k in kw[:_MAX_KW_TAGS]]
 
-    titles = [hook_line[:95],
-              f"{topic} — poori baat aasaan bhasha mein"[:95],
-              f"{name}: {topic}"[:95]]
+    # Titles: word-boundary truncation + dedupe
+    titles_raw = [hook_line,
+                  f"{topic} — poori baat aasaan bhasha mein",
+                  f"{name}: {topic}"]
+    titles = []
+    seen_titles = set()
+    for t in titles_raw:
+        t_cut = _truncate_at_word_boundary(t, 95)
+        if t_cut.lower() not in seen_titles:
+            seen_titles.add(t_cut.lower())
+            titles.append(t_cut)
+
     chapters = _chapters(clean_segments)
     funnel = (f"Poora video dekho: {long_title}" if long_title
               else "Channel par poora video jald — subscribe karke rakho")
@@ -317,6 +435,13 @@ def private_reply_payload(ig_user_id, comment_id, text, keyword_seen=True):
     ig_id = _ensure_positive_id(ig_user_id, "ig_user_id")
     cmt_id = _ensure_positive_id(comment_id, "comment_id")
     msg = _ensure_text(text, "text", _MAX_DM_TEXT, allow_newline=True)
+
+    if _PHONE_RE.search(msg):
+        raise ValueError("text mein phone number nahi ho sakta")
+    if _URL_RE.search(msg):
+        raise ValueError("text mein URL nahi ho sakta")
+    if _has_secret_pattern(msg):
+        raise ValueError("text mein secret pattern nahi ho sakta")
 
     return {"method": "POST", "url": f"https://graph.facebook.com/v21.0/{ig_id}/messages",
             "json": {"recipient": {"comment_id": cmt_id},

@@ -120,7 +120,11 @@ assert so["teaser"]["media_url"].endswith("-teaser.mp4")
 assert len(uploads) == 2, uploads
 reg = state.get("assetRegistry") or []
 types = sorted(e.get("content_type") for e in reg)
-assert types == ["song_long", "song_master_audio", "song_teaser"], reg
+# Batch16: injected backgrounds visual asset bankar linkage se
+# register hote hain (2 bg = 2 song_visual) — bina-visual BLOCKED
+# niyam barkarar, isiliye registry mein visual entry bhi sahi hai.
+assert types == ["song_long", "song_master_audio", "song_teaser",
+                 "song_visual", "song_visual"], reg
 assert all(e.get("audio_sha") for e in reg), reg
 post = state["posts"][0]
 assert post["status"] == "READY", post

@@ -135,24 +135,69 @@ def classify_http_error(error_code: int, headers: Optional[Dict[str, str]] = Non
     `retry_after` is read from the `retry-after` / `Retry-After` header,
     clamped to [0, 3600], and malformed values are treated as 0.
     """
-    headers = headers if headers is not None else {}
-    retry_after_raw = headers.get("retry-after") or headers.get("Retry-After")
     retry_after = 0
-    if retry_after_raw is not None:
-        try:
-            retry_after = int(retry_after_raw)
-        except (TypeError, ValueError):
-            retry_after = 0
-    retry_after = max(0, min(retry_after, 3600))
 
-    is_quota = error_code in (429, 403, 503)
-    reason = "unknown"
-    if error_code == 429:
-        reason = "rate_limited"
-    elif error_code == 403:
-        reason = "quota_exhausted"
-    elif error_code == 503:
-        reason = "service_unavailable"
+    # Parse retry_after from headers if dict-like (never crash)
+    if headers is not None and hasattr(headers, 'get') and callable(headers.get):
+        retry_after_raw = None
+
+        # Try to find case-insensitive key via items() if available
+        if hasattr(headers, 'items') and callable(headers.items):
+            try:
+                for key, value in headers.items():
+                    if isinstance(key, str) and key.lower() == 'retry-after':
+                        retry_after_raw = value
+                        break
+            except Exception:
+                retry_after_raw = None
+
+        # Fallback to direct get attempts for common case variants
+        if retry_after_raw is None:
+            for candidate in ('retry-after', 'Retry-After', 'RETRY-AFTER'):
+                try:
+                    retry_after_raw = headers.get(candidate)
+                    if retry_after_raw is not None:
+                        break
+                except Exception:
+                    continue
+
+        if retry_after_raw is not None:
+            if isinstance(retry_after_raw, bool):
+                retry_after = 0
+            elif isinstance(retry_after_raw, int):
+                retry_after = retry_after_raw
+            elif isinstance(retry_after_raw, str):
+                s = retry_after_raw.strip()
+                if s.startswith('+'):
+                    s = s[1:]
+                # Accept only ASCII digits (0-9), no superscripts, Arabic-Indic, etc.
+                if s and all(c in '0123456789' for c in s):
+                    # Strip leading zeros, but keep at least one digit
+                    s = s.lstrip('0') or '0'
+                    # Clamp to 3600 without int() on huge strings
+                    if len(s) > 4:
+                        retry_after = 3600
+                    else:
+                        retry_after = int(s)
+                else:
+                    retry_after = 0
+            else:
+                retry_after = 0
+
+            retry_after = max(0, min(retry_after, 3600))
+
+    # Determine quota status (fail-closed for non-int / bool error_code)
+    if isinstance(error_code, int) and not isinstance(error_code, bool):
+        if error_code == 429:
+            is_quota, reason = True, "rate_limited"
+        elif error_code == 403:
+            is_quota, reason = True, "quota_exhausted"
+        elif error_code == 503:
+            is_quota, reason = True, "service_unavailable"
+        else:
+            is_quota, reason = False, "unknown"
+    else:
+        is_quota, reason = False, "unknown"
 
     return {
         "is_quota_exhausted": is_quota,
@@ -160,32 +205,77 @@ def classify_http_error(error_code: int, headers: Optional[Dict[str, str]] = Non
         "reason": reason,
     }
 
-
 def record_usage(ledger: Dict[str, int], route: str, amount: int = 1) -> None:
     """
     Add usage to ledger for a route.
     If the route belongs to a shared group, every route in that group
-    is incremented by the same amount.
+    is incremented by the same amount (without double-counting the route).
     """
+    # Validate ledger
     if not isinstance(ledger, dict):
         raise TypeError("ledger must be a dict")
-    if amount <= 0:
-        raise ValueError("amount must be positive")
 
-    ledger[route] = ledger.get(route, 0) + amount
+    # Validate route
+    if not isinstance(route, str) or len(route) == 0:
+        raise ValueError("route must be a non-empty string")
+
+    # Validate amount (bool rejected)
+    if not isinstance(amount, int) or isinstance(amount, bool) or amount <= 0:
+        raise ValueError("amount must be a positive integer")
+
+    # Determine group membership
     group = _route_in_group(route)
+
+    # Collect all keys to update (route + distinct group members)
+    keys_to_update = [route]
     if group is not None:
         for member in SHARED_GROUPS[group]:
-            ledger[member] = ledger.get(member, 0) + amount
+            if member not in keys_to_update:
+                keys_to_update.append(member)
+
+    # Validate existing values before any mutation (corrupt ledger must not reset)
+    for key in keys_to_update:
+        if key in ledger:
+            value = ledger[key]
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                raise ValueError(f"ledger value for '{key}' must be a non-negative integer")
+
+    # Now mutate (each key exactly once)
+    for key in keys_to_update:
+        current = ledger.get(key, 0)
+        ledger[key] = current + amount
 
 
 def check_group_available(ledger: Dict[str, int], route: str, capacity: int) -> bool:
     """
     Return True if the route's (shared) group usage is below `capacity`.
     For non-group routes, only the route's own usage is checked.
+    Always fails closed (returns False) on any invalid input.
     """
+    # Fail-closed validation
+    if not isinstance(ledger, dict):
+        return False
+    if not isinstance(route, str) or len(route) == 0:
+        return False
+    if not isinstance(capacity, int) or isinstance(capacity, bool) or capacity <= 0:
+        return False
+
+    # Determine group membership
     group = _route_in_group(route)
+
+    # Collect relevant keys
     if group is not None:
-        total_usage = sum(ledger.get(member, 0) for member in SHARED_GROUPS[group])
-        return total_usage < capacity
-    return ledger.get(route, 0) < capacity
+        keys = list(SHARED_GROUPS[group])
+    else:
+        keys = [route]
+
+    # Validate existing values and compute total (missing = 0)
+    total_usage = 0
+    for key in keys:
+        if key in ledger:
+            value = ledger[key]
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                return False
+            total_usage += value
+
+    return total_usage < capacity

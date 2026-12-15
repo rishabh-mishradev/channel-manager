@@ -161,6 +161,7 @@ function cleanApprovalRecords(v){ if(!v||typeof v!=="object"||Array.isArray(v))r
   if(r.approved!==true&&r.approved!==false)continue;
   const fp=String(r.fingerprint||""); if(!/^sha256-[0-9a-f]{64}$/.test(fp))continue;
   out[k]={approved:r.approved,fingerprint:fp,
+   player_checked:r.player_checked===true,
    approved_at:String(r.approved_at||""),rejected_at:String(r.rejected_at||"")}; }
  return out; }
 /* SEV-1: schedule sirf asal tareekh/samaya — 2026-02-31 (JS rollover) bhi reject */
@@ -191,6 +192,9 @@ function _cleanPost(x){
  requested_at:String(x.requested_at||""),approved_at:String(x.approved_at||""),
  approval_status:String(x.approval_status||""),posting_status:String(x.posting_status||""),
  approval_fingerprint:String(x.approval_fingerprint||""),asset_sha256:String(x.asset_sha256||""),
+ player_checked:x.player_checked===true,
+ crash_requeue_count:(x.crash_requeue_count===undefined?0:x.crash_requeue_count),
+ retry_count:(x.retry_count===undefined?0:x.retry_count),
  approval_records:cleanApprovalRecords(x.approval_records),
  destinations:Array.isArray(x.destinations)?x.destinations.filter(d=>["youtube","instagram"].includes(d)):[],
  posted_url:safeMediaUrl(x.posted_url),posted_at:String(x.posted_at||""),
@@ -254,10 +258,18 @@ function jobForPost(post,kind){
  const jobs=Array.isArray(db.generation_jobs)?db.generation_jobs:[];
  const mine=jobs.filter(j=>j.post_id===post.id&&(!kind||j.generation_kind===kind));
  return mine[mine.length-1]||null; }
+/* Player asal mein chala ho tabhi approval par player_checked strict
+   true likhega (batch16) — fingerprint se bandha, media badla toh
+   purana play saboot nahi chalega. Sirf is session ka play gina
+   jata hai; bina chalaye approve = player_checked false. */
+const _playerPlayed=new Map();
+function playerCheckedFor(p,fp){ return !!p&&!!fp&&_playerPlayed.get(p.id)===fp; }
+function notePlayerPlayed(id){ const p=(db.posts||[]).find(x=>x.id===id); if(!p)return;
+ const fp=approvalFingerprint(p); if(fp)_playerPlayed.set(p.id,fp); }
 /* Approval tab ka player — media ho toh asal preview, na ho toh saaf khaali haal */
 function mediaPlayerHTML(p){ const m=postMedia(p); let h="";
- if(m.video) h+=`<div class="media-preview"><video controls preload="metadata" playsinline src="${esc(m.video)}"${m.thumb?` poster="${esc(m.thumb)}"`:""} data-media-error="Video load nahi hua — net ya file jaancho"></video><div class="meta"><a href="${esc(m.video)}" target="_blank" rel="noopener">Video kholo / download</a></div></div>`;
- if(m.audio) h+=`<div class="media-preview">${m.thumb&&!m.video?`<img class="media-thumb" src="${esc(m.thumb)}" alt="Thumbnail preview">`:""}<audio controls preload="metadata" src="${esc(m.audio)}" data-media-error="Audio load nahi hua — net ya file jaancho"></audio><div class="meta"><a href="${esc(m.audio)}" target="_blank" rel="noopener">Gaana kholo / download</a></div></div>`;
+ if(m.video) h+=`<div class="media-preview"><video controls preload="metadata" playsinline data-player-post="${esc(p.id||"")}" src="${esc(m.video)}"${m.thumb?` poster="${esc(m.thumb)}"`:""} data-media-error="Video load nahi hua — net ya file jaancho"></video><div class="meta"><a href="${esc(m.video)}" target="_blank" rel="noopener">Video kholo / download</a></div></div>`;
+ if(m.audio) h+=`<div class="media-preview">${m.thumb&&!m.video?`<img class="media-thumb" src="${esc(m.thumb)}" alt="Thumbnail preview">`:""}<audio controls preload="metadata" data-player-post="${esc(p.id||"")}" src="${esc(m.audio)}" data-media-error="Audio load nahi hua — net ya file jaancho"></audio><div class="meta"><a href="${esc(m.audio)}" target="_blank" rel="noopener">Gaana kholo / download</a></div></div>`;
  if(h) return h+(p.asset_sha256?`<div class="meta">SHA: ${esc(p.asset_sha256)}</div>`:"");
  if(m.thumb) return `<div class="media-preview"><img class="media-thumb" src="${esc(m.thumb)}" alt="Thumbnail preview"></div>`;
  if(m.generic) return `<div class="media-preview"><a href="${esc(m.generic)}" target="_blank" rel="noopener">Media kholo (preview nahi ban paya)</a></div>`;
@@ -319,6 +331,8 @@ function migrate(d){
  nightlyPostingPlans:_objs(d.nightlyPostingPlans),
  nightlyAnalyticsLearning:(d.nightlyAnalyticsLearning&&typeof d.nightlyAnalyticsLearning==="object"&&!Array.isArray(d.nightlyAnalyticsLearning))?d.nightlyAnalyticsLearning:null,
  nightlyResearchBriefs:(d.nightlyResearchBriefs&&typeof d.nightlyResearchBriefs==="object"&&!Array.isArray(d.nightlyResearchBriefs))?d.nightlyResearchBriefs:{},
+ nightlyShadowPlan:(d.nightlyShadowPlan&&typeof d.nightlyShadowPlan==="object"&&!Array.isArray(d.nightlyShadowPlan))?d.nightlyShadowPlan:null,
+ nightlyRouterSelections:(d.nightlyRouterSelections&&typeof d.nightlyRouterSelections==="object"&&!Array.isArray(d.nightlyRouterSelections))?d.nightlyRouterSelections:null,
  /* Canonical naam generation_jobs hai (backend wahi padhta/likhta hai);
     purana generationQueue mile toh usi mein mil jata hai, id dedupe. */
  generation_jobs:(()=>{ const seen=new Set(),out=[];
@@ -342,6 +356,8 @@ function migrate(d){
     route:String(j.route||""),generation_note:String(j.generation_note||""),
     generation_error:String(j.generation_error||""),
     generation_artifact:String(j.generation_artifact||""),
+    crash_requeue_count:(j.crash_requeue_count===undefined?0:j.crash_requeue_count),
+    retry_count:(j.retry_count===undefined?0:j.retry_count),
     generated_at:String(j.generated_at||"")}); }
   return out; })(),
  noveltyLedger:_objs(d.noveltyLedger), noveltyEvents:_objs(d.noveltyEvents), noveltyReservations:_objs(d.noveltyReservations), assetRegistry:_objs(d.assetRegistry),
@@ -647,7 +663,7 @@ function songPackageReady(p){
 function songPackageHTML(p){
  const so=p&&p.song_outputs; if(!so||(!so.long&&!so.teaser)) return "";
  const card=(label,o)=>o?`<div class="item"><h3>${esc(label)}</h3>
-  ${safeMediaUrl(o.media_url)?`<div class="media-preview"><video controls preload="metadata" playsinline src="${esc(safeMediaUrl(o.media_url))}" data-media-error="Video load nahi hua — net ya file jaancho"></video><div class="meta"></div></div>`:`<div class="media-empty">Media abhi nahi aaya</div>`}
+  ${safeMediaUrl(o.media_url)?`<div class="media-preview"><video controls preload="metadata" playsinline data-player-post="${esc(p.id||"")}" src="${esc(safeMediaUrl(o.media_url))}" data-media-error="Video load nahi hua — net ya file jaancho"></video><div class="meta"></div></div>`:`<div class="media-empty">Media abhi nahi aaya</div>`}
   <div class="meta">SHA: ${esc(o.sha256||"—")}<br>Size: ${esc(o.width||"")}x${esc(o.height||"")} • ${esc(o.duration_sec||"")}s</div></div>`:"";
  const lr=p.lyrics_record||{}; const lines=Array.isArray(lr.lines)?lr.lines:[];
  const rep=(label,r)=>r?`${esc(label)}: <b>${esc(r.status||"—")}</b> `:"";
@@ -674,6 +690,7 @@ function refreshApprovalStatus(p){ const fp=approvalFingerprint(p);
   return r&&r.approved===true&&r.fingerprint===fp; });
  if(all&&fp){ p.status="APPROVED"; p.approval_status="approved";
   p.approval_fingerprint=fp; p.approved_at=new Date().toISOString();
+  p.player_checked=playerCheckedFor(p,fp);
   p.posting_status="pending_backend"; return true; }
  p.status="READY"; p.approval_status=""; return false; }
 window.approveDestination=(id,platform)=>{ const p=db.posts.find(x=>x.id===id); if(!p)return;
@@ -683,6 +700,7 @@ window.approveDestination=(id,platform)=>{ const p=db.posts.find(x=>x.id===id); 
  if(!hasMedia(p)||!fp||!songPackageReady(p)){toast("Approval band — media ka exact SHA nahi hai. Pehle media aane do, bina dekhe approve nahi hoga.");return;}
  p.approval_records=p.approval_records||{};
  p.approval_records[p.channel+":"+platform]={approved:true,fingerprint:fp,
+  player_checked:playerCheckedFor(p,fp),
   approved_at:new Date().toISOString(),rejected_at:""};
  refreshApprovalStatus(p); save(); renderAll();
  toast(platform+" approved — post abhi nahi hua, posting backend karega"); };
@@ -791,8 +809,10 @@ function markApproved(p){ const fp=approvalFingerprint(p);
  p.approval_records=p.approval_records||{};
  for(const pl of postDestinations(p))
   p.approval_records[p.channel+":"+pl]={approved:true,fingerprint:fp,
+   player_checked:playerCheckedFor(p,fp),
    approved_at:new Date().toISOString(),rejected_at:""};
  p.status="APPROVED"; p.approval_status="approved"; p.approval_fingerprint=fp;
+ p.player_checked=playerCheckedFor(p,fp);
  p.approved_at=new Date().toISOString(); p.posting_status="pending_backend"; return true; }
 window.approvePost=id=>{ const p=db.posts.find(x=>x.id===id); if(!p)return; if(p.rights==="red"){toast("Rights red hai, post band hai");return;}
  if(!markApproved(p)){toast("Approval band — media ka exact SHA nahi hai. Pehle media aane do, bina dekhe approve nahi hoga.");return;}
@@ -848,7 +868,7 @@ withSubmitGuard("replyForm",e=>{
  e.preventDefault(); const f=new FormData(e.target);
  if(isSpamComment(f.get("text"))){ toast("Spam lagta hai — reply queue mein nahi dala, delete/report karo"); return; }
  db.replies.unshift({id:uid(),channel:f.get("channel"),platform:f.get("platform"),author:f.get("author"),
- text:f.get("text"),draft:f.get("draft")||draftFor(f.get("text")),status:"PENDING",created:today()});
+ text:f.get("text"),draft:f.get("draft")||draftFor(f.get("text"),f.get("channel")),status:"PENDING",created:today()});
  save(); renderAll(); e.target.reset(); toast("Reply queue mein aa gaya");
 });
 
@@ -990,7 +1010,7 @@ function parseCSV(text){
  row.push(field); if(row.some(v=>String(v).trim()!=="")) rows.push(row);
  if(rows.length<2) return [];
  const head=rows[0].map(h=>String(h).trim());
- return rows.slice(1).map(vals=>{ const o={}; head.forEach((h,i)=>{ o[h]=vals[i]!==undefined?vals[i]:""; }); return o; });
+ return rows.slice(1).map(vals=>{ const o={}; head.forEach((h,i)=>{ if(!(h in o)) o[h]=vals[i]!==undefined?vals[i]:""; }); return o; });
 }
 /* YouTube Studio asal header + purane chhote header, dono ek map se */
 const CSV_HEADER_MAP={
@@ -1013,8 +1033,24 @@ function mapMetricsRow(row){ const out={};
    ||(/revenue/.test(String(k).toLowerCase())?"revenue":null);
   if(key&&out[key]===undefined) out[key]=v; }
  return out; }
-const _metricNum=v=>{ if(v===undefined||v===null||String(v).trim()===""||String(v).trim()==="-") return null;
- const n=Number(String(v).replace(/[,\s%₹$]/g,"")); return Number.isFinite(n)?n:null; };
+/* Metrics numeric safety (15 Dec draft): sirf saaf non-negative decimal,
+   K/M/B/lakh/crore suffix; negative/hex/exponent/bool/.5K reject — kharab
+   number purane sahi number ko overwrite nahi karega. Revenue negative bhi
+   reject (refund wala case aaye toh owner faisla lagega). */
+const _metricNum=v=>{ if(v===undefined||v===null||typeof v==="boolean") return null;
+ const s=String(v).trim().replace(/[,\s%₹$]/g,"");
+ if(s===""||s==="-") return null;
+ const m=/^(\d+(?:\.\d+)?)(k|m|b|lakh|crore)?$/i.exec(s); if(!m) return null;
+ let n=parseFloat(m[1]); const suf=(m[2]||"").toLowerCase();
+ if(suf==="k")n*=1e3; else if(suf==="m")n*=1e6; else if(suf==="b")n*=1e9;
+ else if(suf==="lakh")n*=1e5; else if(suf==="crore")n*=1e7;
+ return Number.isFinite(n)?n:null; };
+const _METRIC_PERCENT=new Set(["retention","avg_percentage_viewed","ctr"]);
+const _METRIC_COUNT=new Set(["views","likes","comments","shares","saves","impressions","subscribers","subscribers_lost"]);
+const _metricDuration=v=>{ const s=String(v||"").trim();
+ if(/^\d+$/.test(s)) return s;
+ if(/^\d{1,3}:[0-5]\d$/.test(s)||/^\d+:[0-5]\d:[0-5]\d$/.test(s)) return s;
+ return ""; };
 /* MED-10 (dono draft milan): channel naam/code, platform aur publish date se
    disambiguate; duplicate title bina saboot ambiguous skip, pehla match
    chup-chaap nahi; ek post ek import mein ek hi baar (seen). */
@@ -1040,9 +1076,15 @@ function _metricDate(v){ const s=String(v||"").trim(); if(!s) return "";
  if(m&&(months[m[1].slice(0,4).toLowerCase()]||months[m[1].slice(0,3).toLowerCase()]))
   return _cleanScheduleDate(m[3]+"-"+String(months[m[1].slice(0,4).toLowerCase()]||months[m[1].slice(0,3).toLowerCase()]).padStart(2,"0")+"-"+String(m[2]).padStart(2,"0"));
  return ""; }
-window.importMetrics=async file=>{ const text=await file.text(); let rows=[];
- try{ const d=JSON.parse(text); rows=Array.isArray(d)?d:(d.posts||[]); }
+window.importMetrics=async file=>{ if(!file||file.size>5*1024*1024){ toast("File 5MB se badi hai ya mili nahi — chhota CSV/JSON chuno"); return; }
+ let text;
+ try{ text=await file.text(); }
+ catch{ toast("File padh nahi payi — dobara chuno, data nahi badla"); return; }
+ let rows=[];
+ try{ const d=JSON.parse(text);
+  rows=Array.isArray(d)?d:(d&&typeof d==="object"&&Array.isArray(d.posts)?d.posts:[]); }
  catch{ rows=parseCSV(text); }
+ if(!rows.length){ toast("File mein koi data nahi mila — sahi CSV/JSON file chuno"); return; }
  let hit=0,ambiguous=0; const seen=new Set();
  for(const raw of rows){ const row=mapMetricsRow(raw);
  const t=String(row.title||"").trim().toLowerCase(); if(!t||t==="total") continue;
@@ -1056,11 +1098,18 @@ window.importMetrics=async file=>{ const text=await file.text(); let rows=[];
  if(dt) cand=cand.filter(x=>_metricDate(x.posted_at||x.scheduleDate||x.created)===dt);
  cand=cand.filter(x=>!seen.has(x.id));
  if(cand.length!==1){ if(cand.length>1) ambiguous++; continue; }
- const p=cand[0]; seen.add(p.id);
+ const p=cand[0]; let applied=0;
  for(const k of ["views","likes","comments","shares","saves","retention","avg_percentage_viewed","watch_time_hours",
    "impressions","ctr","subscribers","subscribers_lost","revenue"]){
-  const n=_metricNum(row[k]); if(n!==null) p[k]=n; }
- if(row.avg_view_duration) p.avg_view_duration=String(row.avg_view_duration);
+  const n=_metricNum(row[k]); if(n===null) continue;
+  if(_METRIC_PERCENT.has(k)&&n>100) continue;
+  if(_METRIC_COUNT.has(k)&&!Number.isInteger(n)) continue;
+  p[k]=n; applied++; }
+ const _dur=_metricDuration(row.avg_view_duration); if(_dur){ p.avg_view_duration=_dur; applied++; }
+ /* Ek bhi sahi number na lage toh hit/ANALYSED/seen nahi — baad wali
+    sahi row usi post par lag sakti hai, toast jhootha nahi bolega. */
+ if(!applied) continue;
+ seen.add(p.id);
  if(p.status==="POSTED") p.status="ANALYSED"; hit++; }
  save(); renderAll(); toast((hit?hit+" post ke number import ho gaye":"Koi title match nahi hua — CSV mein 'Video title' (ya title) column rakho")
   +(ambiguous?"; "+ambiguous+" duplicate title ambiguous skip hue — channel/date column jodo":"")); };
@@ -1093,10 +1142,15 @@ function countUse(name){ db.usage=db.usage||{}; const u=db.usage[name]||{calls:0
 const AI_NOTE="AI draft raat ke GitHub cron se aayega (key GitHub Secrets mein hai, browser mein nahi)";
 
 /* ---------- Reply auto-draft: AI pehle, template sirf backup ---------- */
+/* Reply spam/draft hardening (15 Dec draft): link ke chhupe roop
+   (hxxp/t.me/wa.me/bit.ly), zero-width/spaced/leet free-follower, phone
+   number aur double-paisa vaade spam hain. Akele crypto/profit/telegram/
+   whatsapp shabd spam NAHI. SEEMA: phone number wala asal graahak comment
+   bhi rukega (form + autoDraft dono) — number public comment mein
+   surakshit nahi, jaan-boojh kar; owner ko bataya gaya hai. */
 const REPLY_TEMPLATES = [
- {k:["http","www.","telegram","whatsapp par aao","free follower"], d:""},
- {k:["price","rate","kitna","charge","cost","daam"], d:"Dhanyavaad bhai! Rate kaam ke hisaab se hota hai — aap apni zaroorat bata do, main sahi daam aur samay dono saaf bata dunga. 50% advance par kaam shuru hota hai."},
- {k:["book","booking","shaadi","wedding","date"], d:"Bahut badhai ho! Date aur jagah bata do, main availability jaanch kar turant bata deta hoon. Booking 50% advance se pakki hoti hai."},
+ {k:["price","rate","kitna","charge","cost","daam"], d:"Dhanyavaad bhai! Rate kaam ke hisaab se hota hai — aap apni zaroorat bata do, main sahi daam aur samay dono saaf bata dunga. 50% advance par kaam shuru hota hai.", skipOnSnap:true},
+ {k:["book","booking","shaadi","wedding","date"], d:"Bahut badhai ho! Date aur jagah bata do, main availability jaanch kar turant bata deta hoon. Booking 50% advance se pakki hoti hai.", skipOnSnap:true},
  {k:["bakwaas","bekar","faltu","hate","ghatiya"], d:"Bhai, baat sun li. Kya khaas pasand nahi aaya woh bata do, agli video mein sudhaar pakka milega. "},
  {k:["collab","saath","promote","shoutout"], d:"Dhanyavaad! Collab ke liye apna page/channel aur idea bhej do, dekh kar jawab deta hoon."},
  {k:["mast","badhiya","super","wah","kya baat","nice","good","awesome","❤","👍"], d:"Dil se dhanyavaad bhai! Aisi hi reel roz aayegi, page ko follow kar lo taaki miss na ho."},
@@ -1106,17 +1160,36 @@ function _kwHit(t,k){
  const escRe=k.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
  return new RegExp("(?<![\\p{L}\\p{N}])"+escRe+"(?![\\p{L}\\p{N}])","u").test(t);
 }
-function isSpamComment(text){
- const t=String(text||"").toLowerCase();
- return REPLY_TEMPLATES[0].k.some(k=>_kwHit(t,k));
+function _spamSquash(text){
+ return String(text||"").toLowerCase()
+  .replace(/[\u200B-\u200D\uFEFF\u00AD]/g,"")
+  .replace(/0/g,"o").replace(/1/g,"i").replace(/3/g,"e").replace(/4/g,"a").replace(/5/g,"s").replace(/7/g,"t")
+  .replace(/[^a-z]/g,"");
 }
-function draftFor(text){
+function isSpamComment(text){
+ const raw=String(text||"");
+ /* Phone jaanch asal digits par alag (squash digits ko akshar bana deta);
+    lambe ID/order number ke beech ka hissa phone nahi mana jayega. */
+ if(/(?<!\d)(?:\+?91[\s-]?)?[6-9](?:[\s-]?\d){9}(?!\d)/.test(raw)) return true;
+ const t=raw.toLowerCase().replace(/[\u200B-\u200D\uFEFF\u00AD]/g,"");
+ if(/(?:https?:\/\/|hxxps?:\/\/|www\.|t\.me\/|wa\.me\/|bit\.ly\/|tinyurl\.com)/.test(t)) return true;
+ const sq=_spamSquash(raw);
+ const phrases=["freefollower","freesubscriber","freelike","buyfollower","getfollower","increasefollower","telegramparaao","telegrampeaao","whatsappparaao","whatsapppeaao","doublepaisa","guaranteedreturn","earnmoneyfast","passiveincome"];
+ return phrases.some(p=>sq.includes(p));
+}
+function draftFor(text,channel){
+ if(isSpamComment(text)) return "";
  const t=String(text||"").toLowerCase();
- for(const tpl of REPLY_TEMPLATES) if(tpl.k.some(k=>_kwHit(t,k))) return tpl.d;
+ for(const tpl of REPLY_TEMPLATES){
+  /* SnapBakchod personal channel hai — wahan rate/50% advance ya booking
+     vaada-draft kabhi nahi, generic jawab milega. */
+  if(channel==="snap"&&tpl.skipOnSnap) continue;
+  if(tpl.k.some(k=>_kwHit(t,k))) return tpl.d;
+ }
  return "Dhanyavaad bhai comment ke liye! Baat note kar li hai, agli reel mein jawab milega.";
 }
 window.autoDraft=async id=>{ const r=db.replies.find(x=>x.id===id); if(!r)return;
- const tpl=draftFor(r.text);
+ const tpl=draftFor(r.text,r.channel);
  if(!tpl){ toast("Spam lagta hai — jawab mat do, delete/report karo"); return; }
  const nightly=(db.nightlyReplyDrafts||[]).find(d=>d.id===r.id||d.text===r.text);
  if(nightly&&nightly.draft){ r.draft=nightly.draft; save(); renderAll();
@@ -1668,12 +1741,80 @@ try{ if(authCfg()&&authCfg().access_token) setTimeout(()=>syncNow(),800);
  document.addEventListener("visibilitychange",()=>{ if(!document.hidden&&authCfg()&&authCfg().access_token) syncNow(); });
 }catch{}
 
+/* Backup export integrity (15 Dec draft) — _export metadata + checksum.
+   mgmtLastBackup ka matlab "export file bani" hai, "download pakka
+   complete hua" NAHI — browser download-complete ka saboot deta hi
+   nahi. Toast isiliye sachha rakha hai. postingFinalOk export mein
+   jaisa hai waisa rehta hai; import par band karna sanitizeImport ka
+   kaam hai. Koi secret/token export mein nahi joda gaya. */
+function _canonicalJson(value,seen){
+ seen=seen||new Set();
+ if(value===null||value===undefined||typeof value==="function"||typeof value==="symbol")return "null";
+ if(typeof value!=="object")return JSON.stringify(value);
+ if(value instanceof Date){ const ms=value.getTime();
+  return Number.isFinite(ms)?JSON.stringify(value.toISOString()):"null"; }
+ if(seen.has(value))throw new Error("circular data — backup nahi ban sakta");
+ seen.add(value);
+ let out;
+ if(Array.isArray(value))out="["+value.map(v=>_canonicalJson(v,seen)).join(",")+"]";
+ else out="{"+Object.keys(value)
+  .filter(k=>value[k]!==undefined&&typeof value[k]!=="function"&&typeof value[k]!=="symbol")
+  .sort().map(k=>JSON.stringify(k)+":"+_canonicalJson(value[k],seen)).join(",")+"}";
+ seen.delete(value);
+ return out;
+}
+const _arrCount=v=>Array.isArray(v)?v.length:0;
+function buildBackupExport(db,queue,aiQueue,flags,nowIso){
+ if(!db||typeof db!=="object"||Array.isArray(db))throw new Error("db object chahiye");
+ const q=Array.isArray(queue)?queue:[], aq=Array.isArray(aiQueue)?aiQueue:[];
+ const payload={...db,_queue:q,_aiQueue:aq,_flags:(flags&&typeof flags==="object"&&!Array.isArray(flags))?flags:{}};
+ delete payload._export; /* purana/stale _export naye metadata ko na dabaye */
+ const sha=sha256Hex(_canonicalJson(payload));
+ return {...payload,_export:{app:"channel-manager",version:1,exported_at:String(nowIso||""),
+  counts:{posts:_arrCount(db.posts),replies:_arrCount(db.replies),shayari:_arrCount(db.shayari),
+   queue:q.length,aiQueue:aq.length},sha256:sha}};
+}
+function verifyBackupExport(obj){
+ try{
+  if(!obj||typeof obj!=="object"||Array.isArray(obj))
+   return {ok:false,problems:["backup object nahi hai"],legacy:false};
+  if(!("_export" in obj))return {ok:true,problems:[],legacy:true};
+  const exp=obj._export;
+  if(!exp||typeof exp!=="object"||Array.isArray(exp))
+   return {ok:false,problems:["_export shape galat hai"],legacy:false};
+  const problems=[];
+  if(exp.app!=="channel-manager")problems.push("app naam galat hai");
+  if(exp.version!==1)problems.push("version samarthit nahi hai");
+  if(typeof exp.exported_at!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(exp.exported_at)||isNaN(Date.parse(exp.exported_at)))
+   problems.push("exported_at format galat hai");
+  const payload={...obj}; delete payload._export;
+  let sha=null;
+  try{ sha=sha256Hex(_canonicalJson(payload)); }
+  catch{ problems.push("data circular/corrupt hai"); }
+  if(sha!==null&&sha!==exp.sha256)problems.push("checksum mismatch — file badli/kharab hai");
+  const counts=(exp.counts&&typeof exp.counts==="object")?exp.counts:{};
+  const actual={posts:_arrCount(payload.posts),replies:_arrCount(payload.replies),
+   shayari:_arrCount(payload.shayari),queue:_arrCount(payload._queue),aiQueue:_arrCount(payload._aiQueue)};
+  for(const k of Object.keys(actual))if(counts[k]!==actual[k])problems.push(k+" count mismatch");
+  return {ok:problems.length===0,problems,legacy:false};
+ }catch{ return {ok:false,problems:["backup jaanch fail"],legacy:false}; }
+}
 document.getElementById("exportBtn").addEventListener("click",()=>{
- const a=document.createElement("a");
- a.href=URL.createObjectURL(new Blob([JSON.stringify({...db,_queue:loadQueue(),_aiQueue:loadAIQueue(),_flags:loadFlags()},null,2)],{type:"application/json"}));
- a.download="channel-manager-backup-"+today()+".json"; a.click();
- try{ localStorage.setItem("mgmtLastBackup",new Date().toISOString()); }catch{}
- toast("Backup download ho gaya"); });
+ try{
+  const nowIso=new Date().toISOString();
+  const exportObj=buildBackupExport(db,loadQueue(),loadAIQueue(),loadFlags(),nowIso);
+  const check=verifyBackupExport(exportObj);
+  if(!check.ok)throw new Error(check.problems.join(", "));
+  const jsonStr=JSON.stringify(exportObj,null,2);
+  JSON.parse(jsonStr);
+  const url=URL.createObjectURL(new Blob([jsonStr],{type:"application/json"}));
+  const a=document.createElement("a");
+  a.href=url; a.download="channel-manager-backup-"+today()+".json"; a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),10000);
+  try{ localStorage.setItem("mgmtLastBackup",nowIso); }catch{}
+  toast("Backup file ban gayi — download hua ya nahi, jaanch lo");
+ }catch(err){ toast("Backup nahi bana: "+String(err&&err.message||err)); }
+});
 /* Backup-import safety: 10MB cap, sanitize pehle, confirm, pre-import
    copy na bane toh import band, Final OK/approval purani file se zinda nahi */
 const IMPORT_MAX_BYTES=10*1024*1024;
@@ -1687,7 +1828,7 @@ function sanitizeImport(d){
  const fixPost=p=>{ if(!p||typeof p!=="object")return p;
   const proof=typeof p.posted_url==="string"&&/^https:\/\//.test(p.posted_url)&&!!p.posted_at&&!isNaN(Date.parse(p.posted_at));
   if(!proof){ if(String(p.status||"").toUpperCase()==="APPROVED"||String(p.status||"").toUpperCase()==="POSTED")p.status="READY";
-   p.approval_status="";p.approval_fingerprint="";p.approval_records={};p.approved_at=""; }
+   p.approval_status="";p.approval_fingerprint="";p.approval_records={};p.approved_at="";p.player_checked=false; }
   return p; };
  if(Array.isArray(clean.posts))clean.posts=clean.posts.map(fixPost);
  if(Array.isArray(clean.reels))clean.reels=clean.reels.map(fixPost);
@@ -1703,9 +1844,12 @@ document.getElementById("importFile").addEventListener("change",async e=>{
  if(!f)return;
  try{
   if(typeof f.size!=="number"||f.size>IMPORT_MAX_BYTES){toast("File 10MB se badi hai — import rok diya");reset();return;}
-  const clean=sanitizeImport(JSON.parse(await f.text()));
+  const parsed=JSON.parse(await f.text());
+  const integrity=verifyBackupExport(parsed);
+  const clean=sanitizeImport(parsed);
   const n=(clean.posts||clean.reels||[]).length;
-  if(!confirm("Backup import: "+n+" post, file ka updatedAt "+(clean.updatedAt||"pata nahi")+".\nMaujooda data ki copy pehle surakshit hogi, Final OK band ho jayega, purani approval nahi chalegi.\nPakka import karein?")){toast("Import cancel kar diya");reset();return;}
+  const integrityNote=integrity.legacy?"\nPurana backup hai (checksum nahi) — jaanch kar haan karo.":integrity.ok?"\nChecksum sahi hai, export "+parsed._export.exported_at+".":"\nCHETAUNI: checksum jaanch fail ("+integrity.problems.join(", ")+") — file badli/kharab ho sakti hai.";
+  if(!confirm("Backup import: "+n+" post, file ka updatedAt "+(clean.updatedAt||"pata nahi")+"."+integrityNote+"\nMaujooda data ki copy pehle surakshit hogi, Final OK band ho jayega, purani approval nahi chalegi.\nPakka import karein?")){toast("Import cancel kar diya");reset();return;}
   try{ localStorage.setItem("mgmtPreImportBackup",JSON.stringify({db,_queue:loadQueue(),_aiQueue:loadAIQueue(),_flags:loadFlags(),at:new Date().toISOString()})); }
   catch{ toast("Pehle ki copy surakshit nahi ho payi — import rok diya");reset();return; }
   const newDb=migrate(clean);
@@ -1796,6 +1940,13 @@ document.addEventListener('click', function(e){
   if(!action || !Object.prototype.hasOwnProperty.call(ACTION_HANDLERS, action)) return;
   ACTION_HANDLERS[action](el);
 });
+/* Player chala = saboot: play capture phase mein pakdo (bubble nahi karta) */
+document.addEventListener('play', function(e){
+  const el=e.target;
+  if(!el||!el.getAttribute)return;
+  const id=el.getAttribute('data-player-post');
+  if(id)notePlayerPlayed(id);
+}, true);
 /* Media error bubble nahi karta — capture phase mein purana onerror wala sandesh */
 document.addEventListener('error', function(e){
   const el = e.target;

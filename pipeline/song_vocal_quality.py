@@ -8,9 +8,13 @@ documented heuristic weights to produce ``singing_confidence``.
 from __future__ import annotations
 
 import array
+import difflib
 import math
 import os
-from typing import Any, Callable, Dict, List, Optional, Tuple
+import re
+import subprocess
+import unicodedata
+from typing import Any, Callable, Dict, List, Optional
 
 from song_audio_quality import inspect_song_audio
 
@@ -18,7 +22,7 @@ _PCM_RATE = 16000
 _FRAME_SEC = 0.040
 _HOP_SEC = 0.040
 _FRAME_N = int(_PCM_RATE * _FRAME_SEC)          # 640
-_HOP_N = int(_PCM_RATE * _HOP_SEC)              # 320
+_HOP_N = int(_PCM_RATE * _HOP_SEC)              # 640
 _MIN_F0 = 70.0
 _MAX_F0 = 500.0
 _MIN_LAG = int(_PCM_RATE / _MAX_F0)
@@ -28,6 +32,7 @@ _RMS_GATE_DBFS = -40.0
 _ANALYZE_MAX_SEC = 90.0
 _ANALYZE_MAX_FRAMES = 7000
 _SUSTAIN_MIN_SEC = 0.25
+_SUSTAIN_THRESHOLD_FRAMES = int(_SUSTAIN_MIN_SEC * _PCM_RATE / _HOP_N)
 _MEDIAN_CONFIDENCE_LOW = 0.40
 _MEDIAN_CONFIDENCE_HIGH = 0.75
 _LYRIC_MATCH_PASS = 0.85
@@ -156,12 +161,12 @@ def _analyze_pitch(samples: array.array) -> Dict[str, Any]:
             run_len += 1
             run_st.append(st(f0v))
         else:
-            if run_len >= int(_SUSTAIN_MIN_SEC / _HOP_SEC):
+            if run_len >= _SUSTAIN_THRESHOLD_FRAMES:
                 if max(run_st) - min(run_st) <= 2.0:
                     sustained_runs += run_len
             run_len = 1
             run_st = [st(f0v)]
-    if run_len >= int(_SUSTAIN_MIN_SEC / _HOP_SEC) and max(run_st) - min(run_st) <= 2.0:
+    if run_len >= _SUSTAIN_THRESHOLD_FRAMES and max(run_st) - min(run_st) <= 2.0:
         sustained_runs += run_len
     sustained_ratio = sustained_runs / len(voiced)
 
@@ -186,54 +191,61 @@ def _analyze_pitch(samples: array.array) -> Dict[str, Any]:
 
 
 def _normalize_word(w: str) -> str:
-    import re
-    import unicodedata
-
     w = unicodedata.normalize("NFKC", str(w)).lower()
     return "".join(ch for ch in w if ch.isalnum() or ch.isspace()).strip()
 
 
 def _lyric_match(expected_lines: List[str], words: List[Dict[str, Any]]) -> Dict[str, Any]:
-    expected_words = []
+    """Sequence-aware lyric matching.
+
+    Returns a dict with keys: score, matched_words, expected_words, missing_lines.
+    Fail-closed: returns score=None for malformed input.
+    """
+    if not isinstance(expected_lines, list) or not isinstance(words, list):
+        return {"score": None, "matched_words": None, "expected_words": None, "missing_lines": []}
+
+    if not all(isinstance(line, str) for line in expected_lines):
+        return {"score": None, "matched_words": None, "expected_words": None, "missing_lines": []}
+
+    for w in words:
+        if not isinstance(w, dict) or not isinstance(w.get("word"), str):
+            return {"score": None, "matched_words": None, "expected_words": None, "missing_lines": []}
+
+    expected_words: List[str] = []
+    line_word_counts: List[int] = []
     for line in expected_lines:
-        for w in _normalize_word(line).split():
-            expected_words.append(w)
-    observed_words = [_normalize_word(w.get("word", "")) for w in words if w.get("word")]
-    matched = set()
-    exp_set = {}
-    for i, w in enumerate(expected_words):
-        exp_set.setdefault(w, []).append(i)
-    for w in observed_words:
-        if w in exp_set:
-            bucket = exp_set[w]
-            assigned = False
-            for idx in bucket:
-                if idx not in matched:
-                    matched.add(idx)
-                    assigned = True
-                    break
-    expected_total = len(expected_words)
-    matched_total = len(matched)
-    score = matched_total / expected_total if expected_total else 0.0
+        line_words = _normalize_word(line).split()
+        expected_words.extend(line_words)
+        line_word_counts.append(len(line_words))
+
+    observed_words = [_normalize_word(w["word"]) for w in words if w["word"].strip()]
+
+    if not expected_words:
+        return {"score": 0.0, "matched_words": 0, "expected_words": 0, "missing_lines": list(expected_lines)}
+
+    matcher = difflib.SequenceMatcher(None, expected_words, observed_words, autojunk=False)
+    matched_expected_indices = set()
+    for block in matcher.get_matching_blocks():
+        for i in range(block.a, block.a + block.size):
+            matched_expected_indices.add(i)
+
+    matched_total = len(matched_expected_indices)
+    score = matched_total / len(expected_words)
+
     missing_lines = []
-    for line in expected_lines:
-        n = _normalize_word(line).split()
-        if n and all(any(_normalize_word(n[i]) == exp_set_keys for exp_set_keys in []) for _ in []):
-            pass
-        line_matched = 0
-        for w in n:
-            if w in exp_set:
-                # count any expected occurrence that was matched? We can't easily
-                # know per-line; simpler: score line as missing if none of its words matched.
-                pass
-        # crude: mark line missing if none of its normalized token has a global match
-        matched_any = any(any(w == o for o in observed_words) for w in n)
-        if not matched_any:
+    idx = 0
+    for line, count in zip(expected_lines, line_word_counts):
+        if count == 0:
+            continue
+        line_matched = sum(1 for i in range(idx, idx + count) if i in matched_expected_indices)
+        if line_matched / count < 0.5:
             missing_lines.append(line)
+        idx += count
+
     return {
         "score": score,
         "matched_words": matched_total,
-        "expected_words": expected_total,
+        "expected_words": len(expected_words),
         "missing_lines": missing_lines,
     }
 
@@ -251,8 +263,11 @@ def validate_song_vocals(
     ``transcriber`` is an injected callable: path -> {words:[...]} or {error}.
     This function never guesses lyric content.
     """
-    if expected_lines is not None and not isinstance(expected_lines, list):
-        return _bad("expected_lines must be a list or None")
+    if expected_lines is not None:
+        if not isinstance(expected_lines, list):
+            return _bad("expected_lines must be a list or None")
+        if not all(isinstance(line, str) for line in expected_lines):
+            return _bad("expected_lines must contain only strings")
     if transcriber is not None and not callable(transcriber):
         return _bad("transcriber must be callable")
     if audio_report is not None and not isinstance(audio_report, dict):
@@ -266,8 +281,27 @@ def validate_song_vocals(
 
     if audio_report is None:
         audio_report = inspect_song_audio(path)
-    if audio_report.get("status") == "BLOCKED":
-        probs = " ".join(str(p) for p in audio_report.get("problems") or [])
+
+    # Validate audio_report structure (fail-closed on malformed reports).
+    if not isinstance(audio_report, dict):
+        return _bad("audio_report must be a dict")
+
+    status = audio_report.get("status")
+    if status not in ("PASS", "QA_FAILED", "BLOCKED"):
+        return _bad("audio_report status must be PASS, QA_FAILED, or BLOCKED")
+
+    rms = audio_report.get("rms_dbfs")
+    if rms is not None:
+        if not _is_number(rms) or not math.isfinite(rms):
+            return _bad("audio_report rms_dbfs must be a finite number")
+
+    problems = audio_report.get("problems")
+    if problems is not None:
+        if not isinstance(problems, list) or not all(isinstance(p, str) for p in problems):
+            return _bad("audio blocked by audio quality gate")
+
+    if status in ("BLOCKED", "QA_FAILED"):
+        probs = " ".join(problems or [])
         if "silent" in probs or "loudness" in probs or "max_volume" in probs:
             return {
                 "status": "REJECT", "vocal_present": False,
@@ -282,8 +316,7 @@ def validate_song_vocals(
             }
         return _bad("audio blocked by audio quality gate")
 
-    if (audio_report.get("rms_dbfs") is not None
-            and audio_report["rms_dbfs"] < -45.0):
+    if rms is not None and rms < -45.0:
         return {
             "status": "REJECT", "vocal_present": False,
             "singing_confidence": 0.0, "tts_risk": "unknown",
@@ -297,14 +330,14 @@ def validate_song_vocals(
         }
 
     # Decode again for pitch analysis (cap analysis duration).
-    import subprocess
-
     cmd = [
         "ffmpeg",
         "-v",
         "error",
         "-i",
         path,
+        "-t",
+        str(_ANALYZE_MAX_SEC),
         "-f",
         "s16le",
         "-acodec",
@@ -338,8 +371,6 @@ def validate_song_vocals(
 
     if pitch["voiced_ratio"] == 0.0:
         reasons.append("no voiced frames found (instrumental or silent)")
-        if pitch["voiced_ratio"] is not None and pitch["voiced_ratio"] < 0.05:
-            reasons.append("voice energy too low")
         return {
             "status": "REJECT",
             "vocal_present": False,
@@ -430,7 +461,7 @@ def validate_song_vocals(
         reasons.append("lyric match not verified")
     elif lyric_result is not None and lyric_result["score"] is not None and lyric_result["score"] < _LYRIC_MATCH_PASS:
         status = "WAITING_FOR_VOCAL_REVIEW"
-    elif expected_lines is None and not allow_unverified_lyrics:
+    elif expected_lines is None and allow_unverified_lyrics is not True:
         status = "WAITING_FOR_VOCAL_REVIEW"
         reasons.append("lyric match not verified on first master basis")
     elif status == "VOCAL_OK" and reasons:
@@ -450,4 +481,3 @@ def validate_song_vocals(
         "reasons": reasons,
         "warnings": warnings,
     }
-

@@ -1,4 +1,3 @@
-# pipeline/song_derivative_verify.py
 """Package 11: verify derivative song videos before owner review.
 
 This is explicitly NOT publishing permission.  All checks are offline.
@@ -6,6 +5,7 @@ This is explicitly NOT publishing permission.  All checks are offline.
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 from typing import Any, Dict, List, Optional
 
@@ -15,6 +15,8 @@ _TEASER_W = 1080
 _TEASER_H = 1920
 _TEASER_MAX_SEC = 30.5
 _DURATION_TOLERANCE_SEC = 1.5
+_MAX_PEAK_DB = 0.0
+_MIN_PEAK_DB = -40.0
 
 
 def _bad(reason: str) -> Dict[str, Any]:
@@ -44,12 +46,28 @@ def _load_probe() -> Optional[Any]:
 
         return probe_media
     except Exception:  # noqa: BLE001
-        try:
-            from media_probe import probe_media  # type: ignore
+        return None
 
-            return probe_media
-        except Exception:  # noqa: BLE001
-            return None
+
+def _is_valid_sha(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    s = value.strip()
+    if s.lower().startswith("sha256-"):
+        s = s[7:]
+    return len(s) == 64 and all(c in "0123456789abcdefABCDEF" for c in s)
+
+
+def _is_finite_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _is_positive_number(value: Any) -> bool:
+    return _is_finite_number(value) and value > 0
+
+
+def _is_int_not_bool(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def verify_song_derivatives(
@@ -65,8 +83,10 @@ def verify_song_derivatives(
         return _bad("render_result must be a dict")
     if not isinstance(audio_path, str) or not os.path.isfile(audio_path):
         return _bad("audio_path is not a file")
-    if not isinstance(song_master_id, str):
-        return _bad("song_master_id must be a string")
+    if os.path.getsize(audio_path) == 0:
+        return _bad("audio_path is empty")
+    if not isinstance(song_master_id, str) or not song_master_id.strip():
+        return _bad("song_master_id must be a non-empty string")
     probe = _load_probe()
     if probe is None:
         return _bad("media_probe unavailable")
@@ -81,14 +101,20 @@ def verify_song_derivatives(
     if status != "preview-ready":
         problems.append("render status not preview-ready")
 
-    audio_sha = "sha256-" + _sha256_file(audio_path).removeprefix("sha256-")
+    audio_sha = "sha256-" + _sha256_file(audio_path)
     expected_audio = render_result.get("audio_sha256")
-    if not isinstance(expected_audio, str) or \
-            "sha256-" + expected_audio.lower().removeprefix("sha256-") != audio_sha:
+    if not _is_valid_sha(expected_audio) or "sha256-" + expected_audio.strip().lower().removeprefix("sha256-") != audio_sha:
         problems.append("audio_sha256 mismatch")
 
-    if not isinstance(song_master_id, str) or not song_master_id:
-        problems.append("song_master_id missing")
+    # Validate audio_duration_sec if present
+    ref_dur = render_result.get("audio_duration_sec")
+    if ref_dur is not None:
+        if not _is_positive_number(ref_dur):
+            problems.append("audio_duration_sec invalid")
+            ref_dur = None
+    else:
+        # missing reference duration is a problem
+        problems.append("audio_duration_sec missing")
 
     long_out = outputs["long"]
     teaser_out = outputs["teaser"]
@@ -96,79 +122,123 @@ def verify_song_derivatives(
     enriched_teaser = None
     long_sha = None
     teaser_sha = None
+
     for entry, key, want_w, want_h in (
         (long_out, "long", _LONG_W, _LONG_H),
         (teaser_out, "teaser", _TEASER_W, _TEASER_H),
     ):
-        if not isinstance(entry, dict) or not isinstance(entry.get("file"), str):
+        if not isinstance(entry, dict) or not isinstance(entry.get("file"), str) or not entry["file"].strip():
             problems.append(f"{key} output missing file")
             continue
         path = entry["file"]
         if not os.path.isfile(path):
             problems.append(f"{key} output file missing")
             continue
-        sha = "sha256-" + _sha256_file(path).removeprefix("sha256-")
+        if os.path.getsize(path) == 0:
+            problems.append(f"{key} output file empty")
+            continue
+
+        sha = "sha256-" + _sha256_file(path)
         if key == "long":
             long_sha = sha
         else:
             teaser_sha = sha
-        p = probe(path, width=want_w, height=want_h,
-                  min_duration=1, max_duration=900)
-        if not isinstance(p, dict) or not p.get("ok"):
+
+        # Validate entry sha field if present
+        entry_sha = entry.get("sha256")
+        if entry_sha is not None:
+            if not _is_valid_sha(entry_sha) or "sha256-" + entry_sha.strip().lower().removeprefix("sha256-") != sha:
+                problems.append(f"{key} sha256 mismatch")
+
+        try:
+            p = probe(path, width=want_w, height=want_h,
+                      min_duration=1, max_duration=900)
+        except Exception as exc:  # noqa: BLE001
+            problems.append(f"{key} re-probe raised: {exc}")
+            continue
+
+        if not isinstance(p, dict):
+            problems.append(f"{key} re-probe returned non-dict")
+            continue
+        if p.get("ok") is not True:
             detail = ""
-            if isinstance(p, dict) and isinstance(p.get("problems"), list):
+            if isinstance(p.get("problems"), list):
                 detail = ": " + "; ".join(str(x) for x in p["problems"])
             problems.append(f"{key} re-probe failed{detail}")
             continue
-        if "sha256-" + str(entry.get("sha256") or "").lower().removeprefix("sha256-") != sha:
-            problems.append(f"{key} sha256 mismatch")
-        if p.get("width") != want_w or p.get("height") != want_h:
+
+        # Validate probe fields
+        if not isinstance(p.get("width"), int) or isinstance(p.get("width"), bool) or p.get("width") != want_w:
             problems.append(f"{key} wrong dimensions")
-        if p.get("audio_streams", 0) < 1:
+        if not isinstance(p.get("height"), int) or isinstance(p.get("height"), bool) or p.get("height") != want_h:
+            problems.append(f"{key} wrong dimensions")
+
+        audio_streams = p.get("audio_streams")
+        if not _is_int_not_bool(audio_streams) or audio_streams < 1:
             problems.append(f"{key} missing audio stream")
+
         peak = p.get("max_volume_db")
-        if peak is None or peak < -40.0:
-            problems.append(f"{key} loudness too low")
-        if p.get("duration") is None:
-            problems.append(f"{key} duration unknown")
+        if not _is_finite_number(peak) or peak < _MIN_PEAK_DB or peak > _MAX_PEAK_DB:
+            problems.append(f"{key} loudness out of range")
+
+        duration = p.get("duration")
+        if not _is_positive_number(duration):
+            problems.append(f"{key} duration invalid")
+        else:
+            if key == "long":
+                if ref_dur is not None and abs(duration - ref_dur) > _DURATION_TOLERANCE_SEC:
+                    problems.append("long duration differs from audio duration")
+            else:
+                if duration > _TEASER_MAX_SEC:
+                    problems.append("teaser exceeds 30.5s")
+
+        # If we reached here, probe ok and all checks passed for this entry
         enriched = dict(entry)
         enriched.update({"probe": p, "sha256": sha})
         if key == "long":
             enriched_long = enriched
-            dur = p.get("duration")
-            if dur is not None:
-                ref_dur = render_result.get("audio_duration_sec")
-                if isinstance(ref_dur, (int, float)) and abs(dur - ref_dur) > _DURATION_TOLERANCE_SEC:
-                    problems.append("long duration differs from audio duration")
         else:
             enriched_teaser = enriched
-            dur = p.get("duration")
-            if dur is not None and dur > _TEASER_MAX_SEC:
-                problems.append("teaser exceeds 30.5s")
 
     if long_sha and teaser_sha and long_sha == teaser_sha:
         problems.append("long and teaser share sha256")
+    if audio_sha and (audio_sha == long_sha or audio_sha == teaser_sha):
+        problems.append("audio file shares sha256 with a video")
 
+    # Evidence reports
     if vocal_report is None:
         warnings.append("vocal_report missing")
         problems.append("vocal evidence missing")
+    elif not isinstance(vocal_report, dict):
+        problems.append("vocal report malformed")
     elif vocal_report.get("status") != "VOCAL_OK":
         problems.append("vocal report not VOCAL_OK")
+
     if photo_report is None:
         warnings.append("photo_report missing")
         problems.append("photo evidence missing")
+    elif not isinstance(photo_report, dict):
+        problems.append("photo report malformed")
     elif photo_report.get("status") != "PASS":
         problems.append("photo report not PASS")
+
     if alignment is None:
         warnings.append("alignment missing")
         problems.append("alignment evidence missing")
+    elif not isinstance(alignment, dict):
+        problems.append("alignment malformed")
     elif alignment.get("status") != "ALIGNED":
         problems.append("alignment not ALIGNED")
 
+    # Final status
     if problems:
-        final_status = "BLOCKED" if (vocal_report and vocal_report.get("status") not in (None, "VOCAL_OK")) else "HOLD"
+        if vocal_report is not None and (not isinstance(vocal_report, dict) or vocal_report.get("status") != "VOCAL_OK"):
+            final_status = "BLOCKED"
+        else:
+            final_status = "HOLD"
     else:
         final_status = "READY_FOR_OWNER_REVIEW"
+
     return {
         "status": final_status,
         "problems": sorted(set(problems)),
@@ -176,7 +246,6 @@ def verify_song_derivatives(
         "long": enriched_long,
         "teaser": enriched_teaser,
         "audio_sha256": audio_sha,
-        "song_master_id": song_master_id,
+        "song_master_id": song_master_id.strip(),
         "publishing_permission": False,
     }
-

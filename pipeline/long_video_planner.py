@@ -212,6 +212,30 @@ def _iter_items(state):
             yield item
 
 
+def _reserved_ids(state):
+    """Every id/slot_id string in any queue, regardless of status.
+
+    A blocked/failed/manual item still owns its id: a refill must take a
+    fresh slot index, never reuse (duplicate) the taken id.
+    """
+    reserved = set()
+    for list_name in ("posts", "generation_jobs", "generationQueue", "weekly_queue"):
+        values = state.get(list_name)
+        if not isinstance(values, list):
+            continue
+        for item in values:
+            if not isinstance(item, Mapping):
+                continue
+            for field in ("id", "slot_id"):
+                value = item.get(field)
+                if value is None or isinstance(value, bool):
+                    continue
+                key = value.strip() if isinstance(value, str) else str(value)
+                if key:
+                    reserved.add(key)
+    return reserved
+
+
 def _special_assignment(month_key):
     """Deterministic suggestion for *new* special slots only."""
     year, month = map(int, month_key.split("-"))
@@ -264,6 +288,7 @@ def monthly_long_plan(state, now=None, env=None):
         return _empty_plan(now_dt, env, "malformed_env")
 
     month_key = now_dt.strftime("%Y-%m")
+    reserved_ids = _reserved_ids(state)
     assignment = _special_assignment(month_key)
     channels = {
         channel: {
@@ -328,27 +353,39 @@ def monthly_long_plan(state, now=None, env=None):
 
     # New special slots are suggested only up to the global shortage.
     # Existing special work on an unassigned channel still counts.
+    # A suggested slot_id must never collide with a reserved id/slot_id
+    # (blocked/failed/manual holder) or an occupied index.
     suggested_special = []
+    suggested_ids = set()
+
+    def _try_special(index, channel):
+        slot_id = _slot_id(month_key, channel, "special", index)
+        if slot_id in reserved_ids or slot_id in suggested_ids:
+            return False
+        if index in occupied[channel]["special"]:
+            return False
+        suggested_special.append((index, channel))
+        suggested_ids.add(slot_id)
+        return True
+
     for index in range(1, SPECIAL_TOTAL + 1):
         if len(suggested_special) >= special_missing_global:
             break
-        channel = assignment[index]
-        if index not in occupied[channel]["special"]:
-            suggested_special.append((index, channel))
-    # If suggested identities were occupied by mismatched existing work,
-    # use the next free deterministic identities/channels.
+        _try_special(index, assignment[index])
     if len(suggested_special) < special_missing_global:
-        used = {index for index, _channel in suggested_special}
         for index in range(1, SPECIAL_TOTAL + 1):
             if len(suggested_special) >= special_missing_global:
                 break
-            if index in used:
-                continue
             for channel in CHANNELS:
-                if index not in occupied[channel]["special"]:
-                    suggested_special.append((index, channel))
-                    used.add(index)
+                if _try_special(index, channel):
                     break
+    index = SPECIAL_TOTAL + 1
+    while len(suggested_special) < special_missing_global:
+        for channel in CHANNELS:
+            if len(suggested_special) >= special_missing_global:
+                break
+            _try_special(index, channel)
+        index += 1
 
     total_missing = special_missing_global
     for channel in CHANNELS:
@@ -367,7 +404,17 @@ def monthly_long_plan(state, now=None, env=None):
         )
         total_missing += data["missing_regular"]
 
-        for index in range(1, REGULAR_PER_CHANNEL + 1):
+        # Missing regular slots take the smallest indices whose slot_id
+        # is not reserved (blocked/manual holder keeps its id; refill
+        # moves to a fresh index, e.g. blocked 1 -> 2,3,4,5).
+        missing_indices = []
+        index = 1
+        while len(missing_indices) < data["missing_regular"]:
+            slot_id = _slot_id(month_key, channel, "regular", index)
+            if slot_id not in reserved_ids and index not in occupied[channel]["regular"]:
+                missing_indices.append(index)
+            index += 1
+        for index in sorted(set(occupied[channel]["regular"]) | set(missing_indices)):
             filled = index in occupied[channel]["regular"]
             data["slots"].append({
                 "slot_id": _slot_id(month_key, channel, "regular", index),
@@ -492,11 +539,7 @@ def apply_monthly_long_plan(state, now=None, env=None):
     if not isinstance(posts, list):
         return {"applied": False, "reason": "malformed_posts", "added": []}
 
-    existing_ids = {
-        str(item.get("id"))
-        for item in _iter_items(state)
-        if item.get("id") is not None and not isinstance(item.get("id"), bool)
-    }
+    existing_ids = _reserved_ids(state)
     added = []
     for channel in CHANNELS:
         for slot in plan["channels"][channel]["slots"]:

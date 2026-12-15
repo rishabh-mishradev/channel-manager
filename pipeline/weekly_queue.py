@@ -220,6 +220,33 @@ def _classify_item(item):
     return None
 
 
+def _collect_all_ids(state):
+    """
+    Return a set of all hashable IDs found in posts and generation_jobs.
+    Unhashable IDs (e.g. lists) are ignored (not added, no crash).
+    """
+    ids = set()
+    if not isinstance(state, Mapping):
+        return ids
+    for list_name in _SUFFIX_LIST_NAMES:
+        lst = state.get(list_name)
+        if not isinstance(lst, list):
+            continue
+        for item in lst:
+            if not isinstance(item, Mapping):
+                continue
+            item_id = item.get("id")
+            if item_id is None:
+                continue
+            try:
+                # Test hashability
+                hash(item_id)
+            except TypeError:
+                continue  # unhashable -> ignore
+            ids.add(item_id)
+    return ids
+
+
 def _collect_existing(state, ist_now):
     """
     Count items per bucket that exist within the current IST week.
@@ -228,6 +255,7 @@ def _collect_existing(state, ist_now):
     Idempotent dedupe via item id across posts + generation_jobs.
     Items with blocked/failed/error/retry status are ignored.
     Items with invalid/missing requested_at are ignored.
+    Items with unhashable ids are ignored (not counted, no crash).
     """
     buckets = {}
     seen_ids = set()
@@ -254,11 +282,15 @@ def _collect_existing(state, ist_now):
             if not _status_allowed(status):
                 continue
 
-            # dedupe by id
+            # dedupe by id (skip unhashable ids)
             if item_id is not None:
-                if item_id in seen_ids:
+                try:
+                    if item_id in seen_ids:
+                        continue
+                    seen_ids.add(item_id)
+                except TypeError:
+                    # unhashable id -> treat as malformed, skip item
                     continue
-                seen_ids.add(item_id)
 
             # parse + validate requested_at
             date_str, valid = _parse_requested_at(item.get("requested_at"))
@@ -335,6 +367,10 @@ def compute_weekly_plan(state, env=None, now=None):
     - env must be a Mapping; env=None -> os.environ; non-Mapping -> fail-closed.
     - Flag must be exactly lowercase "true" (case-sensitive; "True"/"TRUE" rejected).
     - now is an optional UTC datetime, float epoch, or none (uses current time).
+
+    Slot allocation: for each bucket, the smallest slot >= 0 whose generated ID
+    is not already present in state (posts + generation_jobs, any status/week)
+    and not already used earlier in this plan is selected.
     """
     if not isinstance(state, Mapping):
         return []
@@ -353,15 +389,26 @@ def compute_weekly_plan(state, env=None, now=None):
     date_str = ist_now.strftime("%Y-%m-%d")
 
     existing = _collect_existing(state, ist_now)
+    reserved_ids = _collect_all_ids(state)
 
     plan = []
+    plan_ids = set()
     for channel, kinds in WEEKLY_TARGETS.items():
         for kind, target in kinds.items():
             existing_count = existing.get((channel, kind), 0)
             needed = target - existing_count
-            for slot in range(max(0, needed)):
-                plan.append(_generate_job(channel, kind, week_key,
-                                          date_str, slot))
+            if needed <= 0:
+                continue
+            slot = 0
+            generated = 0
+            while generated < needed:
+                candidate_id = f"{channel}-{kind}-{week_key}-{slot}"
+                if candidate_id not in reserved_ids and candidate_id not in plan_ids:
+                    plan.append(_generate_job(channel, kind, week_key,
+                                              date_str, slot))
+                    plan_ids.add(candidate_id)
+                    generated += 1
+                slot += 1
     return plan
 
 
@@ -389,8 +436,13 @@ def apply_weekly_plan(state, env=None, now=None):
             for item in lst:
                 if isinstance(item, Mapping):
                     iid = item.get("id")
-                    if iid is not None:
-                        existing_ids.add(iid)
+                    if iid is None:
+                        continue
+                    try:
+                        hash(iid)
+                    except TypeError:
+                        continue  # unhashable -> ignore
+                    existing_ids.add(iid)
 
     posts = state.get("posts")
     if not isinstance(posts, list):
@@ -404,4 +456,3 @@ def apply_weekly_plan(state, env=None, now=None):
             existing_ids.add(job["id"])
             added += 1
     return added
-

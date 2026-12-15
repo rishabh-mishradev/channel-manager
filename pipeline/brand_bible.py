@@ -1,3 +1,4 @@
+# brand_bible.py
 """#12 Brand Bible — alag saaf JSON (brand_bible.json) ka loader/validator.
 
 Ek hi sach teeno channel ke liye; prompt/growth/comment/thumbnail sab
@@ -9,10 +10,24 @@ import math
 import os
 import re
 import stat
+import unicodedata
 
 _PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "brand_bible.json")
 REQUIRED = ("name", "tone", "visual", "cta", "forbidden", "colors", "formats")
 CHANNELS = ("snap", "ramtech", "editing")
+
+# Hard caps
+MAX_STRING_LEN = 500
+MAX_LIST_LEN = 50
+MAX_LIST_ITEM_LEN = 200
+MAX_DEPTH = 20
+
+# Secret-like key tokens (whole segments only)
+_SECRET_TOKENS = {"api", "key", "token", "password", "secret", "cookie", "credential", "auth"}
+
+# Control / bidi characters (Unicode categories we reject, except ZWJ/ZWNJ)
+_BAD_CATEGORIES = {"Cc", "Cf", "Cs", "Co", "Cn"}
+_ALLOWED_CF = {0x200C, 0x200D}  # ZWNJ, ZWJ
 
 
 def _is_nonblank_str(v):
@@ -42,11 +57,155 @@ def _has_genuine_ban(text, word):
     return pat.search(text) is not None
 
 
+def _check_string_caps(s, path, errors):
+    """Validate string length, control chars, bidi."""
+    if not isinstance(s, str):
+        errors.append(f"{path} string hona chahiye")
+        return
+    if len(s) > MAX_STRING_LEN:
+        errors.append(f"{path} length {MAX_STRING_LEN} se zyada hai")
+    for ch in s:
+        cat = unicodedata.category(ch)
+        if cat in _BAD_CATEGORIES and ord(ch) not in _ALLOWED_CF:
+            errors.append(f"{path} mein control/bidi character hai")
+            break
+
+
+def _normalize_token(s):
+    return s.strip().lower()
+
+
+def _check_list_caps(lst, path, errors):
+    """Validate list length, item lengths, normalized duplicates."""
+    if not isinstance(lst, list):
+        errors.append(f"{path} list hona chahiye")
+        return
+    if len(lst) > MAX_LIST_LEN:
+        errors.append(f"{path} mein {MAX_LIST_LEN} se zyada items hain")
+    seen = set()
+    for i, item in enumerate(lst):
+        if not isinstance(item, str):
+            errors.append(f"{path}[{i}] string hona chahiye")
+            continue
+        if len(item) > MAX_LIST_ITEM_LEN:
+            errors.append(f"{path}[{i}] length {MAX_LIST_ITEM_LEN} se zyada hai")
+        _check_string_caps(item, f"{path}[{i}]", errors)
+        norm = _normalize_token(item)
+        if norm in seen:
+            errors.append(f"{path} mein duplicate item: {item!r}")
+        seen.add(norm)
+
+
+def _is_secret_key(key):
+    """Return True if key contains a secret-like token (whole word)."""
+    # Split on non-alphanumeric
+    parts = re.split(r"[^A-Za-z0-9]+", key)
+    for part in parts:
+        if not part:
+            continue
+        # Split camelCase
+        subparts = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", part).split()
+        for sp in subparts:
+            if sp.lower() in _SECRET_TOKENS:
+                return True
+    return False
+
+
+def _check_secret_keys(obj, path, errors, depth=0):
+    """Recursively reject secret-like keys anywhere."""
+    if depth > MAX_DEPTH:
+        errors.append(f"{path} recursion depth zyada hai")
+        return
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if _is_secret_key(k):
+                errors.append(f"{path}.{k} secret-like key hai")
+            _check_secret_keys(v, f"{path}.{k}", errors, depth + 1)
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            _check_secret_keys(v, f"{path}[{i}]", errors, depth + 1)
+
+
+def _check_hex_color(v, path, errors):
+    if not isinstance(v, str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", v):
+        errors.append(f"{path} #RRGGBB hex hona chahiye")
+
+
+def _check_daily_cap(d, path, errors):
+    if not isinstance(d, dict):
+        errors.append(f"{path} dict hona chahiye")
+        return
+    allowed_platforms = {"instagram", "youtube"}
+    # Both platforms must be present
+    for p in allowed_platforms:
+        if p not in d:
+            errors.append(f"{path} mein {p} missing hai")
+    for k, v in d.items():
+        if k not in allowed_platforms:
+            errors.append(f"{path} mein anjaana platform: {k}")
+        elif isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 10:
+            errors.append(f"{path}.{k} 0-10 ka integer hona chahiye")
+
+
+def _check_handle(v, path, errors):
+    if v is None:
+        return
+    if not isinstance(v, str) or not re.fullmatch(r"@[A-Za-z0-9._]{1,30}", v):
+        errors.append(f"{path} @[A-Za-z0-9._]{{1,30}} hona chahiye")
+
+
+def _check_comment_keyword(v, path, errors):
+    if v is None:
+        return
+    if not isinstance(v, str) or not re.fullmatch(r"[A-Z0-9_]{1,20}", v):
+        errors.append(f"{path} [A-Z0-9_]{{1,20}} hona chahiye")
+
+
+def _check_global_rules(g, path, errors):
+    if not isinstance(g, dict):
+        errors.append(f"{path} dict hona chahiye")
+        return
+    if "no_card_only" in g and g["no_card_only"] is not True:
+        errors.append(f"{path}.no_card_only exactly True hona chahiye")
+    for key in ("approval_gate", "cadence", "auto_dm"):
+        if key in g:
+            val = g[key]
+            if not _is_nonblank_str(val):
+                errors.append(f"{path}.{key} khaali")
+            else:
+                _check_string_caps(val, f"{path}.{key}", errors)
+
+
+def _check_version(v, path, errors):
+    if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+        errors.append(f"{path} int >=1 hona chahiye")
+
+
+def _check_updated(v, path, errors):
+    if not isinstance(v, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+        errors.append(f"{path} YYYY-MM-DD format hona chahiye")
+        return
+    try:
+        import datetime
+        datetime.date.fromisoformat(v)
+    except ValueError:
+        errors.append(f"{path} valid date nahi hai")
+
+
+def _check_note(v, path, errors):
+    if not _is_nonblank_str(v):
+        errors.append(f"{path} khaali")
+    else:
+        _check_string_caps(v, path, errors)
+
+
 def validate_bible(bible):
     errors = []
     if not isinstance(bible, dict):
         errors.append("bible JSON object nahi hai")
         return errors
+
+    _check_secret_keys(bible, "bible", errors)
 
     chans = bible.get("channels")
     if not isinstance(chans, dict):
@@ -58,6 +217,14 @@ def validate_bible(bible):
     for key in chans:
         if key not in CHANNELS:
             errors.append(f"channels mein anjaana channel: {key}")
+
+    # Lazy import check_format for cross-validation
+    try:
+        from channel_formats import check_format
+        _check_format_available = True
+    except Exception:
+        errors.append("check_format import failed (fail closed)")
+        _check_format_available = False
 
     for ch in CHANNELS:
         if ch not in chans:
@@ -73,18 +240,27 @@ def validate_bible(bible):
             if k in ("name", "tone", "visual", "cta"):
                 if not _is_nonblank_str(val.get(k)):
                     errors.append(f"{ch}.{k} khaali")
+                else:
+                    _check_string_caps(val[k], f"{ch}.{k}", errors)
             elif k == "colors":
                 c = val.get("colors")
-                if (not isinstance(c, dict) or not c or
-                        not all(_is_nonblank_str(kk) and _is_nonblank_str(vv)
-                                for kk, vv in c.items()) or
-                        not all(kk in c and _is_nonblank_str(c[kk])
-                                for kk in ("bg", "accent", "text"))):
+                if not isinstance(c, dict) or not c:
                     errors.append(f"{ch}.colors khaali")
+                else:
+                    for kk, vv in c.items():
+                        _check_hex_color(vv, f"{ch}.colors.{kk}", errors)
+                    if not all(kk in c for kk in ("bg", "accent", "text")):
+                        errors.append(f"{ch}.colors mein bg/accent/text zaroori hain")
+                    # cap color keys
+                    if len(c) > 10:
+                        errors.append(f"{ch}.colors mein zyada keys hain")
             else:
                 if not _is_nonempty_string_list(val.get(k)):
                     errors.append(f"{ch}.{k} khaali")
+                else:
+                    _check_list_caps(val[k], f"{ch}.{k}", errors)
 
+        # Optional fields
         if "human_target_ratio" in val:
             ratio = val["human_target_ratio"]
             if isinstance(ratio, bool) or not isinstance(ratio, (int, float)):
@@ -94,6 +270,40 @@ def validate_bible(bible):
             elif not 0 <= ratio <= 1:
                 errors.append(f"{ch}.human_target_ratio 0-1 ke bahar")
 
+        if "daily_cap" in val:
+            _check_daily_cap(val["daily_cap"], f"{ch}.daily_cap", errors)
+
+        if "handle" in val:
+            _check_handle(val["handle"], f"{ch}.handle", errors)
+
+        if "comment_keyword" in val:
+            _check_comment_keyword(val["comment_keyword"], f"{ch}.comment_keyword", errors)
+
+        # Cross-check formats via check_format
+        if _check_format_available and "formats" in val and isinstance(val["formats"], list):
+            for fmt in val["formats"]:
+                if isinstance(fmt, str):
+                    try:
+                        ok = check_format(ch, fmt)
+                    except Exception:
+                        ok = False
+                    if not ok:
+                        errors.append(f"{ch}.formats mein banned/unknown format: {fmt}")
+
+    # Global rules
+    if "global_rules" in bible:
+        _check_global_rules(bible["global_rules"], "global_rules", errors)
+
+    if "version" in bible:
+        _check_version(bible["version"], "version", errors)
+
+    if "updated" in bible:
+        _check_updated(bible["updated"], "updated", errors)
+
+    if "note" in bible:
+        _check_note(bible["note"], "note", errors)
+
+    # Snap real-life and bans
     snap = chans.get("snap")
     if isinstance(snap, dict):
         snap_parts = []
@@ -110,6 +320,7 @@ def validate_bible(bible):
             if not _has_genuine_ban(snap_text, banned):
                 errors.append(f"snap {banned}-BAN niyam gayab")
 
+    # Ramtech painting ban
     ramtech = chans.get("ramtech")
     if isinstance(ramtech, dict):
         ram_parts = []
@@ -124,6 +335,15 @@ def validate_bible(bible):
             errors.append("ramtech painting-BAN niyam gayab")
 
     return errors
+
+
+def _reject_duplicate_keys(pairs):
+    d = {}
+    for k, v in pairs:
+        if k in d:
+            raise ValueError(f"duplicate JSON key: {k}")
+        d[k] = v
+    return d
 
 
 def load_bible(path=None):
@@ -149,11 +369,14 @@ def load_bible(path=None):
 
     try:
         with open(path, "r", encoding="utf-8") as f:
-            bible = json.load(f)
+            bible = json.load(f, object_pairs_hook=_reject_duplicate_keys)
     except UnicodeDecodeError:
         raise ValueError("file UTF-8 nahi hai") from None
     except json.JSONDecodeError:
         raise ValueError("JSON galat hai") from None
+    except ValueError as e:
+        # duplicate key error
+        raise ValueError(str(e)) from None
     except OSError:
         raise ValueError("file padh nahi sake") from None
 
@@ -173,7 +396,12 @@ def channel_brand(channel, bible=None):
         )
 
     if bible is not None:
-        if not isinstance(bible, dict) or not isinstance(bible.get("channels"), dict):
+        if not isinstance(bible, dict):
+            raise ValueError("bible galat hai")
+        errors = validate_bible(bible)
+        if errors:
+            raise ValueError("bible galat: " + "; ".join(errors))
+        if not isinstance(bible.get("channels"), dict):
             raise ValueError("bible galat hai")
     else:
         bible = load_bible()

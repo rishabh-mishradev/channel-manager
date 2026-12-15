@@ -184,7 +184,11 @@ class QualityBar(unittest.TestCase):
             self.assertIn("borrowed snap-song-photo-hero.jpg", src)
 
     def test_render_smoke_word_reveal_file(self):
-        """Asal render: file bane, duration sahi, gate pass status."""
+        """Asal render: file bane, duration sahi. Status
+        preview-blocked-quality hi sahi hai: no-net ramtech reel ka
+        background drawn/mockup hota hai aur WP4 quality gate asal
+        screenshot bina preview-ready nahi deta (batch16 jaanch:
+        asal run mein yahi status aaya tha)."""
         import shutil, subprocess, tempfile
         if not shutil.which("ffmpeg"):
             self.skipTest("ffmpeg nahi")
@@ -192,8 +196,17 @@ class QualityBar(unittest.TestCase):
         job = [j for j in rf.QUEUE if j["id"] == "ramtech-reel"][0]
         lines, _ = rf.script_lines(job)
         with tempfile.TemporaryDirectory() as d:
-            meta = rf.render_with_meta(job, lines[:2], d, line_seconds=1.4)
-            self.assertEqual(meta["status"], "preview-ready")
+            # 1.8s/line: kul ~3.3s, media probe ke 3s minimum se upar
+            # (1.4 par file probe-fail hokar null ho jati thi).
+            meta = rf.render_with_meta(job, lines[:2], d, line_seconds=1.8)
+            self.assertEqual(meta["status"], "preview-blocked-quality")
+            reasons = " ".join(
+                str(r) for r in (meta.get("quality") or {})
+                .get("reasons") or [])
+            self.assertTrue(
+                any(k in reasons.lower()
+                    for k in ("mockup", "drawn", "screenshot")),
+                reasons)
             self.assertTrue(os.path.getsize(meta["file"]) > 50000)
             out = subprocess.run(
                 ["ffprobe", "-v", "error", "-show_entries",

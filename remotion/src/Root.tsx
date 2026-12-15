@@ -39,8 +39,15 @@ export const Root: React.FC = () => (
         accent: "#f5c518",
       }}
       calculateMetadata={({props}) => {
-        const last = props.words[props.words.length - 1];
-        const seconds = Math.max(2, (last ? last.end : 2) + 0.5);
+        // guard: words missing/galat ho toh crash nahi; duration
+        // sabse bade end se (last word max maana nahi jata)
+        const words = Array.isArray(props?.words) ? props.words : [];
+        const maxEnd = words.reduce(
+          (m, w) =>
+            w && Number.isFinite(w.end) && w.end > m ? w.end : m,
+          0,
+        );
+        const seconds = Math.max(2, maxEnd + 0.5);
         return {durationInFrames: Math.ceil(seconds * 30)};
       }}
     />

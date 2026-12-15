@@ -56,15 +56,15 @@ class TestLegacyGuard(unittest.TestCase):
 
     def test_require_legacy_optin_not_mapping_raises(self):
         with self.assertRaises(RuntimeError):
-            legacy_guard.require_legacy_optin("script.py", env=None)
+            legacy_guard.require_legacy_optin("make_v4.py", env=None)
 
     def test_require_legacy_optin_wrong_env_raises(self):
         with self.assertRaises(RuntimeError):
-            legacy_guard.require_legacy_optin("script.py", env={})
+            legacy_guard.require_legacy_optin("make_v4.py", env={})
 
     def test_require_legacy_optin_correct_no_error(self):
         legacy_guard.require_legacy_optin(
-            "script.py", env={"CM_ALLOW_LEGACY_MAKE": "1"}
+            "make_v4.py", env={"CM_ALLOW_LEGACY_MAKE": "1"}
         )
 
     # ---------- safe_fetch URL/host/path validation ----------
@@ -128,7 +128,7 @@ class TestLegacyGuard(unittest.TestCase):
     def test_safe_fetch_cache_hit_no_opener(self):
         # Create existing file with size > min_size (default 5000)
         with open(self.path, "wb") as f:
-            f.write(b"x" * 6000)
+            f.write(b"ID3" + b"x" * 5997)
         opener = FakeOpener()
         # Default min_size=5000, so cache should be hit
         legacy_guard.safe_fetch("https://translate.google.com/x", self.path, opener=opener)
@@ -177,12 +177,12 @@ class TestLegacyGuard(unittest.TestCase):
     # ---------- safe_fetch atomic write and old file intact ----------
 
     def test_safe_fetch_atomic_write_creates_file(self):
-        opener = FakeOpener(data=b"content" * 1000)
+        opener = FakeOpener(data=b"ID3" + b"content" * 1000)
         legacy_guard.safe_fetch(
             "https://translate.google.com/x", self.path, min_size=10, opener=opener
         )
         with open(self.path, "rb") as f:
-            self.assertEqual(f.read(), b"content" * 1000)
+            self.assertEqual(f.read(), b"ID3" + b"content" * 1000)
 
     def test_safe_fetch_failure_leaves_old_file_intact(self):
         old_data = b"old data" * 100

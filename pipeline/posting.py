@@ -259,6 +259,41 @@ def _check_channel(channel):
         raise ValueError("channel galat")
 
 
+def _metadata_gate(platform, channel, *args):
+    """metadata_limits jaanch (batch16): limit paar = error dict,
+    poster/network/token zero, dry-run haal barkarar. Silent
+    truncation (title[:100]) band — saaf clean value hi payload mein.
+    Wapas (error_dict ya None, clean_dict)."""
+    try:
+        import metadata_limits as _ml
+    except ImportError:
+        try:
+            from pipeline import metadata_limits as _ml
+        except ImportError:
+            return ({"dry_run": True, "platform": platform,
+                     "channel": channel,
+                     "error": "metadata jaanch module nahi mila — "
+                              "poster band (fail-closed)"}, None)
+    try:
+        if platform == "youtube":
+            res = _ml.validate_youtube_metadata(*args)
+        else:
+            res = _ml.validate_instagram_metadata(*args)
+    except Exception:
+        return ({"dry_run": True, "platform": platform,
+                 "channel": channel,
+                 "error": "metadata jaanch fail — poster band "
+                          "(fail-closed)"}, None)
+    if not isinstance(res, dict) or res.get("ok") is not True:
+        problems = res.get("problems") if isinstance(res, dict) else None
+        problems = [str(p) for p in problems] if isinstance(
+            problems, list) else ["metadata galat hai"]
+        return ({"dry_run": True, "platform": platform,
+                 "channel": channel, "problems": problems,
+                 "error": "metadata limit: " + "; ".join(problems)}, None)
+    return None, res.get("clean") or {}
+
+
 def _request(url, data=None, headers=None, method=None):
     _req_validate_url(url)
 
@@ -980,9 +1015,16 @@ def yt_upload(channel, title, description, tags, video_url=None,
             if video_problem is None and size == 0:
                 video_problem = f"video file khaali hai: {video_path}"
 
-    payload = {"snippet": {"title": title[:100],
-                           "description": description or "",
-                           "tags": tags, "categoryId": "22"},
+    # Metadata limit jaanch payload se pehle: title 100 se zyada ho
+    # toh chup-chaap kaatna band, error + poster zero (batch16).
+    _merr, _clean = _metadata_gate("youtube", channel,
+                                   title, description, tags)
+    if _merr:
+        return _merr
+    payload = {"snippet": {"title": _clean.get("title") or title.strip(),
+                           "description": _clean.get("description") or "",
+                           "tags": _clean.get("tags") or [],
+                           "categoryId": "22"},
                "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False}}
 
     pb = _pending_block(channel, "youtube")
@@ -1287,8 +1329,10 @@ def ig_post_reel(channel, video_url, caption, opener=None, today=None, state=Non
         caption = ""
     if not isinstance(caption, str):
         return {"error": "caption must be a string"}
-    if len(caption) > 2200:
-        return {"error": "caption exceeds 2200 characters"}
+    _merr, _clean = _metadata_gate("instagram", channel, caption)
+    if _merr:
+        return _merr
+    caption = _clean.get("caption") or caption
     if not isinstance(video_url, str) or not video_url.strip():
         return {"error": "video_url must be a non-empty string"}
     poll_err = _ig_validate_poll(poll_interval, poll_timeout)
@@ -1370,6 +1414,10 @@ def ig_post_reel_resumable(channel, video_path, caption, opener=None,
     # Type validation before anything else (even dry-run/pending)
     if not isinstance(caption, str):
         return {"error": "caption must be a string"}
+    _merr, _clean = _metadata_gate("instagram", channel, caption)
+    if _merr:
+        return _merr
+    caption = _clean.get("caption") or caption
     if not isinstance(video_path, str) or not video_path.strip():
         return {"error": "video_path must be a non-empty string"}
 

@@ -29,6 +29,23 @@ _KINDS = ("short", "long_song")
 _STATUSES = ("ready", "waiting", "blocked", "failed")
 _DIMS = ("script", "visual", "audio")
 
+# Allowed verdicts for reports
+_VERDICTS = {"PASS", "PARTIAL", "FAIL", "NOT_EXECUTED", "NOT_VERIFIED"}
+
+# Safe charset for quota provider keys
+_QUOTA_KEY_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+_MAX_QUOTA = 10_000_000
+
+# Known short kinds for map_job
+_SHORT_KINDS = {
+    "short", "reel", "reels", "shayari", "comedy", "editing",
+    "ramtech_demo", "ramtech", "snap", "long_song",  # long_song handled separately
+    # Asal weekly_queue kinds: song_master 20-short ginati ke andar hai
+    # (long derivative alag song_long_yt hai), isliye short.
+    "song_master", "song_reel", "bakchodi",
+}
+_LONG_KINDS = {"long_song", "song_long", "song_long_yt"}
+
 
 def shadow_enabled(env=None):
     """Flag sirf exact '1' par ON; default OFF (research-loop jaisa)."""
@@ -55,13 +72,31 @@ def _legacy_sig(v):
     return legacy_exact_fingerprint(canon) if canon else ""
 
 
-def _dim_keys(item, name):
-    """Ek dimension ke milan-key: raw canon + legacy sig + fp value.
+def _valid_sig(s):
+    """Valid sig: 16-hex legacy or 64-hex."""
+    if not isinstance(s, str):
+        return False
+    s = s.strip()
+    return bool(re.fullmatch(r"[0-9a-fA-F]{16}", s)) or bool(
+        re.fullmatch(r"[0-9a-fA-F]{64}", s))
 
-    History mein raw script store NAHI hota (privacy) — sirf
-    ``<dim>_sig`` aur ``_fp[<dim>_fingerprint].value`` milta hai.
-    Naya item raw text se wahi sig/fp bana kar history se milta hai,
-    warna history repeat kabhi pakda hi nahi jata.
+
+def _valid_fp_val(v):
+    """Valid fingerprint value: 64-hex."""
+    return isinstance(v, str) and bool(
+        re.fullmatch(r"[0-9a-fA-F]{64}", v.strip()))
+
+
+def _valid_sha(s):
+    """Valid sha: 64-character string (hex or placeholder)."""
+    return isinstance(s, str) and len(s) == 64
+
+
+def _dim_evidence(item, name):
+    """Return (keys, ok) for a dimension.
+
+    ok=False means evidence is missing or malformed (khaali/galat).
+    keys is a set of repeat-detection keys.
     """
     keys = set()
     raw = item.get(name)
@@ -69,34 +104,59 @@ def _dim_keys(item, name):
     if canon:
         keys.add("raw:" + canon)
         keys.add("fp:" + exact_fingerprint(canon))
-    sig = _legacy_sig(raw)
-    if sig:
-        keys.add("sig:" + sig)
+        sig = _legacy_sig(raw)
+        if sig:
+            keys.add("sig:" + sig)
+        return keys, True
+
+    # No raw text: check stored sig/fp
     stored_sig = item.get(name + "_sig")
-    if isinstance(stored_sig, str) and stored_sig.strip():
+    if stored_sig is not None:
+        if not _valid_sig(stored_sig):
+            return set(), False
         keys.add("sig:" + stored_sig.strip().lower())
+
     fp = item.get("_fp")
     if isinstance(fp, dict):
         dim = fp.get(name + "_fingerprint")
         if isinstance(dim, dict):
             val = dim.get("value")
-            if isinstance(val, str) and val and val != "NOT_AVAILABLE":
-                keys.add("fp:" + val.lower())
-    return keys
+            if val is not None and val != "NOT_AVAILABLE":
+                if not _valid_fp_val(val):
+                    return set(), False
+                keys.add("fp:" + val.strip().lower())
+
+    if not keys:
+        return set(), False
+    return keys, True
 
 
 def _item_shas(item):
+    """Return list of (field, value) for all sha candidates."""
     shas = []
     ps = item.get("photo_shas")
     if isinstance(ps, list):
-        shas += [s.strip().lower() for s in ps
-                 if isinstance(s, str) and s.strip()]
+        for s in ps:
+            shas.append(("photo_shas", s))
     for key in ("media_sha", "media_sha256", "thumbnail_sha256",
                 "audio_sha256"):
-        ms = item.get(key)
-        if isinstance(ms, str) and ms.strip():
-            shas.append(ms.strip().lower())
+        val = item.get(key)
+        if val is not None:
+            shas.append((key, val))
     return shas
+
+
+def _check_sha_evidence(item):
+    """Return (ok, problems). ok=False if any sha invalid or none present."""
+    candidates = _item_shas(item)
+    if not candidates:
+        return False, ["no sha evidence"]
+    for field, val in candidates:
+        if val is None:
+            continue
+        if not _valid_sha(val):
+            return False, [f"{field} invalid sha {val!r}"]
+    return True, []
 
 
 def run_shadow(days, day_runner, history=None, env=None, state=None,
@@ -123,10 +183,13 @@ def run_shadow(days, day_runner, history=None, env=None, state=None,
                 "repeats": [], "problems": [msg], "warnings": [],
                 "posting_attempts": 0, "publishing_permission": False}
 
-    if days != 7 or isinstance(days, bool):
+    # days must be exactly int 7 (not bool, not float)
+    if not isinstance(days, int) or isinstance(days, bool) or days != 7:
         return _early("shadow run exactly 7 din ka hona chahiye")
     if not callable(day_runner):
         return _early("day_runner callable nahi")
+
+    # start_date parsing with overflow guard
     if isinstance(start_date, str):
         try:
             start = datetime.date.fromisoformat(start_date)
@@ -142,8 +205,21 @@ def run_shadow(days, day_runner, history=None, env=None, state=None,
         start = None
     if start is None:
         return _early("start_date galat")
+    # Check for date overflow when adding 6 days
+    try:
+        last_day = start + datetime.timedelta(days=6)
+    except OverflowError:
+        return _early("start_date + 6 din overflow")
 
-    # History seed: sirf naye item ka takraav FAIL, history ke andar ka nahi.
+    # env/state must be dicts (or None); if not, fail but continue safely
+    if env is not None and not isinstance(env, Mapping):
+        fail("env dict nahi")
+        env = {}
+    if state is not None and not isinstance(state, Mapping):
+        fail("state dict nahi")
+        state = {}
+
+    # History seed: malformed entries cause FAIL
     seen = {name: {} for name in _DIMS}
     seen["sha"] = {}
     if history is not None and not isinstance(history, list):
@@ -151,12 +227,19 @@ def run_shadow(days, day_runner, history=None, env=None, state=None,
         history = []
     for h in (history or []):
         if not isinstance(h, dict):
+            fail("history entry dict nahi")
             continue
         for name in _DIMS:
-            for key in _dim_keys(h, name):
+            keys, ok = _dim_evidence(h, name)
+            if not ok:
+                fail(f"history entry {name} evidence galat")
+            for key in keys:
                 seen[name].setdefault(key, "history")
-        for sha in _item_shas(h):
-            seen["sha"].setdefault(sha, "history")
+        for field, val in _item_shas(h):
+            if not _valid_sha(val):
+                fail(f"history entry {field} invalid sha")
+            else:
+                seen["sha"].setdefault(val, "history")
 
     for i in range(7):
         day = start + datetime.timedelta(days=i)
@@ -201,16 +284,35 @@ def run_shadow(days, day_runner, history=None, env=None, state=None,
             if status not in _STATUSES:
                 fail(f"din {i}: unknown status {status!r}")
                 continue
+
+            # Posting flags / attempts
+            for flag in ("posted", "uploaded", "publishing"):
+                if item.get(flag):
+                    fail(f"din {i}: {ch} {flag} flag truthy")
+            attempts = item.get("posting_attempts")
+            if attempts is not None:
+                if not isinstance(attempts, int) or isinstance(attempts, bool) \
+                        or attempts > 0:
+                    fail(f"din {i}: {ch} posting_attempts galat {attempts!r}")
+
+            # Sha evidence
+            sha_ok, sha_problems = _check_sha_evidence(item)
+            if not sha_ok:
+                for p in sha_problems:
+                    fail(f"din {i}: {ch} {p}")
+
             totals[kind] += 1
             totals["channels"][ch] = totals["channels"].get(ch, 0) + 1
             totals["status"][status] = totals["status"].get(status, 0) + 1
             if status == "ready":
                 summary["ready"] += 1
-            if status in ("failed", "blocked"):
-                partial = True
+            else:
+                partial = True  # waiting/failed/blocked => at most PARTIAL
+
+            # Dimension evidence
             for name in _DIMS:
-                keys = _dim_keys(item, name)
-                if not keys:
+                keys, ok = _dim_evidence(item, name)
+                if not ok:
                     fail(f"din {i}: {ch}/{kind} khaali {name}")
                     continue
                 hit = next((k for k in sorted(keys) if k in seen[name]),
@@ -221,36 +323,42 @@ def run_shadow(days, day_runner, history=None, env=None, state=None,
                         f"(pehle: {seen[name][hit]})")
                 for key in keys:
                     seen[name].setdefault(key, f"din {i} {ch}")
-            ps = item.get("photo_shas")
-            if ps is not None and not isinstance(ps, list):
-                fail(f"din {i}: {ch} photo_shas list nahi")
-            if isinstance(ps, list) and any(
-                    not isinstance(x, str) for x in ps):
-                fail(f"din {i}: {ch} photo_shas mein non-str")
-            ms = item.get("media_sha")
-            if ms is not None and not isinstance(ms, str):
-                fail(f"din {i}: {ch} media_sha str nahi")
-            for sha in _item_shas(item):
-                if sha in seen["sha"]:
+
+            # Sha repeat detection
+            for field, val in _item_shas(item):
+                if val is None:
+                    continue
+                if val in seen["sha"]:
                     repeats.append(
-                        f"sha repeat din {i} {ch}: {sha[:12]} "
-                        f"(pehle: {seen['sha'][sha]})")
+                        f"sha repeat din {i} {ch}: {val[:12]} "
+                        f"(pehle: {seen['sha'][val]})")
                 else:
-                    seen["sha"][sha] = f"din {i} {ch}"
+                    seen["sha"][val] = f"din {i} {ch}"
+
+            # Quota validation
             quota = item.get("quota_used")
             if quota is not None:
                 if not isinstance(quota, dict):
                     fail(f"din {i}: {ch} quota_used dict nahi")
                 else:
                     for prov, val in quota.items():
-                        if (isinstance(val, bool)
-                                or not isinstance(val, int) or val < 0):
+                        if not isinstance(prov, str) or not prov \
+                                or not _QUOTA_KEY_RE.match(prov):
+                            fail(f"din {i}: {ch} quota key galat {prov!r}")
+                            continue
+                        if isinstance(val, bool) or not isinstance(val, int) \
+                                or val < 0 or val > _MAX_QUOTA:
                             fail(f"din {i}: {ch} quota {prov!r} "
                                  f"galat {val!r}")
                         else:
                             totals["quota"][prov] = (
                                 totals["quota"].get(prov, 0) + val)
         per_day.append(summary)
+
+    # Channel zero-item warnings
+    for ch in CHANNELS:
+        if ch not in totals["channels"]:
+            warnings.append(f"channel {ch} ka koi item nahi")
 
     expected = weekly_counts()
     if totals["short"] != expected.get("short_masters"):
@@ -269,22 +377,55 @@ def run_shadow(days, day_runner, history=None, env=None, state=None,
 
 
 def shadow_report_text(report):
+    """Robust report rendering: never crashes, sanitizes lines, caps length."""
     if not isinstance(report, dict):
         return "Shadow report malformed — verdict NOT VERIFIED"
-    t = report.get("totals") or {}
-    lines = [f"7-din shadow verdict: {report.get('verdict', 'NOT VERIFIED')}",
+
+    # Verdict sanitization
+    verdict = report.get("verdict", "NOT VERIFIED")
+    if verdict not in _VERDICTS:
+        verdict = "NOT VERIFIED"
+
+    # Totals type-guard
+    t = report.get("totals")
+    if not isinstance(t, dict):
+        t = {}
+
+    lines = [f"7-din shadow verdict: {verdict}",
              f"Short {t.get('short', 0)} / Long song {t.get('long_song', 0)}",
              f"Channel ginati: {t.get('channels', {})}",
              f"Status: {t.get('status', {})}  Quota: {t.get('quota', {})}",
              f"Posting attempts: {report.get('posting_attempts', 0)} "
              "(shadow mein hamesha 0)"]
-    for p in report.get("problems") or []:
+
+    def _safe_list(key):
+        val = report.get(key)
+        if not isinstance(val, list):
+            return []
+        return val
+
+    for p in _safe_list("problems"):
         lines.append(f"Problem: {p}")
-    for r in report.get("repeats") or []:
+    for r in _safe_list("repeats"):
         lines.append(f"Repeat: {r}")
-    for w in report.get("warnings") or []:
+    for w in _safe_list("warnings"):
         lines.append(f"Chetauni: {w}")
-    return "\n".join(lines)
+
+    # Sanitize: strip CR/LF/control, cap line length and total lines
+    MAX_LINES = 200
+    MAX_LINE_LEN = 200
+    clean = []
+    for line in lines:
+        # Remove control characters (except tab? keep simple)
+        line = "".join(ch for ch in line if ord(ch) >= 32 or ch == "\t")
+        line = line.strip()
+        if len(line) > MAX_LINE_LEN:
+            line = line[:MAX_LINE_LEN] + "..."
+        clean.append(line)
+        if len(clean) >= MAX_LINES:
+            clean.append("... (truncated)")
+            break
+    return "\n".join(clean)
 
 
 # --- caller wiring helpers (flag OFF par nightly sirf metadata) ---
@@ -295,7 +436,6 @@ _STATUS_MAP = {
     "blocked": "blocked", "qa_failed": "blocked", "failed": "failed",
     "posted": "posted", "uploaded": "uploaded",
 }
-_LONG_KINDS = {"long_song", "song_long", "song_long_yt"}
 
 
 def map_job(job):
@@ -307,18 +447,36 @@ def map_job(job):
     """
     if not isinstance(job, dict):
         return {"channel": None, "kind": None, "status": None}
+
+    # Channel: strip+lower if str else None
+    ch = job.get("channel")
+    if isinstance(ch, str):
+        ch = ch.strip().lower()
+    else:
+        ch = None
+
+    # Kind: only known short kinds map to short; unknown -> None
     kind_raw = job.get("kind")
     kind = None
-    if isinstance(kind_raw, str) and kind_raw.strip():
-        kind = ("long_song" if kind_raw.strip().lower() in _LONG_KINDS
-                else "short")
+    if isinstance(kind_raw, str):
+        k = kind_raw.strip().lower()
+        if k in _LONG_KINDS:
+            kind = "long_song"
+        elif k in _SHORT_KINDS and k not in _LONG_KINDS:
+            kind = "short"
+        # else remains None
+
+    # Status: exact waiting or waiting_for_*/waiting-* prefixes
     status_raw = job.get("generation_status") or job.get("status")
     status = None
     if isinstance(status_raw, str):
         low = status_raw.strip().lower()
         status = _STATUS_MAP.get(low)
-        if status is None and low.startswith("waiting"):
+        if status is None and (low == "waiting"
+                               or low.startswith("waiting_for_")
+                               or low.startswith("waiting-")):
             status = "waiting"
+
     plan = job.get("snap_plan") if isinstance(job.get("snap_plan"),
                                               dict) else {}
     lines = plan.get("lines") if isinstance(plan.get("lines"),
@@ -336,7 +494,7 @@ def map_job(job):
         if isinstance(long_out, dict):
             media_sha = long_out.get("sha256")
     item = {
-        "channel": job.get("channel"),
+        "channel": ch,
         "kind": kind,
         "status": status,
         "script": script if isinstance(script, str) else "",
@@ -407,7 +565,10 @@ def shadow_status(env=None, jobs=None):
                         "abhi band, asal 7-din run NOT EXECUTED",
                 "verdict": "NOT_EXECUTED",
                 "publishing_permission": False}
-    mapped = [map_job(j) for j in (jobs or []) if isinstance(j, dict)]
+    # jobs must be list/tuple; anything else -> empty
+    if not isinstance(jobs, (list, tuple)):
+        jobs = []
+    mapped = [map_job(j) for j in jobs if isinstance(j, dict)]
     return {"enabled": True,
             "note": "harness tayyar; asal 7-din run alag owner-faisla, "
                     "nightly se khud nahi chalega",

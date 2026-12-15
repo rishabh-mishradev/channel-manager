@@ -8,7 +8,7 @@ import tempfile
 import textwrap
 
 from brand_bible import channel_brand
-from safe_zones import check_box, ZONES_THUMB
+from safe_zones import check_box, check_layout, ZONES_THUMB
 
 FONT_CANDIDATES = {
     "latin": ["/usr/share/fonts/truetype/noto/NotoSans-ExtraBold.ttf",
@@ -320,7 +320,7 @@ def render_thumbnail(title, channel, out_png, variant="A", bg_image=None):
     d.text((62, 620), b["cta"], font=cta_font,
            fill=accent if variant != "B" else (17, 17, 17))
 
-    title_box = (60, 170, 800, min(430, max(1, y - 170)))
+    title_box = (62, 170, max(1, widest), max(1, y - 170))
 
     ratio = contrast_ratio(text_c, bg)
     if ratio < MIN_CONTRAST:
@@ -335,8 +335,24 @@ def render_thumbnail(title, channel, out_png, variant="A", bg_image=None):
     if cta_ratio < MIN_CONTRAST:
         raise ValueError(f"cta contrast too low: {cta_ratio}")
 
-    if not check_box(title_box, "thumb"):
-        raise ValueError("title box intersects safe zone")
+    # Safe-zone gate (15 Dec draft): title+badge+CTA teeno asal box
+    # se jaanche jate hain. Purana `if not check_box(...)` dict
+    # truthy hone se kabhi fire hi nahi hota tha. Overflow par saaf
+    # ValueError — font shrink/chup-chaap kati thumbnail nahi.
+    badge_box = (60, 56, badge_w, 60)
+    cta_w = d.textlength(b["cta"], font=cta_font)
+    cta_box = (62, 620, max(1, cta_w), 50)
+    try:
+        layout = check_layout({"title": title_box, "badge": badge_box,
+                               "cta": cta_box}, "thumb")
+    except ValueError as exc:
+        raise ValueError(f"thumbnail safe-zone box invalid: {exc}") from exc
+    if layout["ok"] is not True:
+        bad = {n: r["violations"] for n, r in layout["elements"].items()
+               if r["ok"] is not True}
+        if layout.get("overlaps"):
+            bad["overlaps"] = layout["overlaps"]
+        raise ValueError(f"thumbnail safe-zone violations: {bad}")
 
     _save_png_atomic(img, out_png)
 
@@ -344,7 +360,7 @@ def render_thumbnail(title, channel, out_png, variant="A", bg_image=None):
             "font": fp, "font_size": size, "lines": lines,
             "contrast_text_bg": ratio,
             "contrast_badge": badge_ratio, "contrast_cta": cta_ratio,
-            "safe_zone": check_box(title_box, "thumb"),
+            "safe_zone": layout,
             "bytes": os.path.getsize(out_png)}
 
 

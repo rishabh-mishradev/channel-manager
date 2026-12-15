@@ -404,16 +404,24 @@ def run(env=None, pack=None, client=None, runners=None,
         for j in jobs if j.get("on_status_error")]
     # Phase-6 nightly_report wiring — flag exact "true" par hi,
     # scrubbed text summary mein; OFF par kuch nahi judta.
+    # Router quotas/conflicts generation_jobs state mein rakhta hai
+    # (nightlyRouterSelections) — report ko wahi pass hota hai.
     if env.get("NIGHTLY_REPORT_ENABLED") == "true":
         try:
             import nightly_report as _nr
+            _sel = state.get("nightlyRouterSelections") \
+                if isinstance(state, dict) else None
             summary["phase6_report"] = _nr.build_text_report(
-                _nr.build_summary(state, env=dict(env)))
+                _nr.build_summary(
+                    state,
+                    selections=_sel if isinstance(_sel, dict) else None,
+                    env=dict(env)))
         except Exception as e:  # noqa: BLE001
             summary["phase6_report_error"] = type(e).__name__
-    # Phase-9 shadow harness wiring — flag default OFF, sirf metadata.
-    # Asal 7-din run nightly se kabhi khud nahi chalega (owner-faisla);
-    # flag ON par bhi verdict NOT_EXECUTED + aaj ke mapped item ginati.
+    # Phase-9 shadow harness wiring (batch16): flag exact "1" par hi
+    # shadow_day_runner.run_shadow_plan chalega — posting kabhi nahi
+    # (posting_attempts 0, publishing_permission False zabardasti).
+    # Flag band/galat par purana NOT_EXECUTED metadata hi rahega.
     try:
         import shadow_run as _shadow
         summary["shadow_run"] = _shadow.shadow_status(env, jobs)
@@ -422,6 +430,27 @@ def run(env=None, pack=None, client=None, runners=None,
                                  "verdict": "NOT_EXECUTED",
                                  "error": type(e).__name__,
                                  "publishing_permission": False}
+    if env.get("SHADOW_RUN_ENABLED") == "1":
+        try:
+            import shadow_day_runner as _sdr
+            _plan = _sdr.run_shadow_plan(state, env=dict(env))
+            if not isinstance(_plan, dict):
+                _plan = {"verdict": "FAIL",
+                         "problems": ["shadow plan non-dict"]}
+            _plan["posting_attempts"] = 0
+            _plan["publishing_permission"] = False
+            summary["shadow_plan"] = _plan
+            # CAS-safe persist: nightly* key rebase mein local
+            # jeet-ta hai, final upsert ise state mein le jayega.
+            # Evidence hash-chain yahan nahi banti: run_shadow per-day
+            # verdict/repeat/quota deta hi nahi, woh invent karna
+            # jhootha saboot hoga — plan jaisa hai waisa persist.
+            if isinstance(state, dict):
+                state["nightlyShadowPlan"] = _plan
+        except Exception as e:  # noqa: BLE001
+            summary["shadow_plan"] = {
+                "verdict": "FAIL", "error": type(e).__name__,
+                "posting_attempts": 0, "publishing_permission": False}
     try:
         ledger = [client.upsert_generation_job(j) for j in jobs
                   if j.get("generation_status") != "queued"]

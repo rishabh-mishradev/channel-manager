@@ -13,6 +13,16 @@ from typing import Any, Dict, List, Optional, Tuple
 PHOTO_QUALITY_ROUTES: frozenset[str] = frozenset()
 _REAL_PHOTO_CHECK = None
 
+MAX_MANIFEST_LINES = 200
+MAX_PROMPT_LENGTH = 4000
+MIN_DIMENSION = 512
+MAX_ASPECT_RATIO = 2.5
+MAX_PIXELS = 40_000_000
+MAX_DIMENSION = 20_000
+NEAR_DUPLICATE_HAMMING_THRESHOLD = 8
+ALLOWED_IMAGE_FORMATS = {"JPEG", "PNG", "WEBP"}
+OK_STATUSES = {"ready", "ok", "done"}
+
 
 def _load_routes() -> frozenset[str]:
     global PHOTO_QUALITY_ROUTES
@@ -58,7 +68,8 @@ def _sha256_file(path: str) -> str:
     return h.hexdigest()
 
 
-def _avg_hash(path: str) -> Optional[bytes]:
+def _avg_hash(path: str) -> Optional[int]:
+    """Return a 64-bit average hash (int) or None on failure."""
     try:
         from PIL import Image  # type: ignore
     except Exception:  # noqa: BLE001
@@ -66,15 +77,19 @@ def _avg_hash(path: str) -> Optional[bytes]:
     try:
         with Image.open(path) as im:
             im = im.convert("L").resize((8, 8), Image.BILINEAR)
-            return im.tobytes()
+            pixels = list(im.getdata())
+            mean = sum(pixels) / len(pixels)
+            hash_int = 0
+            for i, p in enumerate(pixels):
+                if p > mean:
+                    hash_int |= 1 << i
+            return hash_int
     except Exception:  # noqa: BLE001
         return None
 
 
-def _hamming(a: bytes, b: bytes) -> int:
-    if len(a) != len(b):
-        return 99
-    return sum(bin(x ^ y).count("1") for x, y in zip(a, b))
+def _hamming(a: int, b: int) -> int:
+    return bin(a ^ b).count("1")
 
 
 def _bad(reason: str) -> Dict[str, Any]:
@@ -92,14 +107,26 @@ def validate_song_photos(manifest: List[Dict[str, Any]], lines: List[str]) -> Di
         return _bad("manifest must be a list")
     if not isinstance(lines, list) or not all(isinstance(l, str) for l in lines):
         return _bad("lines must be a list of strings")
-    n = len(lines)
-    if len(manifest) != n:
+    if len(manifest) > MAX_MANIFEST_LINES or len(lines) > MAX_MANIFEST_LINES:
+        return _bad("too many entries")
+    if len(manifest) == 0 or len(lines) == 0:
+        return _bad("no photos provided")
+    if any(not line.strip() for line in lines):
+        return _bad("blank line found")
+    if len(manifest) != len(lines):
         return _bad("manifest size does not match number of lines")
+
+    # Validate line_ids strictly
     try:
-        ids = [int(m.get("line_id")) for m in manifest]
+        ids = []
+        for m in manifest:
+            lid = m.get("line_id")
+            if not isinstance(lid, int) or isinstance(lid, bool):
+                raise ValueError
+            ids.append(lid)
     except Exception:  # noqa: BLE001
         return _bad("line_id must be an integer")
-    if len(set(ids)) != n or set(ids) != set(range(n)):
+    if len(set(ids)) != len(ids) or set(ids) != set(range(len(ids))):
         return _bad("line_ids must uniquely cover 0..n-1")
 
     problems: List[str] = []
@@ -111,21 +138,33 @@ def validate_song_photos(manifest: List[Dict[str, Any]], lines: List[str]) -> Di
 
     banned, validator = _load_real_photo_check()
 
-    for entry, line in zip(manifest, lines):
-        occ = {"line_id": int(entry.get("line_id")), "ok": True, "problems": []}
+    for entry in manifest:
+        lid = entry["line_id"]
+        line = lines[lid]
+        occ = {"line_id": lid, "ok": True, "problems": []}
+
+        # route
         route = entry.get("route")
         if not isinstance(route, str):
             occ["problems"].append("route missing")
         elif route not in allowed_routes:
             occ["problems"].append(f"route not allowed: {route}")
 
-        if entry.get("status") == "quota":
-            quota_requested = True
-            occ["problems"].append("quota")
+        # status
+        status_val = entry.get("status")
+        if status_val is not None:
+            if status_val == "quota":
+                quota_requested = True
+                occ["problems"].append("quota")
+            elif status_val not in OK_STATUSES:
+                occ["problems"].append(f"invalid status: {status_val}")
 
+        # prompt
         prompt = entry.get("prompt", "")
         if not isinstance(prompt, str) or not prompt.strip():
             occ["problems"].append("prompt missing")
+        elif len(prompt) > MAX_PROMPT_LENGTH:
+            occ["problems"].append("prompt too long")
         elif banned is None or validator is None:
             occ["problems"].append("real-photo prompt validator unavailable")
         else:
@@ -137,83 +176,121 @@ def validate_song_photos(manifest: List[Dict[str, Any]], lines: List[str]) -> Di
             except Exception:  # noqa: BLE001
                 occ["problems"].append("real-photo prompt validator error")
 
+        # path handling
         path = entry.get("path")
+        width = height = None
         if not isinstance(path, str) or not os.path.exists(path):
             occ["problems"].append("file missing")
         else:
             if os.path.islink(path):
                 occ["problems"].append("symlink not allowed")
-            try:
-                from PIL import Image  # type: ignore
-            except Exception:  # noqa: BLE001
-                occ["problems"].append("PIL unavailable")
-                Image = None  # type: ignore[assignment]
-            if Image is not None:
+            elif os.path.isdir(path):
+                occ["problems"].append("path is a directory")
+            else:
                 try:
-                    with Image.open(path) as im:
-                        width, height = im.size
-                        im.load()
-                    if width < 512 or height < 512:
-                        occ["problems"].append("dimensions below 512x512")
-                    if width > height:
-                        occ["problems"].append("not portrait/square (song visuals vertical)")
-                    occ["width"] = width
-                    occ["height"] = height
+                    if os.path.getsize(path) == 0:
+                        occ["problems"].append("file is empty")
+                except OSError:
+                    occ["problems"].append("cannot stat file")
+
+                try:
+                    from PIL import Image  # type: ignore
                 except Exception:  # noqa: BLE001
-                    occ["problems"].append("image decode failed")
-            try:
-                sha = _sha256_file(path)
-            except Exception:  # noqa: BLE001
-                occ["problems"].append("cannot hash file")
-                sha = None
-            occ["sha256"] = sha
-            if sha:
-                hashes.append(sha)
-                if sha in hashes_seen:
-                    occ["problems"].append("duplicate photo sha256")
-                hashes_seen[sha] = True
-            supplied = entry.get("sha256")
-            if supplied is not None:
-                if not isinstance(supplied, str):
-                    occ["problems"].append("sha256 must be string")
-                elif sha != supplied.lower():
-                    occ["problems"].append("sha256 mismatch")
-            near_hashes = [h for h in hashes if h != sha]
-            h1 = _avg_hash(path)
-            if h1 is not None:
-                for h0 in near_hashes:
-                    # approximate: get other path hash from previous entries
-                    pass
+                    occ["problems"].append("PIL unavailable")
+                    Image = None
+
+                if Image is not None:
+                    try:
+                        with Image.open(path) as im:
+                            width, height = im.size
+                            fmt = im.format
+                            if fmt not in ALLOWED_IMAGE_FORMATS:
+                                occ["problems"].append(f"unsupported image format: {fmt}")
+                            n_frames = getattr(im, "n_frames", 1)
+                            if n_frames > 1:
+                                occ["problems"].append("animated image not allowed")
+                            if width * height > MAX_PIXELS:
+                                occ["problems"].append("image exceeds pixel limit")
+                            if width > MAX_DIMENSION or height > MAX_DIMENSION:
+                                occ["problems"].append("image dimension exceeds limit")
+                            if width < MIN_DIMENSION or height < MIN_DIMENSION:
+                                occ["problems"].append("dimensions below 512x512")
+                            if width > height:
+                                occ["problems"].append("not portrait/square (song visuals vertical)")
+                            if height / width > MAX_ASPECT_RATIO:
+                                occ["problems"].append("aspect ratio too tall")
+                            occ["width"] = width
+                            occ["height"] = height
+                            if width * height <= MAX_PIXELS and width <= MAX_DIMENSION and height <= MAX_DIMENSION:
+                                im.load()
+                    except Exception:  # noqa: BLE001
+                        occ["problems"].append("image decode failed")
+
+                # Hash file (skip symlinks/directories)
+                if not os.path.islink(path) and not os.path.isdir(path):
+                    try:
+                        sha = _sha256_file(path)
+                    except Exception:  # noqa: BLE001
+                        occ["problems"].append("cannot hash file")
+                        sha = None
+                    occ["sha256"] = sha
+                    if sha:
+                        hashes.append(sha)
+                        if sha in hashes_seen:
+                            occ["problems"].append("duplicate photo sha256")
+                        hashes_seen[sha] = True
+                    supplied = entry.get("sha256")
+                    if supplied is not None:
+                        if not isinstance(supplied, str):
+                            occ["problems"].append("sha256 must be string")
+                        elif sha != supplied.lower():
+                            occ["problems"].append("sha256 mismatch")
+
+                    # Compute average hash only if image dimensions are sane
+                    if (
+                        width is not None
+                        and height is not None
+                        and width * height <= MAX_PIXELS
+                        and width <= MAX_DIMENSION
+                        and height <= MAX_DIMENSION
+                    ):
+                        h_avg = _avg_hash(path)
+                        if h_avg is not None:
+                            occ["avg_hash"] = h_avg
+
         occ["ok"] = not occ["problems"]
-        if occ["problems"]:
-            problems.extend(occ["problems"])
         occurrences.append(occ)
 
-    # near-duplicate check among all occurrences (same file or average hash)
+    # Near-duplicate detection using average hashes
     for i in range(len(occurrences)):
         for j in range(i):
             if occurrences[i].get("sha256") and occurrences[i]["sha256"] == occurrences[j].get("sha256"):
                 continue
-            p_i = manifest[i].get("path")
-            p_j = manifest[j].get("path")
-            if isinstance(p_i, str) and isinstance(p_j, str):
-                ha = _avg_hash(p_i)
-                hb = _avg_hash(p_j)
-                if ha is not None and hb is not None and _hamming(ha, hb) <= 4:
-                    occurrences[i]["problems"].append("near-duplicate photo")
-                    occurrences[i]["ok"] = False
-                    problems.append("near-duplicate photo")
+            ha = occurrences[i].get("avg_hash")
+            hb = occurrences[j].get("avg_hash")
+            if ha is not None and hb is not None and _hamming(ha, hb) <= NEAR_DUPLICATE_HAMMING_THRESHOLD:
+                occurrences[i]["problems"].append("near-duplicate photo")
+                occurrences[j]["problems"].append("near-duplicate photo")
+
+    # Finalize problems and ok flags
+    all_problems = set()
+    for occ in occurrences:
+        occ["ok"] = not occ["problems"]
+        all_problems.update(occ["problems"])
+
+    # Sort by line_id
+    occurrences.sort(key=lambda o: o["line_id"])
 
     if quota_requested:
         status = "WAITING_FOR_FREE_QUOTA"
-    elif problems:
+    elif all_problems:
         status = "HOLD"
     else:
         status = "PASS"
+
     return {
         "status": status,
-        "problems": sorted(set(problems)),
+        "problems": sorted(all_problems),
         "warnings": warnings,
         "occurrences": occurrences,
     }
-

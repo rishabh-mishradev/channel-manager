@@ -37,17 +37,77 @@ def require_legacy_optin(script_name, env=None):
         env = os.environ
     if not isinstance(env, collections.abc.Mapping):
         raise RuntimeError("env must be a mapping")
-    if not isinstance(script_name, str) or not script_name:
-        raise RuntimeError("script_name must be a non-empty string")
+    if not isinstance(script_name, str) or script_name not in LEGACY_SCRIPTS:
+        raise RuntimeError("script_name must be a known legacy script")
     if env.get("CM_ALLOW_LEGACY_MAKE") != "1":
         raise RuntimeError(
-            f"Legacy script {script_name} requires CM_ALLOW_LEGACY_MAKE=1"
+            "Legacy script requires CM_ALLOW_LEGACY_MAKE=1"
         )
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+def _looks_like_image(data):
+    """Return True if data starts with a known image magic byte sequence."""
+    if not isinstance(data, bytes):
+        return False
+    if data[:3] == b'\xff\xd8\xff':
+        return True
+    if data[:8] == b'\x89PNG\r\n\x1a\n':
+        return True
+    if len(data) >= 12 and data[:4] == b'RIFF' and data[8:12] == b'WEBP':
+        return True
+    if data[:6] in (b'GIF87a', b'GIF89a'):
+        return True
+    return False
+
+
+def _looks_like_mp3(data):
+    """Return True if data looks like an MP3 file (ID3 or MPEG frame sync)."""
+    if not isinstance(data, bytes):
+        return False
+    if len(data) < 2:
+        return False
+    if data[:3] == b'ID3':
+        return True
+    if data[0] == 0xFF and (data[1] & 0xE0) == 0xE0:
+        return True
+    return False
+
+
+def _is_valid_for_host(data, hostname):
+    """Return True if data magic matches the expected type for the host."""
+    if hostname == "images.pexels.com":
+        return _looks_like_image(data)
+    if hostname == "translate.google.com":
+        return _looks_like_mp3(data)
+    return False
+
+
+def _validate_content_type(content_type, hostname):
+    """Raise RuntimeError if Content-Type conflicts with the host's expected type."""
+    if content_type is None:
+        return
+    ct = content_type.lower()
+    if hostname == "images.pexels.com":
+        if not ct.startswith("image/"):
+            raise RuntimeError(f"response from {hostname} is not an image")
+    elif hostname == "translate.google.com":
+        if not ct.startswith("audio/"):
+            raise RuntimeError(f"response from {hostname} is not audio")
+
+
+def _validate_magic(data, hostname):
+    """Raise RuntimeError if data magic does not match the host's expected type."""
+    if hostname == "images.pexels.com":
+        if not _looks_like_image(data):
+            raise RuntimeError(f"response from {hostname} is not a valid image")
+    elif hostname == "translate.google.com":
+        if not _looks_like_mp3(data):
+            raise RuntimeError(f"response from {hostname} is not a valid MP3")
 
 
 def safe_fetch(url, path, min_size=5000, opener=None, timeout=60):
@@ -57,6 +117,8 @@ def safe_fetch(url, path, min_size=5000, opener=None, timeout=60):
         raise RuntimeError("path must not be a symlink")
     if isinstance(min_size, bool) or not isinstance(min_size, int) or min_size < 0:
         raise RuntimeError("min_size must be a non-negative integer")
+    if min_size > MAX_BYTES:
+        raise RuntimeError("min_size must not exceed MAX_BYTES")
     if not isinstance(url, str):
         raise RuntimeError("url must be a string")
     if any(c.isspace() or ord(c) < 32 for c in url):
@@ -68,6 +130,8 @@ def safe_fetch(url, path, min_size=5000, opener=None, timeout=60):
         raise RuntimeError("invalid URL")
     if parts.scheme != "https":
         raise RuntimeError("URL scheme must be https")
+    if parts.fragment:
+        raise RuntimeError("URL must not contain a fragment")
     hostname = parts.hostname
     if hostname not in ALLOWED_HOSTS:
         raise RuntimeError(f"host {hostname} not allowed")
@@ -78,8 +142,22 @@ def safe_fetch(url, path, min_size=5000, opener=None, timeout=60):
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not (1 <= timeout <= 120):
         raise RuntimeError("timeout must be numeric between 1 and 120")
 
-    if os.path.isfile(path) and os.path.getsize(path) > min_size:
-        return path
+    parent = os.path.dirname(os.path.abspath(path))
+    if os.path.normcase(os.path.realpath(parent)) != os.path.normcase(os.path.abspath(parent)):
+        raise RuntimeError("parent directory must not be a symlink")
+    if os.path.isdir(path):
+        raise RuntimeError("path must not be an existing directory")
+    if not os.path.isdir(parent):
+        raise RuntimeError("parent directory does not exist")
+
+    if os.path.isfile(path):
+        try:
+            with open(path, 'rb') as f:
+                cached = f.read()
+            if len(cached) > min_size and _is_valid_for_host(cached, hostname):
+                return path
+        except OSError:
+            pass
 
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
 
@@ -93,8 +171,14 @@ def safe_fetch(url, path, min_size=5000, opener=None, timeout=60):
         status = getattr(response, "status", None)
         if status is None and hasattr(response, "getcode") and callable(response.getcode):
             status = response.getcode()
-        if status is not None and status != 200:
+        if status != 200:
             raise RuntimeError(f"request to {hostname} returned status {status}")
+
+        if hasattr(response, "headers") and response.headers is not None:
+            get_header = getattr(response.headers, "get", None)
+            if get_header is not None:
+                content_type = get_header("Content-Type")
+                _validate_content_type(content_type, hostname)
 
         if hasattr(response, "__enter__") and hasattr(response, "__exit__"):
             with response as resp:
@@ -106,10 +190,13 @@ def safe_fetch(url, path, min_size=5000, opener=None, timeout=60):
                 if hasattr(response, "close"):
                     response.close()
 
+        if not isinstance(data, bytes):
+            raise RuntimeError(f"response from {hostname} returned non-bytes data")
         if len(data) > MAX_BYTES:
             raise RuntimeError(f"response from {hostname} exceeds maximum size")
         if len(data) <= min_size:
             raise RuntimeError(f"response from {hostname} is too small")
+        _validate_magic(data, hostname)
     except RuntimeError:
         raise
     except Exception:

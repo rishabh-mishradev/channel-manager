@@ -149,6 +149,34 @@ def similarity(fp_a, fp_b):
     return best / q_live
 
 
+def similarity_fine(fp_a, fp_b):
+    """BGM ke liye bareek kasauti: window match tabhi jab 8 band ka
+    ausat antar <=0.375 ho (purani kasauti: 6/8 band mein diff<=1).
+    Silence/alignment niyam similarity() wale hi. Sirf role="bgm"
+    jodiyon par lagti hai — song/voiceover/final_audio ki purani
+    kasauti bilkul nahi badli (15 Dec BGM seed-variation draft)."""
+    if not _valid_fp(fp_a) or not _valid_fp(fp_b):
+        return 0.0
+    a, b = fp_a["tokens"], fp_b["tokens"]
+    query, target = (a, b) if len(a) <= len(b) else (b, a)
+    q_live = sum(1 for t in query if t != -1)
+    if q_live < MIN_MATCH_WINDOWS:
+        return 0.0
+    qa, ta = _arr(query), _arr(target)
+    q_live_mask = qa[:, 0] != -9
+    best = 0
+    for start in range(len(target) - len(query) + 1):
+        seg = ta[start:start + len(query)]
+        mad = np.abs(qa.astype(int) - seg.astype(int)).mean(axis=1)
+        m = int(((mad <= 0.375) & q_live_mask
+                 & (seg[:, 0] != -9)).sum())
+        if m > best:
+            best = m
+            if best >= q_live:
+                break
+    return best / q_live
+
+
 def check_and_register(state, fp, job_id, channel, role, env=None):
     if not isinstance(state, dict):
         return _blocked("state malformed")
@@ -182,7 +210,13 @@ def check_and_register(state, fp, job_id, channel, role, env=None):
             return _blocked("audio registry entry malformed")
         if entry["job_id"] == job_id:
             continue            # same-job long/teaser/retry allowed
-        sim = similarity(fp, entry["fp"])
+        # BGM-BGM jodi par bareek kasauti (seeded bed asal mein alag
+        # hota hai, moti kasauti use bhi repeat maan leti thi); baaki
+        # har role/jodi par purani kasauti barkarar.
+        if role == "bgm" and entry.get("role") == "bgm":
+            sim = similarity_fine(fp, entry["fp"])
+        else:
+            sim = similarity(fp, entry["fp"])
         if sim > worst:
             worst, worst_job = sim, entry["job_id"]
     if not shadow and worst >= SIM_BLOCK:

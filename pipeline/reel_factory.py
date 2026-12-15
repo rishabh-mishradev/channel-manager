@@ -70,6 +70,14 @@ def _pick_font(*paths):
     return paths[0]
 
 
+def _ff_path(p):
+    """drawtext filter ke andar path — Windows C:\\ aur space wala
+    path (C:\\Users\\Rishabh Mishra\\...) bina quote/escape ke
+    filtergraph tod deta hai (laptop laneE fail, 15 Dec)."""
+    return "'" + str(p).replace("\\", "/").replace(":", "\\:") \
+        .replace("'", "\\'") + "'"
+
+
 # Runner (ubuntu-latest) par Noto hamesha nahi hota — font na mile
 # toh render exception par girta tha aur MP4 banta hi nahi tha
 # (run #3 shak). DejaVu/Liberation fallback pakka.
@@ -1621,13 +1629,267 @@ def _hz(midi):
     return 440.0 * 2 ** ((midi - 69) / 12)
 
 
-def make_music_bed(kind, durations, out_wav, gain=1.0):
+# --- seeded BGM arrangement families (15 Dec BGM seed-variation draft) ---
+# Har family ka register band, pad/bass/pluck/melody balance, harmonic
+# brightness, arpeggio octave/density/decay aur gate duty alag hai, taaki
+# alag job ka bed asal mein alag bane (sirf transpose se audio_novelty
+# ki band-token kasauti nahi badalti thi — probe se sabit).
+# (naam, transpose_lo, transpose_hi, pad, bass, pluck, melody,
+#  harm2, harm3, arp_octave, arp_beat_s, arp_decay, gate_duty,
+#  gate_floor, melody_octave, melody_rest_p)
+_BED_FAMILIES = (
+    ("mid_tremolo",   -5,  5, 0.20, 0.30, 0.24, 0.20, 0.37, 0.15, 12, 0.62, 5.5, 0.625, 0.12, 12, 0.15),
+    ("bright_pluck",   0, 10, 0.12, 0.20, 0.46, 0.24, 0.55, 0.30, 12, 0.39, 7.0, 0.75, 0.25, 12, 0.10),
+    ("sparse_bass_arp", -8, 2, 0.15, 0.46, 0.20, 0.16, 0.30, 0.10, 12, 1.10, 4.0, 0.50, 0.10, 12, 0.30),
+    ("high_shimmer",   3, 12, 0.17, 0.13, 0.30, 0.28, 0.45, 0.42, 24, 0.46, 6.0, 0.625, 0.18, 12, 0.12),
+    ("rhythmic_gated", -2, 8, 0.22, 0.34, 0.27, 0.20, 0.37, 0.15, 12, 0.50, 5.5, 0.375, 0.05, 12, 0.15),
+    ("wide_arp",      -6,  6, 0.14, 0.25, 0.40, 0.22, 0.40, 0.18, 12, 0.55, 4.5, 0.625, 0.15, 12, 0.12),
+    ("deep_bass",    -14, -2, 0.16, 0.42, 0.26, 0.24, 0.35, 0.18, 12, 0.62, 4.5, 0.50, 0.08, 0, 0.15),
+    ("musicbox",       1, 10, 0.07, 0.11, 0.42, 0.36, 0.18, 0.05, 12, 0.66, 3.0, 0.75, 0.30, 12, 0.05),
+    ("pulse",         -7,  4, 0.16, 0.52, 0.22, 0.18, 0.32, 0.12, 12, 0.44, 5.0, 0.50, 0.08, 12, 0.20),
+    ("glass_pad",      2, 11, 0.24, 0.10, 0.12, 0.22, 0.60, 0.48, 12, 0.90, 3.5, 0.875, 0.35, 12, 0.15),
+)
+
+
+def _validate_bed_seed(seed):
+    """Seed str/int ya None. Raw seed meta mein kabhi nahi jata.
+    Bool/blank/oversize/control-char/malformed = fail-closed."""
+    if seed is None:
+        return None
+    if isinstance(seed, bool):
+        raise TypeError("seed bool nahi ho sakta")
+    if isinstance(seed, int):
+        if seed.bit_length() > 850:      # ~256 decimal akshar se zyada
+            raise ValueError("seed bahut bada hai")
+        return str(seed)
+    if not isinstance(seed, str):
+        raise TypeError("seed str/int/None hona chahiye")
+    if not seed.strip():
+        raise ValueError("seed khaali nahi ho sakta")
+    if len(seed) > 256:
+        raise ValueError("seed 256 akshar se bada hai")
+    if any(ord(c) < 32 or 127 <= ord(c) < 160 for c in seed):
+        raise ValueError("seed mein control character hai")
+    return seed
+
+
+def _seeded_bed_mix(kind, durs, sr, seed_str):
+    """Seed se deterministic arrangement bed. Wahi seed+kind+durations
+    = byte-identical (retry idempotent); alag seed = alag family/
+    transpose/chord-order/gate/melody. Global random/time/hash() nahi.
+    Note cap: pad/melody <=96 midi, pluck <=100 midi."""
+    import random
+    import numpy as np
+
+    digest = hashlib.sha256(seed_str.encode("utf-8")).digest()
+    rng = random.Random(int.from_bytes(digest[:8], "big"))
+    fam = _BED_FAMILIES[rng.randrange(len(_BED_FAMILIES))]
+    (name, tr_lo, tr_hi, pad_g, bass_g, pluck_g, mel_g, harm2, harm3,
+     arp_oct, arp_beat, arp_decay, gate_duty, gate_floor,
+     mel_oct, mel_rest) = fam
+    transpose = rng.randint(tr_lo, tr_hi)
+    # seed-specific balance jitter — family ek ho tab bhi spectral
+    # shape har job ki alag (band-token kasauti ke liye lazmi)
+    pad_g *= rng.uniform(0.55, 1.5)
+    bass_g *= rng.uniform(0.55, 1.5)
+    pluck_g *= rng.uniform(0.6, 1.7)
+    mel_g *= rng.uniform(0.6, 1.7)
+    harm2 *= rng.uniform(0.55, 1.7)
+    harm3 *= rng.uniform(0.45, 1.9)
+    arp_beat *= rng.uniform(0.78, 1.28)
+    bass_oct = rng.choice((0, 0, 12))
+    # per-chord-position transpose + third alteration: harmony ka
+    # rang seed-wise badalta hai, sirf poora bed upar-neeche nahi
+    chord_shift = [rng.choice((-4, -2, 0, 0, 2, 4)) for _ in range(4)]
+    third_shift = [rng.choice((-1, 0, 0, 1)) for _ in range(4)]
+    # formant centre: harmonic emphasis kis band mein hai, ye seed
+    # tay karta hai (500..3500 Hz) — spectral shape ka sabse bada farak
+    formant_hz = 500 * (7 ** rng.random())
+    formant_width = rng.uniform(0.7, 1.6)
+    gate_step_s = rng.choice((0.2, 0.25, 0.25, 1 / 3))
+    # harmonic rhythm: segment ke andar agla chord kab ghusega
+    # (seed-wise alag samay — window alignment tootta hai)
+    split_frac = [rng.uniform(0.35, 0.9) for _ in range(8)]
+    drone_interval = rng.choice((0, 7, 12, 19, 24))
+    drone_gain = rng.uniform(0.04, 0.20)
+    drone_trem_hz = rng.uniform(0.08, 1.8)
+    mel_g *= 1.45
+    pluck_g *= 1.3
+    pad_g *= 0.85
+    chords = CHORDS[kind]
+    order = list(range(len(chords)))
+    rng.shuffle(order)
+    if order == sorted(order) and len(order) > 1:
+        order = order[1:] + order[:1]
+    # voicing spread: har chord-position ka octave offset (seed-fixed)
+    voicing = [rng.choice((-12, -12, 0, 12, 12)) for _ in range(3)]
+    arp_order = [rng.randrange(3) for _ in range(16)]
+    arp_oct_jump = [rng.choice((0, 12, 12)) for _ in range(16)]
+    gate_on = [rng.random() < gate_duty for _ in range(16)]
+    if not any(gate_on):
+        gate_on[rng.randrange(16)] = True
+    gate_phase = rng.randrange(16)
+    accents = [rng.uniform(0.65, 1.35) for _ in range(16)]
+    mel_step = rng.choice((0.2, 0.25, 0.25, 1 / 3, 0.5))
+    # melody pattern: extended chord-tone index ya rest (None)
+    mel_pattern = [None if rng.random() < mel_rest else rng.randrange(8)
+                   for _ in range(16)]
+    if all(m is None for m in mel_pattern):
+        mel_pattern[rng.randrange(16)] = rng.randrange(8)
+    mel_pan = [rng.uniform(-0.6, 0.6) for _ in range(16)]
+    detune = rng.uniform(1.0008, 1.0032)
+
+    total = sum(durs)
+    n = int(total * sr)
+    mix = np.zeros((n, 2), dtype=np.float64)
+    pos = 0
+    for ci, dur in enumerate(durs):
+        chord = chords[order[ci % len(order)]]
+        cshift = chord_shift[ci % 4]
+        notes = [min(96, chord[i] + transpose + cshift + voicing[i]
+                     + (third_shift[ci % 4] if i == 1 else 0))
+                 for i in range(len(chord))]
+        m = int(dur * sr)
+        if m <= 0:
+            pos += m
+            continue
+        t = np.arange(m) / sr
+        env = np.minimum(1, t / 0.45) * np.minimum(1, (dur - t) / 0.55)
+        env = np.clip(env, 0, 1) ** 1.3
+        seg = np.zeros((m, 2))
+        next_chord = chords[order[(ci + 1) % len(order)]]
+        split_at = int(m * split_frac[ci % len(split_frac)])
+        sub_spans = [(0, split_at, notes, chord, cshift),
+                     (split_at, m,
+                      [min(96, next_chord[i] + transpose
+                           + chord_shift[(ci + 1) % 4] + voicing[i]
+                           + (third_shift[(ci + 1) % 4] if i == 1 else 0))
+                       for i in range(len(next_chord))],
+                      next_chord, chord_shift[(ci + 1) % 4])]
+        for lo, hi, sub_notes, sub_chord, sub_shift in sub_spans:
+            if hi <= lo:
+                continue
+            tt = t[lo:hi]
+            # sub-chord kinare par chhota crossfade (click nahi)
+            xf = np.ones(hi - lo)
+            ramp_n = min(int(0.12 * sr), (hi - lo) // 2)
+            if ramp_n > 1:
+                if lo > 0:
+                    xf[:ramp_n] *= np.linspace(0, 1, ramp_n)
+                if hi < m:
+                    xf[-ramp_n:] *= np.linspace(1, 0, ramp_n)
+            for note in sub_notes:               # pad, harmonics + chorus
+                f = _hz(note)
+                for ch, det in enumerate((1.0, detune)):
+                    wave = np.sin(2 * np.pi * f * det * tt)
+                    for k_h, base in ((2, harm2), (3, harm3),
+                                      (4, harm3 * 0.6), (5, harm3 * 0.35),
+                                      (6, harm3 * 0.2)):
+                        # formant emphasis: centre ke paas harmonic tez
+                        emph = math.exp(
+                            -((math.log2(k_h * f / formant_hz)) ** 2)
+                            / (2 * formant_width ** 2))
+                        wave = wave + base * (0.2 + 3.0 * emph) * np.sin(
+                            2 * np.pi * f * k_h * det * tt)
+                    seg[lo:hi, ch] += pad_g * wave * xf
+            bass_note = sub_chord[0] + transpose + sub_shift - 12 + bass_oct
+            bass = bass_g * np.sin(2 * np.pi * _hz(bass_note) * tt) \
+                + bass_g * 0.24 * np.sin(2 * np.pi * _hz(bass_note) * 2 * tt)
+            seg[lo:hi, 0] += bass * xf
+            seg[lo:hi, 1] += bass * xf
+        # 16-step gate (0.25s step) pad+bass par, kinare smooth
+        step_n = max(1, int(gate_step_s * sr))
+        gidx = ((np.arange(m) + pos) // step_n + gate_phase) % 16
+        gate = np.where(np.asarray(gate_on)[gidx], 1.0, gate_floor)
+        ramp = min(int(0.02 * sr), step_n // 2)
+        if ramp > 1:
+            for bnd in range(step_n - (pos % step_n), m, step_n):
+                lo, hi = max(0, bnd - ramp), min(m, bnd + ramp)
+                if hi > lo:
+                    gate[lo:hi] = np.linspace(gate[lo], gate[hi - 1],
+                                               hi - lo)
+        seg *= gate[:, None]
+        # arpeggio pluck: seed order/octave/accent
+        k = 0
+        while k * arp_beat < dur - 0.1:
+            slot = k % 16
+            note = min(100, chord[arp_order[slot]] + transpose + cshift
+                       + arp_oct + arp_oct_jump[slot])
+            start = int(k * arp_beat * sr)
+            ln = min(m - start, int(0.55 * sr))
+            if ln > 0:
+                tt = np.arange(ln) / sr
+                pluck = (np.sin(2 * np.pi * _hz(note) * tt)
+                         + 0.35 * np.sin(2 * np.pi * _hz(note) * 2 * tt)) \
+                    * np.exp(-tt * arp_decay) * pluck_g * accents[slot]
+                seg[start:start + ln, k % 2] += pluck
+                seg[start:start + ln, 1 - k % 2] += pluck * 0.55
+            k += 1
+        seg *= env[:, None]
+        end = min(n, pos + m)
+        mix[pos:end] += seg[:end - pos]
+        pos += m
+
+    # soft melody line: 16-step pattern poori lambai par, chord ke
+    # hisaab se note (segment se chord chunav), pan seed-fixed
+    ext_offsets = (0, 1, 2, 0, 1, 2, 0, 2)
+    ext_oct = (0, 0, 0, 12, 12, 12, 19, 19)
+    bounds, acc = [], 0.0
+    for ci, dur in enumerate(durs):
+        bounds.append((acc, acc + dur, chords[order[ci % len(order)]]))
+        acc += dur
+    step_i = 0
+    while step_i * mel_step < total - 0.05:
+        slot = step_i % 16
+        tone = mel_pattern[slot]
+        if tone is not None:
+            at = step_i * mel_step
+            seg_i = next((i for i, (lo, hi, c) in enumerate(bounds)
+                          if lo <= at < hi), len(bounds) - 1)
+            chord = bounds[seg_i][2]
+            note = chord[ext_offsets[tone]] + transpose \
+                + chord_shift[seg_i % 4] + mel_oct \
+                + ext_oct[tone]
+            while note > 96:
+                note -= 12
+            start = int(at * sr)
+            ln = min(n - start, int(mel_step * 1.8 * sr))
+            if ln > 0:
+                tt = np.arange(ln) / sr
+                mel = (np.sin(2 * np.pi * _hz(note) * tt)
+                       + 0.30 * np.sin(2 * np.pi * _hz(note) * 2 * tt)) \
+                    * np.exp(-tt * 2.8) * mel_g * accents[slot]
+                fade = min(int(0.015 * sr), ln // 2)
+                if fade > 1:
+                    mel[:fade] *= np.linspace(0, 1, fade)
+                pan = mel_pan[slot]
+                mix[start:start + ln, 0] += mel * (1 - max(pan, 0) * 0.7)
+                mix[start:start + ln, 1] += mel * (1 + min(pan, 0) * 0.7)
+        step_i += 1
+    # seed drone: poori lambai par halki tremolo parat (register seed ka)
+    if n > 0:
+        tt = np.arange(n) / sr
+        drone_note = chords[0][0] + transpose + drone_interval - 12
+        trem = 0.55 + 0.45 * np.sin(2 * np.pi * drone_trem_hz * tt)
+        drone = drone_gain * trem * (
+            np.sin(2 * np.pi * _hz(drone_note) * tt)
+            + 0.4 * np.sin(2 * np.pi * _hz(drone_note) * 2 * tt))
+        mix[:, 0] += drone
+        mix[:, 1] += drone
+    return mix, {"family": name, "transpose": transpose}
+
+
+def make_music_bed(kind, durations, out_wav, gain=1.0, seed=None):
     """Chord-progression pad + bass + halki arpeggio pluck, code se.
     Ye music-bed hai, gaya gaana NAHI (woh ACE-Step se aayega).
-    gain<1 awaaz ke neeche duck karne ke liye (peak 0.72*gain)."""
+    gain<1 awaaz ke neeche duck karne ke liye (peak 0.72*gain).
+    seed=None: purana synthesis bilkul waisa hi (byte-identical).
+    seed mile toh arrangement-family variation (har job ka bed alag);
+    raw seed meta mein kabhi nahi, sirf bed_seed_hash + descriptor."""
     import numpy as np
 
     # -- strict input validation -----------------------------------
+    seed_str = _validate_bed_seed(seed)
     if kind not in CHORDS:
         raise ValueError(f"unknown kind: {kind!r}")
     gain = _finite_float(gain, 'gain')
@@ -1654,52 +1916,63 @@ def make_music_bed(kind, durations, out_wav, gain=1.0):
     sr = 44100
     chords = CHORDS[kind]
     n = int(total * sr)
-    mix = np.zeros((n, 2), dtype=np.float64)
-    pos = 0
-    for ci, dur in enumerate(durs):
-        chord = chords[ci % len(chords)]
-        m = int(dur * sr)
-        t = np.arange(m) / sr
-        env = np.minimum(1, t / 0.45) * np.minimum(1, (dur - t) / 0.55)
-        env = np.clip(env, 0, 1) ** 1.3
-        seg = np.zeros((m, 2))
-        for note in chord:                       # pad, harmonics + chorus
-            f = _hz(note)
-            for ch, det in enumerate((1.0, 1.0018)):
-                seg[:, ch] += (0.30 * np.sin(2 * np.pi * f * det * t)
-                               + 0.11 * np.sin(2 * np.pi * f * 2 * det * t)
-                               + 0.045 * np.sin(2 * np.pi * f * 3 * det * t))
-        bass = 0.34 * np.sin(2 * np.pi * _hz(chord[0] - 12) * t) \
-            + 0.08 * np.sin(2 * np.pi * _hz(chord[0] - 12) * 2 * t)
-        seg[:, 0] += bass; seg[:, 1] += bass
-        beat = 0.62 if kind == "bakchodi" else 0.78
-        k = 0
-        while k * beat < dur - 0.1:              # arpeggio pluck
-            note = chord[k % len(chord)] + 12
-            start = int(k * beat * sr)
-            ln = min(m - start, int(0.55 * sr))
-            tt = np.arange(ln) / sr
-            pluck = (np.sin(2 * np.pi * _hz(note) * tt)
-                     + 0.35 * np.sin(2 * np.pi * _hz(note) * 2 * tt)) \
-                * np.exp(-tt * 5.5) * 0.20
-            seg[start:start + ln, k % 2] += pluck
-            seg[start:start + ln, 1 - k % 2] += pluck * 0.55
-            k += 1
-        seg *= env[:, None]
-        end = min(n, pos + m)
-        mix[pos:end] += seg[:end - pos]
-        pos += m
+    bed_variation = None
+    if seed_str is not None:
+        mix, bed_variation = _seeded_bed_mix(kind, durs, sr, seed_str)
+    else:
+        mix = np.zeros((n, 2), dtype=np.float64)
+        pos = 0
+        for ci, dur in enumerate(durs):
+            chord = chords[ci % len(chords)]
+            m = int(dur * sr)
+            t = np.arange(m) / sr
+            env = np.minimum(1, t / 0.45) * np.minimum(1, (dur - t) / 0.55)
+            env = np.clip(env, 0, 1) ** 1.3
+            seg = np.zeros((m, 2))
+            for note in chord:                       # pad, harmonics + chorus
+                f = _hz(note)
+                for ch, det in enumerate((1.0, 1.0018)):
+                    seg[:, ch] += (0.30 * np.sin(2 * np.pi * f * det * t)
+                                   + 0.11 * np.sin(2 * np.pi * f * 2 * det * t)
+                                   + 0.045 * np.sin(2 * np.pi * f * 3 * det * t))
+            bass = 0.34 * np.sin(2 * np.pi * _hz(chord[0] - 12) * t) \
+                + 0.08 * np.sin(2 * np.pi * _hz(chord[0] - 12) * 2 * t)
+            seg[:, 0] += bass; seg[:, 1] += bass
+            beat = 0.62 if kind == "bakchodi" else 0.78
+            k = 0
+            while k * beat < dur - 0.1:              # arpeggio pluck
+                note = chord[k % len(chord)] + 12
+                start = int(k * beat * sr)
+                ln = min(m - start, int(0.55 * sr))
+                tt = np.arange(ln) / sr
+                pluck = (np.sin(2 * np.pi * _hz(note) * tt)
+                         + 0.35 * np.sin(2 * np.pi * _hz(note) * 2 * tt)) \
+                    * np.exp(-tt * 5.5) * 0.20
+                seg[start:start + ln, k % 2] += pluck
+                seg[start:start + ln, 1 - k % 2] += pluck * 0.55
+                k += 1
+            seg *= env[:, None]
+            end = min(n, pos + m)
+            mix[pos:end] += seg[:end - pos]
+            pos += m
 
-    fade = int(0.4 * sr)
-    mix[:fade] *= np.linspace(0, 1, fade)[:, None]
-    mix[-fade:] *= np.linspace(1, 0, fade)[:, None]
+
+    fade = min(int(0.4 * sr), n // 2)
+    if fade > 0:
+        mix[:fade] *= np.linspace(0, 1, fade)[:, None]
+        mix[-fade:] *= np.linspace(1, 0, fade)[:, None]
     peak = np.abs(mix).max() or 1.0
     pcm = (mix / peak * 0.72 * gain * 32767).astype("<i2")
     _atomic_write_wav(out_wav, 2, 2, sr, pcm.tobytes())
-    return {"chords": len({c for c in chords}), "kind": "chord-pad-music-bed",
+    meta = {"chords": len({c for c in chords}), "kind": "chord-pad-music-bed",
             "bed_gain": gain,
             "bed_peak_dbfs": round(20 * math.log10(0.72 * gain), 1),
             "note": "music-bed hai, gaya gaana nahi"}
+    if seed_str is not None:
+        meta["bed_seed_hash"] = hashlib.sha256(
+            seed_str.encode("utf-8")).hexdigest()[:8]
+        meta["bed_variation"] = bed_variation
+    return meta
 
 
 # ------------------------------------------------------------- voiceover
@@ -2203,7 +2476,8 @@ def _drawtext_chain(job, line, duration, tmp, timings=None):
             f.write(box["word"])
         os.replace(tmp_tf, tf)
 
-        base = (f"drawtext=fontfile={font}:textfile={tf}:fontsize={size}"
+        base = (f"drawtext=fontfile={_ff_path(font)}"
+                f":textfile={_ff_path(tf)}:fontsize={size}"
                 f":x={box['x']}:y={box['y']}:shadowcolor=black@0.85"
                 f":shadowx=3:shadowy=4:borderw=2:bordercolor=black@0.45")
         fade = f"min(1\\,(t-{tm['start']})/0.22)"
@@ -2215,6 +2489,80 @@ def _drawtext_chain(job, line, duration, tmp, timings=None):
                          f":enable='between(t,{tm['end']},{duration})'"
                          f":alpha='1'")
     return ",".join(parts)
+
+
+def _component_fingerprints(job, bgs, bg_source, voice_parts, bed_wav,
+                            tmp_dir):
+    """Reel ke andar ke component fingerprints (15 Dec component-
+    novelty draft): per-line PIL photo/screenshot/composite,
+    combined voiceover, BGM bed. tmp delete se PEHLE banta hai.
+    Wapas (components, error): fingerprint blocked/malformed par
+    error non-None (fail-closed, chup pass nahi). Same-job dedupe
+    canonical JSON key par — cyclic screenshot self-block nahi.
+    Role: ramtech=screenshot, editing composite=per_line (before/
+    after jhootha role nahi), hero sirf jab bg_source hero kahe aur
+    per-line photo na ho, warna per_line."""
+    import media_novelty as _mn
+    import audio_novelty as _an
+    components, seen = [], set()
+
+    def _add(fp, role, source, is_audio):
+        if is_audio:
+            ok = isinstance(fp, dict) and fp.get("kind") == "audio" \
+                and isinstance(fp.get("tokens"), list) and fp["tokens"]
+        else:
+            ok = isinstance(fp, dict) and fp.get("ok") is True
+        if not ok:
+            wajah = fp.get("wajah") if isinstance(fp, dict) else None
+            return f"component fingerprint fail ({role}): {wajah or 'malformed'}"
+        key = (role, json.dumps(fp, sort_keys=True))
+        if key not in seen:
+            seen.add(key)
+            components.append({"fp": fp, "role": role, "source": source})
+        return None
+
+    kind = job.get("kind")
+    if kind == "ramtech" and isinstance(bg_source, str) \
+            and "screenshot" in bg_source:
+        img_role = "screenshot"
+    elif isinstance(bg_source, str) and "hero-photo" in bg_source \
+            and "generated-line-photo" not in bg_source \
+            and "cached-line-photo" not in bg_source:
+        img_role = "hero"
+    else:
+        img_role = "per_line"
+    for i, img in enumerate(bgs or []):
+        err = _add(_mn.fingerprint_image_pil(img), img_role,
+                   f"bg[{i}]", False)
+        if err:
+            return components, err
+    if voice_parts:
+        # combined voiceover wav: samples float32 mono 44100 Hz
+        # (synth_voice ffmpeg -ar 44100 se pakka), beech mein halki
+        # khamoshi. Wahi lines/cache awaaz dusre job mein repeat
+        # pakdi jayegi — no-repeat niyam se sahi, owner ko batana hai.
+        import numpy as np
+        gap = np.zeros(int(0.25 * 44100), dtype=np.float32)
+        chunks = []
+        for p in voice_parts:
+            chunks.append(np.asarray(p["samples"], dtype=np.float32))
+            chunks.append(gap)
+        combined = np.concatenate(chunks) if chunks else gap
+        voice_wav = os.path.join(tmp_dir, "voiceover.wav")
+        pcm = (np.clip(combined, -1, 1) * 32767).astype("<i2")
+        _atomic_write_wav(voice_wav, 1, 2, 44100, pcm.tobytes())
+        err = _add(_an.fingerprint_audio_path(voice_wav), "voiceover",
+                   "voice_parts", True)
+        if err:
+            return components, err
+    if bed_wav:
+        # BGM sakht gate: seeded bed (make_music_bed seed) ke baad hi
+        # imaandaar hai; seed wiring render_with_meta mein hai.
+        err = _add(_an.fingerprint_audio_path(bed_wav), "bgm",
+                   "bed.wav", True)
+        if err:
+            return components, err
+    return components, None
 
 
 def render_with_meta(job, lines, out_dir, line_seconds=None,
@@ -2319,6 +2667,7 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
     try:
         tmp = tempfile.mkdtemp(prefix="reel_factory_")
 
+        bed_wav = None
         if audio_path is not None:
             wav = audio_path
             audio_meta = {"kind": "ace-step-generated-song",
@@ -2330,9 +2679,16 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
                         for i, d in enumerate(durations)]
             if any(not math.isfinite(b) or b <= 0 for b in bed_durs):
                 raise ValueError("segment duration too short for crossfade")
+            # BGM seed: wahi job/lines retry par wahi bed, naya job
+            # ya nayi lines = naya bed (15 Dec BGM draft wiring).
+            # audio_path (ACE gaana) raaste par bed banta hi nahi.
+            _job_seed = hashlib.sha256("|".join([
+                job["id"], job["channel"], job["kind"],
+                "\n".join(lines)]).encode("utf-8")).hexdigest()
             audio_meta = make_music_bed(
                 job["kind"], bed_durs, bed_wav,
-                gain=BED_GAIN_WITH_VOICE if voice_parts else 1.0)
+                gain=BED_GAIN_WITH_VOICE if voice_parts else 1.0,
+                seed=_job_seed)
             if not isinstance(audio_meta, dict):
                 raise ValueError("music bed result is malformed")
             wav = bed_wav
@@ -2357,9 +2713,17 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
                 if voice_err:
                     audio_meta["voice_error"] = voice_err
 
+        # component fingerprints tmp delete se pehle; fail-closed:
+        # fingerprint na bane toh preview-ready kabhi nahi
+        component_fingerprints, _comp_err = _component_fingerprints(
+            job, bgs, bg_source, voice_parts, bed_wav, tmp)
         gate = quality_gate(bgs, lines, job["kind"], audio_meta,
                             bg_source=bg_source)
         gate = _validate_gate(gate)
+        if _comp_err:
+            gate = dict(gate)
+            gate["ok"] = False
+            gate["reasons"] = list(gate.get("reasons") or []) + [_comp_err]
 
         segments = []
         for i, (line, dur) in enumerate(zip(lines, durations)):
@@ -2472,6 +2836,8 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
         return {"file": mp4 if probe_ok else None,
                 "duration_sec": round(total, 2),
                 "background_source": bg_source,
+                "photo_manifest": list(job.get("photo_manifest") or []),
+                "component_fingerprints": component_fingerprints,
                 "quality": gate,
                 "audio": audio_meta,
                 "probe": {"ok": probe_ok, "reason": "ok" if probe_ok else "invalid output media"},

@@ -6,11 +6,13 @@ cartoon BAN, Rishabh 14 Dec pakka). RamTech = asal software demo.
 FrameWala = variety styles (2D/lyric/pencil/portrait/wedding/
 haldi/grade/VN/before-after), har reel unique. Fake demo BAN.
 """
+import hashlib
 import math
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import types
 import unicodedata
 
@@ -23,12 +25,13 @@ FORMAT_RULES = {
     "snap": {"allowed": ["photo_realistic", "real_life_photo", "comedy",
                          "shayari", "song", "ken_burns", "real_photo",
                          "animation_2d", "two_character", "typography",
-                         "shayari_photo", "song_video"],
+                         "shayari_photo", "song_video",
+                         "situation", "student_life", "long_video"],
              "banned": _REAL_BAN},
     "ramtech": {"allowed": ["screen_record", "ui_demo", "dashboard", "face",
                             "motion_graphics", "motion_graphics_explainer",
                             "broll_real", "real_broll", "live_demo",
-                            "mockup_clip", "mini_mockup"],
+                            "mockup_clip", "mini_mockup", "long_video"],
                 "banned": _REAL_BAN + ["ai_visual", "generic_slideshow"]},
     # FrameWala: sirf before-after bandish khatm (Rishabh brief) —
     # variety styles allowed, fake demo ab bhi BAN.
@@ -36,7 +39,7 @@ FORMAT_RULES = {
                             "flash_cut", "raw_edited", "animation_2d",
                             "lyric_typography", "pencil_art", "portrait_edit",
                             "wedding_cinematic", "haldi_edit", "color_grade",
-                            "vn_template"],
+                            "vn_template", "long_video"],
                 "banned": ["fake_ai_demo", "ai_visual"]},
 }
 
@@ -47,6 +50,8 @@ _FROZEN_RULES = types.MappingProxyType({
     })
     for ch, rule in FORMAT_RULES.items()
 })
+
+_MAX_INPUT_BYTES = 50 * 1024 * 1024  # 50MB
 
 
 def _normalise_format(fmt):
@@ -63,8 +68,9 @@ def _ban_pattern(word):
     inner = r"[\s._\-]*".join(re.escape(c) for c in clean)
     return (
         r"(?i)(?<![A-Za-z0-9])"
-        r"(?P<neg>(?:not|no|never)\s+)?"
+        r"(?P<neg>(?:not|no|never)\s+|non[\s._\-]*)?"
         r"(?P<ban>" + inner + r")"
+        r"(?P<free>[\s._\-]*free)?"
         r"(?![A-Za-z0-9])"
     )
 
@@ -72,7 +78,7 @@ def _ban_pattern(word):
 def _genuine_ban_hit(norm, word):
     pat = re.compile(_ban_pattern(word))
     for m in pat.finditer(norm):
-        if m.group("neg") is None:
+        if m.group("neg") is None and m.group("free") is None:
             return True
     return False
 
@@ -80,7 +86,7 @@ def _genuine_ban_hit(norm, word):
 def _negated_ban_hit(norm, word):
     pat = re.compile(_ban_pattern(word))
     for m in pat.finditer(norm):
-        if m.group("neg") is not None:
+        if m.group("neg") is not None or m.group("free") is not None:
             return True
     return False
 
@@ -96,10 +102,11 @@ def _only_negated_bans(norm, banned_words):
 
 
 def _is_banned_format(norm, banned_words):
-    if any(_genuine_ban_hit(norm, w) for w in banned_words):
+    combined = list(dict.fromkeys(list(banned_words) + _REAL_BAN))
+    if any(_genuine_ban_hit(norm, w) for w in combined):
         return True
     if banned_style_in(norm):
-        return not _only_negated_bans(norm, banned_words)
+        return not _only_negated_bans(norm, combined)
     return False
 
 
@@ -152,6 +159,17 @@ def _validate_seconds(value, maximum, label):
         )
 
 
+def _file_sha256(path, chunk_size=1024 * 1024):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(chunk_size)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def _validate_media_path(path, label):
     if not isinstance(path, str):
         raise ValueError(f"{label} path string hona chahiye")
@@ -167,6 +185,8 @@ def _validate_media_path(path, label):
         raise ValueError(f"{label} file maujood nahi hai")
     if not os.path.isfile(path):
         raise ValueError(f"{label} regular file nahi hai")
+    if os.path.getsize(path) > _MAX_INPUT_BYTES:
+        raise ValueError(f"{label} file 50MB se badi hai")
 
 
 def _validate_out_path(out, inputs):
@@ -188,9 +208,17 @@ def _validate_out_path(out, inputs):
         raise ValueError("out_mp4 symlink nahi ho sakta")
 
     abs_out = os.path.abspath(out)
+    norm_out = os.path.normcase(abs_out)
     for inp in inputs:
-        if abs_out == os.path.abspath(inp):
+        abs_inp = os.path.abspath(inp)
+        if norm_out == os.path.normcase(abs_inp):
             raise ValueError("out_mp4 input ke barabar nahi ho sakta")
+        if os.path.exists(inp) and os.path.exists(out):
+            try:
+                if os.path.samefile(out, inp):
+                    raise ValueError("out_mp4 input ke barabar nahi ho sakta")
+            except OSError:
+                pass
 
 
 def _run(cmd, timeout=600):
@@ -201,23 +229,66 @@ def _run(cmd, timeout=600):
         raise ValueError("ffmpeg command fail hua") from None
 
 
+def _render_video(cmd, out_mp4):
+    """Render to same-dir temp .mp4, verify, then atomically replace."""
+    parent = os.path.dirname(os.path.abspath(out_mp4))
+    try:
+        fd, tmp_path = tempfile.mkstemp(suffix=".mp4", prefix=".snap_tmp_", dir=parent)
+    except OSError:
+        raise ValueError("temporary output file nahi ban paya") from None
+    os.close(fd)
+    try:
+        tmp_cmd = [tmp_path if x == out_mp4 else x for x in cmd]
+        _run(tmp_cmd)
+        if not os.path.exists(tmp_path):
+            raise ValueError("ffmpeg output file nahi bani")
+        if os.path.getsize(tmp_path) == 0:
+            raise ValueError("ffmpeg output khaali hai")
+        with open(tmp_path, "rb") as f:
+            head = f.read(12)
+        if len(head) < 8 or head[4:8] != b"ftyp":
+            raise ValueError("ffmpeg output valid MP4 nahi hai")
+        os.replace(tmp_path, out_mp4)
+    except BaseException:
+        try:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
+    return out_mp4
+
+
 def editing_before_after(before_img, after_img, out_mp4, seconds=6, label=True):
     """Raw + edited photo -> split-screen reel (1080x1920).
     Slider ki jagah pakka aadha-aadha split + upar label strip."""
     check_format("editing", "before_after")
+    if not isinstance(label, bool):
+        raise ValueError("label boolean hona chahiye")
     _validate_seconds(seconds, 600, "seconds")
     _validate_media_path(before_img, "before_img")
     _validate_media_path(after_img, "after_img")
     _validate_out_path(out_mp4, [before_img, after_img])
 
+    # Same file (path alias / hardlink / case-alias) ya identical content block.
+    if os.path.normcase(os.path.abspath(before_img)) == os.path.normcase(os.path.abspath(after_img)):
+        raise ValueError("before_img aur after_img ek hi file nahi ho sakti")
+    try:
+        if os.path.samefile(before_img, after_img):
+            raise ValueError("before_img aur after_img ek hi file nahi ho sakti")
+    except OSError:
+        pass
+    if _file_sha256(before_img) == _file_sha256(after_img):
+        raise ValueError("before_img aur after_img ka content same nahi ho sakta")
+
     vf = ("[0:v]scale=540:1600:force_original_aspect_ratio=increase,crop=540:1600[left];"
           "[1:v]scale=540:1600:force_original_aspect_ratio=increase,crop=540:1600[right];"
           "[left][right]hstack=inputs=2,pad=1080:1920:0:160:color=black,format=yuv420p")
-    _run(["ffmpeg", "-nostdin", "-y", "-loop", "1", "-t", str(seconds), "-i", before_img,
-          "-loop", "1", "-t", str(seconds), "-i", after_img,
-          "-filter_complex", vf, "-r", "30", "-c:v", "libx264", "-crf", "18",
-          "-movflags", "+faststart", out_mp4])
-    return out_mp4
+    cmd = ["ffmpeg", "-nostdin", "-y", "-loop", "1", "-t", str(seconds), "-i", before_img,
+           "-loop", "1", "-t", str(seconds), "-i", after_img,
+           "-filter_complex", vf, "-r", "30", "-c:v", "libx264", "-crf", "18",
+           "-movflags", "+faststart", out_mp4]
+    return _render_video(cmd, out_mp4)
 
 
 def ramtech_demo_reel(screenshots, out_mp4, seconds_each=3):
@@ -235,6 +306,15 @@ def ramtech_demo_reel(screenshots, out_mp4, seconds_each=3):
         _validate_media_path(s, f"screenshot[{idx}]")
     _validate_out_path(out_mp4, list(screenshots))
 
+    if len(screenshots) > 1:
+        seen_hashes = set()
+        for s in screenshots:
+            seen_hashes.add(_file_sha256(s))
+            if len(seen_hashes) >= 2:
+                break
+        if len(seen_hashes) < 2:
+            raise ValueError("screenshots mein kam se kam 2 alag content hona chahiye")
+
     inputs, filters = [], []
     for i, s in enumerate(screenshots):
         inputs += ["-loop", "1", "-t", str(seconds_each), "-i", s]
@@ -244,7 +324,7 @@ def ramtech_demo_reel(screenshots, out_mp4, seconds_each=3):
     concat = "".join(f"[v{i}]" for i in range(len(screenshots)))
     filters.append(f"{concat}concat=n={len(screenshots)}:v=1:a=0,format=yuv420p[out]")
 
-    _run(["ffmpeg", "-nostdin", "-y", *inputs, "-filter_complex", ";".join(filters),
-          "-map", "[out]", "-c:v", "libx264", "-crf", "18",
-          "-movflags", "+faststart", out_mp4])
-    return out_mp4
+    cmd = ["ffmpeg", "-nostdin", "-y", *inputs, "-filter_complex", ";".join(filters),
+           "-map", "[out]", "-c:v", "libx264", "-crf", "18",
+           "-movflags", "+faststart", out_mp4]
+    return _render_video(cmd, out_mp4)

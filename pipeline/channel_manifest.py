@@ -399,6 +399,26 @@ def _media_sha_hex(post, media_bytes=None):
     return ""
 
 
+def _ambiguous_field_str(v):
+    """approval_core._ambiguous_field_str twin (batch16): str jo
+    canonical-JSON non-str se takraye (None vs "null", 123 vs "123")
+    ya NUL rakhe — fingerprint collision ka raasta, fail-closed."""
+    if "\x00" in v:
+        return True
+    try:
+        parsed = json.loads(v)
+    except Exception:
+        return False
+    if isinstance(parsed, str):
+        return False
+    try:
+        return json.dumps(parsed, sort_keys=True,
+                          separators=(",", ":"),
+                          ensure_ascii=False) == v
+    except Exception:
+        return True
+
+
 def approval_sha(post, media_bytes=None):
     """SHA-256 approval: metadata fields + exact media file ka SHA.
     Media bytes na hon toh post.asset_sha256 (registry wala) chahiye;
@@ -417,16 +437,24 @@ def approval_sha(post, media_bytes=None):
     media_hex = _media_sha_hex(post, media_bytes)
     if not media_hex or not isinstance(post, dict):
         return ""
+    # Ambiguous-field guard (approval_core wala): aisi string jo
+    # non-string canonical JSON se takraye, approval banta hi nahi.
+    for k in _APPROVAL_FIELDS:
+        val = post.get(k)
+        if isinstance(val, str) and _ambiguous_field_str(val):
+            return ""
     h = hashlib.sha256()
     for k in _APPROVAL_FIELDS:
         val = post.get(k)
         h.update(_canonical_value_str(val).encode("utf-8", "replace"))
         h.update(b"\0")
     ds = post.get("destinations") or []
-    if isinstance(ds, (set, tuple)):
-        ds = sorted(str(d) for d in ds)
-    elif isinstance(ds, list):
-        ds = [str(d) for d in ds]
+    if isinstance(ds, (set, tuple, list)):
+        # Non-str destination str() se string se takra sakta hai
+        # (123 vs "123") aur NUL wala bhi — fail-closed.
+        if any(not isinstance(d, str) or "\x00" in d for d in ds):
+            return ""
+        ds = sorted(ds) if isinstance(ds, (set, tuple)) else list(ds)
     else:
         ds = []
     h.update(json.dumps(ds, sort_keys=True, separators=(",", ":")).encode("utf-8", "replace"))

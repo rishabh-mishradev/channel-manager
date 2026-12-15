@@ -28,7 +28,8 @@ class BrainFallback(unittest.TestCase):
             if "nvidia" in req.full_url:
                 return fake_resp({"choices": [{"message": {"content": "nemotron jawab"}}]})
             raise OSError("down")
-        with patch.object(dpe.urllib.request, "urlopen", fake_open):
+        # asal patch point dpe._urlopen hai — urllib.request patch se network nikal jata tha
+        with patch.object(dpe, "_urlopen", fake_open):
             src, text = dpe._llm("script likho")
         self.assertEqual(src, "nvidia-nemotron")
         self.assertEqual(text, "nemotron jawab")
@@ -36,7 +37,7 @@ class BrainFallback(unittest.TestCase):
 
     def test_groq_first(self):
         os.environ["GROQ_API_KEY"] = "x"
-        with patch.object(dpe.urllib.request, "urlopen",
+        with patch.object(dpe, "_urlopen",
                           lambda req, timeout=60: fake_resp(
                               {"choices": [{"message": {"content": "groq jawab"}}]})):
             self.assertEqual(dpe._llm("hi"), ("groq", "groq jawab"))

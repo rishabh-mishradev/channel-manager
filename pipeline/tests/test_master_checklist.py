@@ -171,7 +171,8 @@ class TestThumbnailHumanSafe(unittest.TestCase):
 class TestGrowthAnalytics(unittest.TestCase):
     def test_26_27_packs_and_dm_guard(self):
         yp = youtube_pack("ramtech", "cafe QR ordering", "Ek tap mein order!",
-                          segments=[{"start_s": 0, "title": "Hook"}, {"start_s": 65, "title": "Demo"}],
+                          segments=[{"start_s": 0, "title": "Hook"}, {"start_s": 65, "title": "Demo"},
+                                {"start_s": 130, "title": "Setup"}],  # chapters >=3 segment lazmi (WP growth_pack)
                           long_video_title="Cafe QR poora setup", playlist="RamTech Demo")
         self.assertEqual(yp["chapters"][0], "0:00 Hook")
         self.assertIn("1:05 Demo", yp["description"])

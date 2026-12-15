@@ -671,7 +671,11 @@ def map_metrics_to_posts(rows, posts):
         title = _clean_text(p.get("title"))
         if title:
             by_title.setdefault(title.lower(), []).append(p)
-    out = {}
+
+    # Pass 1: har row ko (post, platform, external_id) se map karo.
+    # Ek hi (platform, external_id) ki duplicate rows: aakhri row jeete
+    # (kyunki export chronological hota hai, aakhri sabse naya/corrected data).
+    raw = {}  # pid -> {(platform, ext): metrics_dict}
     for r in rows or []:
         if not isinstance(r, dict):
             continue
@@ -688,22 +692,62 @@ def map_metrics_to_posts(rows, posts):
                     p = cand[0]
         if p is None:
             continue
+        pid = p["id"]
         m = {}
         for k in ("views", "likes", "comments", "shares", "saves",
                   "retention", "avg_percentage_viewed", "watch_time_hours",
                   "subscribers"):
-            m[k] = _to_finite_nonneg(r.get(k))
+            m[k] = _num_or_none(
+                r.get(k),
+                clamp100=(k in ("retention", "avg_percentage_viewed"))
+            )
         m["platform"] = platform or ""
         m["channel"] = _clean_text(r.get("channel")) or _clean_text(p.get("channel"))
         m["external_id"] = ext if _good_id(ext) else ""
-        pid = p["id"]
-        prev = out.get(pid)
-        if prev:
-            for k in ("views", "likes", "comments", "shares", "saves", "subscribers"):
-                m[k] = _to_finite_nonneg(prev.get(k)) + _to_finite_nonneg(m.get(k))
-            m["retention"] = prev.get("retention") or m.get("retention") or 0
-            m["avg_percentage_viewed"] = prev.get("avg_percentage_viewed") or m.get("avg_percentage_viewed") or 0
-        out[pid] = m
+        key = (m["platform"], m["external_id"])
+        raw.setdefault(pid, {})[key] = m
+
+    # Pass 2: platforms merge karo.
+    out = {}
+    for pid, plat_map in raw.items():
+        merged = {}
+        # Count metrics + watch_time_hours: cross-platform sum.
+        # Agar kisi platform ka metric None hai, use skip karo.
+        count_keys = ("views", "likes", "comments", "shares", "saves",
+                      "subscribers", "watch_time_hours")
+        for k in count_keys:
+            vals = [m[k] for m in plat_map.values() if m.get(k) is not None]
+            merged[k] = sum(vals) if vals else None
+
+        # retention/avg: views-weighted average jab dono ke views hon,
+        # warna maujood wala; dono missing toh None.
+        for k in ("retention", "avg_percentage_viewed"):
+            entries = [(m[k], m.get("views")) for m in plat_map.values()
+                       if m.get(k) is not None]
+            if not entries:
+                merged[k] = None
+                continue
+            has_all_views = all(v is not None for _, v in entries)
+            total_v = sum(v for _, v in entries if v is not None)
+            if len(entries) > 1 and has_all_views and total_v > 0:
+                merged[k] = sum(r * v for r, v in entries) / total_v
+            else:
+                # weighted nahi kar sakte: pehla entry jiske paas views ho, warna pehla
+                chosen = None
+                for r, v in entries:
+                    if v is not None and v > 0:
+                        chosen = r
+                        break
+                merged[k] = chosen if chosen is not None else entries[0][0]
+
+        # platform/external_id/channel: pehle wali platform ki info rakho.
+        first = next(iter(plat_map.values()))
+        merged["platforms"] = list(dict.fromkeys(
+            m["platform"] for m in plat_map.values() if m["platform"]))
+        merged["platform"] = first["platform"]
+        merged["channel"] = first["channel"]
+        merged["external_id"] = first["external_id"]
+        out[pid] = merged
     return out
 
 
@@ -729,6 +773,9 @@ def apply_metrics_to_posts(state, metrics_by_post_id):
                 continue
             if not math.isfinite(f) or f < 0:
                 continue
+            # retention/avg 0-100 clamp
+            if k in ("retention", "avg_percentage_viewed") and f > 100:
+                f = 100.0
             p[k] = f
             updated = True
         if updated:
@@ -738,6 +785,7 @@ def apply_metrics_to_posts(state, metrics_by_post_id):
                 p["status"] = "ANALYSED"
             n += 1
     return n
+
 
 
 def pull_all_channels(days=14, posts=None, opener=None, token_opener=None):

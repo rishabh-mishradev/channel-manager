@@ -92,23 +92,56 @@ def google_trends_in(limit=15):
     return out
 
 
-def youtube_search(query, limit=10):
+# --- draft splice: official_trends additions/replacement ---
+SEARCH_QUOTA_COST = 100
+VIDEOS_LIST_QUOTA_COST = 1
+YOUTUBE_VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos"
+_VIDEO_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
+
+def quota_estimate(num_queries, with_stats=True):
+    """Pure estimate; NOT VERIFIED against live quota. 0 valid."""
+    if isinstance(num_queries, bool) or not isinstance(num_queries, int) or num_queries < 0:
+        raise ValueError("num_queries must be non-negative int")
+    if not isinstance(with_stats, bool):
+        raise ValueError("with_stats must be bool")
+    return {"search_calls": num_queries,
+            "videos_list_calls": num_queries if with_stats else 0,
+            "units": num_queries * SEARCH_QUOTA_COST + (num_queries * VIDEOS_LIST_QUOTA_COST if with_stats else 0),
+            "note": "Estimate only; NOT VERIFIED against live quota."}
+
+def _parse_count(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, str):
+        return int(value) if value.isdigit() else None
+    if isinstance(value, int) and value >= 0:
+        return value
+    return None
+
+def _parse_duration(duration):
+    """ISO8601 P#DT#H#M#S / PT#H#M#S -> seconds; khaali/garbage None."""
+    if not isinstance(duration, str):
+        return None
+    m = re.fullmatch(r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?", duration)
+    if not m or all(g is None for g in m.groups()):
+        return None
+    d, h, mi, s = (int(g or 0) for g in m.groups())
+    return d * 86400 + h * 3600 + mi * 60 + s
+
+def youtube_search(query, limit=10, *, with_stats=True):
     if not isinstance(query, str) or not query.strip():
         raise ValueError("youtube_search query must be a non-empty string")
     if len(query) > MAX_QUERY_LEN:
         raise ValueError(f"youtube_search query too long (max {MAX_QUERY_LEN})")
+    if not isinstance(with_stats, bool):
+        raise ValueError("with_stats must be bool")
     limit = _validated_limit(limit, MAX_YOUTUBE_LIMIT, "youtube_search")
     key = os.environ.get("YT_API_KEY")
-    # Whitespace-only key counts as missing.
     if not key or not key.strip():
         return [{"source": "youtube-data-api", "error": "YT_API_KEY env mein nahi — skip"}]
-    q = urllib.parse.urlencode({
-        "part": "snippet", "type": "video", "q": query,
-        "maxResults": limit, "regionCode": "IN",
-        "relevanceLanguage": "hi", "key": key
-    })
-    url = f"{YOUTUBE_SEARCH_URL}?{q}"
-    data = _request(url)
+    q = urllib.parse.urlencode({"part": "snippet", "type": "video", "q": query,
+        "maxResults": limit, "regionCode": "IN", "relevanceLanguage": "hi", "key": key})
+    data = _request(f"{YOUTUBE_SEARCH_URL}?{q}")
     try:
         d = json.loads(data)
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
@@ -118,19 +151,58 @@ def youtube_search(query, limit=10):
     items = d.get("items", [])
     if not isinstance(items, list):
         raise RuntimeError("youtube_search items not list")
-    out = []
+    out, seen = [], set()
     for i in items:
         if not isinstance(i, dict):
             raise RuntimeError("youtube_search item not dict")
         snip = i.get("snippet")
         if not isinstance(snip, dict):
             raise RuntimeError("youtube_search snippet missing")
-        title = snip.get("title")
-        chan = snip.get("channelTitle")
+        title, chan = snip.get("title"), snip.get("channelTitle")
         if not isinstance(title, str) or not isinstance(chan, str):
             raise RuntimeError("youtube_search title/channelTitle not string")
-        out.append({"source": "youtube-data-api", "topic": title,
-                    "channel": chan})
+        vid = (i.get("id") or {}).get("videoId") if isinstance(i.get("id"), dict) else None
+        vid = vid if isinstance(vid, str) and _VIDEO_ID_RE.fullmatch(vid) else None
+        if vid is not None:
+            if vid in seen:
+                continue
+            seen.add(vid)
+        cid = snip.get("channelId")
+        pub = snip.get("publishedAt")
+        desc = snip.get("description")
+        out.append({"source": "youtube-data-api", "topic": title, "title": title,
+            "channel": chan,
+            "channel_id": cid if isinstance(cid, str) and cid.strip() else None,
+            "video_id": vid,
+            "published_at": pub if isinstance(pub, str) and pub.strip() else None,
+            "description": desc[:500] if isinstance(desc, str) else None,
+            "views": None, "likes": None, "comments": None,
+            "duration_seconds": None, "stats_error": None})
+    ids = [r["video_id"] for r in out if r["video_id"]][:50]
+    if with_stats and ids:
+        try:
+            sq = urllib.parse.urlencode({"part": "statistics,contentDetails",
+                "id": ",".join(ids), "key": key})
+            sd = json.loads(_request(f"{YOUTUBE_VIDEOS_URL}?{sq}"))
+            if not isinstance(sd, dict) or not isinstance(sd.get("items"), list):
+                raise RuntimeError("videos.list response bad shape")
+            smap = {it["id"]: it for it in sd["items"]
+                    if isinstance(it, dict) and isinstance(it.get("id"), str)}
+            for r in out:
+                it = smap.get(r["video_id"] or "")
+                if it is None:
+                    continue
+                st = it.get("statistics") if isinstance(it.get("statistics"), dict) else {}
+                cd = it.get("contentDetails") if isinstance(it.get("contentDetails"), dict) else {}
+                r["views"] = _parse_count(st.get("viewCount"))
+                r["likes"] = _parse_count(st.get("likeCount"))
+                r["comments"] = _parse_count(st.get("commentCount"))
+                r["duration_seconds"] = _parse_duration(cd.get("duration"))
+        except Exception as exc:
+            err = _sanitize_error(exc)[:300]
+            for r in out:
+                if r["video_id"]:
+                    r["stats_error"] = err
     return out
 
 

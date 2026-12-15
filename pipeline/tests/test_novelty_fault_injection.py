@@ -121,7 +121,15 @@ class TestFaultInjection(unittest.TestCase):
         self.assertEqual(out["channels"]["snap"]["legacy_unverified"], 0)
 
     def test_duplicate_idempotency_key_events_kept(self):
-        st = _state_with_events([])
+        # record_override candidate ko ledger mein dhoondhta hai —
+        # cand1 entry bina override blocked hota hai (fixture sudhaar).
+        st = _state_with_events([], ledger=[{
+            "channel": "snap", "job_id": "j1", "seq": 1,
+            "creative_id": "cand1", "candidate_id": "cand1",
+            "script_sig": "a" * 16,
+            "_fp": {"script_fingerprint": {"value": "f" * 32,
+                                           "shingle_hashes": []}},
+        }])
         a = record_override(st, "cand1", "old1", "why", "owner", NOW)
         b = record_override(st, "cand1", "old1", "why", "owner", NOW)
         self.assertEqual(a["idempotency_key"], b["idempotency_key"])

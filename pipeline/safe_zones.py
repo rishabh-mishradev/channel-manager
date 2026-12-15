@@ -37,6 +37,20 @@ _ZONES_9X16 = {k: tuple(v) for k, v in _DEFAULT_ZONES_9X16.items()}
 _ZONES_THUMB = {k: tuple(v) for k, v in _DEFAULT_ZONES_THUMB.items()}
 _FORBIDDEN_9X16 = tuple(FORBIDDEN_9X16)
 
+# Minimum element size (w>=24, h>=16)
+_MIN_W = 24
+_MIN_H = 16
+
+# Characters that are not allowed in element names: bidi, zero-width, control.
+_FORBIDDEN_NAME_CHARS = set()
+for _cp in range(0x202A, 0x202E + 1):  # bidi
+    _FORBIDDEN_NAME_CHARS.add(_cp)
+for _cp in range(0x200B, 0x200D + 1):  # zero-width
+    _FORBIDDEN_NAME_CHARS.add(_cp)
+_FORBIDDEN_NAME_CHARS.add(0xFEFF)  # BOM
+_FORBIDDEN_NAME_CHARS.add(0x2060)  # word joiner
+_FORBIDDEN_NAME_CHARS.add(0x00AD)  # soft hyphen
+
 
 def _is_finite_number(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
@@ -74,6 +88,21 @@ def _overlap(a, b):
     return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
 
 
+def _valid_element_name(name):
+    """Check element name: non-empty after strip, no forbidden chars."""
+    if not isinstance(name, str):
+        return False
+    stripped = name.strip()
+    if not stripped:
+        return False
+    if len(stripped) > 100:
+        return False
+    for ch in stripped:
+        if ord(ch) < 32 or ord(ch) in _FORBIDDEN_NAME_CHARS:
+            return False
+    return True
+
+
 def check_box(box, kind="9x16"):
     """box=(x,y,w,h) -> {ok, violations:[zone...]}"""
     if kind not in ("9x16", "thumb"):
@@ -105,6 +134,10 @@ def check_box(box, kind="9x16"):
         if not _inside_zone((x, y, w, h), safe) and "duration_badge" not in violations:
             violations.append("outside_safe")
 
+    # Minimum size check
+    if w < _MIN_W or h < _MIN_H:
+        violations.append("too_small")
+
     return {"ok": not violations, "violations": violations}
 
 
@@ -115,13 +148,23 @@ def check_layout(elements, kind="9x16"):
     if not isinstance(elements, dict) or not elements:
         raise ValueError("elements dict hona chahiye aur khaali nahi")
     results = {}
+    boxes = {}
     for name, box in elements.items():
-        if not isinstance(name, str) or not name:
-            raise ValueError("element naam galat hai")
-        if len(name) > 100 or any(ord(c) < 32 for c in name):
+        if not _valid_element_name(name):
             raise ValueError("element naam galat hai")
         results[name] = check_box(box, kind)
-    return {"ok": all(r["ok"] for r in results.values()), "elements": results}
+        boxes[name] = _validate_box(box)
+
+    # Pairwise overlap
+    overlaps = []
+    names = list(boxes.keys())
+    for i in range(len(names)):
+        for j in range(i + 1, len(names)):
+            if _overlap(boxes[names[i]], boxes[names[j]]):
+                overlaps.append([names[i], names[j]])
+
+    ok = all(r["ok"] for r in results.values()) and not overlaps
+    return {"ok": ok, "elements": results, "overlaps": overlaps}
 
 
 def caption_ass_margins():
@@ -155,6 +198,11 @@ def render_overlay_png(out_path, size=(1080, 1920)):
     if not (16 <= w <= 4096 and 16 <= h <= 4096):
         raise ValueError("size 16 se 4096 ke beech hona chahiye")
 
+    # Aspect ratio check (9:16 ~ 0.5625, allow 0.45..0.68)
+    ratio = w / h if h else 0
+    if not (0.45 <= ratio <= 0.68):
+        raise ValueError("size ka aspect ratio 9:16 ke paas hona chahiye")
+
     if not isinstance(out_path, (str, os.PathLike)):
         raise ValueError("out_path galat hai")
     dest = os.fspath(out_path)
@@ -172,6 +220,9 @@ def render_overlay_png(out_path, size=(1080, 1920)):
         raise ValueError("out_path symlink nahi ho sakta")
     if os.path.exists(dest) and os.path.isdir(dest):
         raise ValueError("out_path directory nahi ho sakti")
+    # Hardlink protection
+    if os.path.exists(dest) and os.stat(dest).st_nlink > 1:
+        raise ValueError("out_path hardlink hai, overwrite nahi kar sakte")
 
     from PIL import Image, ImageDraw
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))

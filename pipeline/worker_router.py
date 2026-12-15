@@ -8,8 +8,10 @@ the caller from `channel_manifest.nightly_quota(env)`; this module does not
 re-implement or invent quota defaults.
 """
 
+import math
 import os
-from typing import Any, Dict, List, Optional, Tuple
+import time
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 FLAG_NAME = "WORKER_ROUTER_ENABLED"
 
@@ -21,6 +23,10 @@ except ImportError:  # pragma: no cover - depends on repo layout
     acquire_lease = worker_lease.acquire_lease
 
 
+def _is_int_not_bool(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _quota_is_valid(quota: Any) -> bool:
     """Fail closed if quota is missing, not a dict, or malformed."""
     if not isinstance(quota, dict):
@@ -28,17 +34,52 @@ def _quota_is_valid(quota: Any) -> bool:
     per_channel = quota.get("per_channel")
     if not isinstance(per_channel, dict):
         return False
-    if not isinstance(quota.get("total"), int):
+    for key, value in per_channel.items():
+        if not isinstance(key, str):
+            return False
+        if not _is_int_not_bool(value) or not (0 <= value <= 50):
+            return False
+    total = quota.get("total")
+    if not _is_int_not_bool(total) or not (0 <= total <= 150):
         return False
-    if not isinstance(quota.get("song_cap"), int):
+    song_cap = quota.get("song_cap")
+    if not _is_int_not_bool(song_cap) or not (0 <= song_cap <= 50):
         return False
     return True
+
+
+def _valid_now(value: Any) -> bool:
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return math.isfinite(value)
+    return False
+
+
+def _is_song_job(job: Dict[str, Any]) -> bool:
+    generation_kind = job.get("generation_kind")
+    kind = job.get("kind")
+    if isinstance(generation_kind, str) and generation_kind.lower() in {
+        "song", "song_reel", "song_video", "gaana_video", "song_master"
+    }:
+        return True
+    if isinstance(kind, str) and kind.lower() in {
+        "song", "song_reel", "song_video", "gaana_video", "song_master"
+    }:
+        return True
+    reel_kind = job.get("reel_kind")
+    job_type = job.get("type")
+    if isinstance(reel_kind, str) and reel_kind.lower() == "song":
+        return True
+    if isinstance(job_type, str) and job_type.lower() == "song":
+        return True
+    return False
 
 
 def select_jobs_for_night(
     state: Dict[str, Any],
     quota: Dict[str, Any],
-    env: Optional[Dict[str, str]] = None,
+    env: Optional[Mapping[str, str]] = None,
     workers: Optional[List[str]] = None,
     now: Optional[float] = None,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Dict[str, Any]]:
@@ -57,7 +98,10 @@ def select_jobs_for_night(
     workers : list of str, optional
         Candidate worker names. Defaults to ['worker_default'].
     now : float, optional
-        Current timestamp for lease checks. Defaults to 0.
+        Current timestamp for lease checks. Defaults to wall clock
+        (time.time()) so the acquired lease expiry is real and
+        commit_job_update fencing can pass; epoch-0 leases would
+        already be expired for any real-clock commit.
 
     Returns
     -------
@@ -66,39 +110,57 @@ def select_jobs_for_night(
         skipped_report : list of {job_id, reason} for skipped jobs
         meta : dict with quota usage and conflict details
     """
-    current_env = env if isinstance(env, dict) else (
-        dict(os.environ) if env is None else {})
+    if env is None:
+        current_env = dict(os.environ)
+    elif isinstance(env, Mapping):
+        current_env = env
+    else:
+        current_env = {}
     if current_env.get(FLAG_NAME, "false") != "true":
         return [], [], {"disabled": True}
 
     if not isinstance(state, dict):
         return [], [], {"error": "invalid_state"}
+    generation_jobs = state.get("generation_jobs", [])
+    if not isinstance(generation_jobs, list):
+        return [], [], {"error": "invalid_state"}
     if not _quota_is_valid(quota):
         return [], [], {"error": "invalid_quota"}
+    if now is not None and (not _valid_now(now) or now < 0):
+        return [], [], {"error": "invalid_now"}
 
     per_channel = quota["per_channel"]
     total_cap = quota["total"]
     song_cap = quota["song_cap"]
 
-    candidate_workers = workers if workers else ["worker_default"]
-    current_time = now if now is not None else 0.0
+    if workers is None:
+        candidate_workers = ["worker_default"]
+    elif isinstance(workers, (list, tuple)):
+        candidate_workers = [w for w in workers if isinstance(w, str) and w.strip() != ""]
+        if not candidate_workers:
+            candidate_workers = ["worker_default"]
+    else:
+        candidate_workers = [workers] if isinstance(workers, str) and workers.strip() != "" else ["worker_default"]
+    worker = candidate_workers[0]
+
+    current_time = now if now is not None else time.time()
 
     selected: List[Dict[str, Any]] = []
     skipped: List[Dict[str, Any]] = []
     conflicts: List[Dict[str, Any]] = []
     usage: Dict[str, int] = {channel: 0 for channel in per_channel}
     song_used = 0
+    seen_job_ids = set()
 
     # Normalise and sort queued jobs.
     queued: List[Dict[str, Any]] = []
-    for job in state.get("generation_jobs", []):
+    for job in generation_jobs:
         if not isinstance(job, dict):
             continue
-        # Asal shape: id + generation_status (legacy job_id/status bhi)
         _st = job.get("generation_status") or job.get("status")
         if _st == "queued":
             _jid = job.get("id") or job.get("job_id")
-            if not isinstance(_jid, str) or not _jid:
+            if not isinstance(_jid, str) or _jid.strip() == "":
                 skipped.append({"job_id": None, "reason": "missing_job_id"})
                 continue
             queued.append(job)
@@ -107,19 +169,32 @@ def select_jobs_for_night(
     for job in queued:
         job_id = job.get("id") or job.get("job_id")
         channel = job.get("channel")
-        kind = job.get("generation_kind") or job.get("kind", "")
-        job_type = job.get("reel_kind") or job.get("type", "")
+
+        if job_id in seen_job_ids:
+            skipped.append({"job_id": job_id, "reason": "duplicate_job_id"})
+            continue
+        seen_job_ids.add(job_id)
+
+        if not isinstance(channel, str) or channel.strip() == "":
+            skipped.append({"job_id": job_id, "reason": "invalid_channel"})
+            continue
 
         # Skip jobs with a live lease (another worker owns them).
         owner = job.get("lease_owner")
         expires = job.get("lease_expires_at", 0)
-        if owner is not None and expires > current_time:
-            conflicts.append({"job_id": job_id, "owner": owner})
-            continue
+        if owner is not None:
+            if not isinstance(owner, str) or owner.strip() == "":
+                conflicts.append({"job_id": job_id, "owner": owner, "reason": "malformed_lease"})
+                continue
+            if not _valid_now(expires):
+                conflicts.append({"job_id": job_id, "owner": owner, "reason": "malformed_lease"})
+                continue
+            if expires > current_time:
+                conflicts.append({"job_id": job_id, "owner": owner})
+                continue
 
-        # Song cap (no song type, no master/slave distinction here).
-        is_song = bool(kind) and "song" in str(kind).lower()
-        is_song = is_song or "song" in str(job_type).lower()
+        # Song cap (exact token match).
+        is_song = _is_song_job(job)
         if is_song and song_used >= song_cap:
             skipped.append({"job_id": job_id, "reason": "song_cap"})
             continue
@@ -137,9 +212,8 @@ def select_jobs_for_night(
 
         # Try to acquire lease on behalf of the first candidate worker.
         try:
-            _leased = acquire_lease(state, job_id, candidate_workers[0],
-                                    now=current_time)
-        except ValueError as exc:
+            _leased = acquire_lease(state, job_id, worker, now=current_time)
+        except Exception as exc:
             conflicts.append({"job_id": job_id, "reason": str(exc)})
             continue
         if _leased is None:  # lease fail = select nahi (fail-closed)
@@ -152,12 +226,21 @@ def select_jobs_for_night(
             song_used += 1
 
     # WAITING_* jobs are reported as skipped, though they are not dropped.
-    for job in state.get("generation_jobs", []):
-        if isinstance(job, dict):
-            _st = job.get("generation_status") or job.get("status")
-            if isinstance(_st, str) and _st.startswith("WAITING_"):
-                skipped.append({"job_id": job.get("id") or job.get("job_id"),
-                                "reason": _st})
+    reported_skipped = set()
+    for entry in skipped:
+        jid = entry.get("job_id")
+        if jid is not None:
+            reported_skipped.add(jid)
+    for job in generation_jobs:
+        if not isinstance(job, dict):
+            continue
+        _st = job.get("generation_status") or job.get("status")
+        if isinstance(_st, str) and _st.startswith("WAITING_"):
+            jid = job.get("id") or job.get("job_id")
+            if jid is None or jid in reported_skipped:
+                continue
+            skipped.append({"job_id": jid, "reason": _st})
+            reported_skipped.add(jid)
 
     meta = {
         "quotas": quota,

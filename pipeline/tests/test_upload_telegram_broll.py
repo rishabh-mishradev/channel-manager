@@ -157,7 +157,7 @@ class TelegramChatId(Base):
         self.assertEqual(chats[0]["username"], "rishabh")
 
     def test_token_output_error_kahin_nahi(self):
-        secret = "123456:AAE-yeh-token-kabhi-print-na-ho"
+        secret = "123456:AAE-yeh-token-kabhi-print-na-ho"  # secret-scan:ignore-line
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
             code = tg.main([], opener=lambda url: {"ok": True,

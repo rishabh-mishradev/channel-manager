@@ -13,6 +13,7 @@ import math
 import time as _time
 
 DEFAULT_TTL = 900  # seconds
+MAX_TTL = 86400   # 24h cap
 
 
 def _now() -> float:
@@ -25,24 +26,78 @@ def _is_real_number(x: Any) -> bool:
 
 
 def _valid_ttl(ttl: Any) -> bool:
-    return _is_real_number(ttl) and ttl > 0
+    return _is_real_number(ttl) and ttl > 0 and ttl <= MAX_TTL
 
 
-def _get_job(
+def _valid_now(now: Any) -> bool:
+    return _is_real_number(now) and now >= 0
+
+
+def _valid_version(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
+def _valid_job_id(job_id: Any) -> bool:
+    return isinstance(job_id, str) and job_id.strip() != ""
+
+
+def _normalize_owner(owner: Any) -> Optional[str]:
+    if isinstance(owner, str) and owner.strip() != "":
+        return owner.strip()
+    return None
+
+
+def _get_job_unique(
     state: Dict[str, Any], job_id: str
-) -> Optional[Dict[str, Any]]:
-    """Search both lists for a job whose "id" or "job_id" equals job_id."""
-    if not isinstance(state, dict) or not isinstance(job_id, str):
-        return None
+) -> tuple:
+    """Return (job, status). status in {'ok','missing','duplicate','invalid'}."""
+    if not isinstance(state, dict) or not _valid_job_id(job_id):
+        return None, "invalid"
+    found = []
+    seen_ids = set()
     for key in ("generation_jobs", "posts"):
         jobs = state.get(key)
         if not isinstance(jobs, (list, tuple)):
             continue
         for job in jobs:
-            if isinstance(job, dict):
-                if job.get("id") == job_id or job.get("job_id") == job_id:
-                    return job
-    return None
+            if not isinstance(job, dict):
+                continue
+            if job.get("id") == job_id or job.get("job_id") == job_id:
+                if id(job) not in seen_ids:
+                    seen_ids.add(id(job))
+                    found.append(job)
+    if len(found) == 0:
+        return None, "missing"
+    if len(found) > 1:
+        return None, "duplicate"
+    return found[0], "ok"
+
+
+def _lease_malformed(job: Dict[str, Any],
+                     now: Optional[float] = None) -> bool:
+    """True if lease fields are inconsistent / malformed."""
+    owner = job.get("lease_owner")
+    exp = job.get("lease_expires_at")
+    if owner is None and exp is None:
+        return False
+    if owner is None and _is_real_number(exp) and exp == 0:
+        # Asal job shape mein lease_expires_at=0 default "koi lease
+        # nahi" hai (worker_router test/caller shape).
+        return False
+    if owner is None and _is_real_number(exp) and _valid_now(now) \
+            and exp <= now:
+        # Guzri hui orphan expiry: lease khatm ho chuka, owner record
+        # khoya ho toh bhi chori ka risk nahi. Aane wali orphan
+        # expiry malformed fail-closed rahegi (neeche).
+        return False
+    if owner is None and exp is not None:
+        return True
+    # owner is not None
+    if not isinstance(owner, str) or owner.strip() == "":
+        return True
+    if exp is None or not _is_real_number(exp):
+        return True
+    return False
 
 
 def _bump_version(job: Dict[str, Any]) -> bool:
@@ -51,7 +106,7 @@ def _bump_version(job: Dict[str, Any]) -> bool:
     if version is None:
         job["version"] = 1
         return True
-    if isinstance(version, int) and not isinstance(version, bool):
+    if _valid_version(version):
         job["version"] = version + 1
         return True
     return False
@@ -72,33 +127,49 @@ def acquire_lease(
     Idempotent: if lease is held by the same owner and not expired,
     refresh the expiration without bumping version.
     """
-    if not isinstance(state, dict) or not isinstance(owner, str):
+    if not isinstance(state, dict):
         return None
-    job = _get_job(state, job_id)
-    if job is None:
+    norm_owner = _normalize_owner(owner)
+    if norm_owner is None:
+        return None
+    job, status = _get_job_unique(state, job_id)
+    if status != "ok":
         return None
     if not _valid_ttl(ttl_seconds):
         return None
     if now is None:
         now = _now()
-    elif not _is_real_number(now):
+    elif not _valid_now(now):
+        return None
+    if _lease_malformed(job, now):
         return None
 
     current_owner = job.get("lease_owner")
     expires_at = job.get("lease_expires_at")
+    stored_norm = _normalize_owner(current_owner)
 
-    # Only consider lease active if expires_at is a valid finite number.
     if current_owner is not None and _is_real_number(expires_at) and expires_at > now:
-        if current_owner != owner:
+        # Active lease
+        if stored_norm != norm_owner:
             return None
-        job["lease_expires_at"] = now + ttl_seconds
+        if not _valid_version(job.get("version")):
+            return None
+        new_exp = now + ttl_seconds
+        if not _is_real_number(new_exp):
+            return None
+        # Rewrite stored owner to normalized form on successful refresh.
+        job["lease_owner"] = norm_owner
+        job["lease_expires_at"] = new_exp
         return job
 
     # Acquire new lease
+    new_exp = now + ttl_seconds
+    if not _is_real_number(new_exp):
+        return None
     if not _bump_version(job):
-        return None  # malformed version -> fail closed
-    job["lease_owner"] = owner
-    job["lease_expires_at"] = now + ttl_seconds
+        return None
+    job["lease_owner"] = norm_owner
+    job["lease_expires_at"] = new_exp
     return job
 
 
@@ -111,28 +182,37 @@ def renew_lease(
     ttl_seconds: int = DEFAULT_TTL,
 ) -> Optional[Dict[str, Any]]:
     """Renew an active lease if owner and version match."""
-    if not isinstance(state, dict) or not isinstance(owner, str):
+    if not isinstance(state, dict):
         return None
-    job = _get_job(state, job_id)
-    if job is None:
+    norm_owner = _normalize_owner(owner)
+    if norm_owner is None:
+        return None
+    job, status = _get_job_unique(state, job_id)
+    if status != "ok":
         return None
     if not _valid_ttl(ttl_seconds):
         return None
-    if expected_version is not None and (not isinstance(expected_version, int) or isinstance(expected_version, bool)):
-        return None
-    if job.get("lease_owner") != owner:
-        return None
-    if expected_version is not None and job.get("version") != expected_version:
+    if expected_version is not None and not _valid_version(expected_version):
         return None
     if now is None:
         now = _now()
-    elif not _is_real_number(now):
+    elif not _valid_now(now):
         return None
-
+    if _lease_malformed(job, now):
+        return None
+    if _normalize_owner(job.get("lease_owner")) != norm_owner:
+        return None
+    if expected_version is not None and job.get("version") != expected_version:
+        return None
+    if not _valid_version(job.get("version")):
+        return None
     expires_at = job.get("lease_expires_at")
     if not _is_real_number(expires_at) or expires_at <= now:
-        return None  # expired or malformed
-    job["lease_expires_at"] = now + ttl_seconds
+        return None
+    new_exp = now + ttl_seconds
+    if not _is_real_number(new_exp):
+        return None
+    job["lease_expires_at"] = new_exp
     return job
 
 
@@ -143,14 +223,17 @@ def release_lease(
     expected_version: Optional[int] = None,
 ) -> bool:
     """Release lease if owner and version match. Returns True on success."""
-    if not isinstance(state, dict) or not isinstance(owner, str):
+    if not isinstance(state, dict):
         return False
-    job = _get_job(state, job_id)
-    if job is None:
+    norm_owner = _normalize_owner(owner)
+    if norm_owner is None:
         return False
-    if expected_version is not None and (not isinstance(expected_version, int) or isinstance(expected_version, bool)):
+    job, status = _get_job_unique(state, job_id)
+    if status != "ok":
         return False
-    if job.get("lease_owner") != owner:
+    if expected_version is not None and not _valid_version(expected_version):
+        return False
+    if _normalize_owner(job.get("lease_owner")) != norm_owner:
         return False
     if expected_version is not None and job.get("version") != expected_version:
         return False
@@ -162,12 +245,12 @@ def release_lease(
 def expire_expired_leases(
     state: Dict[str, Any], now: Optional[float] = None
 ) -> int:
-    """Clear any expired leases in all job lists. Returns count expired."""
+    """Clear any valid expired leases in all job lists. Returns count expired."""
     if not isinstance(state, dict):
         return 0
     if now is None:
         now = _now()
-    elif not _is_real_number(now):
+    elif not _valid_now(now):
         return 0
 
     expired = 0
@@ -178,8 +261,15 @@ def expire_expired_leases(
         for job in jobs:
             if not isinstance(job, dict):
                 continue
+            owner = job.get("lease_owner")
             exp = job.get("lease_expires_at")
-            if _is_real_number(exp) and exp <= now:
+            if (
+                owner is not None
+                and isinstance(owner, str)
+                and owner.strip() != ""
+                and _is_real_number(exp)
+                and exp <= now
+            ):
                 job["lease_owner"] = None
                 job["lease_expires_at"] = None
                 expired += 1
@@ -192,26 +282,45 @@ def commit_job_update(
     owner: str,
     expected_version: int,
     updates: Dict[str, Any],
+    now: Optional[float] = None,
 ) -> bool:
     """
     Perform a conditional update. Returns True if updated, False otherwise.
     Stale owner or version → False.
+    Successful commit bumps the version by 1 (fencing token).
     """
-    if not isinstance(state, dict) or not isinstance(owner, str):
+    if not isinstance(state, dict):
         return False
-    job = _get_job(state, job_id)
-    if job is None:
+    norm_owner = _normalize_owner(owner)
+    if norm_owner is None:
         return False
-    if not isinstance(expected_version, int) or isinstance(expected_version, bool):
+    job, status = _get_job_unique(state, job_id)
+    if status != "ok":
         return False
-    if job.get("lease_owner") != owner:
+    if not _valid_version(expected_version):
         return False
-    version = job.get("version")
-    if not isinstance(version, int) or isinstance(version, bool):
+    if not isinstance(updates, dict) or len(updates) == 0:
         return False
-    if version != expected_version:
+    if not all(isinstance(k, str) for k in updates.keys()):
         return False
-    if not isinstance(updates, dict):
+    protected = {"id", "job_id", "version", "lease_owner", "lease_expires_at"}
+    if protected.intersection(updates.keys()):
+        return False
+    if now is None:
+        now = _now()
+    elif not _valid_now(now):
+        return False
+    if _lease_malformed(job, now):
+        return False
+    if _normalize_owner(job.get("lease_owner")) != norm_owner:
+        return False
+    if job.get("version") != expected_version:
+        return False
+    if not _valid_version(job.get("version")):
+        return False
+    expires_at = job.get("lease_expires_at")
+    if not _is_real_number(expires_at) or expires_at <= now:
         return False
     job.update(updates)
+    job["version"] = expected_version + 1
     return True

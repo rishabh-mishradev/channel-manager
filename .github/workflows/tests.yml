@@ -23,6 +23,11 @@ jobs:
         with:
           persist-credentials: false
 
+      # Secret scan sabse pehle: galti se secret commit ho gaya ho toh
+      # baaki suite chalane se pehle hi laal (batch16 wiring).
+      - name: Secret scan
+        run: python3 tools/secret_scan.py --root .
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

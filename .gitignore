@@ -29,3 +29,54 @@ __pycache__/
 *.pyc
 node_modules/
 .DS_Store
+
+# --- Secret leak protection (security audit 2025-08) ---
+
+# Google OAuth client secrets (downloaded from Google Cloud Console)
+client_secret*.json
+client_secret*.json.*
+
+# Kaggle API credentials
+kaggle.json
+.kaggle/kaggle.json
+
+# YouTube refresh tokens / token backups
+yt_refresh_token.txt
+my-token-backup.txt
+*token*.txt
+*token*.bak
+*token*.backup
+
+# Cookies / session files
+cookies.txt
+session.cookie
+*.cookie
+*.cookies
+
+# SSH private keys (beyond *.key)
+id_rsa
+id_ecdsa
+id_ed25519
+*.ssh_key
+
+# PKCS#12 / PFX certificate stores
+*.p12
+*.pfx
+*.jks
+
+# Google Cloud service account keys
+*service-account*.json
+*service_account*.json
+
+# App backup exports (full state snapshot)
+# CAUTION: *backup*.json may also match legitimate backup files; if you
+# need to track a backup file, rename it to exclude "backup" from the name.
+channel-manager-backup*.json
+channel-manager-backup*.zip
+
+# Auth JSON — CAUTION: if the codebase legitimately uses auth.json as a
+# config file, rename it (e.g. auth.config.json) and update references.
+# auth.json jaan-boojh kar ignore NAHI — asal code file galti se ruk sakti hai
+
+# Generated nightly pack (test/nightly output, repo mein nahi)
+nightly-pack.json

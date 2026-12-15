@@ -44,6 +44,7 @@ MAX_EVIDENCE_ITEMS = 3
 MAX_PATTERNS = 20
 MAX_EXPERIMENTS = 5
 MAX_TOPIC_CANDIDATES = 12
+MAX_COUNT = 10**12
 
 PUBLISHING_PERMISSION = False
 STATUS_IDEA_ONLY = "IDEA_ONLY"
@@ -203,7 +204,11 @@ def _to_float(v: Any) -> Optional[float]:
 
 def _to_int(v: Any) -> Optional[int]:
     f = _to_float(v)
-    return int(round(f)) if f is not None else None
+    if f is None:
+        return None
+    # clamp to sane bounds
+    f = max(-MAX_COUNT, min(MAX_COUNT, f))
+    return int(round(f))
 
 
 def _age_days(published_at: Optional[date], today: date) -> Optional[int]:
@@ -215,7 +220,8 @@ def _age_days(published_at: Optional[date], today: date) -> Optional[int]:
 def _collection_freshness(rows: Iterable[Dict[str, Any]],
                           today: date) -> str:
     dates = [_as_date(r.get("published_at")) for r in rows]
-    dates = [d for d in dates if d]
+    # ignore future dates for freshness
+    dates = [d for d in dates if d and d <= today]
     if not dates:
         return "unknown"
     if max((today - d).days for d in dates) > STALE_AFTER_DAYS:
@@ -299,6 +305,13 @@ def _sanitize_competitor_row(row: Dict[str, Any]) -> Tuple[Optional[Dict[str, An
     views = _to_int(row.get("views"))
     likes = _to_int(row.get("likes"))
     comments = _to_int(row.get("comments"))
+    # drop negative counts
+    if views is not None and views < 0:
+        views = None
+    if likes is not None and likes < 0:
+        likes = None
+    if comments is not None and comments < 0:
+        comments = None
     if views is not None:
         out["views"] = views
     if likes is not None:
@@ -323,14 +336,15 @@ def _sanitize_analytics_row(row: Dict[str, Any],
                             channel: str) -> Tuple[Optional[Dict[str, Any]], str]:
     if not isinstance(row, dict):
         return None, "not-a-dict"
-    out: Dict[str, Any] = dict(row)
+    # whitelist fields only
+    out: Dict[str, Any] = {}
     ch_field = row.get("channel") or row.get("channel_title") or channel
     ch_str = _sanitize_text(str(ch_field), max_len=100) or channel
     out["channel"] = ch_str
     if not out.get("platform"):
         out["platform"] = str(row.get("source") or "youtube").lower()
     rid = row.get("id") or row.get("video_id") or row.get("shortcode")
-    if rid is None:
+    if rid is None or isinstance(rid, (list, dict, bool)):
         return None, "missing-id"
     out["id"] = str(rid)[:128]
     title = _sanitize_text(row.get("title"), max_len=MAX_TOPIC_LEN)
@@ -338,18 +352,25 @@ def _sanitize_analytics_row(row: Dict[str, Any],
         out["title"] = title
     for k in ("views", "likes", "comments", "shares", "saves", "subscribers"):
         val = _to_int(row.get(k))
-        if val is not None:
+        if val is not None and val >= 0:
             out[k] = val
     for k in ("retention", "avg_percentage_viewed", "watch_time_hours"):
         val = _to_float(row.get(k))
-        if val is not None:
-            out[k] = val
-    # drop fabricated zeros and leftover Nones
-    for k in list(out.keys()):
-        if k in ("id", "channel", "platform"):
+        if val is None:
             continue
-        if out[k] is None:
-            del out[k]
+        if k == "retention":
+            if val < 0 or val > 100:
+                continue
+        elif k == "watch_time_hours":
+            if val < 0:
+                continue
+        out[k] = val
+    pub = _as_date(row.get("published_at"))
+    if pub is not None:
+        out["published_at"] = pub.isoformat()
+    score = _to_float(row.get("score"))
+    if score is not None:
+        out["score"] = score
     return out, "ok"
 
 
@@ -400,26 +421,33 @@ def _score_competitor(row: Dict[str, Any], today: date) -> Tuple[float, Dict[str
     parts: Dict[str, float] = {}
     weights: Dict[str, float] = {}
     pub = _as_date(row.get("published_at"))
-    age = _age_days(pub, today) if pub else None
-    if age is not None:
-        row["age_days"] = age
-        parts["age_decay"] = round(math.exp(-age / 90.0), 4)
-        weights["age_decay"] = 0.30
-        row["freshness"] = "stale" if age > STALE_AFTER_DAYS else "fresh"
-    else:
+    if pub is not None and pub > today:
+        # future date: no age/views_per_day scoring
+        row["freshness"] = "future"
         row["age_days"] = None
-        row["freshness"] = "unknown"
+        row["views_per_day"] = None
+    else:
+        age = _age_days(pub, today) if pub else None
+        if age is not None:
+            row["age_days"] = age
+            parts["age_decay"] = round(math.exp(-age / 90.0), 4)
+            weights["age_decay"] = 0.30
+            row["freshness"] = "stale" if age > STALE_AFTER_DAYS else "fresh"
+        else:
+            row["age_days"] = None
+            row["freshness"] = "unknown"
+
+        views = row.get("views")
+        if views is not None and pub is not None and age is not None:
+            vpd_raw = views / max(age, 1)
+            row["views_per_day"] = round(vpd_raw, 2)
+            parts["views_per_day"] = round(
+                min(1.0, math.log10(1 + vpd_raw) / math.log10(1001)), 4)
+            weights["views_per_day"] = 0.35
+        else:
+            row["views_per_day"] = None
 
     views = row.get("views")
-    if views is not None and pub is not None and age is not None:
-        vpd_raw = views / max(age, 1)
-        row["views_per_day"] = round(vpd_raw, 2)
-        parts["views_per_day"] = round(
-            min(1.0, math.log10(1 + vpd_raw) / math.log10(1001)), 4)
-        weights["views_per_day"] = 0.35
-    else:
-        row["views_per_day"] = None
-
     if views is not None and views > 0:
         likes = row.get("likes")
         comments = row.get("comments")
@@ -456,9 +484,26 @@ def _score_competitor(row: Dict[str, Any], today: date) -> Tuple[float, Dict[str
     return score, parts
 
 
+def _dedupe_competitors(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    seen = {}
+    for r in rows:
+        vid = r.get("video_id")
+        if vid:
+            key = ("vid", vid)
+        else:
+            key = ("tcp", r.get("title", ""), r.get("channel", ""), r.get("published_at", ""))
+        if key not in seen:
+            seen[key] = r
+        else:
+            existing = seen[key]
+            if (r.get("views") or 0) > (existing.get("views") or 0):
+                seen[key] = r
+    return list(seen.values())
+
+
 def rank_competitor_signals(rows: Optional[List[Dict[str, Any]]],
                             today: Optional[Union[date, str]] = None) -> List[Dict[str, Any]]:
-    if rows is None:
+    if rows is None or not isinstance(rows, (list, tuple)):
         return []
     today_d = _as_date(today) or date.today()
     clean: List[Dict[str, Any]] = []
@@ -466,6 +511,8 @@ def rank_competitor_signals(rows: Optional[List[Dict[str, Any]]],
         r, why = _sanitize_competitor_row(row)
         if r is not None and why == "ok":
             clean.append(r)
+    # dedupe before scoring
+    clean = _dedupe_competitors(clean)
     out: List[Dict[str, Any]] = []
     for r in clean:
         score, parts = _score_competitor(r, today_d)
@@ -618,7 +665,20 @@ def _platform_summary(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
 
 def own_lessons(rows: Optional[List[Dict[str, Any]]],
                 channel: str) -> Dict[str, Any]:
-    if rows is None:
+    if not isinstance(channel, str) or channel not in CHANNELS:
+        return {
+            "channel": channel if isinstance(channel, str) else "",
+            "sample_size": 0,
+            "enough_data": False,
+            "has_scores": False,
+            "skipped": 0,
+            "platforms": {},
+            "winners": [],
+            "flops": [],
+            "weaknesses": [],
+            "confidence": 0.0,
+        }
+    if rows is None or not isinstance(rows, (list, tuple)):
         rows = []
     sanitized: List[Dict[str, Any]] = []
     skipped = 0
@@ -875,13 +935,23 @@ def _data_gaps(trend_status: Dict[str, Any], comp_status: Dict[str, Any],
     else:
         gaps.append("analytics: no data available")
     if not hist_status.get("ok"):
-        gaps.append("history_topics: topic history available")
+        gaps.append("history_topics: no data available")
     return gaps
 
 
 # ---------------------------------------------------------------------------
 # Main public builders
 # ---------------------------------------------------------------------------
+
+
+def _clamp_max_topics(value: Any) -> int:
+    if value is None or isinstance(value, bool):
+        return DEFAULT_MAX_TOPICS
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_TOPICS
+    return max(1, min(n, DEFAULT_MAX_TOPICS))
 
 
 def build_research_brief(
@@ -893,19 +963,28 @@ def build_research_brief(
     today: Optional[Union[date, str]] = None,
     max_topics: int = 5,
 ) -> Dict[str, Any]:
-    if channel not in CHANNELS:
+    if not isinstance(channel, str) or channel not in CHANNELS:
         raise ValueError(f"Unknown channel: {channel!r}. Expected one of {sorted(CHANNELS)}")
-    today_d = _as_date(today)
+    today_d = _as_date(today) if today is not None else date.today()
     if today_d is None:
         raise ValueError("today must be a valid date or ISO string")
-    max_topics = max(1, min(int(max_topics), DEFAULT_MAX_TOPICS))
+    max_topics = _clamp_max_topics(max_topics)
 
-    # sanitize inputs
-    trend_san = [_sanitize_trend_row(r) for r in (trends or [])[:MAX_ROWS_PER_GROUP]]
-    comp_san = [_sanitize_competitor_row(r) for r in (competitor_rows or [])[:MAX_ROWS_PER_GROUP]]
+    # sanitize inputs (only list/tuple accepted)
+    if not isinstance(trends, (list, tuple)):
+        trends = []
+    if not isinstance(competitor_rows, (list, tuple)):
+        competitor_rows = []
+    if not isinstance(analytics_rows, (list, tuple)):
+        analytics_rows = []
+    if not isinstance(history_topics, (list, tuple)):
+        history_topics = []
+
+    trend_san = [_sanitize_trend_row(r) for r in trends[:MAX_ROWS_PER_GROUP]]
+    comp_san = [_sanitize_competitor_row(r) for r in competitor_rows[:MAX_ROWS_PER_GROUP]]
     analytics_san = [_sanitize_analytics_row(r, channel)
-                     for r in (analytics_rows or [])[:MAX_ROWS_PER_GROUP]]
-    hist_san = [_sanitize_history_row(r) for r in (history_topics or [])[:MAX_ROWS_PER_GROUP]]
+                     for r in analytics_rows[:MAX_ROWS_PER_GROUP]]
+    hist_san = [_sanitize_history_row(r) for r in history_topics[:MAX_ROWS_PER_GROUP]]
 
     trend_rows = [r for r, why in trend_san if r is not None]
     comp_raw = [r for r, why in comp_san if r is not None]
@@ -979,9 +1058,9 @@ def build_all_briefs(
     history_by_channel: Optional[Dict[str, List[Dict[str, Any]]]] = None,
     today: Optional[Union[date, str]] = None,
 ) -> Dict[str, Dict[str, Any]]:
-    comp = competitor_by_channel or {}
-    hist = history_by_channel or {}
-    analytics = analytics_rows or []
+    comp = competitor_by_channel if isinstance(competitor_by_channel, dict) else {}
+    hist = history_by_channel if isinstance(history_by_channel, dict) else {}
+    analytics = analytics_rows if isinstance(analytics_rows, (list, tuple)) else []
     out: Dict[str, Dict[str, Any]] = {}
     for channel in sorted(CHANNELS):
         out[channel] = build_research_brief(

@@ -392,7 +392,10 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
         wf = {"enough_data": False, "rows": len(rows), "note": _GENERIC_ERR}
 
     try:
-        ops = ops_report(topics, analytics_rows=rows, hooks=hooks)
+        # Nightly hi asal keepalive wala chakkar hai (#02 pause-suraksha);
+        # ops_report default allow_network=False fail-closed hai.
+        ops = ops_report(topics, analytics_rows=rows, hooks=hooks,
+                         allow_network=True)
         if not isinstance(ops, dict):
             ops = {"plans": [], "error": _GENERIC_ERR}
     except Exception:

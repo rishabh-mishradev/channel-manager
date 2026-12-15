@@ -1382,9 +1382,40 @@ def lifecycle_of(status, item=None):
     return st
 
 
+# Batch16 (Mercury stale-running draft): crash requeue ki seema.
+# Isse zyada stale-running mile toh blocked — quota crash-loop band.
+MAX_STALE_REQUEUE = 3
+
+
+def _is_corrupt_counter(value):
+    """Counter corrupt hai kya: None/missing theek (legacy 0), sirf
+    int>=0 (bool nahi) valid; baaki sab (str/float/negative/list)
+    corrupt — fail-closed, naye retry kabhi nahi milenge."""
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        return True
+    if isinstance(value, int):
+        return value < 0
+    return True
+
+
+def _safe_counter(value):
+    """None=0, valid int>=0 wahi, corrupt = cap sentinel (at-cap)."""
+    if value is None:
+        return 0
+    if isinstance(value, bool):
+        return MAX_STALE_REQUEUE
+    if isinstance(value, int):
+        return value if value >= 0 else MAX_STALE_REQUEUE
+    return MAX_STALE_REQUEUE
+
+
 def _stale_running(item, now=None):
     """Crash/timeout par 'running' atka job hamesha ke liye mara nahi:
-    started_at 3 ghante se purana (ya hai hi nahi) toh dobara queued."""
+    started_at 3 ghante se purana (ya hai hi nahi) toh dobara queued.
+    Future started_at 1 ghante se zyada aage bhi stale (clock skew /
+    galat likhai par job hamesha running atka na rahe)."""
     import datetime
     raw = str(item.get("started_at") or "")
     if not raw:
@@ -1395,9 +1426,40 @@ def _stale_running(item, now=None):
         if started.tzinfo is None:
             started = started.replace(tzinfo=datetime.timezone.utc)
         current = now or datetime.datetime.now(datetime.timezone.utc)
+        if (started - current).total_seconds() > 3600:
+            return True
         return (current - started).total_seconds() > 3 * 3600
     except ValueError:
         return True
+
+
+def _handle_stale_running(item, now=None):
+    """Stale running item: cap ke andar requeue + counter badhao,
+    cap/corrupt par blocked + wajah. Wapas True sirf requeue par.
+    Status mirror yahan nahi banta — woh apply_job_result ka kaam hai,
+    post par status invent karna band."""
+    if not _stale_running(item, now):
+        return False
+    counter = _safe_counter(item.get("crash_requeue_count"))
+    if counter >= MAX_STALE_REQUEUE:
+        item["generation_status"] = "blocked"
+        item["generation_lifecycle"] = "blocked"
+        if _is_corrupt_counter(item.get("crash_requeue_count")):
+            item["generation_error"] = (
+                "crash_requeue_count corrupt hai ({!r}) — "
+                "manual intervention chahiye"
+            ).format(item.get("crash_requeue_count"))
+        else:
+            item["generation_error"] = (
+                "bahut baar crash hua — ab block, "
+                "manual intervention chahiye")
+        return False
+    item["crash_requeue_count"] = counter + 1
+    item["generation_status"] = "queued"
+    item["generation_lifecycle"] = "queued"
+    item["generation_error"] = ("pichhla run Running par atka tha "
+                                "(crash/timeout) — dobara queue")
+    return True
 
 
 def mark_job_running(state, job_id, now=None):
@@ -1453,15 +1515,27 @@ def find_queued_jobs(state):
              if isinstance(p, dict)}
     queued_post_ids, seen_ids, seen_post_ids = set(), set(), set()
     for job in state["generation_jobs"]:
-        if job.get("generation_status") == "running" and _stale_running(job):
-            job["generation_status"] = "queued"
-            job["generation_lifecycle"] = "queued"
-            job["generation_error"] = ("pichhla run Running par atka tha "
-                                       "(crash/timeout) — dobara queue")
-        if job.get("generation_status") == "rendered" and \
-                int(job.get("retry_count") or 0) < 3:
-            job["generation_status"] = "queued"   # upload retry: dobara render+upload
-            job["generation_lifecycle"] = "queued"
+        if job.get("generation_status") == "running":
+            _handle_stale_running(job)
+        if job.get("generation_status") == "rendered":
+            # Behaviour badlav (batch16): retry>=3 ya corrupt retry_count
+            # par pehle rendered atka rehta / int() crash hota tha,
+            # ab blocked + wajah (fail-closed).
+            if _safe_counter(job.get("retry_count")) < MAX_STALE_REQUEUE:
+                job["generation_status"] = "queued"   # upload retry: dobara render+upload
+                job["generation_lifecycle"] = "queued"
+            else:
+                job["generation_status"] = "blocked"
+                job["generation_lifecycle"] = "blocked"
+                if _is_corrupt_counter(job.get("retry_count")):
+                    job["generation_error"] = (
+                        "retry_count corrupt hai ({!r}) — "
+                        "manual intervention chahiye"
+                    ).format(job.get("retry_count"))
+                else:
+                    job["generation_error"] = (
+                        "bahut baar retry hua — ab block, "
+                        "manual intervention chahiye")
         # WAITING_* auto-requeue BAND: quota/GPU pakka khula ho tab
         # explicit resume (status queued) par hi chalega — har nightly
         # uthakar quota jalana band.
@@ -1487,10 +1561,8 @@ def find_queued_jobs(state):
     for post in state.get("posts") or []:
         if not isinstance(post, dict):
             continue
-        if post.get("generation_status") == "running" \
-                and _stale_running(post):
-            post["generation_status"] = "queued"
-            post["generation_lifecycle"] = "queued"
+        if post.get("generation_status") == "running":
+            _handle_stale_running(post)
         # WAITING_* post bhi auto-requeue nahi hoga (upar wala niyam).
         if post.get("generation_status") != "queued":
             continue
@@ -1552,7 +1624,10 @@ def apply_job_result(state, job_id, result, now=None):
                 item["finished_at"] = _now_iso(now)
             if status == "rendered":
                 item["rendered_at"] = _now_iso(now)
-                item["retry_count"] = int(item.get("retry_count") or 0) + 1
+                # Corrupt retry_count par crash nahi: cap+1 banega,
+                # agli find_queued_jobs par blocked (fail-closed).
+                item["retry_count"] = _safe_counter(
+                    item.get("retry_count")) + 1
                 item["upload_status"] = "failed"
             if result.get("media_url") or result.get("video_url") \
                     or result.get("audio_url") or result.get("thumbnail_url"):

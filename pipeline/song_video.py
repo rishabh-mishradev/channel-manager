@@ -784,6 +784,7 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
         raise ValueError("invalid duration")
 
     # ── backgrounds ───────────────────────────────────────────────────
+    _bgs_injected = bgs is not None
     if bgs is None:
         bg_result = rf.backgrounds(job, len(lines), out_dir, lines)
         if not isinstance(bg_result, tuple) or len(bg_result) != 2:
@@ -792,6 +793,23 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
 
     bgs = _validate_bgs(bgs)
     bg_source = _validate_bg_source(bg_source)
+
+    # Batch16: injected backgrounds (test/internal raasta) file roop
+    # mein save karke background_assets do, taaki generation_jobs
+    # inhe visual asset bana kar song linkage ko de sake — bina-visual
+    # BLOCKED niyam waisa hi rahega. Asal snap raasta (bgs=None,
+    # photo_manifest wala) bilkul nahi badla: wahan manifest hi sach.
+    background_assets = []
+    if _bgs_injected:
+        _bg_dir = os.path.join(out_dir, "assets")
+        os.makedirs(_bg_dir, exist_ok=True)
+        for _i, _img in enumerate(bgs):
+            _p = os.path.join(_bg_dir, f"song-bg-{_i + 1}.jpg")
+            _img.convert("RGB").save(_p, quality=92)
+            background_assets.append({
+                "path": _p,
+                "source": bg_source or "injected-background",
+                "rights": "own-generated"})
 
     # WP7: hardcoded voice daava band — flags job se, sirf asal
     # jaanch True ho tabhi; timing_source sach bataega
@@ -944,6 +962,7 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
             "lyric_alignment_verified": _align,
             "audio_duration_sec": audio_dur,
             "photo_manifest": list(job.get("photo_manifest") or []),
+            "background_assets": background_assets,
             "caption_segments": (
                 __import__("song_lyric_alignment").caption_segments(alignment)
                 if isinstance(alignment, dict) and _align else []),

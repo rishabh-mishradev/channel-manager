@@ -3,6 +3,7 @@ import csv
 import hashlib
 import io
 import json
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -20,6 +21,8 @@ _BLOCKED_CODES = {
 _ACTIVE_STATUSES = ("RESERVED", "GENERATING")
 _POSITIVE_TYPES = ("NOVELTY_CHECKED", "NOVELTY_RESERVED", "GENERATION_SUCCEEDED")
 _WINDOW = timedelta(minutes=60)
+
+_CHANNEL_RE = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
 
 
 def _parse_dt(s):
@@ -49,14 +52,14 @@ def _validate_state(state):
             if not isinstance(item, dict):
                 return f"{key}[{i}] is not a dict"
     for i, ev in enumerate(state.get("noveltyEvents", [])):
-        if "event_type" not in ev or "channel" not in ev:
-            return f"noveltyEvents[{i}] missing event_type/channel"
+        if not isinstance(ev.get("event_type"), str) or not isinstance(ev.get("channel"), str):
+            return f"noveltyEvents[{i}] event_type/channel must be strings"
     for i, r in enumerate(state.get("noveltyReservations", [])):
-        if "reservation_id" not in r or "status" not in r or "channel" not in r:
-            return f"noveltyReservations[{i}] missing required field"
+        if not isinstance(r.get("reservation_id"), str) or not isinstance(r.get("status"), str) or not isinstance(r.get("channel"), str):
+            return f"noveltyReservations[{i}] reservation_id/status/channel must be strings"
     for i, le in enumerate(state.get("noveltyLedger", [])):
-        if "channel" not in le:
-            return f"noveltyLedger[{i}] missing channel"
+        if not isinstance(le.get("channel"), str):
+            return f"noveltyLedger[{i}] channel must be a string"
     return None
 
 
@@ -75,6 +78,28 @@ def _empty_stats():
     }
 
 
+def _reason_tokens(rc):
+    """Return set of uppercase tokens from a reason code."""
+    if not isinstance(rc, str):
+        return set()
+    return set(re.split(r'[^A-Za-z0-9]+', rc.upper()))
+
+
+def _is_valid_channel(ch):
+    return isinstance(ch, str) and bool(_CHANNEL_RE.match(ch))
+
+
+def _has_valid_fingerprint(le):
+    fp = le.get("_fp")
+    if not isinstance(fp, dict):
+        return False
+    for src, _ in _FP_FIELDS:
+        sub = fp.get(src)
+        if isinstance(sub, dict) and isinstance(sub.get("value"), str):
+            return True
+    return False
+
+
 def report(state, now_iso=None):
     now = now_iso if now_iso is not None else datetime.now(timezone.utc)
     now = _parse_dt(now)
@@ -91,18 +116,20 @@ def report(state, now_iso=None):
     reservations = state.get("noveltyReservations", [])
     ledger = state.get("noveltyLedger", [])
 
-    channels = {"snap", "editing", "ramtech"}  # Muse splice bulk3: teeno channel hamesha
+    channels = {"snap", "editing", "ramtech"}
+    # Validate all event/reservation/ledger channels for type (already done in _validate_state)
+    # Add valid channels only
     for ev in events:
         ch = ev.get("channel")
-        if isinstance(ch, str) and ch:
+        if _is_valid_channel(ch):
             channels.add(ch)
     for r in reservations:
         ch = r.get("channel")
-        if isinstance(ch, str) and ch:
+        if _is_valid_channel(ch):
             channels.add(ch)
     for le in ledger:
         ch = le.get("channel")
-        if isinstance(ch, str) and ch:
+        if _is_valid_channel(ch):
             channels.add(ch)
 
     out = {}
@@ -111,49 +138,46 @@ def report(state, now_iso=None):
         for ev in events:
             if ev.get("channel") != ch:
                 continue
-            et = ev.get("event_type")
-            rc = str(ev.get("reason_code") or "")
-            rc_u = rc.upper()
+            et = ev.get("event_type").upper()
+            rc = ev.get("reason_code") or ""
+            tokens = _reason_tokens(rc)
             if et == "GENERATION_FAILED":
                 st["generation_failures"] += 1
             elif et == "RESERVATION_EXPIRED":
                 st["expired_reservations"] += 1
 
-            if any(m in rc_u for m in ("CAS", "CONFLICT")):
+            if "CAS" in tokens or "CONFLICT" in tokens:
                 st["cas_conflicts"] += 1
-            if any(m in rc_u for m in ("RECHECK",)):
+            if "RECHECK" in tokens:
                 st["recheck_required"] += 1
 
             if et == "NOVELTY_CHECKED":
-                if any(m in rc_u for m in ("EXACT",)):
+                if "EXACT" in tokens and "NOT" not in tokens:
                     st["exact_blocked"] += 1
-                elif any(m in rc_u for m in ("NEAR",)):
+                elif "NEAR" in tokens:
                     st["near_held"] += 1
-                elif rc_u == "" or any(m in rc_u for m in ("CLEAR",)):
+                elif not tokens or "CLEAR" in tokens:
                     st["cleared"] += 1
             elif et == "NOVELTY_RESERVED":
-                if any(m in rc_u for m in ("NEAR",)):
+                if "NEAR" in tokens:
                     st["near_held"] += 1
 
-            pass  # Muse splice bulk3: coverage ledger se, neeche
-
         for r in reservations:
-            if r.get("channel") == ch and r.get("status") in _ACTIVE_STATUSES:
+            if r.get("channel") == ch and r.get("status").upper() in _ACTIVE_STATUSES:
                 st["active_reservations"] += 1
 
         for le in ledger:
             if le.get("channel") != ch:
                 continue
-            st["last60_coverage"] += 1  # Muse splice bulk3
-            fp = le.get("_fp")
-            if not isinstance(fp, dict):
+            st["last60_coverage"] += 1
+            if not _has_valid_fingerprint(le):
                 st["legacy_unverified"] += 1
 
         if st["last60_coverage"] > 60:
             st["last60_coverage"] = 60
         out[ch] = st
 
-    return {"ok": True, "channels": out, "generated_at": now.isoformat()}  # Muse splice bulk3
+    return {"ok": True, "channels": out, "generated_at": now.isoformat()}
 
 
 def _summary_hi(verdict, allowed):
@@ -176,30 +200,78 @@ def candidate_explanation(verdict):
             "reasons": ["no verdict data"], "policy_version": "unknown",
         }
     v = str(verdict.get("verdict", "UNKNOWN")).upper()
-    allowed = bool(verdict.get("allowed")) or v in ("ALLOW", "CLEAR", "GENERATE")
+    allowed_raw = verdict.get("allowed")
+    verdict_str = str(verdict.get("verdict", "")).upper()
+    allow_verdicts = {"ALLOW", "CLEAR", "GENERATE", "DISTINCT", "TOPIC_OVERLAP"}  # apply splice: asal similarity/registry verdict
+    allowed = (allowed_raw is True) and (verdict_str in allow_verdicts)
+
     mcid = verdict.get("matched_creative_id")
-    dims = verdict.get("dimension_scores") or {}
+    if not isinstance(mcid, str):
+        mcid = None
+
+    dims = verdict.get("dimension_scores")
     if not isinstance(dims, dict):
         dims = {}
-    reasons = verdict.get("reasons") or []
+    clean_dims = {}
+    for k, val in dims.items():
+        if isinstance(val, dict):  # apply splice: similarity ka {score,...} roop
+            val = val.get("score")
+        if isinstance(k, str) and isinstance(val, (int, float)) and not isinstance(val, bool):
+            if 0.0 <= val <= 1.0:
+                clean_dims[k] = val
+    dims = clean_dims
+
+    reasons = verdict.get("reasons")
     if not isinstance(reasons, list):
-        reasons = ["reason data unavailable"]
+        reasons = []
+    clean_reasons = [r for r in reasons if isinstance(r, str)]
+    # cap length and count
+    clean_reasons = [r[:200] for r in clean_reasons][:20]
+
     sim = verdict.get("similarity")
+    if isinstance(sim, bool) or not isinstance(sim, (int, float)):
+        sim = None
+    elif not (0.0 <= sim <= 1.0):
+        sim = None
     if sim is None and dims:
-        vals = [x for x in dims.values() if isinstance(x, (int, float))]
+        vals = [x for x in dims.values() if isinstance(x, (int, float)) and not isinstance(x, bool)]
         if vals:
             sim = max(vals)
-    policy = verdict.get("policy_version") or "unknown"
+
+    policy = verdict.get("policy_version")
+    if not isinstance(policy, str):
+        policy = "unknown"
+    policy = policy[:100]
+
     return {
         "verdict": v,
         "allowed": allowed,
         "matched_creative_id": mcid,
         "similarity": sim,
         "dimension_scores": dict(dims),
-        "reasons": list(reasons),
-        "policy_version": str(policy),
+        "reasons": clean_reasons,
+        "policy_version": policy,
         "summary_hi": _summary_hi(v, allowed),
     }
+
+
+def _normalize_blocked_code(brc):
+    """Return (is_blocked, normalized_str)."""
+    if brc is None:
+        return False, ""
+    if not isinstance(brc, str):
+        # non-string non-empty => blocked
+        if brc:
+            return True, ""
+        return False, ""
+    s = brc.strip().upper().replace('-', '_').replace(' ', '_')
+    if not s:
+        return False, ""
+    # check if any token (split by '_') is a blocked code, or whole string equals
+    tokens = s.split('_')
+    if any(t in _BLOCKED_CODES for t in tokens) or s in _BLOCKED_CODES:
+        return True, s
+    return False, s
 
 
 def record_override(state, candidate_id, matched_creative_id, reason, owner_id,
@@ -207,25 +279,37 @@ def record_override(state, candidate_id, matched_creative_id, reason, owner_id,
     err = _validate_state(state)
     if err:
         return {"ok": False, "status": "blocked", "reason": err}
-    if not isinstance(candidate_id, str) or not candidate_id:
+    if not isinstance(candidate_id, str) or not candidate_id.strip():
         return {"ok": False, "status": "blocked", "reason": "candidate_id required"}
+    candidate_id = candidate_id.strip()
     if not isinstance(reason, str) or not reason.strip():
         return {"ok": False, "status": "blocked", "reason": "reason required"}
-    if not isinstance(owner_id, str) or not owner_id:
+    reason = reason.strip()[:500]
+    if not isinstance(owner_id, str) or not owner_id.strip():
         return {"ok": False, "status": "blocked", "reason": "owner_id required"}
-    brc = str(blocked_reason_code or "").upper()
-    if brc in _BLOCKED_CODES:
-        return {"ok": False, "status": "blocked",
-                "reason": f"override cannot clear {brc}"}
-    ts = _parse_dt(now_iso) if now_iso else datetime.now(timezone.utc)
-    if ts is None:
-        ts = datetime.now(timezone.utc)
+    owner_id = owner_id.strip()
 
+    is_blocked, brc_norm = _normalize_blocked_code(blocked_reason_code)
+    if is_blocked:
+        return {"ok": False, "status": "blocked",
+                "reason": f"override cannot clear {brc_norm or blocked_reason_code}"}
+
+    ts = _parse_dt(now_iso)
+    if ts is None:
+        return {"ok": False, "status": "blocked", "reason": "now_iso invalid"}
+
+    # find candidate in ledger
     ch = ""
+    found = False
     for le in state.get("noveltyLedger", []):
-        if le.get("candidate_id") == candidate_id:
+        if le.get("candidate_id") == candidate_id or le.get("creative_id") == candidate_id:
+            found = True
             ch = le.get("channel") or ""
             break
+    if not found:
+        return {"ok": False, "status": "blocked", "reason": "candidate not in ledger"}
+    if not isinstance(ch, str) or not ch:
+        return {"ok": False, "status": "blocked", "reason": "ledger channel invalid"}
 
     events = state.get("noveltyEvents")
     if events is None:
@@ -233,7 +317,7 @@ def record_override(state, candidate_id, matched_creative_id, reason, owner_id,
         state["noveltyEvents"] = events
 
     key = hashlib.sha256(
-        f"override|{candidate_id}|{matched_creative_id}|{owner_id}|{reason}".encode()
+        f"override|{candidate_id}|{matched_creative_id}|{owner_id}|{reason}|{brc_norm}|{ch}".encode()
     ).hexdigest()[:32]
     ev = {
         "event_id": uuid.uuid4().hex,
@@ -242,16 +326,17 @@ def record_override(state, candidate_id, matched_creative_id, reason, owner_id,
         "event_type": "OWNER_OVERRIDE",
         "job_id": "",
         "reservation_id": "",
-        "reason_code": brc or "OWNER_OVERRIDE",
+        "reason_code": brc_norm or "OWNER_OVERRIDE",
         "created_at": ts.isoformat(),
         "idempotency_key": key,
         "payload": {
             "owner_id": owner_id,
             "matched_creative_id": matched_creative_id,
-            "blocked_reason_code": brc,
+            "blocked_reason_code": brc_norm,
+            "reason": reason,
         },
     }
-    for _e in events:  # Muse splice bulk3: idempotent override
+    for _e in events:
         if isinstance(_e, dict) and _e.get("idempotency_key") == key:
             return {"ok": True, "status": "recorded", "duplicate": True,
                     "event_id": _e.get("event_id"), "idempotency_key": key}
@@ -271,11 +356,28 @@ _FP_FIELDS = (
 )
 
 
+def _safe_seq(seq):
+    if isinstance(seq, int) and not isinstance(seq, bool) and seq >= 0:
+        return seq
+    return ""
+
+
+def _sanitize_cell(value):
+    """Escape CSV formula injection."""
+    if isinstance(value, str):
+        # Strip leading spaces to check for dangerous char
+        stripped = value.lstrip()
+        if stripped and stripped[0] in ('=', '+', '-', '@', '\t', '\r'):
+            return "'" + value
+        return value
+    return value
+
+
 def _safe_ledger_row(le):
     row = {}
     for k in ("channel", "job_id", "creative_id", "kind", "candidate_id"):
         row[k] = le.get(k) if isinstance(le.get(k), str) else ""
-    row["seq"] = le.get("seq") if isinstance(le.get("seq"), int) else ""
+    row["seq"] = _safe_seq(le.get("seq"))
     for k in ("script_sig", "hook_sig", "visual_sig", "audio_sig"):
         row[k] = le.get(k) if isinstance(le.get(k), str) else ""
     fp = le.get("_fp")
@@ -342,8 +444,8 @@ def export_csv(state):
     w.writerow(_CSV_COLS)
     for le in state.get("noveltyLedger", []):
         row = _safe_ledger_row(le)
-        w.writerow([row.get(c, "") for c in _CSV_COLS])
+        w.writerow([_sanitize_cell(row.get(c, "")) for c in _CSV_COLS])
     for ev in state.get("noveltyEvents", []):
         row = _safe_event_row(ev)
-        w.writerow([row.get(c, "") for c in _CSV_COLS])
+        w.writerow([_sanitize_cell(row.get(c, "")) for c in _CSV_COLS])
     return out.getvalue()

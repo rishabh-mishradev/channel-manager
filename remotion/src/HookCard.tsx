@@ -8,9 +8,23 @@ export type HookCardProps = {
   accent: string;
 };
 
+// Props contract guard (15 Dec draft): galat type/lambai par crash ya
+// safe-zone overflow nahi — fallback + font shrink. Asal jaanch
+// pipeline/remotion_render.py validate_props mein hai; ye dusri parat.
+const str = (v: unknown, fallback: string, max: number): string =>
+  typeof v === "string" && v.trim() ? v.slice(0, max) : fallback;
+const accentOf = (v: unknown): string =>
+  typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v) ? v : "#f5c518";
+
 // Pehle 3 second ka hook card — bada saaf text, safe zone ke andar
 // (upar 280px / neeche 420px khaali, IG UI wahan aata hai).
-export const HookCard: React.FC<HookCardProps> = ({title, subtitle, channel, accent}) => {
+export const HookCard: React.FC<HookCardProps> = (props) => {
+  const p = (props ?? {}) as Record<string, unknown>;
+  const title = str(p.title, "Hook yahan likho", 60);
+  const subtitle = typeof p.subtitle === "string" ? p.subtitle.slice(0, 140) : "";
+  const channel = str(p.channel, "SnapBakchod", 40);
+  const accent = accentOf(p.accent);
+  const titleSize = title.length <= 24 ? 96 : title.length <= 42 ? 76 : 60;
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
   const pop = spring({frame, fps, config: {damping: 14, stiffness: 160}});
@@ -21,7 +35,7 @@ export const HookCard: React.FC<HookCardProps> = ({title, subtitle, channel, acc
         <div style={{color: accent, fontSize: 44, fontWeight: 700, letterSpacing: 4, marginBottom: 36}}>
           {channel.toUpperCase()}
         </div>
-        <div style={{color: "#ffffff", fontSize: 96, fontWeight: 800, lineHeight: 1.15}}>{title}</div>
+        <div style={{color: "#ffffff", fontSize: titleSize, fontWeight: 800, lineHeight: 1.15, wordBreak: "break-word"}}>{title}</div>
         {subtitle ? (
           <div style={{color: "#c9d4ff", fontSize: 52, marginTop: 40, lineHeight: 1.3}}>{subtitle}</div>
         ) : null}

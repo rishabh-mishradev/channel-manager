@@ -1,3 +1,4 @@
+# pipeline/analytics_learning.py (hardened)
 """Phase 8 analytics learning (draft). Stdlib only, no network.
 
 Niyam: missing metric = None, asal 0 bacha rahe, views/reach alag,
@@ -12,6 +13,10 @@ CHANNELS = ("snap", "ramtech", "editing")
 PLATFORMS = ("youtube", "instagram")
 STALE_AFTER_HOURS = 48.0
 MIN_SAMPLE = 6
+
+# Hard caps
+MAX_COUNT = 10**15
+MAX_HOURS = 1e6
 
 METRIC_DICTIONARY = {
     "views": {"platforms": ("youtube", "instagram"), "kind": "count",
@@ -37,6 +42,16 @@ METRIC_DICTIONARY = {
 METRICS = tuple(METRIC_DICTIONARY)
 
 
+def _clean_text(value, max_len):
+    """Strip control chars, trim, cap length."""
+    if not isinstance(value, str):
+        return ""
+    # Remove control characters (ord < 32 or 127)
+    cleaned = ''.join(ch for ch in value if ord(ch) >= 32 and ord(ch) != 127)
+    cleaned = cleaned.strip()
+    return cleaned[:max_len]
+
+
 def _num(value, kind, problems, name):
     if value is None:
         return None
@@ -51,8 +66,21 @@ def _num(value, kind, problems, name):
     if not math.isfinite(f) or f < 0:
         problems.append("%s: finite non-negative nahi" % name)
         return None
+    if kind == "count":
+        if f != int(f) or f > MAX_COUNT:
+            problems.append("%s: count integral <= %d nahi" % (name, MAX_COUNT))
+            return None
+        return f
     if kind == "percent":
-        f = min(f, 100.0)
+        if f > 100.0:
+            problems.append("%s: percent > 100 nahi" % name)
+            return None
+        return f
+    if kind == "hours":
+        if f > MAX_HOURS:
+            problems.append("%s: hours > %g nahi" % (name, MAX_HOURS))
+            return None
+        return f
     return f
 
 
@@ -66,6 +94,46 @@ def _parse_time(value):
             return None
         return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
     return None
+
+
+def _safe_mean(values):
+    """Overflow-safe mean using incremental averaging."""
+    n = 0
+    mean = 0.0
+    for v in values:
+        n += 1
+        mean += (v - mean) / n
+    return mean if n else None
+
+
+def _stats(values):
+    vals = [v for v in values if v is not None]
+    if not vals:
+        return {"n": 0, "mean": None, "median": None}
+    # Use safe mean
+    mean = _safe_mean(vals)
+    return {"n": len(vals), "mean": round(mean, 2),
+            "median": round(statistics.median(vals), 2)}
+
+
+def _normalize_confidence(conf):
+    """Only 'ok' or 'low' allowed; anything else -> low."""
+    if isinstance(conf, str):
+        c = conf.strip().lower()
+        if c == "ok":
+            return "ok"
+    return "low"
+
+
+def _redact_secrets(text):
+    """Redact secret-like patterns."""
+    if not isinstance(text, str):
+        return text
+    import re
+    # Patterns: api_key=..., token=..., password=..., Bearer ...
+    text = re.sub(r'(?i)(api_key|token|password)\s*=\s*\S+', r'\1=[REDACTED]', text)
+    text = re.sub(r'(?i)\bBearer\s+\S+', 'Bearer [REDACTED]', text)
+    return text
 
 
 def normalize_snapshot(row, platform=None, channel=None, fetched_at=None,
@@ -90,6 +158,20 @@ def normalize_snapshot(row, platform=None, channel=None, fetched_at=None,
         chan = None
     metrics = {}
     for name, spec in METRIC_DICTIONARY.items():
+        # Platform applicability check
+        if plat is not None and plat not in spec["platforms"]:
+            # Inapplicable metric for this platform.
+            # Only add problem if raw or alias value is present.
+            raw_present = row.get(name) is not None
+            if not raw_present:
+                for alias in spec.get("aliases", ()):
+                    if row.get(alias) is not None:
+                        raw_present = True
+                        break
+            if raw_present:
+                problems.append("%s: platform %s par applicable nahi" % (name, plat))
+            metrics[name] = None
+            continue
         raw = row.get(name)
         if raw is None:
             for alias in spec.get("aliases", ()):
@@ -101,20 +183,34 @@ def normalize_snapshot(row, platform=None, channel=None, fetched_at=None,
                         raw = None if v is None else v / 60.0
                     break
         metrics[name] = _num(raw, spec["kind"], problems, name)
+    # Time handling
     fetched = _parse_time(fetched_at if fetched_at is not None
                           else row.get("fetched_at"))
-    now_dt = _parse_time(now) or datetime.now(timezone.utc)
+    now_dt = None
+    if now is not None:
+        now_dt = _parse_time(now)
+        if now_dt is None:
+            problems.append("now malformed")
+            now_dt = datetime.now(timezone.utc)  # fallback but flagged
+    else:
+        now_dt = datetime.now(timezone.utc)
     if fetched is None:
         age, stale = None, True
         problems.append("fetched_at nahi/galat — stale maano")
     else:
         age = round((now_dt - fetched).total_seconds() / 3600.0, 2)
         stale = age > STALE_AFTER_HOURS or age < 0
+        # Future fetched >1h ahead -> problem + stale
+        if age < -1.0:
+            problems.append("fetched_at future me hai (>1h)")
+            stale = True
     ext = row.get("external_id") or row.get("id") or row.get("video") or ""
     title = row.get("title") or row.get("caption") or ""
+    ext_clean = _clean_text(ext, 64)
+    title_clean = _clean_text(title, 500)
     return {"ok": not problems, "problems": problems, "metrics": metrics,
             "platform": plat, "channel": chan,
-            "external_id": str(ext)[:64], "title": str(title)[:500],
+            "external_id": ext_clean, "title": title_clean,
             "stale": stale, "age_hours": age,
             "fetched_at": fetched.isoformat() if fetched else None}
 
@@ -129,14 +225,38 @@ def merge_snapshots(old, new):
     om = old.get("metrics") if isinstance(old.get("metrics"), dict) else {}
     nm = new.get("metrics") if isinstance(new.get("metrics"), dict) else {}
     merged, carried = {}, []
+    problems = list(new.get("problems") or [])
     for m in METRICS:
-        if nm.get(m) is not None:
-            merged[m] = nm[m]
-        elif om.get(m) is not None:
-            merged[m] = om[m]
-            carried.append(m)
+        kind = METRIC_DICTIONARY[m]["kind"]
+        # Validate new value
+        new_val = nm.get(m)
+        if new_val is not None:
+            new_clean = _num(new_val, kind, problems, m)
+            if new_clean is not None:
+                merged[m] = new_clean
+            else:
+                # new invalid, fall back to old
+                old_val = om.get(m)
+                if old_val is not None:
+                    old_clean = _num(old_val, kind, problems, m)
+                    if old_clean is not None:
+                        merged[m] = old_clean
+                        carried.append(m)
+                    else:
+                        merged[m] = None
+                else:
+                    merged[m] = None
         else:
-            merged[m] = None
+            old_val = om.get(m)
+            if old_val is not None:
+                old_clean = _num(old_val, kind, problems, m)
+                if old_clean is not None:
+                    merged[m] = old_clean
+                    carried.append(m)
+                else:
+                    merged[m] = None
+            else:
+                merged[m] = None
     out["metrics"] = merged
     out["carried_forward"] = carried
     for k in ("platform", "channel", "external_id", "title", "fetched_at",
@@ -144,7 +264,7 @@ def merge_snapshots(old, new):
         if new.get(k):
             out[k] = new[k]
     out["stale"] = bool(new.get("stale", True)) or bool(carried)
-    out["problems"] = list(new.get("problems") or [])
+    out["problems"] = problems
     out["ok"] = bool(new.get("ok")) and not carried
     return out
 
@@ -160,12 +280,12 @@ def _post_metrics(post):
     return out
 
 
-def _stats(values):
-    vals = [v for v in values if v is not None]
-    if not vals:
-        return {"n": 0, "mean": None, "median": None}
-    return {"n": len(vals), "mean": round(statistics.fmean(vals), 2),
-            "median": round(statistics.median(vals), 2)}
+def _clean_label(label):
+    """Return clean string label or 'unknown'."""
+    if not isinstance(label, str):
+        return "unknown"
+    cleaned = _clean_text(label, 80)
+    return cleaned if cleaned else "unknown"
 
 
 def group_learning(posts):
@@ -176,7 +296,8 @@ def group_learning(posts):
         buckets = {}
         for p in rows:
             label = p.get(key) or p.get(key + "_type") or "unknown"
-            buckets.setdefault(str(label)[:80], []).append(_post_metrics(p))
+            label = _clean_label(label)
+            buckets.setdefault(label, []).append(_post_metrics(p))
         for label, ms in sorted(buckets.items()):
             entry = {"posts": len(ms),
                      "confidence": "ok" if len(ms) >= MIN_SAMPLE else "low",
@@ -238,35 +359,65 @@ _EXPERIMENT = {
 def improvement_experiments(weaknesses):
     """Ek-variable experiment; novelty gate bypass kabhi nahi."""
     out = []
+    seen = set()
     for w in weaknesses or []:
         if not isinstance(w, dict):
             continue
-        var, change = _EXPERIMENT.get(w.get("code"),
+        code = w.get("code")
+        if code in seen:
+            continue
+        seen.add(code)
+        var, change = _EXPERIMENT.get(code,
                                       ("one_variable", "sirf ek cheez badlo"))
-        out.append({"weakness": w.get("code"), "variable": var,
+        conf = _normalize_confidence(w.get("confidence"))
+        out.append({"weakness": code, "variable": var,
                     "change": change, "status": "IDEA_ONLY",
                     "publishing_permission": False,
                     "novelty_check_required": True,
                     "owner_approval_required": True,
-                    "confidence": w.get("confidence", "low")})
+                    "confidence": conf})
     return out
 
 
+import re as _re
+_COMP_VIDEO_ID_RE = _re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
+
 def competitor_inputs(collect_output):
-    """official_trends.collect() output -> learning input; stats=None."""
+    """official_trends.collect() output -> learning input; missing=None.
+    Enrichment (likes/comments/ids/duration/description) + hardening
+    (non-str title skip, secret redact, control-strip). IDEA_ONLY."""
     out = []
     for item in collect_output or []:
         if not isinstance(item, dict) or item.get("error"):
             continue
-        title = str(item.get("title") or "")[:300]
+        raw_title = None
+        for cand in (item.get("title"), item.get("topic")):
+            if isinstance(cand, str) and cand.strip():
+                raw_title = cand
+                break
+        if raw_title is None:
+            continue
+        title = _clean_text(_redact_secrets(raw_title), 300)
         if not title:
             continue
+        vid = item.get("video_id") or item.get("videoId")
+        vid = vid if isinstance(vid, str) and _COMP_VIDEO_ID_RE.fullmatch(vid) else None
+        cid = item.get("channel_id") or item.get("channelId")
+        cid = cid if isinstance(cid, str) and cid.strip() and len(cid) <= 64 else None
+        dur = item.get("duration_seconds")
+        dur = dur if isinstance(dur, int) and not isinstance(dur, bool) and dur >= 0 else None
+        desc = item.get("description")
+        pub = item.get("published_at") or item.get("date")
         out.append({
-            "source": str(item.get("source") or "unknown")[:40],
+            "source": _clean_text(_redact_secrets(item.get("source") if isinstance(item.get("source"), str) else "unknown"), 40) or "unknown",
             "title": title,
-            "channel": str(item.get("channel") or "")[:120],
+            "channel": _clean_text(_redact_secrets(item.get("channel") if isinstance(item.get("channel"), str) else ""), 120),
             "views": _num(item.get("views"), "count", [], "views"),
-            "published_at": item.get("published_at") or item.get("date"),
+            "likes": _num(item.get("likes"), "count", [], "likes"),
+            "comments": _num(item.get("comments"), "count", [], "comments"),
+            "video_id": vid, "channel_id": cid, "duration_seconds": dur,
+            "description": _clean_text(_redact_secrets(desc), 500) if isinstance(desc, str) else "",
+            "published_at": pub if isinstance(pub, str) else None,
             "technique_only": True,
             "copy_risk": "title/script copy mat karo, sirf technique seekho",
             "status": "IDEA_ONLY", "publishing_permission": False})

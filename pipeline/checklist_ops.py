@@ -1,4 +1,3 @@
-# FILE2: pipeline/checklist_ops.py
 """Master checklist ke bikhre module ko asal nightly chakkar se jodna.
 
 Pehle kai module bane the par koi unhe bulata nahi tha (naam ka kaam).
@@ -9,6 +8,10 @@ media host plan (#05), Supabase keep-alive (#02), Meta token refresh
 jaanch (#11), analytics checkpoint (#28), self-improvement (#29),
 subah Telegram alert (#06). Network sirf env/key ho tab, warna saaf
 dry-run report — nakli safalta kabhi nahi.
+
+Hardened: SSRF via inet_aton forms blocked, deep secret scrub, hook
+normalization, per-channel meta guard, IST default dates, allow_network
+gate on ops_report.
 """
 from collections.abc import Mapping
 import datetime
@@ -54,7 +57,29 @@ CHANNELS = ("snap", "ramtech", "editing")
 
 _SCRUB_PATTERNS = (
     "token", "key", "secret", "password", "bearer", "apikey", "api_key",
+    "ya29.", "authorization", "ghp_", "github_pat_",
+    "xoxb-", "xoxa-", "xoxp-", "xoxr-", "xoxs-",
 )
+
+_SCRUB_REGEX_PATTERNS = (
+    re.compile(r"\bbasic\s+[A-Za-z0-9+/=]{8,}", re.IGNORECASE),
+    re.compile(r"\bbearer\s+[A-Za-z0-9._-]{8,}", re.IGNORECASE),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{8,}"),
+    re.compile(r"\d{5,}:[A-Za-z0-9_-]{10,}"),  # telegram bot token
+    re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"),  # JWT
+)
+
+_HOOK_ALLOWLIST = frozenset({
+    "hook_line", "hook_id", "channel", "topic", "created_at", "updated_at",
+    "rotation_count", "source", "notes", "id", "title",
+})
+
+_CONTROL_CHARS = frozenset(chr(i) for i in range(32)) | frozenset({chr(127)})
+_BIDI_CONTROLS = frozenset({
+    "\u202a", "\u202b", "\u202c", "\u202d", "\u202e",
+    "\u2066", "\u2067", "\u2068", "\u2069",
+    "\u200e", "\u200f",
+})
 
 
 def _scrub(text):
@@ -67,10 +92,39 @@ def _scrub(text):
     for pat in _SCRUB_PATTERNS:
         if pat in low:
             return "<secret-scrubbed>"
+    for regex in _SCRUB_REGEX_PATTERNS:
+        if regex.search(text):
+            return "<secret-scrubbed>"
     stripped = text.strip()
     if len(stripped) >= 32 and len(stripped.split()) == 1:
         return "<opaque-scrubbed>"
     return text
+
+
+def _is_secret_like(key):
+    """True if key name looks secret-like."""
+    low = str(key).lower()
+    for pat in _SCRUB_PATTERNS:
+        if pat in low:
+            return True
+    for regex in _SCRUB_REGEX_PATTERNS:
+        if regex.search(str(key)):
+            return True
+    return False
+
+
+def _is_secret_like_value(value):
+    """True if string value contains secret patterns (no opaque check)."""
+    if value is None or not isinstance(value, str):
+        return False
+    low = value.lower()
+    for pat in _SCRUB_PATTERNS:
+        if pat in low:
+            return True
+    for regex in _SCRUB_REGEX_PATTERNS:
+        if regex.search(value):
+            return True
+    return False
 
 
 def _safe_error(wajah):
@@ -89,11 +143,22 @@ def _validate_channel_topic(channel, topic):
         return False, "topic too long"
     if "\r" in topic or "\n" in topic:
         return False, "topic contains CRLF"
+    if any(c in _CONTROL_CHARS for c in topic_stripped):
+        return False, "topic contains control characters"
+    if any(c in _BIDI_CONTROLS for c in topic_stripped):
+        return False, "topic contains bidi override"
+    if _is_secret_like_value(topic_stripped):
+        return False, "topic contains secret-like content"
     return True, topic_stripped
 
 
 def _normalize_hook(hook):
-    """Returns (ok, hook_dict_or_None, error)."""
+    """Returns (ok, hook_dict_or_None, error).
+
+    Only allowlisted hook keys survive; hook_line normalized (strip,
+    CRLF->space, collapse spaces); nested dict/list dropped; secret-like
+    keys/values dropped.
+    """
     if hook is None:
         return True, None, ""
     if not isinstance(hook, dict):
@@ -103,12 +168,25 @@ def _normalize_hook(hook):
         return False, None, "hook missing hook_line"
     if not isinstance(line, str):
         return False, None, "hook_line non-str"
-    line = line.strip().replace("\r", "").replace("\n", "")
+    line = re.sub(r"\s+", " ",
+                  line.replace("\r", " ").replace("\n", " ")).strip()
     if not line:
         return False, None, "hook_line blank"
     if len(line) > 500:
         return False, None, "hook_line too long"
-    return True, dict(hook), ""
+    normalized = {"hook_line": line}
+    for k, v in hook.items():
+        if k == "hook_line" or k not in _HOOK_ALLOWLIST:
+            continue
+        if isinstance(v, (str, int, float, bool)) or v is None:
+            # hook_id asal id hai (jaise "secret_tip") — saaf slug ho toh
+            # secret-shabd jaanch use nahi girayegi.
+            slug_id = (k == "hook_id" and isinstance(v, str)
+                       and re.fullmatch(r"[a-z0-9_]{1,64}", v))
+            if slug_id or (not _is_secret_like(k)
+                           and not _is_secret_like_value(v)):
+                normalized[k] = v
+    return True, normalized, ""
 
 
 _PACING_RULE = "har 2.5-4s visual change; pehla cut 3s ke andar"
@@ -171,9 +249,9 @@ def channel_plan(channel, topic, history=None, human_entries=None,
         # hook may be picked by next_hook; wrap exceptions
         try:
             hook_dict = next_hook(channel, topic, history=history)
-            if not isinstance(hook_dict, dict) or not isinstance(
-                    hook_dict.get("hook_line"), str):
-                return _safe_error("next_hook returned malformed hook")
+            ok_norm, hook_dict, hook_err = _normalize_hook(hook_dict)
+            if not ok_norm:
+                return _safe_error(hook_err)
         except Exception:
             return _safe_error("hook rotation unavailable (fail-closed)")
     hook_line = hook_dict.get("hook_line", "").strip()
@@ -199,8 +277,10 @@ def channel_plan(channel, topic, history=None, human_entries=None,
     # human ratio
     if human_entries is None:
         human_entries = []
-    if not isinstance(human_entries, list):
+    if not isinstance(human_entries, (list, tuple)):
         human_entries = []
+    if isinstance(human_entries, tuple):
+        human_entries = list(human_entries)
     try:
         human = human_ratio(human_entries, channel)
     except Exception:
@@ -226,8 +306,8 @@ def channel_plan(channel, topic, history=None, human_entries=None,
     # guardrail
     guard = None
     if ledger_path is not None:
-        if not isinstance(ledger_path, str):
-            guard = {"error": "ledger_path non-str"}
+        if not isinstance(ledger_path, str) or not ledger_path.strip():
+            guard = {"error": "ledger_path blank or non-str"}
         else:
             try:
                 guard = PublishLedger(ledger_path).can_publish(
@@ -276,25 +356,73 @@ def channel_plan(channel, topic, history=None, human_entries=None,
             "dry_run": dr}
 
 
+def _deep_scrub(value, depth=0, max_depth=5, max_items=100):
+    """Deep-scrub strings in nested structures; cap depth/size."""
+    if depth > max_depth:
+        return "<max-depth-exceeded>"
+    if isinstance(value, str):
+        return _scrub(value)
+    if isinstance(value, dict):
+        if len(value) > max_items:
+            return {"error": "template_status too large"}
+        result = {}
+        for k, v in value.items():
+            scrubbed_key = _scrub(str(k))
+            # secret-like key ke neeche ki value bhi secret hai,
+            # chahe woh plain dikhe (abc123)
+            result[scrubbed_key] = (
+                "<secret-scrubbed>" if scrubbed_key != str(k)
+                else _deep_scrub(v, depth + 1, max_depth, max_items))
+        return result
+    if isinstance(value, (list, tuple)):
+        if len(value) > max_items:
+            return ["<too-large>"]
+        return [_deep_scrub(v, depth + 1, max_depth, max_items)
+                for v in value]
+    return value
+
+
 def _template_status():
     """FFmpeg/Whisper/Remotion asal haalat (backend d) — daava nahi."""
     try:
         result = _clip_template_status()
         if not isinstance(result, dict):
             return {"error": "template_status malformed"}
-        scrubbed = {}
-        for k, v in result.items():
-            scrubbed[_scrub(k)] = _scrub(v) if isinstance(v, str) else v
-        return scrubbed
+        return _deep_scrub(result)
     except Exception:
         return {"error": "template_status unavailable"}
+
+
+def _looks_like_inet_aton(host):
+    """True if host looks like an inet_aton-style numeric address
+    (1-4 numeric parts, hex 0x, octal leading 0, single integer)."""
+    parts = host.split(".")
+    if not 1 <= len(parts) <= 4:
+        return False
+    for part in parts:
+        if not part:
+            return False
+        if part.startswith("0x") or part.startswith("0X"):
+            try:
+                int(part[2:], 16)
+            except ValueError:
+                return False
+        elif part.startswith("0") and len(part) > 1:
+            try:
+                int(part, 8)
+            except ValueError:
+                return False
+        elif not part.isdigit():
+            return False
+    return True
 
 
 def _is_public_https_url(url):
     """Return True only for https public host: no userinfo, no query/
     fragment, no CRLF, no localhost/private/loopback/link-local/reserved
     IPs (including non-canonical 2130706433/0x7f000001/0177.0.0.1/
-    127.1, *.localhost)."""
+    127.1, *.localhost), no inet_aton-style numeric hosts, no % in host,
+    base path empty or single / only, port None or 443."""
     if not isinstance(url, str):
         return False
     if "\r" in url or "\n" in url:
@@ -311,42 +439,44 @@ def _is_public_https_url(url):
         return False
     if parsed.query or parsed.fragment:
         return False
+    # base path must be empty or single / only
+    if parsed.path not in ("", "/"):
+        return False
+    # port must be None or 443
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    if port is not None and port != 443:
+        return False
     host = parsed.hostname
     if not host:
+        return False
+    # reject % in host
+    if "%" in host:
         return False
     host_lower = host.lower().rstrip(".")
     if host_lower in ("localhost",) or host_lower.endswith(".localhost"):
         return False
-    # try IP parse (handles non-canonical numeric forms)
+    # reject inet_aton-style numeric hosts
+    if _looks_like_inet_aton(host_lower):
+        return False
+    # try IP parse
     try:
         ip = ipaddress.ip_address(host_lower)
     except ValueError:
         ip = None
     if ip is not None:
-        if (ip.is_private or ip.is_loopback or ip.is_link_local
-                or ip.is_reserved or ip.is_multicast or ip.is_unspecified):
+        if not ip.is_global:
             return False
     else:
-        # also handle 127.1 etc via full ipaddress on raw host
         try:
             ip2 = ipaddress.ip_address(host)
-            if (ip2.is_private or ip2.is_loopback or ip2.is_link_local
-                    or ip2.is_reserved or ip2.is_multicast or ip2.is_unspecified):
+            if not ip2.is_global:
                 return False
         except ValueError:
             pass
-    # reject non-canonical integer forms that ipaddress may accept
-    if re.fullmatch(r"\d+", host_lower):
-        try:
-            val = int(host_lower)
-            _ = socket.inet_ntoa(val.to_bytes(4, "big"))
-            return False
-        except Exception:
-            pass
     return True
-
-
-import socket  # noqa: E402
 
 
 def supabase_keepalive(env=None, opener=None):
@@ -355,11 +485,13 @@ def supabase_keepalive(env=None, opener=None):
     Hardened: env non-dict -> fail closed. base must be https public
     host (block http/localhost/private/loopback/link-local/reserved IPs
     incl non-canonical forms, userinfo, query/fragment, CRLF,
-    *.localhost). blank/CRLF/huge key blocked. opener non-callable:
+    *.localhost, inet_aton forms, % in host, non-empty base path,
+    non-443 port). blank/CRLF/huge key blocked. opener non-callable:
     do NOT fall back to real network — return fail closed. opener
-    exception/return scrubbed; ok only on status 200-ish explicit.
-    Real urlopen: no redirect following with Authorization (custom
-    handler), timeout 30, response status handling, exceptions scrubbed."""
+    exception/return scrubbed; ok only on exact int (not bool) status
+    200-299. Real urlopen: no redirect following with Authorization
+    (custom handler), timeout 30, response status handling, exceptions
+    scrubbed."""
     if env is None:
         env = os.environ
     if not isinstance(env, Mapping):
@@ -401,11 +533,19 @@ def supabase_keepalive(env=None, opener=None):
         except Exception:
             return {"ok": False, "dry_run": False,
                     "wajah": "opener exception — scrub: " + _scrub("opener")}
-        try:
-            status = int(getattr(result, "status", result))
-        except Exception:
+        raw_status = getattr(result, "status", result)
+        if isinstance(raw_status, bool):
             status = -1
-        ok = status == 200 or (200 <= status < 300)
+            ok = False
+        elif isinstance(raw_status, int) and 200 <= raw_status <= 299:
+            status = raw_status
+            ok = True
+        elif isinstance(raw_status, int):
+            status = raw_status
+            ok = False
+        else:
+            status = -1
+            ok = False
         return {"ok": ok, "dry_run": False, "status": status}
     # real network with no-redirect-carrying-Authorization
     class NoRedirectAuth(urllib.request.HTTPRedirectHandler):
@@ -418,7 +558,11 @@ def supabase_keepalive(env=None, opener=None):
     try:
         with opener_real.open(req, timeout=30) as r:
             status = r.status
-            return {"ok": status == 200, "dry_run": False, "status": status}
+            if isinstance(status, bool):
+                return {"ok": False, "dry_run": False, "status": -1}
+            if isinstance(status, int) and 200 <= status <= 299:
+                return {"ok": True, "dry_run": False, "status": status}
+            return {"ok": False, "dry_run": False, "status": status}
     except urllib.error.HTTPError as e:
         return {"ok": False, "dry_run": False, "status": e.code}
     except Exception:
@@ -429,7 +573,8 @@ def supabase_keepalive(env=None, opener=None):
 def meta_refresh_status(env=None):
     """#11: token refresh due hai ya nahi — token kabhi nahi dikhta.
     env non-dict -> fail closed; issued malformed/blank/CRLF/huge -> fail
-    closed; refresh_due exceptions scrubbed."""
+    closed; refresh_due exceptions scrubbed; per-channel rows guarded
+    against non-dict values."""
     if env is None:
         env = os.environ
     if not isinstance(env, Mapping):
@@ -445,6 +590,17 @@ def meta_refresh_status(env=None):
             return {"ok": False,
                     "wajah": "per-channel refresh jaanch unavailable — scrub"}
         _rows = _cs.get("channels") or {}
+        if not isinstance(_rows, dict):
+            _rows = {}
+        safe_rows = {}
+        for k, v in _rows.items():
+            if isinstance(v, dict):
+                safe_rows[k] = v
+            else:
+                safe_rows[k] = {"ok": False, "due": False,
+                                "expired": False,
+                                "wajah": "malformed channel row"}
+        _rows = safe_rows
         return {"ok": _cs.get("ok") is True,
                 "due": any(r.get("due") for r in _rows.values()),
                 "expired": any(r.get("expired") for r in _rows.values()),
@@ -490,7 +646,7 @@ def analytics_checkpoints(posted_at, now=None):
     """#28: T+6h/24h/72h/7d mein se kaunsi pull due hai.
     Malformed posted_at/now -> safe dict (not crash). Future posted_at
     -> age negative, due empty. Only canonical ISO with T or space
-    accepted for strings; date-only rejected."""
+    accepted for strings; date-only rejected. Age rounded to 2 decimals."""
     if posted_at is None:
         return {"age_hours": None, "due": [], "next": None,
                 "wajah": "posted_at missing"}
@@ -529,20 +685,23 @@ def analytics_checkpoints(posted_at, now=None):
     due = [name for name, h in marks if age_h >= h]
     nxt = next((name for name, h in marks if age_h < h), None)
     # if future, age negative -> due empty already
-    return {"age_hours": round(age_h, 1), "due": due, "next": nxt}
+    return {"age_hours": round(age_h, 2), "due": due, "next": nxt}
 
 
 def self_improvement(rows, today=None):
     """#29: 14-din winner/flop se agle video ke niyam (LLM bina bhi).
-    rows non-list -> safe; today non-date/str -> safe default; winner_flop
-    exceptions scrubbed."""
-    if not isinstance(rows, list):
+    rows non-list/tuple -> safe; today non-date/str -> safe default (IST);
+    winner_flop exceptions scrubbed; malformed today adds wajah."""
+    if not isinstance(rows, (list, tuple)):
         return {"sunday_review": False, "winner_flop": {},
                 "rules": ["winner format ke 3 naye angle banao",
                           "3 flop wala format band karo",
                           "hook winner ko wazan, par cycle repeat nahi",
                           "human ratio kam ho toh agla post face/own-voice"],
                 "wajah": "rows malformed"}
+    if isinstance(rows, tuple):
+        rows = list(rows)
+    wajah = None
     try:
         import analytics_api
         wf = analytics_api.winner_flop(rows)
@@ -551,59 +710,96 @@ def self_improvement(rows, today=None):
     if not isinstance(wf, dict):
         wf = {"error": "winner_flop malformed"}
     if today is None:
-        today = datetime.date.today()
+        today = datetime.datetime.now(IST).date()
     elif isinstance(today, datetime.datetime):
         today = today.date()
     elif isinstance(today, str):
         try:
             today = datetime.date.fromisoformat(today.strip())
         except ValueError:
-            today = datetime.date.today()
+            today = datetime.datetime.now(IST).date()
+            wajah = "today malformed — IST default used"
     elif isinstance(today, datetime.date):
         pass
     else:
-        today = datetime.date.today()
-    return {"sunday_review": today.weekday() == 6,
-            "winner_flop": wf,
-            "rules": ["winner format ke 3 naye angle banao",
-                      "3 flop wala format band karo",
-                      "hook winner ko wazan, par cycle repeat nahi",
-                      "human ratio kam ho toh agla post face/own-voice"]}
+        today = datetime.datetime.now(IST).date()
+        wajah = "today malformed type — IST default used"
+    result = {"sunday_review": today.weekday() == 6,
+              "winner_flop": wf,
+              "rules": ["winner format ke 3 naye angle banao",
+                        "3 flop wala format band karo",
+                        "hook winner ko wazan, par cycle repeat nahi",
+                        "human ratio kam ho toh agla post face/own-voice"]}
+    if wajah:
+        result["wajah"] = wajah
+    return result
 
 
 def morning_alert(plans):
     """#06: subah 9 baje approval khabar (lead alert scope ke bahar).
     plans non-list/non-dict items -> safe; send_alert exceptions
-    scrubbed; count only valid hook dicts."""
+    scrubbed; count only valid hook dicts; dedupe by (channel, hook_line);
+    ready==0 -> no send; status scrubbed summary only (never raw)."""
     if not isinstance(plans, list):
         return {"ok": False, "sent": False, "wajah": "plans non-list"}
-    valid_plans = [p for p in plans
-                   if isinstance(p, dict) and isinstance(p.get("hook"), dict)
-                   and isinstance(p.get("hook", {}).get("hook_line"), str)
-                   and p["hook"]["hook_line"].strip()]
+    valid_plans = []
+    seen = set()
+    for p in plans:
+        if not isinstance(p, dict):
+            continue
+        hook = p.get("hook")
+        if not isinstance(hook, dict):
+            continue
+        hook_line = hook.get("hook_line")
+        if not isinstance(hook_line, str) or not hook_line.strip():
+            continue
+        channel = p.get("channel", "")
+        key = (channel, hook_line.strip())
+        if key in seen:
+            continue
+        seen.add(key)
+        valid_plans.append(p)
     ready = len(valid_plans)
+    if ready == 0:
+        return {"ok": True, "sent": False, "count": 0,
+                "wajah": "no ready plans — alert not sent"}
     try:
         result = send_alert(
             f"{ready} channel plan taiyaar hai — approval ke liye "
             f"Channel Manager kholo", kind="approval")
-        return {"ok": True, "sent": True, "count": ready, "status": result}
+        if isinstance(result, dict):
+            status = {"ok": result.get("ok") is True}
+        else:
+            status = {"ok": True}
+        return {"ok": True, "sent": True, "count": ready, "status": status}
     except Exception:
         return {"ok": False, "sent": False, "count": ready,
                 "wajah": "send_alert unavailable — scrub"}
 
 
+def _keepalive_entry(allow_network):
+    """Return supabase keepalive entry; no network unless allow_network."""
+    if allow_network:
+        return supabase_keepalive()
+    return {"ok": False, "dry_run": True,
+            "wajah": "network band (allow_network=False)"}
+
+
 def ops_report(topics, analytics_rows=None, human_entries=None,
                hooks=None, hook_histories=None, send_morning_alert=False,
                pacing_shots_by_channel=None,
-               pacing_duration_by_channel=None):
+               pacing_duration_by_channel=None,
+               allow_network=False):
     """Build ops report. By default does NOT send morning alert
     (send_morning_alert=False) — safe side-effect default. topics
     non-dict -> safe; unknown channels ignored; malformed hooks/
     hook_histories handled per-channel; one channel failure must not
     kill others. Returns dict with plans + subsystem statuses, all
-    fail-closed."""
+    fail-closed. allow_network=False (default) blocks supabase
+    keepalive network calls."""
     if topics is None or not isinstance(topics, dict):
-        return {"plans": [], "supabase_keepalive": supabase_keepalive(),
+        return {"plans": [], "supabase_keepalive": _keepalive_entry(
+                    allow_network),
                 "meta_refresh": meta_refresh_status(),
                 "self_improvement": self_improvement(analytics_rows),
                 "morning_alert": {"ok": False, "sent": False,
@@ -619,8 +815,10 @@ def ops_report(topics, analytics_rows=None, human_entries=None,
         hook_histories = {}
     if human_entries is None:
         human_entries = []
-    if not isinstance(human_entries, list):
+    if not isinstance(human_entries, (list, tuple)):
         human_entries = []
+    if isinstance(human_entries, tuple):
+        human_entries = list(human_entries)
     plans = []
     for ch in CHANNELS:
         if ch not in topics:
@@ -650,7 +848,7 @@ def ops_report(topics, analytics_rows=None, human_entries=None,
         "dry_run": True,
         "note": "morning alert not sent (default safe)"}
     return {"plans": plans,
-            "supabase_keepalive": supabase_keepalive(),
+            "supabase_keepalive": _keepalive_entry(allow_network),
             "meta_refresh": meta_refresh_status(),
             "self_improvement": self_improvement(analytics_rows),
             "morning_alert": morning}

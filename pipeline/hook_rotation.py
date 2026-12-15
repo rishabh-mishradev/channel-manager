@@ -11,6 +11,9 @@ HookState file handling:
 - corrupt JSON -> ValueError, no silent reset.
 - Existing file symlink -> ValueError, read/write refused.
 - Write is atomic (tempfile + os.replace), history capped at last 200.
+- Channel keys are canonicalized (stripped) everywhere.
+- Topic control characters (bidi/zero-width) are cleaned.
+- File size is checked; too large -> ValueError.
 """
 import json, math, os, random, tempfile
 
@@ -75,10 +78,22 @@ TEMPLATES = {
     },
 }
 
+MAX_HISTORY = 500
+MAX_CHANNEL_HISTORY = 200
+MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
+
+# Unicode control characters to remove from topics
+_TOPIC_CONTROL_CHARS = {
+    '\u202e',  # RIGHT-TO-LEFT OVERRIDE
+    '\u200b', '\u200c', '\u200d', '\u200e', '\u200f',  # zero-width
+    '\ufeff',  # BOM
+}
 
 def _clean_control(text):
     return "".join(" " if ord(ch) < 32 or ord(ch) == 127 else ch for ch in text)
 
+def _clean_topic_controls(topic):
+    return "".join(ch for ch in topic if ch not in _TOPIC_CONTROL_CHARS)
 
 def _validate_channel(channel):
     if not isinstance(channel, str) or not channel.strip():
@@ -88,19 +103,19 @@ def _validate_channel(channel):
         raise ValueError(f"channel galat: {channel}")
     return channel
 
-
 def _validate_topic(topic):
     if not isinstance(topic, str):
         raise TypeError("topic string hona chahiye")
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in topic):
-        raise ValueError("topic control characters nahi ho sakte")
+    # First remove ASCII control chars (replace with space)
+    topic = _clean_control(topic)
+    # Then remove bidi/zero-width controls
+    topic = _clean_topic_controls(topic)
     topic = topic.strip()
     if not topic:
         raise ValueError("topic blank hai")
     if len(topic) > 500:
         raise ValueError("topic 500 chars se bada hai")
     return topic
-
 
 def _validate_seed(seed):
     if seed is None:
@@ -115,14 +130,19 @@ def _validate_seed(seed):
         raise ValueError("seed string bahut lambi hai")
     return seed
 
-
 def _normalize_history(history):
     if history is None:
         return []
     if not isinstance(history, list):
         raise TypeError("history list hona chahiye")
-    return [h for h in history if isinstance(h, str) and h in HOOK_IDS]
-
+    out = []
+    for h in history:
+        if isinstance(h, str):
+            h = h.strip()
+            if h in HOOK_IDS:
+                out.append(h)
+    # Keep only the last MAX_HISTORY entries
+    return out[-MAX_HISTORY:]
 
 def _normalize_scores(analytics):
     if analytics is None or not isinstance(analytics, dict):
@@ -147,6 +167,35 @@ def _normalize_scores(analytics):
         out[hid] = max(0.0, min(float(s), 1e9))
     return out
 
+def _derive_cycle(history):
+    """Return the list of hooks already used in the current cycle.
+
+    The cycle is derived from the history by walking backwards. If the
+    last element repeats an element 12 positions earlier, that last element
+    is the start of a new cycle (so only it is used). Otherwise, we take the
+    longest suffix with no duplicates, but if that suffix has length 12, the
+    cycle is full and we return an empty list (new cycle).
+    """
+    n = len(history)
+    if n == 0:
+        return []
+    # Special case: last element is the first of a new cycle
+    if n >= 13 and history[-1] == history[-13]:
+        return [history[-1]]
+    # General case: longest suffix with no duplicates, capped at 12
+    seen = set()
+    cycle = []
+    for h in reversed(history):
+        if h in seen:
+            break
+        seen.add(h)
+        cycle.append(h)
+        if len(cycle) == 12:
+            break
+    cycle.reverse()
+    if len(cycle) == 12:
+        return []  # full cycle -> new cycle starts
+    return cycle
 
 def next_hook(channel, topic, history=None, analytics=None, seed=None):
     """history: pichhle hook id ki list (purana->naya). Analytics:
@@ -157,13 +206,7 @@ def next_hook(channel, topic, history=None, analytics=None, seed=None):
     analytics = _normalize_scores(analytics)
     seed = _validate_seed(seed)
 
-    used_in_cycle = []
-    for h in reversed(history):
-        if h in used_in_cycle:
-            break
-        used_in_cycle.append(h)
-    if len(set(used_in_cycle)) >= len(HOOK_IDS):
-        used_in_cycle = []
+    used_in_cycle = _derive_cycle(history)
     recent = history[-3:]
     pool = [h for h in HOOK_IDS if h not in used_in_cycle]
     fresh = [h for h in pool if h not in recent] or pool
@@ -178,13 +221,17 @@ def next_hook(channel, topic, history=None, analytics=None, seed=None):
             "cycle_used": len(set(used_in_cycle)) + 1, "cycle_total": len(HOOK_IDS),
             "repeat_blocked": sorted(set(used_in_cycle))}
 
-
 def _write_atomic(path, data):
     d = os.path.dirname(os.path.abspath(path)) or "."
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".hook_state_", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        # Re-check symlink before replace
+        if os.path.islink(path):
+            raise ValueError("symlink path allow nahi hai")
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -193,12 +240,12 @@ def _write_atomic(path, data):
             pass
         raise
 
-
 class HookState:
     """JSON file mein rotation history (Supabase/app se sync ho sakta hai).
 
     Corrupt JSON -> ValueError, no silent reset. Non-dict root -> ValueError.
     Channel value non-list -> skip. Non-str entries -> dropped.
+    Channel keys are canonicalized (stripped) and merged.
     """
 
     def __init__(self, path):
@@ -206,9 +253,11 @@ class HookState:
             raise TypeError("path string hona chahiye")
         if os.path.islink(path):
             raise ValueError("symlink path allow nahi hai")
-        self.path = path
-        self.data = {}
         if os.path.exists(path):
+            if not os.path.isfile(path):
+                raise ValueError("path regular file nahi hai")
+            if os.path.getsize(path) > MAX_FILE_SIZE:
+                raise ValueError("HookState file bahut badi hai")
             try:
                 with open(path, encoding="utf-8") as f:
                     raw = json.load(f)
@@ -216,16 +265,46 @@ class HookState:
                 raise ValueError("HookState JSON corrupt hai")
             if not isinstance(raw, dict):
                 raise ValueError("HookState JSON root dict nahi hai")
+            # Clean and canonicalize data
+            cleaned = {}
             for ch, hist in raw.items():
-                if isinstance(ch, str) and isinstance(hist, list):
-                    self.data[ch] = (
-                        [h for h in hist if isinstance(h, str)][-200:]
-                    )
+                if not isinstance(ch, str):
+                    continue
+                try:
+                    canon = _validate_channel(ch)
+                except ValueError:
+                    continue
+                if not isinstance(hist, list):
+                    continue
+                norm = []
+                for h in hist:
+                    if isinstance(h, str):
+                        h = h.strip()
+                        if h in HOOK_IDS:
+                            norm.append(h)
+                norm = norm[-MAX_CHANNEL_HISTORY:]
+                if canon in cleaned:
+                    merged = cleaned[canon] + norm
+                    cleaned[canon] = merged[-MAX_CHANNEL_HISTORY:]
+                else:
+                    cleaned[canon] = norm
+            self.data = cleaned
+            # If we removed anything, rewrite the file
+            if cleaned != raw:
+                _write_atomic(path, cleaned)
+        else:
+            self.data = {}
+        self.path = path
 
     def pick(self, channel, topic, analytics=None, seed=None):
-        r = next_hook(channel, topic, self.data.get(channel, []), analytics, seed)
-        hist = self.data.setdefault(channel, [])
-        hist.append(r["hook_id"])
-        self.data[channel] = hist[-200:]
-        _write_atomic(self.path, self.data)
+        channel = _validate_channel(channel)
+        hist = self.data.get(channel, [])
+        r = next_hook(channel, topic, hist, analytics, seed)
+        new_hist = hist + [r["hook_id"]]
+        new_hist = new_hist[-MAX_CHANNEL_HISTORY:]
+        new_data = dict(self.data)
+        new_data[channel] = new_hist
+        # Write first, then update memory (rollback on failure)
+        _write_atomic(self.path, new_data)
+        self.data = new_data
         return r

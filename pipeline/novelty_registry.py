@@ -16,6 +16,7 @@ Design notes:
 - Derivatives recorded via `derivative_of` / `master_id` do NOT consume a
    last-60 slot: they are stored in events but not inserted into the ledger.
 """
+import hashlib
 import re
 import uuid
 import unicodedata
@@ -26,12 +27,14 @@ try:
     from .novelty_fingerprints import (
         canonicalize_text, exact_fingerprint, legacy_exact_fingerprint,
         fingerprint_dimensions, NOT_AVAILABLE, NORMALIZER_VERSION, FP_SCHEMA_VERSION,
+        token_shingles,
     )
     from .novelty_similarity import novelty_verdict, POLICY_VERSION, WEIGHTS
 except ImportError:
     from novelty_fingerprints import (
         canonicalize_text, exact_fingerprint, legacy_exact_fingerprint,
         fingerprint_dimensions, NOT_AVAILABLE, NORMALIZER_VERSION, FP_SCHEMA_VERSION,
+        token_shingles,
     )
     from novelty_similarity import novelty_verdict, POLICY_VERSION, WEIGHTS
 
@@ -101,6 +104,7 @@ def candidate(script="", visual="", audio="", hook="", topic="", structure=None,
     if isinstance(fps["audio_fingerprint"], str): fps["audio_fingerprint"]={"version":FP_SCHEMA_VERSION,"value":fps["audio_fingerprint"]}
 
     # RamTech fallback: if topic missing but demo/cta exists, use them as topic
+    topic_source = topic
     if not _dim_available(fps.get("topic_fingerprint")):
         demo_cta = (cta if cta else "") if False else ""  # placeholder
         # actually use cta and caption as topic fallback
@@ -109,8 +113,30 @@ def candidate(script="", visual="", audio="", hook="", topic="", structure=None,
             fps["topic_fingerprint"] = {"value": exact_fingerprint(canonicalize_text(topic_source)),
                                           "kind": "topic_fallback",
                                           "version": FP_SCHEMA_VERSION}
+    # Batch16 canon/shingle wiring: asal script/hook/topic canon
+    # similarity ko jayega (pehle NO_TEXT par near-duplicate pakad
+    # real path mein hoti hi nahi thi). Canon sirf in-memory hai —
+    # ledger/event/reservation mein raw script kabhi store nahi
+    # (record/reserve strip karte hain); history side ka canon gate
+    # state ke asal post/job se dobara banata hai. Saath mein
+    # shingle_hashes: purani entry par shingle fallback chalega.
+    for _dim, _text in (("script", script), ("hook", hook),
+                        ("topic", topic_source)):
+        _canon_text = canonicalize_text(_text) if _text else ""
+        if not _canon_text:
+            continue
+        fps[_dim + "_canon"] = _canon_text
+        _fp_dim = fps.get(_dim + "_fingerprint")
+        if isinstance(_fp_dim, dict):
+            _hashes = sorted({
+                hashlib.sha256(" ".join(sh).encode("utf-8"))
+                .hexdigest()[:8]
+                for sh in token_shingles(_canon_text, n=3)})[:256]
+            if _hashes:
+                _fp_dim["shingle_hashes"] = _hashes
     return {**legacy, "_fp": fps, "kind": kind,
             "candidate_id": str(uuid.uuid4())}
+
 
 def _dim_available(fp):
     return (isinstance(fp, dict)
@@ -187,6 +213,44 @@ def _channel_primary_missing(filled, channel):
     missing = [dim for dim in primary_dims if not _dim_available(filled["_fp"].get(dim))]
     return [] if len(missing) < len(primary_dims) else missing
 
+def strip_canon_fp(fp):
+    """_fp ki copy bina *_canon ke — persist karne layak roop."""
+    if not isinstance(fp, dict):
+        return fp
+    return {k: v for k, v in fp.items() if not k.endswith("_canon")}
+
+
+def _history_canon(state, entry):
+    """Ledger entry ke job/post se asal script/hook/topic canon
+    dobara banao (ledger mein raw text store nahi hota)."""
+    if not isinstance(state, dict) or not isinstance(entry, dict):
+        return {}
+    ids = {str(entry.get(k)) for k in
+           ("job_id", "creative_id", "candidate_id", "post_id")
+           if entry.get(k)}
+    if not ids:
+        return {}
+    for coll in ("generation_jobs", "posts"):
+        for item in state.get(coll) or []:
+            if not isinstance(item, dict):
+                continue
+            if str(item.get("id") or "") not in ids and \
+                    str(item.get("post_id") or "") not in ids:
+                continue
+            out = {}
+            for dim, fields in (("script", ("script", "lyrics")),
+                                ("hook", ("hook_line", "hook")),
+                                ("topic", ("topic", "title"))):
+                for f in fields:
+                    if item.get(f):
+                        canon = canonicalize_text(str(item[f]))
+                        if canon:
+                            out[dim + "_canon"] = canon
+                        break
+            return out
+    return {}
+
+
 def gate(state, channel, script="", visual="", audio="", hook="", topic="",
          structure=None, title="", caption="", cta="", kind="",
          master_id="", derivative_of=""):
@@ -207,7 +271,7 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
     try:
         filled = candidate(script, visual, audio, hook, topic, structure,
                            title, caption, cta, kind)
-    except TypeError as exc:
+    except (TypeError, ValueError) as exc:  # ValueError: canonicalize cap / visual-audio disagree (fingerprints hardening)
         return {"ok": False, "status": "blocked",
                 "wajah": f"NOVELTY_CHECK_BLOCKED — invalid input: {exc}",
                 "verdict": "NOVELTY_CHECK_BLOCKED", "allowed": False,
@@ -279,6 +343,8 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
         if master_id:
             cand_for_sim["master_id"] = master_id
         hist_for_sim = dict(hist_fp)
+        for _k, _v in _history_canon(state, e).items():
+            hist_for_sim.setdefault(_k, _v)
         hist_for_sim["creative_id"] = e.get("creative_id") or e.get("job_id")
         hist_for_sim["master_id"] = e.get("master_id")
         hist_for_sim["kind"] = e.get("kind")
@@ -382,7 +448,8 @@ def record(state, channel, job_id="", master_id="", derivative_of="", candidate_
         "event_version": 1,
         "job_id": job_id,
         "master_id": master_id or None,
-        "candidate_fingerprint": (candidate_bag or {}).get("_fp") or r["sig"].get("_fp"),
+        "candidate_fingerprint": strip_canon_fp(
+            (candidate_bag or {}).get("_fp") or r["sig"].get("_fp")),
         "prior_event_id": (state["noveltyEvents"][-1].get("event_id")
                            if state["noveltyEvents"] else None),
         "reason_code": "DISTINCT",
@@ -402,7 +469,7 @@ def record(state, channel, job_id="", master_id="", derivative_of="", candidate_
                  **{k: v for k, v in r["sig"].items() if k != "_fp"},
                  **{k: v for k, v in _bag.items()
                     if k.endswith("_sig") and isinstance(v, str)},
-                 "_fp": _bag.get("_fp") or r["sig"]["_fp"]}
+                 "_fp": strip_canon_fp(_bag.get("_fp") or r["sig"]["_fp"])}
         led.append(entry)
         if len(led) > MAX_LEGACY_LEDGER:
             del led[:-MAX_LEGACY_LEDGER]

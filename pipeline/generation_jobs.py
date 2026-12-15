@@ -1199,6 +1199,10 @@ def _run_reel(item, out_dir, env):
                       "vocal_report": _voc.get("vocal_report"),
                       "alignment": _voc.get("alignment"),
                       "photo_manifest": _photo_manifest,
+                      # Injected backgrounds ke visual asset (batch16);
+                      # asal snap par khaali, manifest hi raasta hai.
+                      "background_assets": meta.get(
+                          "background_assets") or [],
                       "photo_report": _photo_report,
                       "derivative_report": _deriv,
                       "acceptance": _accept,
@@ -1296,6 +1300,10 @@ def _run_reel(item, out_dir, env):
                  {"route": meta.get("background_source") or "",
                   "duration_sec": meta.get("duration_sec"),
                   "probe": probe, "variety": job.get("variety"),
+                  "photo_manifest": meta.get("photo_manifest")
+                  or job.get("photo_manifest") or [],
+                  "component_fingerprints":
+                      meta.get("component_fingerprints") or [],
                   "snap_plan": job.get("snap_plan")})
 
 
@@ -1751,7 +1759,58 @@ def _media_audio_novelty_gate(state, result, channel, job_id, kind, env=None):
             return {"ok": False, "status": status,
                     "wajah": str((res or {}).get("wajah")
                                  or "media/audio repeat gate fail")}
-    return {"ok": True, "status": "ok", "checked": len(targets)}
+    # component loop (15 Dec component-novelty draft): reel ke andar
+    # ki photo/screenshot/composite + voiceover + BGM fingerprint.
+    # Malformed component fail-closed; blocked par snapshot rollback,
+    # waiting par reservation barkarar (upar wale niyam hi).
+    components = result.get("component_fingerprints")
+    checked = len(targets)
+    if components is not None:
+        if not isinstance(components, list):
+            state["mediaFingerprints"] = snapshot
+            return {"ok": False, "status": "blocked",
+                    "wajah": "component_fingerprints list nahi hai"}
+        import json as _json
+        seen_comp = set()
+        for comp in components:
+            if not isinstance(comp, dict) \
+                    or not isinstance(comp.get("fp"), dict) \
+                    or not isinstance(comp.get("role"), str):
+                state["mediaFingerprints"] = snapshot
+                return {"ok": False, "status": "blocked",
+                        "wajah": "component fingerprint malformed hai"}
+            role = comp["role"]
+            try:
+                key = (role, _json.dumps(comp["fp"], sort_keys=True))
+            except (TypeError, ValueError):
+                state["mediaFingerprints"] = snapshot
+                return {"ok": False, "status": "blocked",
+                        "wajah": "component fingerprint malformed hai"}
+            if key in seen_comp:
+                continue        # same-job cyclic dedupe
+            seen_comp.add(key)
+            if role in _an.ROLES:
+                res = _an.check_and_register(
+                    state, comp["fp"], str(job_id), channel, role,
+                    env=env)
+            elif role in _mn.ROLES:
+                res = _mn.check_and_register(
+                    state, comp["fp"], str(job_id), channel, role,
+                    env=env)
+            else:
+                state["mediaFingerprints"] = snapshot
+                return {"ok": False, "status": "blocked",
+                        "wajah": f"component role galat hai: {role!r}"}
+            checked += 1
+            if not (isinstance(res, dict) and res.get("ok") is True):
+                status = (res or {}).get("status") or "blocked"
+                if status == "blocked":
+                    state["mediaFingerprints"] = snapshot
+                return {"ok": False, "status": status,
+                        "wajah": f"component {role}: " + str(
+                            (res or {}).get("wajah")
+                            or "component repeat gate fail")}
+    return {"ok": True, "status": "ok", "checked": checked}
 
 
 def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
@@ -1918,22 +1977,41 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
     # Phase-6 worker_router wiring — flag exact "true" par hi; OFF par
     # zero behaviour change. Router lease bhi leta hai (real items par).
     _router_selected = None
+    _router_versions = {}
     if env.get("WORKER_ROUTER_ENABLED") == "true":
         try:
             import worker_router as _wr
             import channel_manifest as _cmq
+            _quota = _cmq.nightly_quota(env)
             _view = {"generation_jobs": [
                 e["item"] for e in queued
                 if isinstance(e, dict) and isinstance(e.get("item"), dict)],
                 "posts": state.get("posts") or []}
             _sel, _skip, _meta = _wr.select_jobs_for_night(
-                _view, _cmq.nightly_quota(env), env=env,
+                _view, _quota, env=env,
                 workers=["nightly"])
             _router_selected = {
                 str(j.get("id") or j.get("job_id"))
                 for j in _sel if isinstance(j, dict)}
+            # Lease fencing ke liye acquire ke baad wala version.
+            _router_versions = {
+                str(j.get("id") or j.get("job_id")): j.get("version")
+                for j in _sel if isinstance(j, dict)}
+            # Nightly report ko router quotas/conflicts (batch16):
+            # nightly* key CAS rebase mein local jeet-ta hai.
+            if isinstance(state, dict):
+                state["nightlyRouterSelections"] = {
+                    "quotas": (_meta or {}).get("quotas") or _quota,
+                    "usage": (_meta or {}).get("usage") or {},
+                    "conflicts": (_meta or {}).get("conflicts") or [],
+                    "selected": sorted(_router_selected)}
         except Exception:
             _router_selected = set()  # flag ON + router fail = fail-closed
+            if isinstance(state, dict):
+                state["nightlyRouterSelections"] = {
+                    "quotas": {}, "usage": {},
+                    "conflicts": [{"reason": "router_fail"}],
+                    "selected": []}
 
     try:
         prompt_history, hook_history = supabase_sync.extract_histories(state)
@@ -2106,8 +2184,11 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 import novelty_integration as _ni
                 _nov_now = datetime.datetime.now(
                     datetime.timezone.utc).isoformat()
+                # Lambi generation (gaana/Kaggle/render) mein 1h TTL
+                # par commit expiry se blocked ho jata tha — 6h TTL.
                 _nov_res = _ni.reserve_before_generation(
-                    state, item, ch, str(cid), _nov_now)
+                    state, item, ch, str(cid), _nov_now,
+                    ttl_seconds=21600)
                 if not (isinstance(_nov_res, dict)
                         and _nov_res.get("ok") is True):
                     _nov_why = (_nov_res.get("message")
@@ -2190,15 +2271,35 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 st = "blocked"
             result["generation_status"] = st
 
-            try:
-                supabase_sync.apply_job_result(state, cid, result)
-            except Exception:
-                result = {"generation_status": "blocked",
-                          "generation_error": "apply_job_result failed"}
+            # Worker-lease fencing (batch16, sirf router ON par):
+            # run ke beech lease kisi aur ne le liya ho (owner ya
+            # version badla) toh purana result state par nahi
+            # chadhega. Sirf expiry guzar jana takeover nahi hai —
+            # lambi generation ka result isiliye nahi phenka jata.
+            _fence_ok = True
+            if _router_selected is not None and cid in _router_versions:
+                if item.get("lease_owner") != "nightly" or \
+                        item.get("version") != _router_versions[cid]:
+                    _fence_ok = False
+                    result = {"generation_status": "blocked",
+                              "generation_error":
+                              "worker lease fencing: lease badal gaya "
+                              "— purana result commit band"}
+                    st = "blocked"
+            if _fence_ok:
+                try:
+                    supabase_sync.apply_job_result(state, cid, result)
+                except Exception:
+                    result = {"generation_status": "blocked",
+                              "generation_error": "apply_job_result failed"}
+                    st = "blocked"
             if _router_selected is not None:
                 try:
                     import worker_lease as _wl
-                    _wl.release_lease(state, cid, "nightly")
+                    _wl.release_lease(
+                        state, cid, "nightly",
+                        expected_version=_router_versions.get(cid)
+                        if cid in _router_versions else None)
                 except Exception:
                     pass
 
@@ -2335,6 +2436,18 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                                         if isinstance(m, dict)
                                         and m.get("path")
                                         and os.path.isfile(m["path"])]
+                            if not _visuals:
+                                # Injected backgrounds (batch16):
+                                # manifest na ho tabhi ye visual
+                                # asset bante hain; dono na hon toh
+                                # linkage bina-visual BLOCKED hi dega.
+                                _visuals = [
+                                    _asset(m["path"]) for m in
+                                    result.get("background_assets")
+                                    or []
+                                    if isinstance(m, dict)
+                                    and m.get("path")
+                                    and os.path.isfile(m["path"])]
                             _pkg = register_song_package(
                                 state,
                                 song_master_id=result["song_package"].get(

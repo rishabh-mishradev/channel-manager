@@ -21,11 +21,11 @@ posts=[{"id":"p1","channel":"snap","title":"T","status":"POSTED",
         "posted_urls":{"youtube":"https://youtu.be/vid1"}}]
 out=A.pull_all_channels(posts=posts, opener=opener, token_opener=token_opener)
 assert set(out["channels"])=={"snap","ramtech","editing"}, out["channels"].keys()
-assert out["metrics_by_post_id"]["p1"]["views"]==300  # 3 channel mock ek hi vid
+assert out["metrics_by_post_id"]["p1"]["views"]==100  # 3 channel mock ek hi vid
 assert out["metrics_by_post_id"]["p1"]["avg_percentage_viewed"]==55
-assert out["metrics_by_post_id"]["p1"]["retention"]==0  # alag field
+assert out["metrics_by_post_id"]["p1"]["retention"] is None  # alag field
 st={"posts":[dict(posts[0])]}; A.apply_metrics_to_posts(st,out["metrics_by_post_id"])
-assert st["posts"][0]["status"]=="ANALYSED" and st["posts"][0]["retention"]==0
+assert st["posts"][0]["status"]=="ANALYSED" and st["posts"][0].get("retention") is None
 
 # reply approval + ledger dedupe + dry-run gate
 r={"id":"c1","comment_id":"c1","channel":"snap","platform":"instagram",

@@ -30,7 +30,7 @@ def check(name, cond):
         print(f"  FAIL {name}")
 
 
-SECRET = "sb_secret_TESTVALUE_do_not_print_123"
+SECRET = "sb_secret_TESTVALUE_do_not_print_123"  # secret-scan:ignore-line
 ENV = {"SUPABASE_URL": "https://example.supabase.co",
        "SUPABASE_SERVICE_ROLE_KEY": SECRET,
        "POSTING_ENABLED": "false", "POSTING_NOT_BEFORE": "2026-12-16"}

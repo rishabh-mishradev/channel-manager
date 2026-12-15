@@ -10,7 +10,17 @@ Channel format niyam (audit 13 Dec 2026, sahi point):
 - RamTech: painting/generic slideshow BAN — asal software demo/screen-record.
 - Editing: fake AI demo BAN — asal before/after split-screen.
 """
-import hashlib, json, math, os, random, re, urllib.error, urllib.parse
+import copy
+import hashlib
+import itertools
+import json
+import math
+import os
+import random
+import re
+import unicodedata
+import urllib.error
+import urllib.parse
 import urllib.request
 
 _FALLBACK_BRAND_BIBLE = {
@@ -28,52 +38,55 @@ _FALLBACK_BRAND_BIBLE = {
                 "forbidden": ["fake AI image par editing demo", "personal photo bina haan"]},
 }
 
+_SECRET_PATTERNS = [
+    re.compile(r"sk-[A-Za-z0-9_-]{8,}"),
+    re.compile(r"AIza[A-Za-z0-9_-]{8,}"),
+    re.compile(r"ghp_[A-Za-z0-9]{8,}"),
+    re.compile(r"gsk_[A-Za-z0-9]{8,}"),
+    re.compile(r"nvapi-[A-Za-z0-9_-]{8,}"),
+    re.compile(r"Bearer\s+\S+", re.IGNORECASE),
+    re.compile(r"(?:api[_-]?key|authorization|token)\s*[:=]\s*\S+",
+               re.IGNORECASE),
+    re.compile(r"\d{8,10}:[A-Za-z0-9_-]{35}"),
+    re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"),
+    re.compile(r"(?:\+?\d{1,3}[\s.-]?)?(?:\d{3}[\s.-]?\d{3}[\s.-]?\d{4}|[6-9]\d{4}[\s.-]?\d{5})"),
+]
 
-def _build_brand_bible():
-    """Brand Bible load: koi bhi malformed cheez ho toh fallback bible."""
-    try:
-        from brand_bible import load_bible as _load_bible
-        raw = _load_bible()
-        channels = raw.get("channels") if isinstance(raw, dict) else None
-        if not isinstance(channels, dict):
-            return dict(_FALLBACK_BRAND_BIBLE)
-        result = {}
-        for cname, cdata in channels.items():
-            if not isinstance(cname, str) or not isinstance(cdata, dict):
-                continue
-            tone = cdata.get("tone")
-            visual = cdata.get("visual")
-            cta = cdata.get("cta")
-            forbidden = cdata.get("forbidden")
-            if not all(isinstance(x, str) for x in (tone, visual, cta)):
-                continue
-            if not isinstance(forbidden, list):
-                continue
-            if not all(isinstance(x, str) for x in forbidden):
-                continue
-            result[cname] = {"tone": tone, "visual": visual, "cta": cta,
-                             "forbidden": forbidden}
-        return result or dict(_FALLBACK_BRAND_BIBLE)
-    except Exception:
-        return dict(_FALLBACK_BRAND_BIBLE)
+_MAX_METRIC = 1_000_000_000
+_MAX_BODY = 1024 * 1024
+_MAX_HISTORY = 100_000
+_MAX_ANALYTICS = 100_000
+
+_ZERO_WIDTH_CHARS = {0x200B, 0x200C, 0x200D, 0xFEFF}
+_BIDI_CONTROLS = {0x202A, 0x202B, 0x202C, 0x202D, 0x202E,
+                  0x2066, 0x2067, 0x2068, 0x2069}
 
 
-BRAND_BIBLE = _build_brand_bible()
+def _canonicalize(text):
+    """NFKC normalize + strip zero-width and bidi controls."""
+    if not isinstance(text, str):
+        return text
+    text = unicodedata.normalize("NFKC", text)
+    return "".join(
+        ch for ch in text
+        if ord(ch) not in _ZERO_WIDTH_CHARS and ord(ch) not in _BIDI_CONTROLS
+    )
 
-BLOCKS = {
-    "snap": {"hook": ["Pehli line mein dil wali baat", "Sawaal se shuruaat",
-                      "Ulta sach pehle 2 second mein", "Ek shabd par rukna"],
-             "mood": ["intezaar", "yaad", "muskurahat", "hostel raat", "baarish"],
-             "camera": ["dheema zoom", "photo par halka Ken Burns movement", "ek line shabd-dar-shabd"]},
-    "ramtech": {"hook": ["Dukaan wale ki asal pareshani pehle", "Pehle-baad ka farak",
-                         "Ek tap mein kaam", "Galti jo roz hoti hai"],
-                "mood": ["cafe", "hotel", "lab", "dukaan", "clinic"],
-                "camera": ["screen-record kadam-dar-kadam", "UI par zoom", "before/after dashboard"]},
-    "editing": {"hook": ["Raw shot pehle, phir jaadu", "3 galtiyan", "Ek setting se farak",
-                         "Beat par cut"],
-                "mood": ["wedding", "portrait natural", "shaam ki roshni", "function"],
-                "camera": ["split-screen slider", "flash cut + hero shot", "settings overlay"]},
-}
+
+def _hash(text):
+    """Canonical hash for dedupe: NFKC + zero-width/bidi strip + strip + lower + sha256[:16]."""
+    if not isinstance(text, str):
+        raise TypeError("text string hona chahiye")
+    text = _canonicalize(text).strip().lower()
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def _scrub_secrets(text):
+    if not isinstance(text, str):
+        return ""
+    for pat in _SECRET_PATTERNS:
+        text = pat.sub("[REDACTED]", text)
+    return text
 
 
 def _clean_control(text):
@@ -83,7 +96,7 @@ def _clean_control(text):
 def _validate_channel(channel):
     if not isinstance(channel, str) or not channel.strip():
         raise ValueError(f"channel galat: {channel!r}")
-    channel = channel.strip()
+    channel = channel.strip().lower()
     if channel not in BRAND_BIBLE or channel not in BLOCKS:
         raise ValueError(f"channel galat: {channel}")
     return channel
@@ -121,7 +134,10 @@ def _normalize_history(history):
         return []
     if not isinstance(history, list):
         raise TypeError("history list hona chahiye")
-    return [h for h in history if isinstance(h, str)]
+    result = [h for h in history if isinstance(h, str)]
+    if len(result) > _MAX_HISTORY:
+        result = result[-_MAX_HISTORY:]
+    return result
 
 
 def _validate_hook(hook):
@@ -161,9 +177,6 @@ def _validate_hook(hook):
     raise TypeError("hook dict ya string hona chahiye")
 
 
-_MAX_METRIC = 1_000_000_000
-
-
 def _metric(value, name):
     if isinstance(value, bool):
         raise TypeError(f"{name} bool nahi ho sakta")
@@ -171,6 +184,8 @@ def _metric(value, name):
         value = value.strip()
         if not value:
             raise ValueError(f"{name} empty number hai")
+        if "_" in value:
+            raise ValueError(f"{name} underscore nahi ho sakta")
         try:
             value = float(value)
         except ValueError:
@@ -188,6 +203,7 @@ def _sanitize_title(title):
     if not isinstance(title, str):
         return ""
     title = _clean_control(title).strip()
+    title = _scrub_secrets(title)
     return title[:512]
 
 
@@ -201,8 +217,6 @@ def _safe_analytics(analytics):
         if not isinstance(row, dict):
             continue
         try:
-            # Phase 8: missing metric None hai, nakli zero nahi —
-            # views na ho toh row winner daave ke layak nahi.
             if row.get("views") is None:
                 continue
             views = _metric(row.get("views"), "views")
@@ -212,31 +226,134 @@ def _safe_analytics(analytics):
             continue
         out.append({"views": views, "shares": shares, "saves": saves,
                     "title": _sanitize_title(row.get("title"))})
+        if len(out) >= _MAX_ANALYTICS:
+            break
     return out
 
 
-_SECRET_PATTERNS = [
-    re.compile(r"sk-[A-Za-z0-9_-]{8,}"),
-    re.compile(r"AIza[A-Za-z0-9_-]{8,}"),
-    re.compile(r"ghp_[A-Za-z0-9]{8,}"),
-    re.compile(r"Bearer\s+\S+", re.IGNORECASE),
-    re.compile(r"(?:api[_-]?key|authorization|token)\s*[:=]\s*\S+",
-               re.IGNORECASE),
-]
+def _build_brand_bible():
+    """Brand Bible load: koi bhi malformed cheez ho toh fallback bible."""
+    try:
+        from brand_bible import load_bible as _load_bible
+        raw = _load_bible()
+        channels = raw.get("channels") if isinstance(raw, dict) else None
+        if not isinstance(channels, dict):
+            return copy.deepcopy(_FALLBACK_BRAND_BIBLE)
+        result = {}
+        for cname, cdata in channels.items():
+            if not isinstance(cname, str) or not isinstance(cdata, dict):
+                continue
+            tone = cdata.get("tone")
+            visual = cdata.get("visual")
+            cta = cdata.get("cta")
+            forbidden = cdata.get("forbidden")
+            if not all(isinstance(x, str) and x.strip() for x in (tone, visual, cta)):
+                continue
+            if any(ord(ch) < 32 or ord(ch) == 127
+                   for x in (tone, visual, cta) for ch in x):
+                continue
+            if any(len(x) > 2000 for x in (tone, visual, cta)):
+                continue
+            if any(_scrub_secrets(x) != x for x in (tone, visual, cta)):
+                continue
+            if not isinstance(forbidden, list):
+                continue
+            if not all(isinstance(x, str) and x.strip() for x in forbidden):
+                continue
+            if any(ord(ch) < 32 or ord(ch) == 127
+                   for x in forbidden for ch in x):
+                continue
+            if any(len(x) > 500 for x in forbidden):
+                continue
+            if any(_scrub_secrets(x) != x for x in forbidden):
+                continue
+            result[cname] = {"tone": tone, "visual": visual, "cta": cta,
+                             "forbidden": list(forbidden)}
+        return result or copy.deepcopy(_FALLBACK_BRAND_BIBLE)
+    except Exception:
+        return copy.deepcopy(_FALLBACK_BRAND_BIBLE)
 
 
-def _scrub_secrets(text):
-    if not isinstance(text, str):
-        return ""
-    for pat in _SECRET_PATTERNS:
-        text = pat.sub("[REDACTED]", text)
-    return text
+BRAND_BIBLE = _build_brand_bible()
+
+BLOCKS = {
+    "snap": {"hook": ["Pehli line mein dil wali baat", "Sawaal se shuruaat",
+                      "Ulta sach pehle 2 second mein", "Ek shabd par rukna"],
+             "mood": ["intezaar", "yaad", "muskurahat", "hostel raat", "baarish"],
+             "camera": ["dheema zoom", "photo par halka Ken Burns movement", "ek line shabd-dar-shabd"]},
+    "ramtech": {"hook": ["Dukaan wale ki asal pareshani pehle", "Pehle-baad ka farak",
+                         "Ek tap mein kaam", "Galti jo roz hoti hai"],
+                "mood": ["cafe", "hotel", "lab", "dukaan", "clinic"],
+                "camera": ["screen-record kadam-dar-kadam", "UI par zoom", "before/after dashboard"]},
+    "editing": {"hook": ["Raw shot pehle, phir jaadu", "3 galtiyan", "Ek setting se farak",
+                         "Beat par cut"],
+                "mood": ["wedding", "portrait natural", "shaam ki roshni", "function"],
+                "camera": ["split-screen slider", "flash cut + hero shot", "settings overlay"]},
+}
 
 
-def _hash(text):
-    if not isinstance(text, str):
-        raise TypeError("hash input string hona chahiye")
-    return hashlib.sha256(text.strip().lower().encode()).hexdigest()[:16]
+def _validate_blocks(channel):
+    blocks = BLOCKS.get(channel)
+    if not isinstance(blocks, dict) or not blocks:
+        raise ValueError(f"BLOCKS[{channel!r}] empty ya malformed hai")
+    for key, values in blocks.items():
+        if not isinstance(values, list) or not values:
+            raise ValueError(f"BLOCKS[{channel!r}][{key!r}] empty hai")
+        if not all(isinstance(v, str) and v.strip() for v in values):
+            raise ValueError(f"BLOCKS[{channel!r}][{key!r}] invalid values")
+    return blocks
+
+
+def _make_prompt(channel, topic, combo, hook_line, b):
+    hook_part = (f"Hook line (pehli line yahi andaaz): {hook_line}. "
+                 if hook_line else f"Hook: {combo['hook']}. ")
+    return (f"[{channel}] Topic: {topic}. {hook_part}Mood: {combo['mood']}. "
+            f"Camera: {combo['camera']}. Visual niyam: {b['visual']}. "
+            f"Tone: {b['tone']}. CTA: {b['cta']}. BAN: {', '.join(b['forbidden'])}.")
+
+
+def _history_contains(hist, h):
+    h_norm = h.strip().lower()
+    return any(item.strip().lower() == h_norm for item in hist)
+
+
+def local_generate(channel, topic, analytics=None, history=None, seed=None,
+                   hook=None):
+    """hook: hook_rotation.next_hook() ka nateeja (dict) ya hook_line
+    string. Hook prompt + hash dono mein jata hai — rotation badla toh
+    prompt bhi asal mein badla, sirf naam ka hook nahi (14 Dec fix:
+    pehle hook rotation nightly prompt se juda hi nahi tha aur seed
+    topic+channel pakka hone se har raat wahi combo/hash banta tha)."""
+    channel = _validate_channel(channel)
+    topic = _validate_topic(topic)
+    topic = _scrub_secrets(topic)
+    seed = _validate_seed(seed)
+    hist = _normalize_history(history)
+    ana = _safe_analytics(analytics)
+    hook_line, hook_id = _validate_hook(hook)
+    if hook_line:
+        hook_line = _scrub_secrets(hook_line)
+    if hook_id:
+        hook_id = _scrub_secrets(hook_id)
+
+    _validate_blocks(channel)
+
+    rng = random.Random(seed if seed is not None else _hash(topic + channel))
+    b, blocks = BRAND_BIBLE[channel], BLOCKS[channel]
+    combo = {k: rng.choice(v) for k, v in blocks.items()}
+    prompt = _make_prompt(channel, topic, combo, hook_line, b)
+    h = _hash(prompt)
+    repeat = _history_contains(hist, h)
+    out = {"channel": channel, "topic": topic, "prompt": prompt, "hash": h,
+           "repeat_90d": repeat, "source": "local-dynamic-engine",
+           "combo": combo,
+           "analytics_note": analytics_weight(ana),
+           "visual_rule": b["visual"], "forbidden": list(b["forbidden"])}
+    if hook_line:
+        out["hook_line"] = hook_line
+    if hook_id:
+        out["hook_id"] = hook_id
+    return out
 
 
 def analytics_weight(analytics):
@@ -253,45 +370,6 @@ def analytics_weight(analytics):
     return f"winner DNA: {title} ({best.get('views', 0)} views) — usi hook andaaz par naya angle"
 
 
-def local_generate(channel, topic, analytics=None, history=None, seed=None,
-                   hook=None):
-    """hook: hook_rotation.next_hook() ka nateeja (dict) ya hook_line
-    string. Hook prompt + hash dono mein jata hai — rotation badla toh
-    prompt bhi asal mein badla, sirf naam ka hook nahi (14 Dec fix:
-    pehle hook rotation nightly prompt se juda hi nahi tha aur seed
-    topic+channel pakka hone se har raat wahi combo/hash banta tha)."""
-    channel = _validate_channel(channel)
-    topic = _validate_topic(topic)
-    seed = _validate_seed(seed)
-    hist = _normalize_history(history)
-    ana = _safe_analytics(analytics)
-    hook_line, hook_id = _validate_hook(hook)
-
-    rng = random.Random(seed if seed is not None else _hash(topic + channel))
-    b, blocks = BRAND_BIBLE[channel], BLOCKS[channel]
-    combo = {k: rng.choice(v) for k, v in blocks.items()}
-    hook_part = (f"Hook line (pehli line yahi andaaz): {hook_line}. "
-                 if hook_line else f"Hook: {combo['hook']}. ")
-    prompt = (f"[{channel}] Topic: {topic}. {hook_part}Mood: {combo['mood']}. "
-              f"Camera: {combo['camera']}. Visual niyam: {b['visual']}. "
-              f"Tone: {b['tone']}. CTA: {b['cta']}. BAN: {', '.join(b['forbidden'])}.")
-    h = _hash(prompt)
-    repeat = h in hist
-    out = {"channel": channel, "topic": topic, "prompt": prompt, "hash": h,
-           "repeat_90d": repeat, "source": "local-dynamic-engine",
-           "combo": combo,
-           "analytics_note": analytics_weight(ana),
-           "visual_rule": b["visual"], "forbidden": b["forbidden"]}
-    if hook_line:
-        out["hook_line"] = hook_line
-    if hook_id:
-        out["hook_id"] = hook_id
-    return out
-
-
-_MAX_BODY = 1024 * 1024
-
-
 class _AuthSafeRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Cross-host redirect block — Authorization/key leak nahi hoga."""
 
@@ -306,8 +384,12 @@ class _AuthSafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-urllib.request.install_opener(
-    urllib.request.build_opener(_AuthSafeRedirectHandler()))
+_OPENER = urllib.request.build_opener(_AuthSafeRedirectHandler())
+
+
+def _urlopen(req, timeout=60):
+    """Module-level helper so tests can monkeypatch."""
+    return _OPENER.open(req, timeout=timeout)
 
 
 def _read_capped(response, cap=_MAX_BODY):
@@ -361,7 +443,7 @@ def _openai_chat(url, key, model, prompt):
         url, data=body,
         headers={"Content-Type": "application/json",
                  "Authorization": f"Bearer {key}"})
-    with urllib.request.urlopen(req, timeout=60) as r:
+    with _urlopen(req, timeout=60) as r:
         data = _json_dict(_read_capped(r))
     choices = data.get("choices")
     if not isinstance(choices, list) or not choices:
@@ -372,7 +454,19 @@ def _openai_chat(url, key, model, prompt):
     message = msg.get("message")
     if not isinstance(message, dict):
         raise RuntimeError("LLM message dict nahi hai")
-    text = message.get("content")
+    content = message.get("content")
+    if isinstance(content, str):
+        text = content
+    elif isinstance(content, list):
+        texts = []
+        for part in content:
+            if isinstance(part, dict) and part.get("type") == "text":
+                t = part.get("text")
+                if isinstance(t, str):
+                    texts.append(t)
+        text = "\n".join(texts) if texts else None
+    else:
+        text = None
     if not isinstance(text, str):
         raise RuntimeError("LLM content string nahi hai")
     return text
@@ -391,7 +485,7 @@ def _gemini_generate(prompt):
         url, data=body,
         headers={"Content-Type": "application/json",
                  "x-goog-api-key": key})
-    with urllib.request.urlopen(req, timeout=60) as r:
+    with _urlopen(req, timeout=60) as r:
         data = _json_dict(_read_capped(r))
     candidates = data.get("candidates")
     if not isinstance(candidates, list) or not candidates:
@@ -405,19 +499,30 @@ def _gemini_generate(prompt):
     parts = content.get("parts")
     if not isinstance(parts, list) or not parts:
         raise RuntimeError("Gemini response mein text nahi")
-    part = parts[0]
-    if not isinstance(part, dict):
-        raise RuntimeError("Gemini part dict nahi hai")
-    text = part.get("text")
-    if not isinstance(text, str):
-        raise RuntimeError("Gemini text string nahi hai")
-    return text
+    texts = []
+    for part in parts:
+        if not isinstance(part, dict):
+            continue
+        text = part.get("text")
+        if isinstance(text, str) and text.strip():
+            texts.append(text)
+    if not texts:
+        raise RuntimeError("Gemini response mein text nahi")
+    return "\n".join(texts)
 
 
 def _llm(prompt):
     """Chotu ka dimaag: Groq -> Gemini -> NVIDIA Nemotron fallback.
     Ek fail ho toh agla; key env se, code mein kabhi nahi. Madhav ki
     keys alag hain — yahan sirf channel-manager wali keys aati hain."""
+    if not isinstance(prompt, str):
+        raise TypeError("prompt string hona chahiye")
+    if not prompt.strip():
+        raise ValueError("prompt blank hai")
+    if len(prompt) > 20000:
+        raise ValueError("prompt 20000 chars se bada hai")
+    prompt = _scrub_secrets(prompt)
+
     errors = []
     groq_key = _env_value("GROQ_API_KEY")
     if groq_key:
@@ -454,6 +559,40 @@ def _llm(prompt):
                           or "GROQ/GEMINI/NVIDIA key env mein nahi"))
 
 
+def _validate_llm_script(script, channel):
+    """LLM script validate karo. Returns (valid, reason)."""
+    if not isinstance(script, str) or not script.strip():
+        return False, "empty script"
+    if len(script) > 20000:
+        return False, "script bahut lamba hai"
+    forbidden = BRAND_BIBLE.get(channel, {}).get("forbidden", [])
+    script_lower = _canonicalize(script).lower()
+    for word in forbidden:
+        w = _canonicalize(word).lower()
+        if w and w in script_lower:
+            return False, f"forbidden content: {word}"
+    return True, ""
+
+
+def _find_unseen_combo(channel, topic, history, hook_line):
+    """Deterministically find a combo whose hash is not in history."""
+    try:
+        blocks = BLOCKS[channel]
+    except KeyError:
+        return None
+    keys = list(blocks.keys())
+    if not keys:
+        return None
+    b = BRAND_BIBLE.get(channel, {})
+    for values in itertools.product(*[blocks[k] for k in keys]):
+        combo = dict(zip(keys, values))
+        prompt = _make_prompt(channel, topic, combo, hook_line, b)
+        h = _hash(prompt)
+        if not _history_contains(history, h):
+            return combo, prompt, h
+    return None
+
+
 def generate(channel, topic, analytics=None, history=None, seed=None,
              use_llm=True, hook=None, max_attempts=40):
     """Dedupe asal mein: hash history mein ho toh seed badal-badal kar
@@ -477,6 +616,11 @@ def generate(channel, topic, analytics=None, history=None, seed=None,
     if max_attempts < 1 or max_attempts > 200:
         raise ValueError("max_attempts 1 se 200 ke beech hona chahiye")
 
+    channel = _validate_channel(channel)
+    topic = _validate_topic(topic)
+    topic = _scrub_secrets(topic)
+    _validate_blocks(channel)
+
     history_list = _normalize_history(history)
     analytics_clean = _safe_analytics(analytics)
 
@@ -491,16 +635,32 @@ def generate(channel, topic, analytics=None, history=None, seed=None,
             break
 
     if base["repeat_90d"]:
-        base["warning"] = ("90 din mein repeat — saare combo history mein "
-                           "hain, topic badlo")
-        return base
+        hook_line = base.get("hook_line")
+        unseen = _find_unseen_combo(channel, topic, history_list, hook_line)
+        if unseen:
+            combo, prompt, h = unseen
+            base["combo"] = combo
+            base["prompt"] = prompt
+            base["hash"] = h
+            base["repeat_90d"] = False
+            base["dedupe_attempts"] = max_attempts + 1
+            base.pop("warning", None)
+        else:
+            base["warning"] = (f"max_attempts ({max_attempts}) khatm — naya combo "
+                               f"nahi mila. max_attempts badhao ya topic badlo.")
+            return base
 
     if use_llm:
         try:
             src, text = _llm(base["prompt"] +
                              "\nIs par 30 second ki Hinglish reel script do: hook, beech, CTA. "
                              "Visual niyam aur BAN list ka palan pakka.")
-            base.update(source=src, script=text)
+            valid, reason = _validate_llm_script(text, channel)
+            if not valid:
+                base.update(source="local-dynamic-engine",
+                            llm_error=f"script invalid: {reason}")
+            else:
+                base.update(source=src, script=_scrub_secrets(text))
         except Exception as e:
             base.update(source="local-dynamic-engine",
                         llm_error=_scrub_secrets(str(e)))
@@ -509,5 +669,10 @@ def generate(channel, topic, analytics=None, history=None, seed=None,
 
 if __name__ == "__main__":
     import sys
+    if len(sys.argv) < 2:
+        print("usage: python dynamic_prompt_engine.py <channel> [topic]",
+              file=sys.stderr)
+        sys.exit(2)
     print(json.dumps(generate(sys.argv[1], " ".join(sys.argv[2:]) or "naya topic"),
                      ensure_ascii=False, indent=2))
+

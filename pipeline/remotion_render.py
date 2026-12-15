@@ -82,6 +82,71 @@ def status(env=None):
     }
 
 
+# --- composition-wise props contract (15 Dec draft apply) ---
+import math as _math
+_HEX6 = re.compile(r"^#[0-9a-fA-F]{6}$")
+_SRC_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*\.(jpg|jpeg|png|webp)$", re.I)
+_DEFAULTS = {
+    "HookCard": {"title": "Hook yahan likho", "subtitle": "", "channel": "SnapBakchod", "accent": "#f5c518"},
+    "WordCaption": {"words": [{"word": "ek", "start": 0, "end": 0.6}, {"word": "shabd", "start": 0.6, "end": 1.2}], "accent": "#f5c518"},
+    "BeforeAfter": {"beforeLabel": "BEFORE", "afterLabel": "AFTER", "accent": "#f5c518"},
+}
+
+def _pstr(p, k, comp, maxlen, allow_empty=False):
+    v = p[k]
+    if not isinstance(v, str) or any(ord(c) < 32 or ord(c) == 127 for c in v):
+        raise ValueError(f"[{comp}] {k} saaf string hona chahiye")
+    if not allow_empty and not v.strip():
+        raise ValueError(f"[{comp}] {k} khaali nahi ho sakta")
+    if len(v) > maxlen:
+        raise ValueError(f"[{comp}] {k} {maxlen} akshar se bada hai")
+
+def _paccent(p, comp):
+    if not isinstance(p["accent"], str) or not _HEX6.match(p["accent"]):
+        raise ValueError(f"[{comp}] accent #RRGGBB hex hona chahiye")
+
+def validate_props(composition, props):
+    """Merged props lautata hai; galat par ValueError. BeforeAfter src
+    par default NAHI — khaali card nakli output hoga."""
+    if composition not in _DEFAULTS:
+        raise ValueError(f"composition {composition!r} nahi hai")
+    if props is None:
+        props = {}
+    if not isinstance(props, dict):
+        raise ValueError("props must be a dict or None")
+    known = set(_DEFAULTS[composition]) | ({"beforeSrc", "afterSrc"} if composition == "BeforeAfter" else set())
+    unknown = set(props) - known
+    if unknown:
+        raise ValueError(f"[{composition}] unknown prop(s): {sorted(map(str, unknown))}")
+    p = dict(_DEFAULTS[composition]); p.update(props)
+    _paccent(p, composition)
+    if composition == "HookCard":
+        _pstr(p, "title", composition, 60); _pstr(p, "subtitle", composition, 140, True); _pstr(p, "channel", composition, 40)
+    elif composition == "WordCaption":
+        words = p["words"]
+        if not isinstance(words, list) or not words or len(words) > 400:
+            raise ValueError("[WordCaption] words 1..400 ki list honi chahiye")
+        prev = 0.0
+        for i, w in enumerate(words):
+            if not isinstance(w, dict) or set(w) != {"word", "start", "end"}:
+                raise ValueError(f"[WordCaption] words[{i}] mein sirf word/start/end hon")
+            _pstr(w, "word", composition, 30)
+            s, e = w["start"], w["end"]
+            if any(isinstance(x, bool) or not isinstance(x, (int, float)) or not _math.isfinite(x) for x in (s, e)):
+                raise ValueError(f"[WordCaption] words[{i}] start/end finite number hon")
+            if s < prev or e <= s or e - s > 10:
+                raise ValueError(f"[WordCaption] words[{i}] sorted, overlap-free, 0<duration<=10s ho")
+            prev = e
+        if prev > 120:
+            raise ValueError("[WordCaption] kul duration 120s se bada hai")
+    else:
+        _pstr(p, "beforeLabel", composition, 24); _pstr(p, "afterLabel", composition, 24)
+        for k in ("beforeSrc", "afterSrc"):
+            v = p.get(k)
+            if not isinstance(v, str) or not _SRC_OK.match(v) or ".." in v.split("/"):
+                raise ValueError(f"[BeforeAfter] {k} public/ ke andar ka relative jpg/png/webp naam ho; URL/absolute/traversal band")
+    return p
+
 def render(composition, props, out_mp4, env=None, timeout=900):
     """Render a Remotion composition.
 
@@ -100,6 +165,7 @@ def render(composition, props, out_mp4, env=None, timeout=900):
         raise ValueError("props must be a dict or None")
     if _contains_secret_key(props):
         raise ValueError("props contain secret-looking keys; these are not allowed on argv")
+    props = validate_props(composition, props)
     try:
         props_json = json.dumps(props, ensure_ascii=False, allow_nan=False)
     except (TypeError, ValueError) as e:
