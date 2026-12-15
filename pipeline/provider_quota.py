@@ -1,67 +1,151 @@
-# ---------------------------- provider_quota.py ----------------------------
 """
 Provider quota eligibility and route selection.
 
 This module implements the `pick_route` contract described in the facts.
 It is offline, pure, and never imports other pipeline modules.
 
-Feature flags: no global flag exists here; this module only exports pure
-helpers. Paid route markers are always skipped.
+Hardening notes:
+- Canonical immutable route/group/wait tables are used internally.
+  Public mutable copies (ROUTES_BY_KIND, SHARED_GROUPS,
+  WAIT_STATE_BY_KIND) exist for backward compatibility; tampering with
+  them does NOT affect pick_route / record_usage / check_group_available.
+- record_usage / check_group_available only accept canonical route names.
+  Case/whitespace variants are normalized to canonical form; anything else
+  is rejected (ValueError for record_usage, False for check_group_available).
+- If the ledger contains any non-canonical spelling of a canonical route,
+  it is considered corrupt: record_usage raises ValueError without mutation,
+  check_group_available returns False.
+- classify_http_error: 402 -> payment_required (quota exhausted);
+  401 -> auth_failed (not quota).
 """
 
 from typing import Any, Dict, List, Optional
 
-# Known route map (kind -> ordered list)
-ROUTES_BY_KIND: Dict[str, List[str]] = {
-    "song": ["kaggle", "hf_zerogpu"],
-    "image": ["cloudflare_flux", "zhipu"],
-    "script": ["groq", "gemini", "nvidia", "local"],
-    "voice": ["edge_tts"],
+# ---------------------------------------------------------------------------
+# Canonical internal tables (immutable)
+# ---------------------------------------------------------------------------
+
+_CANONICAL_ROUTES_BY_KIND: Dict[str, tuple] = {
+    "song": ("kaggle", "hf_zerogpu"),
+    "image": ("cloudflare_flux", "zhipu"),
+    "script": ("groq", "gemini", "nvidia", "local"),
+    "voice": ("edge_tts",),
 }
 
-# Kind -> waiting state when no route is available
-WAIT_STATE_BY_KIND: Dict[str, str] = {
+_CANONICAL_WAIT_STATE_BY_KIND: Dict[str, str] = {
     "song": "WAITING_FOR_FREE_GPU",
     "image": "WAITING_FOR_FREE_QUOTA",
     "script": "WAITING_FOR_FREE_QUOTA",
     "voice": "WAITING_FOR_FREE_QUOTA",
 }
-DEFAULT_WAIT_STATE = "WAITING_FOR_FREE_QUOTA"
 
-# Shared-quota groups: group name -> routes in that group
-SHARED_GROUPS: Dict[str, List[str]] = {
-    "hf": ["hf_zerogpu"],   # Hugging Face Spaces share one quota
+_CANONICAL_SHARED_GROUPS: Dict[str, tuple] = {
+    "hf": ("hf_zerogpu",),
 }
 
-# Paid route markers (hypothetical; actual paid list is not part of the facts)
-PAID_ROUTE_MARKERS = ("paid", "premium", "enterprise")
+_CANONICAL_PAID_ROUTE_MARKERS = ("paid", "premium", "enterprise")
 
-READY_STATUS = "ready"
+_READY_STATUS = "ready"
+_DEFAULT_WAIT_STATE = "WAITING_FOR_FREE_QUOTA"
 
+# Set of all canonical route names
+_CANONICAL_ROUTES = frozenset(
+    route for routes in _CANONICAL_ROUTES_BY_KIND.values() for route in routes
+)
+
+# Upper bounds for usage amounts and capacities
+_MAX_AMOUNT = 1_000_000
+_MAX_CAPACITY = 1_000_000
+
+# ---------------------------------------------------------------------------
+# Public API (backward-compatible mutable copies)
+# ---------------------------------------------------------------------------
+
+ROUTES_BY_KIND: Dict[str, List[str]] = {
+    kind: list(routes) for kind, routes in _CANONICAL_ROUTES_BY_KIND.items()
+}
+
+WAIT_STATE_BY_KIND: Dict[str, str] = dict(_CANONICAL_WAIT_STATE_BY_KIND)
+
+DEFAULT_WAIT_STATE = _DEFAULT_WAIT_STATE
+
+SHARED_GROUPS: Dict[str, List[str]] = {
+    group: list(routes) for group, routes in _CANONICAL_SHARED_GROUPS.items()
+}
+
+PAID_ROUTE_MARKERS = _CANONICAL_PAID_ROUTE_MARKERS
+
+READY_STATUS = _READY_STATUS
+
+# ---------------------------------------------------------------------------
+# Internal helpers
+# ---------------------------------------------------------------------------
 
 def _is_paid(route: str) -> bool:
     """True if route name contains any paid marker."""
+    if not isinstance(route, str):
+        return False
     lowered = route.lower()
-    return any(marker in lowered for marker in PAID_ROUTE_MARKERS)
+    return any(marker in lowered for marker in _CANONICAL_PAID_ROUTE_MARKERS)
 
 
-def _route_in_group(route: str) -> Optional[str]:
-    """Return group name if route belongs to a shared quota group."""
-    for group, routes in SHARED_GROUPS.items():
+def _canonical_route_in_group(route: str) -> Optional[str]:
+    """Return group name if canonical route belongs to a shared quota group."""
+    for group, routes in _CANONICAL_SHARED_GROUPS.items():
         if route in routes:
             return group
     return None
 
 
-def _is_strictly_available(available: Dict[str, Any], route: str) -> bool:
+def _normalize_route(route: Any) -> Optional[str]:
+    """
+    Normalize a route name to its canonical form.
+
+    Accepts case/whitespace variants of canonical routes (e.g. 'HF_ZEROGPU',
+    'hf_zerogpu '). Returns None for anything that is not a string or does
+    not normalize to a canonical route.
+    """
+    if not isinstance(route, str):
+        return None
+    stripped = route.strip().lower()
+    if stripped in _CANONICAL_ROUTES:
+        return stripped
+    return None
+
+
+def _is_strictly_available(available: Any, route: str) -> bool:
     """
     Availability is strictly True (boolean), never truthy.
     `1`, `"yes"`, `"true"` are not accepted.
+    Never raises even if `available` is an evil dict subclass.
     """
     if not isinstance(available, dict):
         return False
-    return available.get(route) is True
+    try:
+        return available.get(route) is True
+    except Exception:
+        return False
 
+
+def _ledger_has_variant_keys(ledger: Dict[str, int]) -> bool:
+    """
+    Return True if any ledger key is a non-canonical spelling of a canonical route.
+    """
+    try:
+        keys = list(ledger)
+    except Exception:
+        return True
+    for key in keys:
+        if isinstance(key, str):
+            stripped = key.strip().lower()
+            if stripped in _CANONICAL_ROUTES and stripped != key:
+                return True
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Public functions
+# ---------------------------------------------------------------------------
 
 def pick_route(kind: Any, available: Any) -> Dict[str, Any]:
     """
@@ -74,26 +158,26 @@ def pick_route(kind: Any, available: Any) -> Dict[str, Any]:
 
     Invalid or unhashable kinds never crash. Non-dict `available`
     is treated as unknown availability and the caller waits.
+    Uses canonical internal tables; tampering with public tables
+    (ROUTES_BY_KIND etc.) has no effect.
     """
-    # Explicitly guard for non-string / unhashable kind.
     if not isinstance(kind, str):
         return {
-            "status": DEFAULT_WAIT_STATE,
+            "status": _DEFAULT_WAIT_STATE,
             "route": None,
             "wajah": "unknown_kind",
         }
 
-    if kind not in ROUTES_BY_KIND:
-        wait_state = WAIT_STATE_BY_KIND.get(kind, DEFAULT_WAIT_STATE)
+    if kind not in _CANONICAL_ROUTES_BY_KIND:
+        wait_state = _CANONICAL_WAIT_STATE_BY_KIND.get(kind, _DEFAULT_WAIT_STATE)
         return {
             "status": wait_state,
             "route": None,
             "wajah": "unknown_kind",
         }
 
-    wait_state = WAIT_STATE_BY_KIND[kind]
+    wait_state = _CANONICAL_WAIT_STATE_BY_KIND[kind]
 
-    # available must be a dict; otherwise we have no information.
     if not isinstance(available, dict):
         return {
             "status": wait_state,
@@ -101,24 +185,23 @@ def pick_route(kind: Any, available: Any) -> Dict[str, Any]:
             "wajah": "availability_not_dict",
         }
 
-    for route in ROUTES_BY_KIND[kind]:
+    for route in _CANONICAL_ROUTES_BY_KIND[kind]:
         if _is_paid(route):
             continue
 
         if not _is_strictly_available(available, route):
             continue
 
-        # Shared-group routes share one quota; at least one member must be free.
-        group = _route_in_group(route)
+        group = _canonical_route_in_group(route)
         if group is not None:
             group_free = any(
                 _is_strictly_available(available, member)
-                for member in SHARED_GROUPS[group]
+                for member in _CANONICAL_SHARED_GROUPS[group]
             )
             if not group_free:
                 continue
 
-        return {"status": READY_STATUS, "route": route}
+        return {"status": _READY_STATUS, "route": route}
 
     return {
         "status": wait_state,
@@ -134,14 +217,15 @@ def classify_http_error(error_code: int, headers: Optional[Dict[str, str]] = Non
     Returns a dict with `is_quota_exhausted`, `retry_after`, and `reason`.
     `retry_after` is read from the `retry-after` / `Retry-After` header,
     clamped to [0, 3600], and malformed values are treated as 0.
+
+    402 -> payment_required (quota exhausted)
+    401 -> auth_failed (not quota)
     """
     retry_after = 0
 
-    # Parse retry_after from headers if dict-like (never crash)
     if headers is not None and hasattr(headers, 'get') and callable(headers.get):
         retry_after_raw = None
 
-        # Try to find case-insensitive key via items() if available
         if hasattr(headers, 'items') and callable(headers.items):
             try:
                 for key, value in headers.items():
@@ -151,7 +235,6 @@ def classify_http_error(error_code: int, headers: Optional[Dict[str, str]] = Non
             except Exception:
                 retry_after_raw = None
 
-        # Fallback to direct get attempts for common case variants
         if retry_after_raw is None:
             for candidate in ('retry-after', 'Retry-After', 'RETRY-AFTER'):
                 try:
@@ -170,11 +253,8 @@ def classify_http_error(error_code: int, headers: Optional[Dict[str, str]] = Non
                 s = retry_after_raw.strip()
                 if s.startswith('+'):
                     s = s[1:]
-                # Accept only ASCII digits (0-9), no superscripts, Arabic-Indic, etc.
                 if s and all(c in '0123456789' for c in s):
-                    # Strip leading zeros, but keep at least one digit
                     s = s.lstrip('0') or '0'
-                    # Clamp to 3600 without int() on huge strings
                     if len(s) > 4:
                         retry_after = 3600
                     else:
@@ -186,7 +266,6 @@ def classify_http_error(error_code: int, headers: Optional[Dict[str, str]] = Non
 
             retry_after = max(0, min(retry_after, 3600))
 
-    # Determine quota status (fail-closed for non-int / bool error_code)
     if isinstance(error_code, int) and not isinstance(error_code, bool):
         if error_code == 429:
             is_quota, reason = True, "rate_limited"
@@ -194,6 +273,10 @@ def classify_http_error(error_code: int, headers: Optional[Dict[str, str]] = Non
             is_quota, reason = True, "quota_exhausted"
         elif error_code == 503:
             is_quota, reason = True, "service_unavailable"
+        elif error_code == 402:
+            is_quota, reason = True, "payment_required"
+        elif error_code == 401:
+            is_quota, reason = False, "auth_failed"
         else:
             is_quota, reason = False, "unknown"
     else:
@@ -205,42 +288,48 @@ def classify_http_error(error_code: int, headers: Optional[Dict[str, str]] = Non
         "reason": reason,
     }
 
+
 def record_usage(ledger: Dict[str, int], route: str, amount: int = 1) -> None:
     """
-    Add usage to ledger for a route.
-    If the route belongs to a shared group, every route in that group
-    is incremented by the same amount (without double-counting the route).
+    Add usage to ledger for a canonical route.
+
+    Only canonical route names are accepted (case/whitespace variants are
+    normalized to canonical form). Unknown routes raise ValueError without
+    mutating the ledger. If the route belongs to a shared group, every route
+    in that group is incremented by the same amount.
+
+    If the ledger contains any non-canonical spelling of a canonical route,
+    it is considered corrupt and a ValueError is raised without mutation.
     """
-    # Validate ledger
     if not isinstance(ledger, dict):
         raise TypeError("ledger must be a dict")
 
-    # Validate route
-    if not isinstance(route, str) or len(route) == 0:
-        raise ValueError("route must be a non-empty string")
+    canonical_route = _normalize_route(route)
+    if canonical_route is None:
+        raise ValueError("unknown route")  # no route value in message
 
-    # Validate amount (bool rejected)
+    if _ledger_has_variant_keys(ledger):
+        raise ValueError("ledger contains non-canonical route keys")
+
     if not isinstance(amount, int) or isinstance(amount, bool) or amount <= 0:
         raise ValueError("amount must be a positive integer")
+    if amount > _MAX_AMOUNT:
+        raise ValueError(f"amount exceeds maximum {_MAX_AMOUNT}")
 
-    # Determine group membership
-    group = _route_in_group(route)
+    group = _canonical_route_in_group(canonical_route)
 
-    # Collect all keys to update (route + distinct group members)
-    keys_to_update = [route]
+    keys_to_update = [canonical_route]
     if group is not None:
-        for member in SHARED_GROUPS[group]:
+        for member in _CANONICAL_SHARED_GROUPS[group]:
             if member not in keys_to_update:
                 keys_to_update.append(member)
 
-    # Validate existing values before any mutation (corrupt ledger must not reset)
     for key in keys_to_update:
         if key in ledger:
             value = ledger[key]
             if not isinstance(value, int) or isinstance(value, bool) or value < 0:
                 raise ValueError(f"ledger value for '{key}' must be a non-negative integer")
 
-    # Now mutate (each key exactly once)
     for key in keys_to_update:
         current = ledger.get(key, 0)
         ledger[key] = current + amount
@@ -249,27 +338,33 @@ def record_usage(ledger: Dict[str, int], route: str, amount: int = 1) -> None:
 def check_group_available(ledger: Dict[str, int], route: str, capacity: int) -> bool:
     """
     Return True if the route's (shared) group usage is below `capacity`.
-    For non-group routes, only the route's own usage is checked.
-    Always fails closed (returns False) on any invalid input.
+
+    Only canonical route names are accepted (case/whitespace variants are
+    normalized). Unknown routes return False. Always fails closed on any
+    invalid input, including a ledger that contains non-canonical route keys.
     """
-    # Fail-closed validation
     if not isinstance(ledger, dict):
         return False
-    if not isinstance(route, str) or len(route) == 0:
+
+    canonical_route = _normalize_route(route)
+    if canonical_route is None:
         return False
+
+    if _ledger_has_variant_keys(ledger):
+        return False
+
     if not isinstance(capacity, int) or isinstance(capacity, bool) or capacity <= 0:
         return False
+    if capacity > _MAX_CAPACITY:
+        return False
 
-    # Determine group membership
-    group = _route_in_group(route)
+    group = _canonical_route_in_group(canonical_route)
 
-    # Collect relevant keys
     if group is not None:
-        keys = list(SHARED_GROUPS[group])
+        keys = list(_CANONICAL_SHARED_GROUPS[group])
     else:
-        keys = [route]
+        keys = [canonical_route]
 
-    # Validate existing values and compute total (missing = 0)
     total_usage = 0
     for key in keys:
         if key in ledger:
@@ -279,3 +374,4 @@ def check_group_available(ledger: Dict[str, int], route: str, capacity: int) -> 
             total_usage += value
 
     return total_usage < capacity
+

@@ -222,7 +222,7 @@ with tempfile.TemporaryDirectory() as td:
     check("pacing bina shots NOT_VERIFIED fake-100 nahi",
           plan["pacing_plan"]["status"] == "NOT_VERIFIED"
           and plan["pacing_plan"]["score"] is None)
-    good = [{"start": i * 3, "end": i * 3 + 3, "visual": v}
+    good = [{"start": i * 3, "end": i * 3 + 3, "visual": v, "words": 4}
             for i, v in enumerate("abcd")]
     plan2 = ops.channel_plan("snap", "shayari", pacing_shots=good)
     pc = next(c for c in plan2["dry_run"]["checks"] if c["check"] == "pacing")

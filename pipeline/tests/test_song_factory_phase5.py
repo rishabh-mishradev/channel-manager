@@ -53,7 +53,14 @@ class NetworkGuardedCase(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 def _fake_wav(size=12000):
-    return b"RIFF" + (size - 8).to_bytes(4, "little") + b"WAVE" + b"\x00" * (size - 12)
+    # Asal fmt/data WAV (15 Dec strict jaanch): 8kHz mono 8-bit,
+    # size>=11000 par duration >1s.
+    import struct
+    data = size - 44
+    fmt = struct.pack("<HHIIHH", 1, 1, 8000, 8000, 1, 8)
+    return (b"RIFF" + struct.pack("<I", size - 8) + b"WAVE"
+            + b"fmt " + struct.pack("<I", 16) + fmt
+            + b"data" + struct.pack("<I", data) + b"\x80" * data)
 
 
 def _make_zip(manifest, files):

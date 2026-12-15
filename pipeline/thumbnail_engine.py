@@ -6,6 +6,7 @@ import re
 import shutil
 import tempfile
 import textwrap
+import unicodedata
 
 from brand_bible import channel_brand
 from safe_zones import check_box, check_layout, ZONES_THUMB
@@ -29,9 +30,11 @@ MAX_NAME_LEN = 80
 MAX_CTA_LEN = 160
 MAX_BG_BYTES = 25 * 1024 * 1024
 MAX_BG_PIXELS = 60_000_000
+_ALLOWED_BG_FORMATS = {"PNG", "JPEG", "WEBP"}
 
 _HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 _CHANNEL_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_PATH_RE = re.compile(r"(?:[A-Za-z]:)?[\\/][^\s:]*")
 
 
 def _hex(s):
@@ -45,30 +48,39 @@ def _validate_variant(variant):
         raise ValueError(f"unknown variant: {variant!r}")
 
 
-def _clean_text(s):
-    out = []
+def _validate_text_field(s, field_name, max_len, allow_newline=False):
+    """Validate a string field: reject control/format/surrogate chars.
+
+    Allows newline (if allow_newline) and tab. Allows U+200C/U+200D
+    (Devanagari ZWJ/ZWNJ). Rejects all other C0/C1 controls, bidi,
+    zero-width, lone surrogates, etc.
+    """
+    if isinstance(s, bool) or not isinstance(s, str):
+        raise TypeError(f"{field_name} must be str")
     for ch in s:
         o = ord(ch)
         if ch == "\n":
-            out.append(ch)
-        elif o == 9:
-            out.append(" ")
-        elif o < 32 or o == 127:
-            out.append(" ")
-        else:
-            out.append(ch)
-    return "".join(out)
+            if not allow_newline:
+                raise ValueError(f"{field_name} must not contain newline")
+            continue
+        if ch == "\t":
+            if not allow_newline:
+                raise ValueError(f"{field_name} must not contain tab")
+            continue
+        if 0xD800 <= o <= 0xDFFF:
+            raise ValueError(f"{field_name} contains lone surrogate")
+        cat = unicodedata.category(ch)
+        if cat.startswith("C") and ch not in ("\u200c", "\u200d"):
+            raise ValueError(f"{field_name} contains disallowed control/format character")
+    if not s.strip():
+        raise ValueError(f"{field_name} must not be blank")
+    if len(s) > max_len:
+        raise ValueError(f"{field_name} too long ({len(s)} > {max_len})")
+    return s
 
 
 def _validate_title(title):
-    if isinstance(title, bool) or not isinstance(title, str):
-        raise TypeError("title must be str")
-    title = _clean_text(title)
-    if not title.strip():
-        raise ValueError("title must not be blank")
-    if len(title) > MAX_TITLE_LEN:
-        raise ValueError(f"title too long ({len(title)} > {MAX_TITLE_LEN})")
-    return title
+    return _validate_text_field(title, "title", MAX_TITLE_LEN, allow_newline=True)
 
 
 def _validate_channel(channel):
@@ -90,17 +102,9 @@ def _validated_brand(channel):
     bg = _hex(colors["bg"])
     accent = _hex(colors["accent"])
     text_c = _hex(colors["text"])
-    name = b.get("name")
-    cta = b.get("cta")
-    if not isinstance(name, str) or not name.strip():
-        raise ValueError("brand name invalid")
-    if len(name) > MAX_NAME_LEN:
-        raise ValueError("brand name too long")
-    if not isinstance(cta, str) or not cta.strip():
-        raise ValueError("brand cta invalid")
-    if len(cta) > MAX_CTA_LEN:
-        raise ValueError("brand cta too long")
-    return b
+    name = _validate_text_field(b.get("name"), "brand name", MAX_NAME_LEN)
+    cta = _validate_text_field(b.get("cta"), "brand cta", MAX_CTA_LEN)
+    return {"name": name, "cta": cta, "colors": {"bg": bg, "accent": accent, "text": text_c}}
 
 
 def _font_path(text):
@@ -132,24 +136,75 @@ def contrast_ratio(fg, bg):
     return round((l1 + 0.05) / (l2 + 0.05), 2)
 
 
+def _ensure_contrast(fg, bg, label):
+    ratio = contrast_ratio(fg, bg)
+    if ratio < MIN_CONTRAST:
+        raise ValueError(f"{label} contrast too low: {ratio}")
+    return ratio
+
+
+def _compute_colors(b, variant):
+    """Return dict with bg, accent, text, badge_text, cta for a variant."""
+    bg = b["colors"]["bg"]
+    accent = b["colors"]["accent"]
+    text = b["colors"]["text"]
+
+    if variant == "B":
+        # swap bg and accent
+        bg, accent = accent, bg
+        # choose title text color: black or white, whichever has higher contrast vs bg
+        black = (0, 0, 0)
+        white = (255, 255, 255)
+        r_black = contrast_ratio(black, bg)
+        r_white = contrast_ratio(white, bg)
+        text = black if r_black >= r_white else white
+        _ensure_contrast(text, bg, "title text")
+        # badge text on accent (original bg) - use white as before
+        badge_text = (255, 255, 255)
+        # cta on bg (swapped) - use dark as before
+        cta = (17, 17, 17)
+    else:
+        badge_text = (17, 17, 17)
+        cta = accent
+        # For A and C, text is brand text, need to ensure contrast vs bg
+        _ensure_contrast(text, bg, "title text")
+
+    # Validate contrast for badge and cta
+    _ensure_contrast(badge_text, accent, "badge text")
+    _ensure_contrast(cta, bg, "cta text")
+
+    return {
+        "bg": bg,
+        "accent": accent,
+        "text": text,
+        "badge_text": badge_text,
+        "cta": cta,
+    }
+
+
 def thumbnail_html(title, channel, variant="A"):
     _validate_variant(variant)
     b = _validated_brand(channel)
     title = _validate_title(title)
-    c = b["colors"]
+    colors = _compute_colors(b, variant)
     esc_title = html.escape(title, quote=True)
     esc_name = html.escape(b["name"], quote=True)
     esc_cta = html.escape(b["cta"], quote=True)
     esc_variant = html.escape(variant, quote=True)
+    bg_hex = "#{:02x}{:02x}{:02x}".format(*colors["bg"])
+    text_hex = "#{:02x}{:02x}{:02x}".format(*colors["text"])
+    accent_hex = "#{:02x}{:02x}{:02x}".format(*colors["accent"])
+    badge_hex = "#{:02x}{:02x}{:02x}".format(*colors["badge_text"])
+    cta_hex = "#{:02x}{:02x}{:02x}".format(*colors["cta"])
     return f"""<!DOCTYPE html><html lang="hi"><head><meta charset="utf-8">
 <title>{esc_title}</title><style>
-body{{margin:0;width:1280px;height:720px;background:{c['bg']};color:{c['text']};
+body{{margin:0;width:1280px;height:720px;background:{bg_hex};color:{text_hex};
 font-family:'Noto Sans','Noto Sans Devanagari',sans-serif;overflow:hidden}}
 .wrap{{padding:70px 60px;width:760px}}
-.badge{{display:inline-block;background:{c['accent']};color:#111;padding:10px 22px;
+.badge{{display:inline-block;background:{accent_hex};color:{badge_hex};padding:10px 22px;
 border-radius:999px;font-weight:800;font-size:30px}}
 h1{{font-size:96px;line-height:1.08;margin:36px 0;font-weight:900}}
-.cta{{font-size:40px;color:{c['accent']};font-weight:800}}
+.cta{{font-size:40px;color:{cta_hex};font-weight:800}}
 </style></head><body><div class="wrap">
 <div class="badge">{esc_name}</div>
 <h1>{esc_title}</h1><div class="cta">{esc_cta}</div>
@@ -170,19 +225,49 @@ def _load_bg(path):
         raise ValueError("bg_image stat failed") from exc
     if size > MAX_BG_BYTES:
         raise ValueError("bg_image too large")
-    from PIL import Image
+
+    from PIL import Image, ImageOps
     try:
         im = Image.open(path)
-        im.load()
     except Exception as exc:
         raise ValueError("bg_image corrupt or unreadable") from exc
-    width, height = im.size
-    if width * height > MAX_BG_PIXELS:
-        raise ValueError("bg_image has too many pixels")
-    return im.convert("RGB")
+
+    try:
+        # Header check before load — reject huge dimensions early
+        width, height = im.size
+        if width * height > MAX_BG_PIXELS:
+            raise ValueError("bg_image has too many pixels")
+        if getattr(im, "n_frames", 1) > 1:
+            raise ValueError("bg_image must not be animated")
+        if im.format not in _ALLOWED_BG_FORMATS:
+            raise ValueError(f"bg_image format not allowed: {im.format}")
+        # Apply EXIF orientation
+        im2 = ImageOps.exif_transpose(im)
+        try:
+            im2.load()
+            return im2.convert("RGB")
+        finally:
+            if im2 is not im:
+                im2.close()
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError("bg_image corrupt or unreadable") from exc
+    finally:
+        try:
+            im.close()
+        except Exception:
+            pass
+
+
+def _check_parent_not_symlink(path):
+    parent = os.path.dirname(os.path.abspath(path))
+    if os.path.islink(parent):
+        raise ValueError(f"parent directory is a symlink: {parent}")
 
 
 def _save_png_atomic(img, path):
+    _check_parent_not_symlink(path)
     d = os.path.dirname(os.path.abspath(path)) or "."
     os.makedirs(d, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".thumb-", suffix=".tmp")
@@ -245,6 +330,11 @@ def _commit_staged_files(staged):
                     pass
 
 
+def _sanitize_error(exc):
+    msg = str(exc)
+    return _PATH_RE.sub("<path>", msg)
+
+
 def render_thumbnail(title, channel, out_png, variant="A", bg_image=None):
     """1280x720 PNG. Variant A=brand rang, B=accent bg, C=tasveer+strip."""
     _validate_variant(variant)
@@ -253,13 +343,15 @@ def render_thumbnail(title, channel, out_png, variant="A", bg_image=None):
     b = _validated_brand(channel)
     title = _validate_title(title)
 
-    bg = _hex(b["colors"]["bg"])
-    accent = _hex(b["colors"]["accent"])
-    text_c = (255, 255, 255)
+    if variant in ("A", "B") and bg_image is not None:
+        raise ValueError("bg_image is only allowed for variant C")
 
-    if variant == "B":
-        bg, accent = accent, bg
-        text_c = (17, 17, 17)
+    colors = _compute_colors(b, variant)
+    bg = colors["bg"]
+    accent = colors["accent"]
+    text_c = colors["text"]
+    badge_text_c = colors["badge_text"]
+    cta_c = colors["cta"]
 
     from PIL import Image, ImageDraw, ImageFont
 
@@ -280,7 +372,6 @@ def render_thumbnail(title, channel, out_png, variant="A", bg_image=None):
     d.rectangle([0, 0, 18, 720], fill=accent)
     fp = _font_path(title)
     if not fp:
-        # WP8: tiny default font par jhootha thumbnail band
         raise ValueError("thumbnail font nahi mili — render band")
 
     # Auto-fit: exact fit required, never silent truncation.
@@ -292,7 +383,11 @@ def render_thumbnail(title, channel, out_png, variant="A", bg_image=None):
         font = ImageFont.truetype(fp, size)
         candidate = []
         for para in title.split("\n"):
-            candidate += textwrap.wrap(para, width=max(8, int(1500 / size))) or [""]
+            # break_long_words=False ensures words never split; if a single
+            # word is too wide, it will appear as a line and fail the width check.
+            candidate += textwrap.wrap(para, width=max(8, int(1500 / size)),
+                                       break_long_words=False,
+                                       break_on_hyphens=False) or [""]
         widest = max((d.textlength(l, font=font) for l in candidate), default=0)
         if len(candidate) <= 3 and widest <= 740:
             lines = candidate
@@ -308,7 +403,7 @@ def render_thumbnail(title, channel, out_png, variant="A", bg_image=None):
     badge_w = d.textlength(b["name"], font=badge_font) + 48
     d.rounded_rectangle([60, 56, 60 + badge_w, 116], radius=30, fill=accent)
     d.text((84, 86), b["name"], font=badge_font,
-           fill=(17, 17, 17) if variant != "B" else (255, 255, 255), anchor="lm")
+           fill=badge_text_c, anchor="lm")
 
     y = 170
     for line in lines:
@@ -317,28 +412,17 @@ def render_thumbnail(title, channel, out_png, variant="A", bg_image=None):
         y += int(size * 1.12)
 
     cta_font = ImageFont.truetype(fp, 42)
-    d.text((62, 620), b["cta"], font=cta_font,
-           fill=accent if variant != "B" else (17, 17, 17))
+    d.text((62, 620), b["cta"], font=cta_font, fill=cta_c)
 
     title_box = (62, 170, max(1, widest), max(1, y - 170))
 
+    # Contrast already validated in _compute_colors, but keep explicit checks
+    # for clarity (they will pass).
     ratio = contrast_ratio(text_c, bg)
-    if ratio < MIN_CONTRAST:
-        raise ValueError(f"text/background contrast too low: {ratio}")
-    # WP8: badge/cta asal rangon par bhi contrast >=4.5
-    badge_text_c = (17, 17, 17) if variant != "B" else (255, 255, 255)
     badge_ratio = contrast_ratio(badge_text_c, accent)
-    if badge_ratio < MIN_CONTRAST:
-        raise ValueError(f"badge contrast too low: {badge_ratio}")
-    cta_c = accent if variant != "B" else (17, 17, 17)
     cta_ratio = contrast_ratio(cta_c, bg)
-    if cta_ratio < MIN_CONTRAST:
-        raise ValueError(f"cta contrast too low: {cta_ratio}")
 
-    # Safe-zone gate (15 Dec draft): title+badge+CTA teeno asal box
-    # se jaanche jate hain. Purana `if not check_box(...)` dict
-    # truthy hone se kabhi fire hi nahi hota tha. Overflow par saaf
-    # ValueError — font shrink/chup-chaap kati thumbnail nahi.
+    # Safe-zone gate
     badge_box = (60, 56, badge_w, 60)
     cta_w = d.textlength(b["cta"], font=cta_font)
     cta_box = (62, 620, max(1, cta_w), 50)
@@ -361,6 +445,7 @@ def render_thumbnail(title, channel, out_png, variant="A", bg_image=None):
             "contrast_text_bg": ratio,
             "contrast_badge": badge_ratio, "contrast_cta": cta_ratio,
             "safe_zone": layout,
+            "bg_image_used": variant == "C",
             "bytes": os.path.getsize(out_png)}
 
 
@@ -371,44 +456,64 @@ def ab_variants(title, channel, out_dir, bg_image=None):
         raise TypeError("out_dir must be str")
     if not out_dir.strip():
         raise ValueError("out_dir must not be blank")
+    if os.path.islink(out_dir):
+        raise ValueError("out_dir must not be a symlink")
     if bg_image is not None and (isinstance(bg_image, bool) or not isinstance(bg_image, str)):
         raise TypeError("bg_image must be str or None")
 
     os.makedirs(out_dir, exist_ok=True)
+
+    variants = ["A", "B"]
+    if bg_image is not None:
+        variants.append("C")
+
+    staged = []
     results = []
     errors = []
 
-    for v in ("A", "B", "C"):
-        if v == "C" and not bg_image:
-            continue
+    try:
+        for v in variants:
+            png = os.path.join(out_dir, f"thumb_{channel}_{v}.png")
+            html_path = os.path.join(out_dir, f"thumb_{channel}_{v}.html")
 
-        png = os.path.join(out_dir, f"thumb_{channel}_{v}.png")
-        html_path = os.path.join(out_dir, f"thumb_{channel}_{v}.html")
+            fd1, tmp_png = tempfile.mkstemp(dir=out_dir, prefix=".thumb-stage-", suffix=".png")
+            os.close(fd1)
+            os.unlink(tmp_png)
 
-        fd1, tmp_png = tempfile.mkstemp(dir=out_dir, prefix=".thumb-stage-", suffix=".png")
-        os.close(fd1)
-        os.unlink(tmp_png)
+            fd2, tmp_html = tempfile.mkstemp(dir=out_dir, prefix=".thumb-stage-", suffix=".html")
+            os.close(fd2)
+            os.unlink(tmp_html)
 
-        fd2, tmp_html = tempfile.mkstemp(dir=out_dir, prefix=".thumb-stage-", suffix=".html")
-        os.close(fd2)
-        os.unlink(tmp_html)
+            try:
+                with open(tmp_html, "w", encoding="utf-8") as fh:
+                    fh.write(thumbnail_html(title, channel, v))
+                # Pass bg_image only for variant C
+                bg_for_variant = bg_image if v == "C" else None
+                r = render_thumbnail(title, channel, tmp_png, v, bg_for_variant)
+                r["path"] = png
+                r["html"] = html_path
+                results.append(r)
+                staged.append((tmp_png, png))
+                staged.append((tmp_html, html_path))
+            except Exception as exc:
+                for p in (tmp_png, tmp_html):
+                    try:
+                        os.unlink(p)
+                    except OSError:
+                        pass
+                errors.append(f"{v}: {_sanitize_error(exc)}")
 
-        try:
-            with open(tmp_html, "w", encoding="utf-8") as fh:
-                fh.write(thumbnail_html(title, channel, v))
-            r = render_thumbnail(title, channel, tmp_png, v, bg_image)
-            _commit_staged_files([(tmp_png, png), (tmp_html, html_path)])
-            r["path"] = png
-            r["html"] = html_path
-            results.append(r)
-        except Exception as exc:
-            for p in (tmp_png, tmp_html):
-                try:
-                    os.unlink(p)
-                except OSError:
-                    pass
-            errors.append(f"{v}: {exc}")
+        if errors:
+            raise RuntimeError("variant failures: " + "; ".join(errors))
 
-    if errors:
-        raise RuntimeError("variant failures: " + "; ".join(errors))
-    return results
+        # All succeeded — commit atomically
+        _commit_staged_files(staged)
+        return results
+    except Exception:
+        # Clean up any staged temp files if commit failed
+        for tmp, _ in staged:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        raise

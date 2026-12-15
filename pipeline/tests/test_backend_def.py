@@ -230,11 +230,11 @@ class Telegram(Base):
             return {"ok": True, "result": {"message_id": 42}}
         e = sa.archive_file(
             path, caption="snap test", opener=opener,
-            env={"ARCHIVE_ENABLED": "true", "TELEGRAM_BOT_TOKEN": "tok",
-                 "TG_ARCHIVE_CHAT_ID": "777"})
+            env={"ARCHIVE_ENABLED": "true", "TELEGRAM_BOT_TOKEN": "123456:" + "A"*25,
+                 "TG_ARCHIVE_CHAT_ID": "777777"})
         self.assertIn("telegram-archive ho gaya", e["status"])
         self.assertEqual(e["telegram_message_id"], 42)
-        self.assertIn(b"777", seen["body"])
+        self.assertIn(b"777777", seen["body"])
 
 
 class IgPosting(Base):

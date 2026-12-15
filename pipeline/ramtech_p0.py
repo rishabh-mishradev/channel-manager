@@ -9,6 +9,22 @@
 import hashlib, os, re, unicodedata
 
 COOLDOWN = 60
+MAX_MEDIA_BYTES = 50 * 1024 * 1024  # 50 MB
+_MEDIA_MAGIC = {
+    b"\xff\xd8\xff": "jpeg",
+    b"\x89PNG\r\n\x1a\n": "png",
+    b"GIF87a": "gif", b"GIF89a": "gif",
+    b"BM": "bmp",
+    b"II*\x00": "tiff", b"MM\x00*": "tiff",
+    b"RIFF": "webp",  # WEBP: RIFF....WEBP
+    b"\x00\x00\x00\x18ftypmp42": "mp4",
+    b"\x00\x00\x00\x20ftypisom": "mp4",
+    b"\x00\x00\x00\x14ftypqt": "mov",
+    b"\x1aE\xdf\xa3": "webm",
+}
+_SECRET_FILENAMES = (".env", ".env.local", "id_rsa", "id_ed25519",
+                     ".git-credentials", "credentials.json", ".htpasswd",
+                     "secret", "token", "password", "api_key", "apikey")
 
 # --- normalization helpers ---
 _ZERO_WIDTH = r"[\u200b-\u200f\ufeff]"
@@ -29,18 +45,26 @@ def _canon(s):
     """Canonical form for exact string comparisons (case/space/fullwidth/zero-width)."""
     return re.sub(_WS, "", _norm(s)).casefold()
 
+_TOO_DEEP = "\x00__too_deep__"
+
 def _flatten(value, depth=0):
-    """Recursively yield strings from nested dict/list (bounded depth)."""
-    if depth > 5:
+    """Recursively yield all strings from nested dict/list including keys.
+    Depth cap par _TOO_DEEP marker — cyclic/gehra item gate par BLOCK,
+    RecursionError nahi."""
+    if depth > 50:
+        yield _TOO_DEEP
         return
     if isinstance(value, str):
         yield value
     elif isinstance(value, dict):
-        for v in value.values():
+        for k, v in value.items():
+            yield str(k)
             yield from _flatten(v, depth + 1)
     elif isinstance(value, (list, tuple)):
         for v in value:
             yield from _flatten(v, depth + 1)
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        yield str(value)
 
 def _nonempty_str_list(val):
     """Only non-empty string or list with at least one non-empty string."""
@@ -51,10 +75,13 @@ def _nonempty_str_list(val):
     return False
 
 # --- anti-spectacular claims ---
-# Matches 72 hours / three days etc. after normalization (fullwidth/zero-width/digits).
+# 72h / 3 din ke sab roop (days/teen/three/72h) — aam "2 din" nahi
 CLAIM_72 = re.compile(
-    r"(?<![\w\d])(?:[0-9]{1,2}|seventy[- ]?two|bahattar|three)"
-    r"[-.]?\s*(?:ghante|ghanta|hours?|hrs?|hour|din)(?![\w\d])",
+    r"(?<![\w\d])(?:"
+    r"(?:72|seventy[- ]?two|bahattar)\s*-?\s*(?:ghante|ghanta|hours?|hrs?|h|din|days?)"
+    r"|(?:3|three|teen)\s*-?\s*(?:din|days?|ghante|ghanta|hours?|hrs?)"
+    r"|(?:72|3|three)\s*h\b"
+    r")(?![\w\d])",
     re.I,
 )
 
@@ -76,6 +103,8 @@ _PII = [
     ("pan", re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b")),
     ("aadhaar", re.compile(r"\b\d{4}[ -]\d{4}[ -]\d{4}\b")),
     ("card", re.compile(r"\b(?:\d[ -]?){16}\b")),
+    ("ifsc", re.compile(r"\b[A-Z]{4}0[A-Z0-9]{6}\b", re.I)),
+    ("bank_account", re.compile(r"(?<!\d)\d{9,18}(?!\d)")),
     ("secret", re.compile(r"(password|passwd|api[_-]?key|token|otp)\s*[:=]\s*\S+", re.I)),
     ("secret_phrase", re.compile(r"\b(password|passwd|api[_-]?key|token|otp)\s+is\s+\S+", re.I)),
 ]
@@ -91,6 +120,34 @@ def mask_text(text):
         t = rx.sub("•••masked•••", t)
     return t
 
+# --- media validation ---
+def _is_media_file(path):
+    """Asal image/video magic bytes + size seema + symlink/hardlink refuse + secret-naam refuse."""
+    if not isinstance(path, str) or not path.strip():
+        return False
+    p = path.strip()
+    base = os.path.basename(p).lower()
+    if any(secret in base for secret in _SECRET_FILENAMES):
+        return False
+    if os.path.islink(p):
+        return False
+    if not os.path.isfile(p):
+        return False
+    try:
+        if os.stat(p).st_nlink > 1:
+            return False
+        if os.path.getsize(p) == 0 or os.path.getsize(p) > MAX_MEDIA_BYTES:
+            return False
+        with open(p, "rb") as f:
+            head = f.read(32)
+    except OSError:
+        return False
+    if head.startswith(b"RIFF") and head[8:12] != b"WEBP":
+        return False
+    if head[4:8] == b"ftyp":  # mp4/mov/heic — brand kuch bhi ho
+        return True
+    return any(head.startswith(magic) for magic in _MEDIA_MAGIC)
+
 # --- gate ---
 def gate(item):
     """RamTech job chalega ya HOLD. Wapas {ok, status, wajah}."""
@@ -98,39 +155,50 @@ def gate(item):
         return {"ok": False, "status": "blocked", "wajah": "item must be dict"}
 
     ch = item.get("channel")
-    if not isinstance(ch, str):
+    if not isinstance(ch, str) or not ch.strip():
         return {"ok": False, "status": "blocked", "wajah": "channel missing/blank"}
-    if _canon(ch) != "ramtech":
+    canon_ch = _canon(ch)
+    if canon_ch in ("ramtech", "ramtechlabs", "ram-tech"):
+        pass  # RamTech (incl. aliases) — full gate
+    else:
+        # Non-RamTech channel: bina scan pass (sirf RamTech gate)
         return {"ok": True}
 
-    _SCAN = ("title", "script", "caption", "description", "topic",
-             "hook_line", "cta", "thumbnail_title", "on_screen_text",
-             "lyrics", "lines", "visual_prompt", "image_prompt")
-
-    def _field(k):
-        return " ".join(_flatten(item.get(k)))
-
-    blob = _norm(" ".join(_field(k) for k in _SCAN))
+    # Poora item scan karo (keys samet; depth cap par BLOCK)
+    blob = _norm(" ".join(_flatten(item)))
+    if _TOO_DEEP in blob:
+        return {"ok": False, "status": "blocked",
+                "wajah": "item bahut gehra nested hai — scan nahi ho paya"}
     if CLAIM_72.search(blob):
         return {"ok": False, "status": "blocked",
                 "wajah": "72 ghante ka daava band hai — line badlo"}
 
     hits = []
-    for k in _SCAN:
-        r = privacy_scan(_field(k))
+    for k, v in item.items():
+        if k in ("screenshot", "screen_record", "id"):
+            continue
+        # hash/fingerprint hex display text nahi — bank_account
+        # pattern uspar false-hit deta tha
+        if isinstance(k, str) and (k.endswith("sha256")
+                                   or k.endswith("fingerprint")
+                                   or k in ("sha256", "sha256_hex",
+                                            "component_fingerprints")):
+            continue
+        # top-level numeric metadata (views/timestamp) text nahi;
+        # nested number phir bhi _flatten se scan hota hai
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            continue
+        r = privacy_scan(" ".join(_flatten(v)))
         hits.extend(f"{k}:{h}" for h in r["hits"])
     if hits:
         return {"ok": False, "status": "blocked",
                 "wajah": "privacy masking gate: " + ",".join(hits)
                          + " dikh raha hai — asal text mask karo"}
 
-    # real demo validation (WP4): asal screenshot/screen-record file
-    # lazmi — real_demo flag ya visual_source label akela saboot nahi
+    # real demo validation: asal image/video file (magic bytes + size + no symlink)
     def _asal_file(val):
         vals = val if isinstance(val, (list, tuple)) else [val]
-        return any(isinstance(v, str) and v.strip() and
-                   os.path.isfile(v) and os.path.getsize(v) > 0
-                   for v in vals)
+        return any(_is_media_file(v) for v in vals)
     real = _asal_file(item.get("screenshot")) or \
         _asal_file(item.get("screen_record"))
 
@@ -145,7 +213,7 @@ def gate(item):
 def _norm_sig(s):
     """Canonical string for signatures: casefold + whitespace collapse + length-prefix."""
     t = _norm(str(s or ""))
-    t = "".join(t.lower().split())  # collapse all whitespace
+    t = "".join(t.lower().split())
     return f"{len(t)}|{t}"
 
 def _sig_legacy(*p):
@@ -229,8 +297,6 @@ def weekly_seed(state, today=None):
             if isinstance(p, dict)}
 
     seeded = []
-    # Faisla 15 Dec 2026: 6 video/week HAR platform par alag —
-    # 6 topic ke YouTube aur Instagram ke alag-alag seed (kul 12).
     for i, (slug, topic, cta) in enumerate(WEEKLY_TOPICS, 1):
         for plat, tag in (("youtube", "yt"), ("instagram", "ig")):
             jid = f"{prefix}{i}-{slug}-{tag}"
@@ -243,12 +309,12 @@ def weekly_seed(state, today=None):
                 "id": jid, "channel": "ramtech",
                 "platform": plat, "destinations": [plat],
                 "title": topic, "topic": topic, "cta": cta, "script": "",
-                "description": "", "caption": "", "rights": "green",
+                "description": "", "caption": "", "rights": "NOT_VERIFIED",
                 "status": "IDEA", "generation_status": "hold",
                 "generation_kind": "reel", "reel_kind": "ramtech",
                 "concept_only": True, "visual_source": "mockup_concept",
                 "source": "weekly-6-per-platform seed (concept HOLD)",
-                "ledger_ok": True, "requested_at": today.isoformat()})
+                "ledger_ok": "pending", "requested_at": today.isoformat()})
             seeded.append(jid)
     return seeded
 

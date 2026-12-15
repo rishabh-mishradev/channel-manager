@@ -4,6 +4,16 @@ import channel_manifest as cm, kaggle_api
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 def read(p): return open(os.path.join(ROOT, p), encoding="utf-8").read()
 
+def _valid_wav(size=20044):
+    """Asal fmt/data wala WAV (15 Dec strict jaanch ke baad nakli RIFF
+    header audio-ready nahi mana jata). 8kHz mono 8-bit."""
+    import struct
+    data = size - 44
+    fmt = struct.pack("<HHIIHH", 1, 1, 8000, 8000, 1, 8)
+    return (b"RIFF" + struct.pack("<I", size - 8) + b"WAVE"
+            + b"fmt " + struct.pack("<I", 16) + fmt
+            + b"data" + struct.pack("<I", data) + b"\x80" * data)
+
 def test_kaggle_notebook_jobs_replaced():
     nb = json.loads(kaggle_api.build_notebook(
         {"id": "t1", "lyrics": "[Verse]\nmera gaana"}))
@@ -21,7 +31,7 @@ def test_kaggle_extract_audio_ready(tmp_path=None):
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("ace_out/manifest.json", json.dumps(
             {"takes": [{"status": "audio-ready"}]}))
-        z.writestr("ace_out/take1.wav", b"RIFF" + b"\0" * 4 + b"WAVE" + b"\0" * 20000)
+        z.writestr("ace_out/take1.wav", _valid_wav())
     out = kaggle_api.extract_audio(buf.getvalue(),
                                    tempfile.mkdtemp())
     assert out["status"] == "audio-ready"

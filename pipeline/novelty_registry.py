@@ -21,7 +21,7 @@ import re
 import uuid
 import unicodedata
 
-# try relative imports (package usage) then fallback to top‑level
+# try relative imports (package usage) then fallback to top-level
 # (flat pipeline usage)
 try:
     from .novelty_fingerprints import (
@@ -43,6 +43,10 @@ COOLDOWN = 60
 MAX_LEGACY_LEDGER = 2000
 
 _SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_SIG16_HEX_RE = re.compile(r"^[0-9a-fA-F]{16}$")
+_SINGLE8_HEX_RE = re.compile(r"^[0-9a-fA-F]{8}$")
+_CONTROL_BIDI_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+_ZWJ = "\u200d"
 
 def _canon_legacy(v):
     """Legacy canonicalizer (kept only for old 16-hex sig computation)."""
@@ -64,13 +68,13 @@ def _sig_v1(v):
             "value": exact_fingerprint(canonicalize_text(v))}
 
 def _visual_audio_fp(text, kind):
-    """Map non‑empty audio/visual text to a fingerprint.
+    """Map non-empty audio/visual text to a fingerprint.
 
-    - 64‑char hex string → asset SHA fingerprint
+    - 64-char hex string → asset SHA fingerprint
     - otherwise → deterministic text fingerprint (kind label)
-    - empty → NOT_AVAILABLE
+    - empty/whitespace/invisible-only → NOT_AVAILABLE
     """
-    if not text:
+    if not text or not text.strip() or not any(not c.isspace() and not unicodedata.category(c).startswith("C") for c in text):
         return NOT_AVAILABLE
     if _SHA256_HEX_RE.match(text):
         return {"value": text.lower(), "kind": "asset", "version": FP_SCHEMA_VERSION}
@@ -85,6 +89,8 @@ def candidate(script="", visual="", audio="", hook="", topic="", structure=None,
                       ("title", title), ("caption", caption), ("cta", cta)):
         if not isinstance(val, str):
             raise TypeError(f"{name} must be a string")
+    if not isinstance(kind, str):
+        raise TypeError("kind must be a string")
     legacy = {}
     for k, v in (("script", script), ("visual", visual), ("audio", audio),
                  ("hook", hook)):
@@ -97,7 +103,7 @@ def candidate(script="", visual="", audio="", hook="", topic="", structure=None,
         title=title, caption=caption, cta=cta,
     )
 
-    # override visual/audio with kind‑aware mapping
+    # override visual/audio with kind-aware mapping
     fps["visual_fingerprint"] = _visual_audio_fp(visual, "visual_text" if visual else None)
     if isinstance(fps["visual_fingerprint"], str): fps["visual_fingerprint"]={"version":FP_SCHEMA_VERSION,"value":fps["visual_fingerprint"]}
     fps["audio_fingerprint"] = _visual_audio_fp(audio, "audio_text" if audio else None)
@@ -116,7 +122,7 @@ def candidate(script="", visual="", audio="", hook="", topic="", structure=None,
     # Batch16 canon/shingle wiring: asal script/hook/topic canon
     # similarity ko jayega (pehle NO_TEXT par near-duplicate pakad
     # real path mein hoti hi nahi thi). Canon sirf in-memory hai —
-    # ledger/event/reservation mein raw script kabhi store nahi
+    # ledger/event/reservation mein raw script kabhi store nahi k
     # (record/reserve strip karte hain); history side ka canon gate
     # state ke asal post/job se dobara banata hai. Saath mein
     # shingle_hashes: purani entry par shingle fallback chalega.
@@ -154,6 +160,68 @@ def _bad_ledger():
         "fingerprint_version": FP_SCHEMA_VERSION,
     }
 
+def _blocked_generic(reason="NOVELTY_CHECK_BLOCKED", detail="invalid input"):
+    return {
+        "ok": False, "status": "blocked",
+        "wajah": f"NOVELTY_CHECK_BLOCKED — {detail}",
+        "verdict": "NOVELTY_CHECK_BLOCKED", "allowed": False,
+        "reason_code": "NOVELTY_CHECK_BLOCKED",
+        "reason_detail": reason,
+        "policy_version": POLICY_VERSION,
+        "fingerprint_version": FP_SCHEMA_VERSION,
+    }
+
+def _validate_sig16(value):
+    return isinstance(value, str) and bool(_SIG16_HEX_RE.match(value))
+
+def _validate_fp_value(value):
+    if value is None:
+        return True
+    if not isinstance(value, dict):
+        return False
+    for k, v in value.items():
+        if not isinstance(k, str):
+            return False
+        if k == "shingle_hashes":
+            if not isinstance(v, list) or len(v) > 256:
+                return False
+            if not all(isinstance(x, str) and bool(_SINGLE8_HEX_RE.match(x)) for x in v):
+                return False
+        elif k == "minhash":
+            # novelty_integration.attach_shingles legit bag/ledger mein
+            # 64 uint32 minhash rakhta hai — use reject karna asal
+            # integration path tod deta (apply-lane jaanch, 15 Dec).
+            if not isinstance(v, list) or len(v) > 64:
+                return False
+            if not all(isinstance(x, int) and not isinstance(x, bool)
+                       and 0 <= x < 2 ** 32 for x in v):
+                return False
+        elif v is not None and not isinstance(v, str):
+            return False
+    return True
+
+def _validate_fp(fp):
+    if not isinstance(fp, dict):
+        return False
+    for k, v in fp.items():
+        if not isinstance(k, str):
+            return False
+        if k.endswith("_fingerprint"):
+            if not _validate_fp_value(v):
+                return False
+        elif k.endswith("_canon"):
+            # canon in ledger is not trusted; ignore
+            continue
+        elif k == "shingle_hashes":
+            if not isinstance(v, list) or len(v) > 256:
+                return False
+            if not all(isinstance(x, str) and bool(_SINGLE8_HEX_RE.match(x)) for x in v):
+                return False
+        # other keys allowed but must not be _sig
+        elif k.endswith("_sig"):
+            return False
+    return True
+
 def _validate_ledger(state):
     if not isinstance(state, dict) or not isinstance(state.get("noveltyLedger"), list):
         return False, "novelty ledger nahi mila / padha nahi gaya"
@@ -164,13 +232,21 @@ def _validate_ledger(state):
         if not isinstance(ch, str) or ch not in CHANNELS:
             return False, "ledger channel invalid"
         has_sig = False
-        for field in ("script", "visual", "audio", "hook", "topic",
-                      "demo", "cta"):
-            key = field + "_sig"
-            if key in e:
+        # Har present *_sig 16-hex lazmi — sirf jaane-pehchane field
+        # nahi; khaali/garbage sig wali purani entry ledger blocked
+        # karegi (gate dheela nahi, entry saaf karni hogi).
+        for key in e:
+            if isinstance(key, str) and key.endswith("_sig"):
                 has_sig = True
-                if not isinstance(e[key], str):
-                    return False, f"{key} not str"
+                if not _validate_sig16(e[key]):
+                    return False, f"{key} invalid"
+        if "_fp" in e:
+            if not _validate_fp(e["_fp"]):
+                return False, "_fp invalid"
+        if "seq" in e:
+            seq = e["seq"]
+            if isinstance(seq, bool) or not isinstance(seq, int) or seq < 0:
+                return False, "seq invalid"
         if not has_sig and "_fp" not in e:
             return False, "no sig/fp"
     return True, ""
@@ -186,7 +262,7 @@ def _last60(state, channel):
     for i, e in enumerate(led):
         if isinstance(e, dict) and e.get("channel") == channel:
             seq = e.get("seq")
-            has_seq = isinstance(seq, int)
+            has_seq = isinstance(seq, int) and not isinstance(seq, bool)
             # legacy (no seq) sort first, keep original index
             sort_key = (0 if not has_seq else 1, seq if has_seq else 0, i)
             indexed.append((sort_key, e))
@@ -194,12 +270,12 @@ def _last60(state, channel):
     return [e for _, e in indexed][-COOLDOWN:]
 
 def _legacy_match(filled, entry):
-    """True if any legacy 16-hex sig equals candidate's legacy sig."""
+    """True if any legacy 16-hex sig equals candidate's legacy sig (case-insensitive)."""
     for field in ("script", "hook", "visual", "audio"):
         key = field + "_sig"
         cand_sig = filled.get(key)
         if (isinstance(cand_sig, str) and isinstance(entry.get(key), str)
-                and cand_sig == entry[key]):
+                and cand_sig.lower() == entry[key].lower()):
             return True
     return False
 
@@ -250,6 +326,211 @@ def _history_canon(state, entry):
             return out
     return {}
 
+def _ramtech_sig(text):
+    """ramtech_p0._sig ka wahi algorithm (length-prefixed norm).
+    RamTech bag ka hook_sig isi se banta hai, registry legacy sig se
+    nahi — use forged maan-na asal RamTech record tod deta hai
+    (apply-lane integration jaanch, 15 Dec)."""
+    if not isinstance(text, str):
+        text = ""
+    t = unicodedata.normalize("NFKC", text)
+    t = re.sub(r"[\u200b-\u200f\ufeff]", "", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    t = t.translate(str.maketrans("०१२३४५६७८९", "0123456789"))
+    t = "".join(t.lower().split())
+    return hashlib.sha256(f"{len(t)}|{t}".encode()).hexdigest()[:16]
+
+
+def _validate_candidate_bag(bag, filled, channel, kw=None):
+    """Validate a candidate_bag against gate-computed sigs/fps.
+
+    Returns (ok, error_msg).
+    """
+    if bag is None:
+        return True, ""
+    if not isinstance(bag, dict):
+        return False, "candidate_bag must be a dict"
+    _fp = bag.get("_fp")
+    if _fp is not None and not isinstance(_fp, dict):
+        return False, "candidate_bag._fp must be a dict"
+
+    # extra _sig fields: allowed only as valid 16-hex
+    for k, v in bag.items():
+        if k == "_fp":
+            continue
+        if k == "kind":
+            if not isinstance(v, str) or _CONTROL_BIDI_RE.search(v):
+                return False, "bag kind must be safe str"
+            continue
+        if k == "candidate_id":
+            if not isinstance(v, str) or _CONTROL_BIDI_RE.search(v):
+                return False, "bag candidate_id must be safe str"
+            continue
+        if k.endswith("_sig"):
+            if not _validate_sig16(v):
+                return False, f"{k} invalid format"
+            field = k[:-4]
+            if field in ("script", "visual", "audio", "hook"):
+                gate_sig = filled.get(k)
+                if (channel == "ramtech" and k == "hook_sig"
+                        and v.lower() == _ramtech_sig((kw or {}).get("hook", ""))):
+                    pass  # asal RamTech hook sig (khaali hook par bhi)
+                elif gate_sig is None or v.lower() != gate_sig.lower():
+                    # Gate par woh dimension khaali hai toh bag sig
+                    # forged hai — absent dimension ka sig ledger
+                    # poison karega.
+                    return False, f"{k} disagrees with gate sig"
+            # topic/demo/cta sigs are extra fields — allowed
+        elif k.endswith("_canon"):
+            if not isinstance(v, str):
+                return False, f"bag {k} not str"
+            # script/hook canon gate se mel lazmi; topic canon bag
+            # title/topic se bana ho sakta hai jab commit kwargs mein
+            # topic na ho — canon persist kabhi nahi hota, isliye
+            # topic mismatch par block nahi (store gate fp hota hai).
+            if k in ("script_canon", "hook_canon"):
+                gate_canon = filled["_fp"].get(k)
+                if gate_canon is None or v != gate_canon:
+                    return False, f"bag {k} disagrees with gate canon"
+        else:
+            return False, f"unknown bag key {k}"
+
+    if _fp is not None:
+        for k, v in _fp.items():
+            if not isinstance(k, str):
+                return False, "bag _fp key not str"
+            if k.endswith("_fingerprint"):
+                if v is None:
+                    continue
+                if not isinstance(v, dict):
+                    return False, f"bag {k} not dict"
+                if k not in filled["_fp"]:
+                    return False, f"unknown bag fingerprint {k}"
+                gate_fp = filled["_fp"].get(k)
+                # Primary identity dims (script/visual/audio/hook) gate
+                # se mel lazmi — forged bag yahin rukta hai. Baaki dims
+                # (topic/metadata/structure) bag mein title/topic se
+                # bane ho sakte hain jab commit kwargs subset hon
+                # (reserve/commit asal flow); unka mismatch block nahi,
+                # par store gate fp hota hai (_stored_fp) — forged
+                # topic/metadata ledger mein ja hi nahi sakta.
+                primary = k in ("script_fingerprint", "visual_fingerprint",
+                                "audio_fingerprint", "hook_fingerprint")
+                if gate_fp is None and primary:
+                    return False, f"bag {k} has no gate fingerprint"
+                for fk, fv in v.items():
+                    if fk == "shingle_hashes":
+                        if not isinstance(fv, list) or len(fv) > 256:
+                            return False, "shingle_hashes invalid"
+                        if not all(isinstance(x, str) and bool(_SINGLE8_HEX_RE.match(x)) for x in fv):
+                            return False, "shingle_hashes invalid format"
+                        continue
+                    if fk == "minhash":
+                        # attach_shingles ka legit 64-uint32 minhash.
+                        if not isinstance(fv, list) or len(fv) > 64:
+                            return False, "minhash invalid"
+                        if not all(isinstance(x, int)
+                                   and not isinstance(x, bool)
+                                   and 0 <= x < 2 ** 32 for x in fv):
+                            return False, "minhash invalid format"
+                        continue
+                    if fk == "value":
+                        if not isinstance(fv, str):
+                            return False, f"bag {k}.value not str"
+                        if primary and isinstance(gate_fp, dict) and gate_fp.get("value") is not None and fv != gate_fp["value"]:
+                            return False, f"bag {k}.value disagrees with gate"
+                    elif fk == "kind":
+                        if not isinstance(fv, str):
+                            return False, f"bag {k}.kind not str"
+                        if primary and isinstance(gate_fp, dict) and gate_fp.get("kind") is not None and fv != gate_fp["kind"]:
+                            return False, f"bag {k}.kind disagrees with gate"
+                    elif fk == "version":
+                        if not isinstance(fv, str):
+                            return False, f"bag {k}.version not str"
+                        if primary and isinstance(gate_fp, dict) and gate_fp.get("version") is not None and fv != gate_fp["version"]:
+                            return False, f"bag {k}.version disagrees with gate"
+                    else:
+                        return False, f"unknown bag fp key {fk}"
+            elif k.endswith("_canon"):
+                if not isinstance(v, str):
+                    return False, f"bag {k} not str"
+                if k in ("script_canon", "hook_canon"):
+                    gate_canon = filled["_fp"].get(k)
+                    if gate_canon is None or v != gate_canon:
+                        return False, f"bag {k} disagrees with gate canon"
+            elif k in ("normalizer_version", "fingerprint_schema_version", "text_similarity_version"):
+                if not isinstance(v, str):
+                    return False, f"bag {k} not str"
+                gate_v = filled["_fp"].get(k)
+                if gate_v is not None and v != gate_v:
+                    return False, f"bag {k} disagrees with gate"
+            elif k == "shingle_hashes":
+                if not isinstance(v, list) or len(v) > 256:
+                    return False, "shingle_hashes invalid"
+                if not all(isinstance(x, str) and bool(_SINGLE8_HEX_RE.match(x)) for x in v):
+                    return False, "shingle_hashes invalid format"
+            else:
+                return False, f"unknown bag _fp key {k}"
+    return True, ""
+
+def _stored_fp(bag_fp, gate_fp):
+    """Persist hone wala _fp: aadhar gate fp; bag dim sirf tab jab
+    uska value gate value se mel khaye (tab shingle/minhash barkarar).
+    Mismatched/forged topic/metadata/structure dim gate roop mein
+    store hota hai — ledger poison nahi, legit reserve/commit flow
+    (bag title/topic se, kwargs subset) bhi nahi tootta."""
+    out = strip_canon_fp(dict(gate_fp or {}))
+    if isinstance(bag_fp, dict):
+        for k, v in bag_fp.items():
+            if not (isinstance(k, str) and k.endswith("_fingerprint")):
+                continue
+            gate_dim = out.get(k)
+            if (isinstance(v, dict) and isinstance(gate_dim, dict)
+                    and v.get("value") == gate_dim.get("value")):
+                out[k] = v
+    return out
+
+
+def _validate_state_shapes(state):
+    """Validate state collections shapes before any mutation."""
+    if not isinstance(state, dict):
+        return False, "state not dict"
+    if "noveltyEvents" in state and not isinstance(state["noveltyEvents"], list):
+        return False, "noveltyEvents not list"
+    if "posts" in state and not isinstance(state["posts"], list):
+        return False, "posts not list"
+    if "generation_jobs" in state and not isinstance(state["generation_jobs"], list):
+        return False, "generation_jobs not list"
+    for coll in ("posts", "generation_jobs"):
+        for item in state.get(coll) or []:
+            if not isinstance(item, dict):
+                return False, f"{coll} entry not dict"
+    # validate events entries are dicts with valid seq/event_id
+    for e in state.get("noveltyEvents") or []:
+        if not isinstance(e, dict):
+            return False, "event entry not dict"
+        if "seq" in e:
+            seq = e["seq"]
+            if isinstance(seq, bool) or not isinstance(seq, int) or seq < 0:
+                return False, "event seq invalid"
+        if "event_id" in e:
+            if not isinstance(e["event_id"], str):
+                return False, "event event_id not str"
+    return True, ""
+
+def _max_valid_seq(state):
+    """Max valid seq across events and ledger."""
+    max_seq = 0
+    for e in state.get("noveltyEvents") or []:
+        seq = e.get("seq")
+        if isinstance(seq, int) and not isinstance(seq, bool) and seq >= 0:
+            max_seq = max(max_seq, seq)
+    for e in state.get("noveltyLedger") or []:
+        seq = e.get("seq")
+        if isinstance(seq, int) and not isinstance(seq, bool) and seq >= 0:
+            max_seq = max(max_seq, seq)
+    return max_seq
+
 
 def gate(state, channel, script="", visual="", audio="", hook="", topic="",
          structure=None, title="", caption="", cta="", kind="",
@@ -268,6 +549,14 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
     # merge derivative_of into master_id if both given
     if derivative_of and not master_id:
         master_id = derivative_of
+    if not isinstance(master_id, str):
+        return _blocked_generic(detail="master_id must be str")
+    if _CONTROL_BIDI_RE.search(master_id):
+        return _blocked_generic(detail="master_id contains control/bidi chars")
+    if not isinstance(kind, str):
+        return _blocked_generic(detail="kind must be str")
+    if _CONTROL_BIDI_RE.search(kind):
+        return _blocked_generic(detail="kind contains control/bidi chars")
     try:
         filled = candidate(script, visual, audio, hook, topic, structure,
                            title, caption, cta, kind)
@@ -277,6 +566,11 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
                 "verdict": "NOVELTY_CHECK_BLOCKED", "allowed": False,
                 "policy_version": POLICY_VERSION,
                 "fingerprint_version": FP_SCHEMA_VERSION}
+
+    # validate state shapes first (fail closed)
+    ok, err = _validate_state_shapes(state)
+    if not ok:
+        return _bad_ledger()
 
     # check primary requirement for channel (fail closed)
     primary_missing = _channel_primary_missing(filled, channel)
@@ -408,6 +702,18 @@ def record(state, channel, job_id="", master_id="", derivative_of="", candidate_
                 "verdict": "NOVELTY_CHECK_BLOCKED", "allowed": False,
                 "policy_version": POLICY_VERSION,
                 "fingerprint_version": FP_SCHEMA_VERSION}
+    if _CONTROL_BIDI_RE.search(job_id):
+        return _blocked_generic(detail="job_id contains control/bidi chars")
+
+    # validate state shapes first (fail closed, no mutation)
+    ok, err = _validate_state_shapes(state)
+    if not ok:
+        return _bad_ledger()
+
+    # validate ledger shape before duplicate check
+    ok, err = _validate_ledger(state)
+    if not ok:
+        return _bad_ledger()
 
     # duplicate check before gate (idempotent retry)
     led = state.get("noveltyLedger") if isinstance(state, dict) else None
@@ -429,6 +735,10 @@ def record(state, channel, job_id="", master_id="", derivative_of="", candidate_
     # merge derivative_of into master_id
     if derivative_of and not master_id:
         master_id = derivative_of
+    if not isinstance(master_id, str):
+        return _blocked_generic(detail="master_id must be str")
+    if _CONTROL_BIDI_RE.search(master_id):
+        return _blocked_generic(detail="master_id contains control/bidi chars")
 
     r = gate(state, channel, master_id=master_id, **kw)
     if not r["ok"] and not (master_id and r.get("allowed_as_derivative")):
@@ -436,10 +746,22 @@ def record(state, channel, job_id="", master_id="", derivative_of="", candidate_
     if master_id and r.get("allowed_as_derivative"):
         r = {**r, "ok": True, "status": "derivative"}
 
-    if "noveltyEvents" in state and not isinstance(state["noveltyEvents"], list):
-        return _bad_ledger()
-    state.setdefault("noveltyEvents", [])
-    seq = len(state["noveltyEvents"]) + 1
+    # validate candidate_bag against gate-computed sigs/fps
+    ok, bagerr = _validate_candidate_bag(candidate_bag, r["sig"], channel, kw)
+    if not ok:
+        return _blocked_generic(detail=bagerr)
+
+    # compute new seq from max valid existing seq
+    seq = _max_valid_seq(state) + 1
+
+    # determine prior_event_id from last valid event
+    prior_event_id = None
+    events = state.get("noveltyEvents")
+    if events:
+        last = events[-1]
+        if isinstance(last, dict) and isinstance(last.get("event_id"), str):
+            prior_event_id = last["event_id"]
+
     event = {
         "event_id": str(uuid.uuid4()),
         "creative_id": str(uuid.uuid4()),
@@ -448,10 +770,9 @@ def record(state, channel, job_id="", master_id="", derivative_of="", candidate_
         "event_version": 1,
         "job_id": job_id,
         "master_id": master_id or None,
-        "candidate_fingerprint": strip_canon_fp(
-            (candidate_bag or {}).get("_fp") or r["sig"].get("_fp")),
-        "prior_event_id": (state["noveltyEvents"][-1].get("event_id")
-                           if state["noveltyEvents"] else None),
+        "candidate_fingerprint": _stored_fp(
+            (candidate_bag or {}).get("_fp"), r["sig"].get("_fp")),
+        "prior_event_id": prior_event_id,
         "reason_code": "DISTINCT",
         "reason_detail": "",
         "actor_type": "system",
@@ -459,6 +780,11 @@ def record(state, channel, job_id="", master_id="", derivative_of="", candidate_
         "payload_version": 1,
         "seq": seq,
     }
+
+    # atomic: validate everything before mutating
+    # (already validated: state shapes, ledger, bag, gate result)
+
+    state.setdefault("noveltyEvents", [])
     state["noveltyEvents"].append(event)
 
     # do NOT add derivative to ledger (doesn't consume slot)
@@ -469,7 +795,7 @@ def record(state, channel, job_id="", master_id="", derivative_of="", candidate_
                  **{k: v for k, v in r["sig"].items() if k != "_fp"},
                  **{k: v for k, v in _bag.items()
                     if k.endswith("_sig") and isinstance(v, str)},
-                 "_fp": strip_canon_fp(_bag.get("_fp") or r["sig"]["_fp"])}
+                 "_fp": _stored_fp(_bag.get("_fp"), r["sig"]["_fp"])}
         led.append(entry)
         if len(led) > MAX_LEGACY_LEDGER:
             del led[:-MAX_LEGACY_LEDGER]
@@ -487,4 +813,3 @@ def reserve_candidate(state, channel, **kw):
 def release_reservation(state, reservation_id):
     return {"ok": False, "status": "blocked",
             "wajah": "reservations not implemented in this bulk (next bulk)"}
-

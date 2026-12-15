@@ -28,9 +28,20 @@ NOTEBOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 MAX_RAW_RESPONSE = 64 * 1024 * 1024  # 64 MB
 MAX_JSON_RESPONSE = 2 * 1024 * 1024  # 2 MB
 MAX_JOB_JSON = 200_000
+MAX_JOB_DEPTH = 20
 MAX_ZIP_ENTRIES = 1000
 MAX_TOTAL_UNCOMPRESSED = 500 * 1024 * 1024  # 500 MB
+MAX_POLL_SECONDS = 2700
+MIN_AUDIO_BYTES = 10000
 _MAX_ERROR_ECHO = 300
+_VALID_ASCII = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+
+# Kaggle kernel status strings (documented in Kaggle API docs)
+_KNOWN_STATUSES = frozenset({
+    "complete", "completed", "error", "cancelled", "canceled",
+    "queued", "running", "pending", "unknown",
+})
 
 
 def _cap_text(t, limit=_MAX_ERROR_ECHO):
@@ -45,9 +56,9 @@ def _cap_text(t, limit=_MAX_ERROR_ECHO):
 def _valid_username(u):
     if not isinstance(u, str) or not u:
         return False
-    # strict slug: alphanumeric, hyphens, underscores
+    # strict ASCII slug: alphanumeric, hyphens, underscores only
     for ch in u:
-        if not (ch.isalnum() or ch in "_-"):
+        if ch not in _VALID_ASCII:
             return False
     return True
 
@@ -55,10 +66,13 @@ def _valid_username(u):
 def _valid_key(k):
     if not isinstance(k, str):
         return False
-    if not k.strip():
+    if not k:
         return False
-    if "\n" in k or "\r" in k:
-        return False
+    # ASCII printable, no whitespace/control
+    for ch in k:
+        o = ord(ch)
+        if o < 33 or o > 126:
+            return False
     return True
 
 
@@ -67,12 +81,16 @@ def _env_or_default(env):
 
 
 def configured(env=None):
-    env = _env_or_default(env)
-    if not isinstance(env, collections.abc.Mapping):
+    """Never crashes. Returns False on any anomaly."""
+    try:
+        env = _env_or_default(env)
+        if not isinstance(env, collections.abc.Mapping):
+            return False
+        u = env.get("KAGGLE_USERNAME")
+        k = env.get("KAGGLE_KEY")
+        return _valid_username(u) and _valid_key(k)
+    except Exception:
         return False
-    u = env.get("KAGGLE_USERNAME")
-    k = env.get("KAGGLE_KEY")
-    return _valid_username(u) and _valid_key(k)
 
 
 def _auth(env):
@@ -86,13 +104,54 @@ def _auth(env):
     return "Basic " + base64.b64encode(raw).decode()
 
 
+def _redact(msg, env):
+    """Redact raw username/key AND their base64 encoding."""
+    if not isinstance(msg, str):
+        return msg
+    for secret in (env.get("KAGGLE_KEY"), env.get("KAGGLE_USERNAME")):
+        if secret:
+            msg = msg.replace(str(secret), "[REDACTED]")
+    # Also redact base64 of "username:key"
+    try:
+        u = env.get("KAGGLE_USERNAME")
+        k = env.get("KAGGLE_KEY")
+        if _valid_username(u) and _valid_key(k):
+            raw = f"{u}:{k}".encode()
+            b64 = base64.b64encode(raw).decode()
+            msg = msg.replace(b64, "[REDACTED]")
+    except Exception:
+        pass
+    return msg
+
+
 def _sane_job(job):
     if not isinstance(job, dict):
         raise ValueError("job dict hona chahiye")
+    # Iterative walk: NaN/Infinity, lone surrogates, depth — recursion
+    # se pehle depth pakda jata hai (gehra nesting RecursionError nahi).
+    stack = [(job, 0)]
+    while stack:
+        v, depth = stack.pop()
+        if depth > MAX_JOB_DEPTH:
+            raise ValueError("job nesting bahut deep hai")
+        if isinstance(v, float):
+            if not math.isfinite(v):
+                raise ValueError("job mein NaN/Infinity nahi ho sakta")
+        elif isinstance(v, str):
+            for ch in v:
+                if 0xD800 <= ord(ch) <= 0xDFFF:
+                    raise ValueError("job mein surrogate pair nahi ho sakta")
+        elif isinstance(v, dict):
+            for key, x in v.items():
+                stack.append((key, depth + 1))
+                stack.append((x, depth + 1))
+        elif isinstance(v, list):
+            for x in v:
+                stack.append((x, depth + 1))
     try:
-        s = json.dumps(job, ensure_ascii=False)
-    except Exception:
-        raise ValueError("job serialize nahi hua")
+        s = json.dumps(job, ensure_ascii=False, allow_nan=False)
+    except (ValueError, TypeError) as e:
+        raise ValueError(f"job serialize nahi hua: {_cap_text(e)}")
     if len(s) > MAX_JOB_JSON:
         raise ValueError("job bahut bada hai")
     return True
@@ -114,7 +173,7 @@ def build_notebook(job):
         raise ValueError(f"notebook padhne mein problem: {_cap_text(e)}")
 
     jobs_src = "%%writefile jobs.json\n" + json.dumps(
-        {"jobs": [job]}, ensure_ascii=False)
+        {"jobs": [job]}, ensure_ascii=False, allow_nan=False)
     replaced = False
     for cell in cells:
         if not isinstance(cell, dict):
@@ -134,9 +193,68 @@ def build_notebook(job):
     if not replaced:
         raise ValueError("notebook mein jobs.json cell nahi mila")
     try:
-        return json.dumps(nb, ensure_ascii=False)
+        return json.dumps(nb, ensure_ascii=False, allow_nan=False)
     except Exception as e:
         raise ValueError(f"notebook serialize fail: {_cap_text(e)}")
+
+
+def _validate_request(env, method, path):
+    """Allowlist: exactly the three real Kaggle API routes.
+
+    - POST /kernels/push
+    - GET /kernels/status/<username>/channel-manager-ace-song
+    - GET /kernels/output?user_name=<username>&kernel_slug=channel-manager-ace-song
+
+    Query is strictly limited to exactly those two params, values must be
+    strict slugs. No extra params, fragments, CRLF, or "..".
+    """
+    if not isinstance(path, str) or not path:
+        return False
+    if not path.startswith("/"):
+        return False
+    if "\r" in path or "\n" in path:
+        return False
+    if "\x00" in path:
+        return False
+    if ".." in path:
+        return False
+
+    username = env.get("KAGGLE_USERNAME")
+    if not _valid_username(username):
+        return False
+
+    if method == "POST":
+        return path == "/kernels/push"
+
+    if method == "GET":
+        # Exact status path, no query
+        if path == f"/kernels/status/{username}/{KERNEL_SLUG}":
+            return True
+
+        # Output path with exactly two query params
+        prefix = "/kernels/output?"
+        if not path.startswith(prefix):
+            return False
+        query = path[len(prefix):]
+        if not query:
+            return False
+        parts = query.split("&")
+        if len(parts) != 2:
+            return False
+        params = {}
+        for part in parts:
+            if "=" not in part:
+                return False
+            k, v = part.split("=", 1)
+            if not k or not v:
+                return False
+            if k in params:
+                return False
+            params[k] = v
+        return (params.get("user_name") == username and
+                params.get("kernel_slug") == KERNEL_SLUG)
+
+    return False
 
 
 def _call(env, method, path, payload=None, opener=None, raw=False):
@@ -145,14 +263,23 @@ def _call(env, method, path, payload=None, opener=None, raw=False):
     if not _valid_username(env.get("KAGGLE_USERNAME")) or \
             not _valid_key(env.get("KAGGLE_KEY")):
         raise RuntimeError("Kaggle credentials galat hain")
-    if not isinstance(path, str) or not path.startswith("/") or \
-            method not in ("GET", "POST", "PUT", "DELETE"):
+    if not _validate_request(env, method, path):
         raise RuntimeError("request path/method galat hai")
     if opener is not None and not callable(opener):
         raise RuntimeError("opener callable nahi hai — network band")
     open_ = opener or urllib.request.urlopen
 
-    data = json.dumps(payload).encode() if payload is not None else None
+    if payload is not None:
+        if not isinstance(payload, (dict, list)):
+            raise RuntimeError("payload dict/list hona chahiye")
+        try:
+            data = json.dumps(payload, ensure_ascii=False,
+                              allow_nan=False).encode()
+        except (ValueError, TypeError) as e:
+            raise RuntimeError(f"payload serialize fail: {_cap_text(e)}")
+    else:
+        data = None
+
     req = urllib.request.Request(
         API + path, data=data, method=method,
         headers={"Authorization": _auth(env),
@@ -163,7 +290,7 @@ def _call(env, method, path, payload=None, opener=None, raw=False):
         with open_(req, timeout=120) as resp:
             body = resp.read(limit + 1)
     except Exception as e:
-        raise RuntimeError(f"network error: {_cap_text(e)}")
+        raise RuntimeError("network error: " + _redact(_cap_text(e), env))
 
     if len(body) > limit:
         raise RuntimeError("response bahut bada hai")
@@ -198,14 +325,17 @@ def push_kernel(env, job, opener=None):
     }
     out = _call(env, "POST", "/kernels/push", payload, opener=opener)
     if out.get("error"):
-        err = _cap_text(str(out["error"]))
-        # redact any credentials from message
-        for secret in (env.get("KAGGLE_KEY"), env.get("KAGGLE_USERNAME")):
-            if secret:
-                err = err.replace(str(secret), "[REDACTED]")
+        err = _redact(_cap_text(str(out["error"])), env)
         raise RuntimeError(f"Kaggle push fail: {err}")
-    if not isinstance(out, dict):
-        raise RuntimeError("Kaggle push response dict nahi hai")
+    # Success requires positive proof: Kaggle API returns a dict with
+    # "id" and/or "version" on success (documented in Kaggle API).
+    # If the actual API shape differs, this will fail loudly.
+    if not isinstance(out, dict) or not out:
+        raise RuntimeError("Kaggle push response khaali hai")
+    if "id" not in out and "version" not in out:
+        raise RuntimeError(
+            "Kaggle push response mein id/version nahi — "
+            "API shape badla? response=" + _cap_text(_redact(json.dumps(out), env)))
     return out
 
 
@@ -214,7 +344,12 @@ def kernel_status(env, opener=None):
         raise RuntimeError("KAGGLE credentials set nahi hain")
     path = f"/kernels/status/{env['KAGGLE_USERNAME']}/{KERNEL_SLUG}"
     out = _call(env, "GET", path, opener=opener)
-    return str(out.get("status") or "").lower()
+    status = str(out.get("status") or "").strip().lower()
+    if not status:
+        raise RuntimeError("Kaggle status response khaali hai")
+    if status not in _KNOWN_STATUSES:
+        raise RuntimeError(f"unknown Kaggle status: {_cap_text(status)}")
+    return status
 
 
 def download_output(env, opener=None):
@@ -227,14 +362,166 @@ def download_output(env, opener=None):
     return _call(env, "GET", path, opener=opener, raw=True)
 
 
-def _safe_zip_read(zf, name):
-    # reject traversal-like names
-    if not isinstance(name, str) or not name:
-        raise RuntimeError("zip entry name galat hai")
-    if "\x00" in name or ".." in name or "/" in name:
-        # We only use basename later, but still be strict
-        raise RuntimeError("zip entry name unsafe hai")
-    return zf.read(name)
+def _validate_wav(data):
+    """Strict WAV validation: RIFF/WAVE + fmt + data chunks, sane params,
+    data size matches file, minimum duration."""
+    if len(data) < 44:
+        return False, "too short"
+    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        return False, "not RIFF/WAVE"
+    riff_size = int.from_bytes(data[4:8], "little")
+    if riff_size + 8 != len(data):
+        return False, "RIFF size mismatch"
+    # Parse chunks
+    pos = 12
+    fmt = None
+    data_chunk = None
+    while pos + 8 <= len(data):
+        cid = data[pos:pos+4]
+        csize = int.from_bytes(data[pos+4:pos+8], "little")
+        if pos + 8 + csize > len(data):
+            return False, "chunk overruns file"
+        if cid == b"fmt ":
+            if fmt is not None:
+                return False, "duplicate fmt chunk"
+            fmt = data[pos+8:pos+8+csize]
+        elif cid == b"data":
+            if data_chunk is not None:
+                return False, "duplicate data chunk"
+            data_chunk = data[pos+8:pos+8+csize]
+        pos += 8 + csize + (csize & 1)  # pad byte
+    if fmt is None or data_chunk is None:
+        return False, "missing fmt/data chunk"
+    if len(fmt) < 16:
+        return False, "fmt chunk too small"
+    audio_format = int.from_bytes(fmt[0:2], "little")
+    channels = int.from_bytes(fmt[2:4], "little")
+    sample_rate = int.from_bytes(fmt[4:8], "little")
+    bits_per_sample = int.from_bytes(fmt[14:16], "little")
+    if audio_format == 0xFFFE and len(fmt) >= 40:  # WAVE_FORMAT_EXTENSIBLE
+        audio_format = int.from_bytes(fmt[24:26], "little")
+    if audio_format not in (1, 3):  # PCM ya IEEE float
+        return False, "non-PCM format"
+    if channels < 1 or channels > 8:
+        return False, "channels out of range"
+    if sample_rate < 8000 or sample_rate > 192000:
+        return False, "sample rate out of range"
+    if bits_per_sample not in (8, 16, 24, 32):
+        return False, "bits per sample out of range"
+    # Minimum duration: at least 1 second
+    bytes_per_sec = sample_rate * channels * (bits_per_sample // 8)
+    if bytes_per_sec <= 0:
+        return False, "zero byte rate"
+    duration = len(data_chunk) / bytes_per_sec
+    if duration < 1.0:
+        return False, "duration too short"
+    return True, "ok"
+
+
+def _validate_mp3(data):
+    """Strict MP3 validation: ID3 tag (optional) + MPEG frame sync +
+    sane frame header."""
+    pos = 0
+    # Skip ID3v2 tag if present
+    if len(data) >= 10 and data[:3] == b"ID3":
+        id3_size = ((data[6] & 0x7F) << 21 |
+                    (data[7] & 0x7F) << 14 |
+                    (data[8] & 0x7F) << 7 |
+                    (data[9] & 0x7F))
+        pos = 10 + id3_size
+        if pos + 4 > len(data):
+            return False, "ID3 tag overruns file"
+    # Find first MPEG frame sync (up to 64KB scan)
+    end = min(len(data) - 4, pos + 65536)
+    while pos < end:
+        if data[pos] == 0xFF and (data[pos+1] & 0xE0) == 0xE0:
+            b1 = data[pos+1]
+            b2 = data[pos+2]
+            b3 = data[pos+3]
+            version = (b1 >> 3) & 0x03
+            layer = (b1 >> 1) & 0x03
+            bitrate_idx = (b2 >> 4) & 0x0F
+            sample_rate_idx = (b2 >> 2) & 0x03
+            if version != 1 and layer != 0 and bitrate_idx not in (0, 15) \
+                    and sample_rate_idx != 3:
+                # Sane frame header found
+                return True, "ok"
+            pos += 1
+        else:
+            pos += 1
+    return False, "no MPEG frame sync found"
+
+
+def _validate_audio(member_name, data):
+    """Returns (ok, error_msg)."""
+    if len(data) < MIN_AUDIO_BYTES:
+        return False, f"artifact too small ({len(data)} bytes)"
+    lower = member_name.lower()
+    if lower.endswith(".wav"):
+        ok, msg = _validate_wav(data)
+        if not ok:
+            return False, f"WAV invalid: {msg}"
+    elif lower.endswith(".mp3"):
+        ok, msg = _validate_mp3(data)
+        if not ok:
+            return False, f"MP3 invalid: {msg}"
+    else:
+        return False, "unsupported audio extension"
+    return True, "ok"
+
+
+def _collect_zip_entries(zip_bytes):
+    """Stream zip entries, return list of (name, data) tuples.
+    Handles nested ace_out.zip. Rejects encrypted/corrupt entries.
+    Inner ace_out.zip members are identified by their original names
+    (no prefix); conflicts with outer members are detected as duplicates."""
+    blobs = []
+    seen_names = set()
+    budget = {"entries": 0, "bytes": 0}
+
+    def _process(zf, depth=0):
+        if depth > 2:
+            raise RuntimeError("ace_out.zip nesting bahut gehri hai")
+        infos = zf.infolist()
+        budget["entries"] += len(infos)
+        budget["bytes"] += sum(i.file_size for i in infos)
+        if budget["entries"] > MAX_ZIP_ENTRIES:
+            raise RuntimeError("zip mein bahut zyada entries hain")
+        if budget["bytes"] > MAX_TOTAL_UNCOMPRESSED:
+            raise RuntimeError("zip bahut bada hai (uncompressed)")
+        for info in infos:
+            name = info.filename
+            if not isinstance(name, str) or not name:
+                raise RuntimeError("zip entry name khaali hai")
+            if "\x00" in name:
+                raise RuntimeError("zip entry name mein null byte hai")
+            if ".." in name.split("/"):
+                raise RuntimeError(f"zip entry name unsafe: {name!r}")
+            if info.flag_bits & 0x1:
+                raise RuntimeError(f"zip entry encrypted: {name!r}")
+            if name in seen_names:
+                raise RuntimeError(f"duplicate zip entry: {name!r}")
+            seen_names.add(name)
+            try:
+                data = zf.read(info)
+            except zipfile.BadZipFile:
+                raise RuntimeError(f"zip entry corrupt: {name!r}")
+            except RuntimeError as e:
+                raise RuntimeError(f"zip entry read fail: {_cap_text(e)}")
+            blobs.append((name, data))
+            if name.endswith("ace_out.zip"):
+                try:
+                    with zipfile.ZipFile(io.BytesIO(data)) as iz:
+                        _process(iz, depth + 1)
+                except zipfile.BadZipFile:
+                    raise RuntimeError("inner ace_out.zip kharab hai")
+
+    try:
+        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as z:
+            _process(z)
+    except zipfile.BadZipFile:
+        raise RuntimeError("zip file kharab hai")
+    return blobs
 
 
 def extract_audio(zip_bytes, out_dir, job_id=None):
@@ -249,47 +536,46 @@ def extract_audio(zip_bytes, out_dir, job_id=None):
         raise ValueError("out_dir string nahi hai")
     if os.path.exists(out_dir) and os.path.islink(out_dir):
         raise RuntimeError("out_dir symlink nahi ho sakta")
-    os.makedirs(out_dir, exist_ok=True)
-    if os.path.islink(out_dir):
-        raise RuntimeError("out_dir symlink nahi ho sakta")
+    if os.path.exists(out_dir) and not os.path.isdir(out_dir):
+        raise RuntimeError("out_dir directory nahi hai")
+    # Do NOT create out_dir yet — validate everything first.
+    # Only create at the very end before writing.
 
-    blobs = []  # (name, data) outer + inner ace_out.zip
-    def _collect(zf):
-        infos = zf.infolist()
-        if len(infos) > MAX_ZIP_ENTRIES:
-            raise RuntimeError("zip mein bahut zyada entries hain")
-        if sum(i.file_size for i in infos) > MAX_TOTAL_UNCOMPRESSED:
-            raise RuntimeError("zip bahut bada hai (uncompressed)")
-        for info in infos:
-            name = info.filename
-            if not isinstance(name, str) or not name:
-                continue
-            if "\x00" in name:
-                raise RuntimeError("zip entry name mein null byte hai")
-            blobs.append((name, zf.read(info)))
-    try:
-        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as z:
-            _collect(z)
-            for name, data in list(blobs):
-                if name.endswith("ace_out.zip"):
-                    with zipfile.ZipFile(io.BytesIO(data)) as iz:
-                        _collect(iz)
-                    break
-    except zipfile.BadZipFile:
-        raise RuntimeError("zip file kharab hai")
+    blobs = _collect_zip_entries(zip_bytes)
 
-    manifest = None
-    members = {}
+    # Find manifests — reject duplicates with different content
+    manifests = []
     for name, data in blobs:
         if name.endswith("manifest.json"):
             try:
-                manifest = json.loads(data.decode("utf-8"))
+                m = json.loads(data.decode("utf-8"))
             except Exception:
-                raise RuntimeError("manifest JSON nahi hai")
-        elif name.lower().endswith((".wav", ".mp3")):
-            members.setdefault(name, data)
-    if not isinstance(manifest, dict):
+                raise RuntimeError(f"manifest JSON nahi hai: {name!r}")
+            if not isinstance(m, dict):
+                raise RuntimeError("manifest dict nahi hai")
+            manifests.append((name, m))
+    if not manifests:
         raise RuntimeError("Kaggle output mein manifest.json nahi")
+    # Reject duplicate manifests with different content
+    first_manifest = manifests[0][1]
+    for name, m in manifests[1:]:
+        if m != first_manifest:
+            raise RuntimeError(
+                f"duplicate manifest with different content: "
+                f"{manifests[0][0]!r} vs {name!r}")
+    manifest = first_manifest
+
+    # Collect audio members — reject duplicates (same name twice)
+    members = {}
+    for name, data in blobs:
+        lower = name.lower()
+        if lower.endswith((".wav", ".mp3")):
+            if name in members:
+                raise RuntimeError(f"duplicate audio member: {name!r}")
+            members[name] = data
+
+    if not members:
+        raise RuntimeError("zip mein koi audio file nahi")
 
     used_legacy = False
     jobs = manifest.get("jobs")
@@ -311,8 +597,8 @@ def extract_audio(zip_bytes, out_dir, job_id=None):
             if f:
                 files.append({"file": f, "bytes": t.get("bytes")})
         if not files:
-            # Purana asal manifest file naam nahi deta tha: sirf ek WAV
-            # ho tabhi wahi, zyada hon toh first-WAV guess band.
+            # Legacy fallback: ONLY if exactly one WAV exists.
+            # This preserves old behavior where manifest had no filenames.
             wavs = [n for n in members if n.lower().endswith(".wav")]
             if len(wavs) != 1:
                 raise RuntimeError("legacy manifest mein file naam nahi aur "
@@ -323,8 +609,18 @@ def extract_audio(zip_bytes, out_dir, job_id=None):
         if not isinstance(jobs, list) or not jobs:
             raise RuntimeError("manifest jobs[] khaali/galat hai")
         if job_id is not None:
+            # Strict type matching: int vs str vs bool must be exact
+            def _id_matches(j, jid):
+                jid_val = j.get("id")
+                if isinstance(jid, bool) or isinstance(jid_val, bool):
+                    return jid is jid_val
+                if isinstance(jid, int) and isinstance(jid_val, int):
+                    return jid == jid_val
+                if isinstance(jid, str) and isinstance(jid_val, str):
+                    return jid == jid_val
+                return False
             matches = [j for j in jobs if isinstance(j, dict)
-                       and str(j.get("id")) == str(job_id)]
+                       and _id_matches(j, job_id)]
             if len(matches) != 1:
                 raise RuntimeError(f"job_id {job_id!r} matched {len(matches)} jobs")
             selected = matches[0]
@@ -342,66 +638,119 @@ def extract_audio(zip_bytes, out_dir, job_id=None):
         if not isinstance(artifact_path, str) or not artifact_path:
             raise RuntimeError("file entry missing 'file' path")
         norm = artifact_path.replace("\\", "/").lstrip("/")
+        if not norm:
+            raise RuntimeError("artifact path khaali hai")
         if ".." in norm.split("/"):
             raise RuntimeError(f"unsafe artifact path: {artifact_path!r}")
+        # Exact member match first (preferred)
         if norm in members:
             return norm
+        # Then suffix match: path ending with "/" + norm
         suffix = [n for n in members if n.endswith("/" + norm)]
         if len(suffix) == 1:
             return suffix[0]
-        base = os.path.basename(norm)
-        cands = [n for n in members if os.path.basename(n) == base]
-        if len(cands) == 1:
-            return cands[0]
+        # NO basename guessing — too dangerous. Legacy fallback
+        # (manifest without filenames) is handled separately above.
         raise RuntimeError(f"artifact {artifact_path!r} exact zip member nahi mila")
 
-    paths, used_names = [], set()
+    # Validate ALL artifacts BEFORE writing anything
+    validated = []  # (member_name, data, base_name, final_path)
+    used_names = set()
     for artifact in files:
         if not isinstance(artifact, dict):
             raise RuntimeError("file entry must be a dict")
         member = _find(artifact.get("file"))
         data = members[member]
         hint = artifact.get("bytes")
-        if hint is not None and len(data) != hint:
-            raise RuntimeError(f"artifact {artifact.get('file')!r} size mismatch")
+        if hint is not None:
+            if not isinstance(hint, int) or isinstance(hint, bool):
+                raise RuntimeError("bytes hint integer hona chahiye")
+            if len(data) != hint:
+                raise RuntimeError(f"artifact {artifact.get('file')!r} size mismatch")
         base = os.path.basename(member)
+        if not base:
+            raise RuntimeError("artifact basename khaali hai")
         if base in used_names:
             raise RuntimeError(f"duplicate basename: {base}")
-        if len(data) <= 10000:
-            raise RuntimeError(f"artifact {base} too small")
-        if member.lower().endswith(".wav") and not (
-                data[:4] == b"RIFF" and data[8:12] == b"WAVE"):
-            raise RuntimeError(f"artifact {base} RIFF/WAVE nahi hai")
-        final = os.path.join(out_dir, base)
-        fd, tmp = tempfile.mkstemp(dir=out_dir, prefix=".wav_tmp_", suffix=".tmp")
-        try:
+        ok, err = _validate_audio(member, data)
+        if not ok:
+            raise RuntimeError(f"artifact {base}: {err}")
+        used_names.add(base)
+        validated.append((member, data, base))
+
+    # All validation passed — now write atomically.
+    # Create out_dir only now.
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+    except OSError as e:
+        raise RuntimeError(f"out_dir bana nahi sakte: {_cap_text(e)}")
+    if os.path.islink(out_dir):
+        raise RuntimeError("out_dir symlink nahi ho sakta")
+
+    paths = []
+    temp_files = []
+    backups = {}  # final -> backup path ya None (purani file na thi)
+    try:
+        for member, data, base in validated + [(None, None, "manifest.json")]:
+            final = os.path.join(out_dir, base)
+            if os.path.exists(final):
+                fd, bak = tempfile.mkstemp(dir=out_dir,
+                                           prefix=".audio_bak_", suffix=".tmp")
+                with os.fdopen(fd, "wb") as bf, open(final, "rb") as sf:
+                    bf.write(sf.read())
+                backups[final] = bak
+            else:
+                backups[final] = None
+        for member, data, base in validated:
+            final = os.path.join(out_dir, base)
+            fd, tmp = tempfile.mkstemp(dir=out_dir, prefix=".audio_tmp_",
+                                       suffix=".tmp")
+            temp_files.append(tmp)
             with os.fdopen(fd, "wb") as f:
                 f.write(data)
             os.replace(tmp, final)
-        except Exception:
+            temp_files.remove(tmp)
+            paths.append(final)
+
+        # Write manifest last
+        manifest_path = os.path.join(out_dir, "manifest.json")
+        fd, tmp = tempfile.mkstemp(dir=out_dir, prefix=".manifest_tmp_",
+                                   suffix=".tmp")
+        temp_files.append(tmp)
+        with os.fdopen(fd, "wb") as f:
+            f.write(json.dumps(manifest, ensure_ascii=False,
+                               allow_nan=False).encode())
+        os.replace(tmp, manifest_path)
+        temp_files.remove(tmp)
+    except Exception as e:
+        # Clean up any temp files and any files we wrote
+        for tmp in temp_files:
             try:
                 os.unlink(tmp)
             except OSError:
                 pass
-            raise RuntimeError("WAV likhne mein fail")
-        used_names.add(base)
-        paths.append(final)
+        # Rollback: nayi files hatao, purani backup se wapas rakho
+        for final, bak in backups.items():
+            try:
+                if bak is not None:
+                    os.replace(bak, final)
+                elif final in paths or os.path.basename(final) == "manifest.json":
+                    if os.path.exists(final):
+                        os.unlink(final)
+            except OSError:
+                pass
+        raise RuntimeError(f"output likhne mein fail: {_cap_text(e)}")
+    for bak in backups.values():
+        if bak is not None:
+            try:
+                os.unlink(bak)
+            except OSError:
+                pass
 
-    manifest_path = os.path.join(out_dir, "manifest.json")
-    fd, tmp = tempfile.mkstemp(dir=out_dir, prefix=".manifest_tmp_", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(json.dumps(manifest, ensure_ascii=False).encode())
-        os.replace(tmp, manifest_path)
-    except Exception:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise RuntimeError("manifest likhne mein fail")
     return {"status": "audio-ready", "audio_file": paths[0], "paths": paths,
             "job_id": selected.get("id"), "used_legacy_takes": used_legacy,
             "route": "kaggle-api", "manifest": manifest}
+
 
 def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
                  poll_seconds=60, max_seconds=2700):
@@ -420,7 +769,7 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
     except ValueError as e:
         return {"status": "error", "error": _cap_text(str(e))}
 
-    # validate numeric parameters
+    # validate numeric parameters with hard caps
     def _positive_finite(x):
         return isinstance(x, (int, float)) and not isinstance(x, bool) \
             and math.isfinite(x) and x > 0
@@ -430,6 +779,9 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
         return {"status": "error",
                 "error": "poll_seconds/max_seconds positive finite "
                          "number hone chahiye"}
+    # Hard caps
+    max_seconds = min(max_seconds, MAX_POLL_SECONDS)
+    poll_seconds = min(poll_seconds, max_seconds)
     if not callable(sleep):
         return {"status": "error",
                 "error": "sleep callable nahi hai"}
@@ -444,18 +796,19 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
             if status in ("error", "cancelled", "canceled"):
                 return {"status": "error",
                         "error": f"Kaggle run {_cap_text(status)}"}
+            if status not in ("queued", "running", "pending", "unknown"):
+                return {"status": "error",
+                        "error": f"unknown Kaggle status: {_cap_text(status)}"}
             if waited >= max_seconds:
                 return {"status": "error",
-                        "error": "Kaggle 45 minute seema paar — "
+                        "error": f"Kaggle max_seconds={max_seconds} seema paar — "
                                  "session auto-band, quota surakshit"}
-            sleep(poll_seconds)
-            waited += poll_seconds
+            # Cap sleep to not exceed max_seconds
+            sleep_amount = min(poll_seconds, max_seconds - waited)
+            sleep(sleep_amount)
+            waited += sleep_amount
         return extract_audio(download_output(env, opener=opener),
                              out_dir, job_id=job.get("id"))
     except Exception as e:
-        # redact secrets from exception text
-        msg = _cap_text(str(e))
-        for secret in (env.get("KAGGLE_KEY"), env.get("KAGGLE_USERNAME")):
-            if secret:
-                msg = msg.replace(str(secret), "[REDACTED]")
+        msg = _redact(_cap_text(str(e)), env)
         return {"status": "error", "error": f"Kaggle API: {msg}"}

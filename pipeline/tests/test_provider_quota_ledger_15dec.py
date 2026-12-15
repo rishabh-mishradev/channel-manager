@@ -22,9 +22,9 @@ class TestRecordUsage(unittest.TestCase):
 
     def test_ledger_not_dict_raises_typeerror(self):
         with self.assertRaises(TypeError):
-            provider_quota.record_usage(None, "route", 1)
+            provider_quota.record_usage(None, "kaggle", 1)
         with self.assertRaises(TypeError):
-            provider_quota.record_usage([], "route", 1)
+            provider_quota.record_usage([], "kaggle", 1)
 
     def test_route_invalid_raises_valueerror(self):
         with self.assertRaises(ValueError):
@@ -38,22 +38,22 @@ class TestRecordUsage(unittest.TestCase):
 
     def test_amount_invalid_raises_valueerror(self):
         with self.assertRaises(ValueError):
-            provider_quota.record_usage({}, "route", "1")
+            provider_quota.record_usage({}, "kaggle", "1")
         with self.assertRaises(ValueError):
-            provider_quota.record_usage({}, "route", 1.5)
+            provider_quota.record_usage({}, "kaggle", 1.5)
         with self.assertRaises(ValueError):
-            provider_quota.record_usage({}, "route", True)
+            provider_quota.record_usage({}, "kaggle", True)
         with self.assertRaises(ValueError):
-            provider_quota.record_usage({}, "route", 0)
+            provider_quota.record_usage({}, "kaggle", 0)
         with self.assertRaises(ValueError):
-            provider_quota.record_usage({}, "route", -1)
+            provider_quota.record_usage({}, "kaggle", -1)
 
     def test_corrupt_ledger_value_raises_and_unchanged(self):
         for bad_value in ("x", True, -1):
-            ledger = {"route": bad_value}
+            ledger = {"kaggle": bad_value}
             with self.assertRaises(ValueError):
-                provider_quota.record_usage(ledger, "route", 1)
-            self.assertEqual(ledger, {"route": bad_value})
+                provider_quota.record_usage(ledger, "kaggle", 1)
+            self.assertEqual(ledger, {"kaggle": bad_value})
 
         # Group route corrupt value
         ledger = {"hf_zerogpu": "x"}
@@ -67,10 +67,10 @@ class TestRecordUsage(unittest.TestCase):
             provider_quota.record_usage(ledger, "", 1)
         self.assertEqual(ledger, {})
         with self.assertRaises(ValueError):
-            provider_quota.record_usage(ledger, "route", 0)
+            provider_quota.record_usage(ledger, "kaggle", 0)
         self.assertEqual(ledger, {})
         with self.assertRaises(ValueError):
-            provider_quota.record_usage(ledger, "route", "1")
+            provider_quota.record_usage(ledger, "kaggle", "1")
         self.assertEqual(ledger, {})
 
     def test_non_group_route_only_itself(self):
@@ -86,9 +86,9 @@ class TestRecordUsage(unittest.TestCase):
 
 class TestCheckGroupAvailable(unittest.TestCase):
     def test_ledger_invalid_returns_false(self):
-        self.assertFalse(provider_quota.check_group_available(None, "route", 10))
-        self.assertFalse(provider_quota.check_group_available([], "route", 10))
-        self.assertFalse(provider_quota.check_group_available("x", "route", 10))
+        self.assertFalse(provider_quota.check_group_available(None, "kaggle", 10))
+        self.assertFalse(provider_quota.check_group_available([], "kaggle", 10))
+        self.assertFalse(provider_quota.check_group_available("x", "kaggle", 10))
 
     def test_route_invalid_returns_false(self):
         self.assertFalse(provider_quota.check_group_available({}, "", 10))
@@ -97,27 +97,27 @@ class TestCheckGroupAvailable(unittest.TestCase):
         self.assertFalse(provider_quota.check_group_available({}, ["x"], 10))
 
     def test_capacity_invalid_returns_false(self):
-        self.assertFalse(provider_quota.check_group_available({}, "route", "10"))
-        self.assertFalse(provider_quota.check_group_available({}, "route", True))
-        self.assertFalse(provider_quota.check_group_available({}, "route", 0))
-        self.assertFalse(provider_quota.check_group_available({}, "route", -1))
-        self.assertFalse(provider_quota.check_group_available({}, "route", 1.5))
+        self.assertFalse(provider_quota.check_group_available({}, "kaggle", "10"))
+        self.assertFalse(provider_quota.check_group_available({}, "kaggle", True))
+        self.assertFalse(provider_quota.check_group_available({}, "kaggle", 0))
+        self.assertFalse(provider_quota.check_group_available({}, "kaggle", -1))
+        self.assertFalse(provider_quota.check_group_available({}, "kaggle", 1.5))
 
     def test_corrupt_value_returns_false(self):
-        self.assertFalse(provider_quota.check_group_available({"route": "x"}, "route", 10))
-        self.assertFalse(provider_quota.check_group_available({"route": True}, "route", 10))
-        self.assertFalse(provider_quota.check_group_available({"route": -1}, "route", 10))
+        self.assertFalse(provider_quota.check_group_available({"kaggle": "x"}, "kaggle", 10))
+        self.assertFalse(provider_quota.check_group_available({"kaggle": True}, "kaggle", 10))
+        self.assertFalse(provider_quota.check_group_available({"kaggle": -1}, "kaggle", 10))
         self.assertFalse(provider_quota.check_group_available({"hf_zerogpu": "x"}, "hf_zerogpu", 10))
 
     def test_missing_counts_as_zero(self):
-        self.assertTrue(provider_quota.check_group_available({}, "route", 1))
+        self.assertTrue(provider_quota.check_group_available({}, "kaggle", 1))
         self.assertTrue(provider_quota.check_group_available({}, "hf_zerogpu", 1))
 
     def test_non_group_own_value(self):
-        ledger = {"route": 5}
-        self.assertTrue(provider_quota.check_group_available(ledger, "route", 10))
-        self.assertFalse(provider_quota.check_group_available(ledger, "route", 5))
-        self.assertFalse(provider_quota.check_group_available(ledger, "route", 4))
+        ledger = {"kaggle": 5}
+        self.assertTrue(provider_quota.check_group_available(ledger, "kaggle", 10))
+        self.assertFalse(provider_quota.check_group_available(ledger, "kaggle", 5))
+        self.assertFalse(provider_quota.check_group_available(ledger, "kaggle", 4))
 
     def test_group_total_sum_of_members(self):
         ledger = {"hf_zerogpu": 3}

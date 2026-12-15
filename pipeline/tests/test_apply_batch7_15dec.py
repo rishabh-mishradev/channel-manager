@@ -107,9 +107,12 @@ def main():
     ok("ramtech nakli path hold",
        rp.gate({"channel": "ramtech", "title": "Cafe",
                 "screenshot": "/nonexistent/shot.png"})["status"] == "hold")
+    _fd, _shot = tempfile.mkstemp(suffix=".png")
+    with os.fdopen(_fd, "wb") as _f:
+        _f.write(b"\x89PNG\r\n\x1a\n" + b"\x00" * 20)
     ok("ramtech asal file ok",
        rp.gate({"channel": "ramtech", "title": "Cafe",
-                "screenshot": __file__})["ok"])
+                "screenshot": _shot})["ok"])
     ok("ramtech 72h blocked",
        rp.gate({"channel": "ramtech", "title": "72 ghante mein live",
                 "screenshot": __file__})["status"] == "blocked")

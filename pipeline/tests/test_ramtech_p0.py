@@ -1,7 +1,14 @@
-import os, sys, datetime
+import os, sys, datetime, tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import ramtech_p0 as rp
+def _png():
+    # asal PNG fixture — .py file screenshot nahi mani jayegi (magic bytes gate)
+    fd, path = tempfile.mkstemp(suffix=".png")
+    with os.fdopen(fd, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + b"\x00" * 20)
+    return path
 def main():
+    shot = _png()
     # 72 claim
     assert not rp.CLAIM_72.search(rp.strip_72_claim("72 ghante mein site live"))
     src = open(os.path.join(os.path.dirname(__file__),"..","reel_factory.py"),encoding="utf-8").read()
@@ -9,13 +16,13 @@ def main():
     # mockup HOLD concept alag
     g = rp.gate({"channel":"ramtech","title":"Cafe demo"})
     assert not g["ok"] and g["status"]=="hold", g
-    assert rp.gate({"channel":"ramtech","title":"Cafe","real_demo":True,"screenshot":__file__})["ok"]
+    assert rp.gate({"channel":"ramtech","title":"Cafe","real_demo":True,"screenshot":shot})["ok"]
     # privacy gate
     g = rp.gate({"channel":"ramtech","title":"call 9876543210","real_demo":True})
     assert not g["ok"] and "phone" in g["wajah"], g
     # Defect3: privacy_masked flag akela kaafi nahi, asal PII = blocked
     assert not rp.gate({"channel":"ramtech","title":"call 9876543210","real_demo":True,"privacy_masked":True})["ok"]
-    assert rp.gate({"channel":"ramtech","title":rp.mask_text("call 9876543210"),"real_demo":True,"privacy_masked":True,"screenshot":__file__})["ok"]
+    assert rp.gate({"channel":"ramtech","title":rp.mask_text("call 9876543210"),"real_demo":True,"privacy_masked":True,"screenshot":shot})["ok"]
     assert "9876543210" not in rp.mask_text("call 9876543210 a@b.com")
     # 72 gate
     assert not rp.gate({"channel":"ramtech","title":"72 ghante mein live","real_demo":True})["ok"]
@@ -28,7 +35,8 @@ def main():
     assert rp.ledger_check(st, topic="naya")["ok"]
     # weekly 6 seed, duplicate nahi, sab HOLD concept
     st={"posts":[]}; seeded=rp.weekly_seed(st, datetime.date(2026,12,14))
-    assert len(seeded)==12  # 6 topic x 2 platform alag (15 Dec faisla) and rp.weekly_seed(st, datetime.date(2026,12,14))==[]
+    assert len(seeded)==12  # 6 topic x 2 platform alag (15 Dec faisla)
+    assert rp.weekly_seed(st, datetime.date(2026,12,14))==[]  # duplicate seed nahi
     assert all(p["generation_status"]=="hold" and p["concept_only"] for p in st["posts"])
     assert len({p["topic"] for p in st["posts"]})==6
     # approval fingerprint

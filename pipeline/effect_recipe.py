@@ -1,13 +1,24 @@
-"""FrameWala Effect Recipe Engine (ChatGPT plan amal, 14 Dec).
+"""FrameWala Effect Recipe Engine (hardened).
 
-Har category mein 1000+ combo: effect x transition x thumbnail x
+Category mein 1000+ combo: effect x transition x thumbnail x
 song_mood x hook x pacing. Last-60 cooldown per category — pichhli
 60 reel (usi category) ka combo dobara nahi. Persistent history
 state["framewalaHistory"] mein rehti hai; performance snapshots
 state["framewalaSnapshots"] mein, achha chalne wala style zyada
 chuna jata hai. System hi banata hai, haath se reel nahi.
+
+Hardening fixes:
+- strict history/recipe/snapshot validation (allowlists, full axes,
+  combo_key consistency, no unknown keys)
+- line_variant allowed in recipe/history, validated int 0..5
+- secret scrubbing for trend_blueprint (colon/equals, tokens, URL userinfo)
+- bidi/invisible control stripping (keeps Devanagari + ZWJ)
+- no fake zeros for missing metrics
+- per-snapshot score cap and combo_key dedupe in category_scores
+- duplicate source detection in validate_recipe_manifest
+- safe handling of evil inputs (always ValueError or problems list)
 """
-import hashlib, json, math, re, time
+import hashlib, json, math, re, time, os
 
 # Internal canonical copies (tamper-proof)
 _CATEGORIES = ["animation_2d", "lyric_typography", "pencil_art",
@@ -34,6 +45,31 @@ CATEGORIES = list(_CATEGORIES)
 AXES = {k: list(v) for k, v in _AXES.items()}
 COOLDOWN = _COOLDOWN
 
+# Allowed keys
+# framewala_variety ka full pick dict bhi history entry banta hai
+# (label/reference/lines/line_variants) — asal caller shape, validated
+_HISTORY_ALLOWED = set(_AXES.keys()) | {"category", "style", "combo_key",
+                                         "recipe", "line_variant", "at",
+                                         "cooldown_ok", "unique",
+                                         "trend", "blueprint",
+                                         "label", "reference",
+                                         "lines", "line_variants"}
+_RECIPE_ALLOWED = set(_AXES.keys()) | {"category", "style", "combo_key",
+                                       "cooldown_ok", "unique",
+                                       "trend", "blueprint",
+                                       "line_variant"}
+_SNAPSHOT_ALLOWED = {"combo_key", "category", "views", "likes", "shares",
+                      "retention", "at"}
+_ASSET_ALLOWED = {"path", "file", "role"}
+_ROLE_RE = re.compile(r'^[a-zA-Z][a-zA-Z0-9_]{0,19}$')
+
+# Bidi / invisible control characters (excluding ZWJ U+200D)
+_BIDI_CONTROLS = {
+    0x200B, 0x200C, 0x200E, 0x200F, 0x202A, 0x202B,
+    0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068,
+    0x2069, 0xFEFF,
+}
+
 
 def _is_str(s):
     return type(s) is str
@@ -58,6 +94,84 @@ def _valid_hex(h):
     return _is_str(h) and len(h) == 16 and all(c in '0123456789abcdef' for c in h)
 
 
+def _safe_get(d, key, default=None):
+    try:
+        return d.get(key, default)
+    except Exception:
+        raise ValueError("Invalid dict access")
+
+
+def _safe_contains(d, key):
+    try:
+        return key in d
+    except Exception:
+        raise ValueError("Invalid dict membership")
+
+
+def _safe_keys(d):
+    try:
+        return list(d.keys())
+    except Exception:
+        raise ValueError("Invalid dict iteration")
+
+
+def _reject_unknown(d, allowed, context):
+    for k in _safe_keys(d):
+        if not _is_str(k) or k not in allowed:
+            raise ValueError(f"Unknown {context} key: {k!r}")
+
+
+def _validate_meta_keys(d, context):
+    """Validate cooldown_ok/unique (bool) and trend/blueprint (string)."""
+    for key in ("cooldown_ok", "unique"):
+        if _safe_contains(d, key):
+            val = _safe_get(d, key)
+            if type(val) is not bool:
+                raise ValueError(f"{context} {key} must be bool")
+    for key in ("trend", "blueprint"):
+        if _safe_contains(d, key):
+            val = _safe_get(d, key)
+            _check_str(val, f"{context} {key}", 500, allow_empty=True)
+            # reject bidi/invisible controls
+            if any(ord(ch) in _BIDI_CONTROLS for ch in val):
+                raise ValueError(f"{context} {key} contains bidi/invisible controls")
+
+
+def _validate_line_variant(d, context):
+    """line_variant must be int (not bool) in [0, 5] when present."""
+    if _safe_contains(d, "line_variant"):
+        val = _safe_get(d, "line_variant")
+        if isinstance(val, bool) or not isinstance(val, int) or not 0 <= val < 6:
+            raise ValueError(f"{context} line_variant must be int in [0,5]")
+
+
+def _validate_pick_fields(entry):
+    """framewala_variety pick ke label/reference/lines/line_variants
+    bounded + safe hon — unknown-key sakhti barkarar, asal caller chale."""
+    for key in ("label", "reference"):
+        if _safe_contains(entry, key):
+            val = _safe_get(entry, key)
+            _check_str(val, f"history {key}", 100, allow_empty=True)
+            if any(ord(ch) in _BIDI_CONTROLS for ch in val):
+                raise ValueError(f"history {key} contains bidi/invisible controls")
+    if _safe_contains(entry, "lines"):
+        lines = _safe_get(entry, "lines")
+        if not isinstance(lines, (list, tuple)) or len(lines) > 20:
+            raise ValueError("history lines must be list of <=20 strings")
+        for line in lines:
+            _check_str(line, "history line", 500, allow_empty=True)
+    if _safe_contains(entry, "line_variants"):
+        variants = _safe_get(entry, "line_variants")
+        if not isinstance(variants, (list, tuple)) or len(variants) > 10:
+            raise ValueError("history line_variants must be list of <=10")
+        for variant in variants:
+            if not isinstance(variant, (list, tuple)) or len(variant) > 20:
+                raise ValueError("history line_variant entry must be list of <=20")
+            for line in variant:
+                _check_str(line, "history line_variant line", 500,
+                           allow_empty=True)
+
+
 def _parse_history_entry(entry):
     """Return (kind, style, combo_key, axes, recomputed)."""
     if _is_str(entry):
@@ -66,52 +180,91 @@ def _parse_history_entry(entry):
         if _valid_hex(entry):
             return ('key', None, entry, None, None)
         raise ValueError("Invalid history string entry")
-    if isinstance(entry, dict):
-        for k in entry:
-            if not _is_str(k):
-                raise ValueError("History dict keys must be strings")
-        style = entry.get('style')
-        cat = entry.get('category')
-        if style is not None and cat is not None and style != cat:
-            raise ValueError("category and style disagree")
-        chosen = style if style is not None else cat
-        if chosen is not None and chosen not in _CATEGORIES:
-            raise ValueError("Unknown category/style")
-        ck = entry.get('combo_key')
-        if ck is not None and not _valid_hex(ck):
-            raise ValueError("Invalid combo_key")
-        axes = {}
-        any_axis = False
+    if not isinstance(entry, dict):
+        raise ValueError("Invalid history entry")
+
+    _reject_unknown(entry, _HISTORY_ALLOWED, "history")
+    _validate_meta_keys(entry, "history")
+    _validate_line_variant(entry, "history")
+    _validate_pick_fields(entry)
+
+    style = _safe_get(entry, 'style')
+    cat = _safe_get(entry, 'category')
+    if style is not None and cat is not None and style != cat:
+        raise ValueError("category and style disagree")
+    chosen = style if style is not None else cat
+    if chosen is not None and chosen not in _CATEGORIES:
+        raise ValueError("Unknown category/style")
+
+    ck = _safe_get(entry, 'combo_key')
+    if ck is not None and not _valid_hex(ck):
+        raise ValueError("Invalid combo_key")
+
+    axes = {}
+    for axis in _AXES:
+        if _safe_contains(entry, axis):
+            val = _safe_get(entry, axis)
+            if val not in _AXES[axis]:
+                raise ValueError(f"Invalid {axis}")
+            axes[axis] = val
+
+    # nested recipe
+    nested = _safe_get(entry, 'recipe')
+    if nested is not None:
+        if not isinstance(nested, dict):
+            raise ValueError("recipe must be a dict")
+        _reject_unknown(nested, _HISTORY_ALLOWED, "nested recipe")
+        _validate_meta_keys(nested, "nested recipe")
+        _validate_line_variant(nested, "nested recipe")
+        nstyle = _safe_get(nested, 'style')
+        ncat = _safe_get(nested, 'category')
+        if nstyle is not None and ncat is not None and nstyle != ncat:
+            raise ValueError("Nested category/style disagree")
+        nchosen = nstyle if nstyle is not None else ncat
+        if nchosen is not None and nchosen not in _CATEGORIES:
+            raise ValueError("Unknown nested category/style")
+        if chosen is not None and nchosen is not None and chosen != nchosen:
+            raise ValueError("Nested category disagrees with top-level")
+        if chosen is None and nchosen is not None:
+            chosen = nchosen
+        naxes = {}
         for axis in _AXES:
-            if axis in entry:
-                any_axis = True
-                val = entry[axis]
+            if _safe_contains(nested, axis):
+                val = _safe_get(nested, axis)
                 if val not in _AXES[axis]:
-                    raise ValueError(f"Invalid {axis}")
-                axes[axis] = val
-        if any_axis and chosen is None:
+                    raise ValueError(f"Invalid nested {axis}")
+                naxes[axis] = val
+        for axis, val in naxes.items():
+            if axis in axes and axes[axis] != val:
+                raise ValueError("Nested axis disagrees with top-level")
+            axes.setdefault(axis, val)
+        nck = _safe_get(nested, 'combo_key')
+        if nck is not None:
+            if not _valid_hex(nck):
+                raise ValueError("Invalid nested combo_key")
+            if ck is not None and nck != ck:
+                raise ValueError("Nested combo_key mismatch")
+            if ck is None:
+                ck = nck
+
+    if axes:
+        if len(axes) != len(_AXES):
+            raise ValueError("Partial axes not allowed")
+        if chosen is None:
             raise ValueError("Axes present without category/style")
+        candidate = {"category": chosen}
+        candidate.update(axes)
+        recomputed = recipe_key(candidate)
+        if ck is not None and recomputed != ck:
+            raise ValueError("combo_key does not match recomputed")
+        if ck is None:
+            ck = recomputed
+    else:
         recomputed = None
-        if any_axis and chosen is not None and all(axis in axes for axis in _AXES):
-            candidate = {"category": chosen}
-            candidate.update(axes)
-            recomputed = recipe_key(candidate)
-            if ck is not None and recomputed != ck:
-                raise ValueError("combo_key does not match recomputed")
-        nested = entry.get('recipe')
-        if nested is not None:
-            if not isinstance(nested, dict):
-                raise ValueError("recipe must be a dict")
-            nck = nested.get('combo_key')
-            if nck is not None:
-                if not _valid_hex(nck):
-                    raise ValueError("Invalid nested combo_key")
-                if ck is not None and nck != ck:
-                    raise ValueError("Nested combo_key mismatch")
         if chosen is None and ck is None:
             raise ValueError("History dict missing category/style and combo_key")
-        return ('dict', chosen, ck, axes, recomputed)
-    raise ValueError("Invalid history entry")
+
+    return ('dict', chosen, ck, axes, recomputed)
 
 
 def _validate_history(history):
@@ -127,29 +280,39 @@ def _validate_history(history):
 def _validate_recipe(recipe, require_all_axes=False):
     if not isinstance(recipe, dict):
         raise ValueError("recipe must be dict")
-    for k in recipe:
-        if not _is_str(k):
-            raise ValueError("recipe keys must be strings")
-    style = recipe.get('style')
-    cat = recipe.get('category')
+    _reject_unknown(recipe, _RECIPE_ALLOWED, "recipe")
+    _validate_meta_keys(recipe, "recipe")
+    _validate_line_variant(recipe, "recipe")
+
+    style = _safe_get(recipe, 'style')
+    cat = _safe_get(recipe, 'category')
     if style is not None and cat is not None and style != cat:
         raise ValueError("category and style disagree")
     chosen = style if style is not None else cat
     if chosen not in _CATEGORIES:
         raise ValueError("Unknown category/style")
-    ck = recipe.get('combo_key')
+
+    ck = _safe_get(recipe, 'combo_key')
     if ck is not None and not _valid_hex(ck):
         raise ValueError("Invalid combo_key")
+
     axes = {}
     for axis in _AXES:
-        if axis in recipe:
-            val = recipe[axis]
+        if _safe_contains(recipe, axis):
+            val = _safe_get(recipe, axis)
             if val not in _AXES[axis]:
                 raise ValueError(f"Invalid {axis}")
             axes[axis] = val
+
+    if ck is not None and len(axes) != len(_AXES):
+        raise ValueError("combo_key requires all six axes")
+
     if require_all_axes:
         if len(axes) != len(_AXES):
             raise ValueError("all six axes required")
+        if ck is None:
+            raise ValueError("combo_key required")
+
     recomputed = None
     if len(axes) == len(_AXES):
         candidate = {"category": chosen}
@@ -157,8 +320,7 @@ def _validate_recipe(recipe, require_all_axes=False):
         recomputed = recipe_key(candidate)
         if ck is not None and recomputed != ck:
             raise ValueError("combo_key does not match recomputed")
-        if require_all_axes and ck is None:
-            raise ValueError("combo_key required")
+
     return chosen, ck, axes, recomputed
 
 
@@ -172,11 +334,19 @@ def combo_count():
 def recipe_key(r):
     if not isinstance(r, dict):
         raise ValueError("recipe must be dict")
-    if r.get("category") not in _CATEGORIES:
+    _reject_unknown(r, _RECIPE_ALLOWED, "recipe")
+    style = _safe_get(r, 'style')
+    cat = _safe_get(r, 'category')
+    if style is not None and cat is not None and style != cat:
+        raise ValueError("category and style disagree")
+    chosen = style if style is not None else cat
+    if chosen not in _CATEGORIES:
         raise ValueError("invalid category")
-    data = {"category": r["category"]}
+    data = {"category": chosen}
     for axis in _AXES:
-        val = r.get(axis)
+        if not _safe_contains(r, axis):
+            raise ValueError(f"missing {axis}")
+        val = _safe_get(r, axis)
         if val not in _AXES[axis]:
             raise ValueError(f"invalid {axis}")
         data[axis] = val
@@ -213,7 +383,6 @@ def pick_recipe(history=None, category=None, seed="", snapshots=None):
 
     recent = []
     for kind, style, ck, axes, recomputed in parsed_hist:
-        # Include style/dict entries that match the category, and always include key-only entries.
         if kind == 'key':
             belongs = True
         elif kind == 'style':
@@ -221,7 +390,7 @@ def pick_recipe(history=None, category=None, seed="", snapshots=None):
         elif kind == 'dict':
             belongs = (style == category)
         else:
-            belongs = False  # unknown kind, ignore
+            belongs = False
         if belongs:
             recent.append((kind, style, ck, axes, recomputed))
             if len(recent) > _COOLDOWN:
@@ -235,10 +404,8 @@ def pick_recipe(history=None, category=None, seed="", snapshots=None):
             elif ck is not None:
                 banned.add(ck)
         elif kind == 'key':
-            # For key-only history, ban the combo_key directly.
             if ck is not None:
                 banned.add(ck)
-        # style entries are not directly banned (they are category-level)
 
     seed_eff = seed or "framewala"
     for counter in range(10000):
@@ -251,19 +418,40 @@ def pick_recipe(history=None, category=None, seed="", snapshots=None):
 
 
 def _scrub_secrets(text):
-    text = re.sub(r'(token\s*=\s*)\S+', r'\1[redacted]', text, flags=re.I)
-    text = re.sub(r'(api_key\s*=\s*)\S+', r'\1[redacted]', text, flags=re.I)
-    text = re.sub(r'(secret\s*=\s*)\S+', r'\1[redacted]', text, flags=re.I)
-    text = re.sub(r'(password\s*=\s*)\S+', r'\1[redacted]', text, flags=re.I)
-    text = re.sub(r'\bbearer\s+\S+', 'bearer [redacted]', text, flags=re.I)
+    # colon and equals forms
+    text = re.sub(r'(?i)(api_key|apikey|secret|password|token|access_token)\s*[:=]\s*\S+',
+                  r'\1: [redacted]', text)
+    # bearer
+    text = re.sub(r'(?i)\bbearer\s+\S+', 'bearer [redacted]', text)
+    # common token prefixes — replace whole token
+    text = re.sub(r'\b(?:ghp_|gsk_|AIza|sk-|xoxb-|xoxp-)\S+',
+                  '[redacted]', text)
+    # telegram bot tokens (digits:alphanum)
+    text = re.sub(r'\b\d{6,10}:[A-Za-z0-9_-]{20,}\b', '[redacted]', text)
+    # URL userinfo
+    text = re.sub(r'(?i)(https?://)[^/\s:@]+:[^/\s@]+@',
+                  r'\1[redacted]@', text)
     return text
+
+
+def _strip_invisible(text):
+    # remove bidi and zero-width except U+200D (ZWJ)
+    out = []
+    for ch in text:
+        o = ord(ch)
+        if o in (0x200B, 0x200C, 0x200E, 0x200F, 0x202A, 0x202B,
+                 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068,
+                 0x2069, 0xFEFF):
+            continue
+        out.append(ch)
+    return ''.join(out)
 
 
 def trend_blueprint(trend):
     _check_str(trend, "trend", 200, allow_empty=False, blank_ok=False)
     scrubbed = _scrub_secrets(trend)
+    scrubbed = _strip_invisible(scrubbed)
 
-    # Keyword mapping (exact tokens, case-sensitive? assume lower as per examples)
     keyword_map = {
         "haldi": "haldi_edit",
         "wedding": "wedding_cinematic",
@@ -286,73 +474,62 @@ def trend_blueprint(trend):
     negators_post = {"nahi", "mat"}
     negator_na = "na"
 
-    # Tokenize by word boundaries (alphanumeric sequences)
     tokens = re.findall(r'[a-z0-9]+', scrubbed.lower())
 
-    # Record keyword positions
-    keyword_positions = []  # list of (index, word, category)
+    keyword_positions = []
     for i, token in enumerate(tokens):
         if token in keyword_map:
             keyword_positions.append((i, token, keyword_map[token]))
 
-    # Record negator positions
-    negator_positions = [i for i, token in enumerate(tokens) if token in negators_pre | negators_post | {negator_na}]
+    negator_positions = [i for i, token in enumerate(tokens)
+                         if token in negators_pre | negators_post | {negator_na}]
 
     negated_keyword_indices = set()
 
-    # Process each negator
     for idx in negator_positions:
         neg_word = tokens[idx]
         target = None
         if neg_word in negators_pre:
-            # Look forward within distance 2 (positions idx+1, idx+2)
-            for j in range(idx+1, min(idx+3, len(tokens))):
+            for j in range(idx + 1, min(idx + 3, len(tokens))):
                 if j in [k for k, _, _ in keyword_positions]:
                     target = j
                     break
         elif neg_word in negators_post:
-            # Look backward within distance 2 (positions idx-1, idx-2)
-            for j in range(idx-1, max(idx-3, -1), -1):
+            for j in range(idx - 1, max(idx - 3, -1), -1):
                 if j in [k for k, _, _ in keyword_positions]:
                     target = j
                     break
         elif neg_word == negator_na:
-            # Prefer previous if exists within 2, else next
-            # Check previous first
             prev_found = None
-            for j in range(idx-1, max(idx-3, -1), -1):
+            for j in range(idx - 1, max(idx - 3, -1), -1):
                 if j in [k for k, _, _ in keyword_positions]:
                     prev_found = j
                     break
             if prev_found is not None:
                 target = prev_found
             else:
-                # Check next
-                for j in range(idx+1, min(idx+3, len(tokens))):
+                for j in range(idx + 1, min(idx + 3, len(tokens))):
                     if j in [k for k, _, _ in keyword_positions]:
                         target = j
                         break
-
         if target is not None:
             negated_keyword_indices.add(target)
 
-    # Find first non-negated keyword in token order
     cat = "before_after"
-    # Sort keyword_positions by index and pick first not negated
     for idx, word, category in sorted(keyword_positions, key=lambda x: x[0]):
         if idx not in negated_keyword_indices:
             cat = category
             break
 
-    # Build result exactly as specified
     r = pick_recipe([], category=cat, seed="trend:" + scrubbed[:80])
     r["trend"] = scrubbed
     r["blueprint"] = f"{cat}: {r['effect']} + {r['transition']}, thumbnail {r['thumbnail']}, song {r['song_mood']}, hook {r['hook']}, pacing {r['pacing']}"
     return r
 
+
 def _normalize_metric_value(value, name, is_retention=False):
     if value is None:
-        return 0.0 if is_retention else 0
+        return None
     if is_retention:
         if type(value) in (int, float) and not isinstance(value, bool):
             val = float(value)
@@ -366,21 +543,68 @@ def _normalize_metric_value(value, name, is_retention=False):
         raise ValueError(f"{name} must be int in [0, 10^12]")
 
 
+def _validate_snapshot_entry(s):
+    if not isinstance(s, dict):
+        raise ValueError("snapshot entry must be dict")
+    _reject_unknown(s, _SNAPSHOT_ALLOWED, "snapshot")
+    ck = _safe_get(s, 'combo_key')
+    if not _valid_hex(ck):
+        raise ValueError("Invalid snapshot combo_key")
+    cat = _safe_get(s, 'category')
+    if cat not in _CATEGORIES:
+        raise ValueError("Unknown snapshot category")
+    views = _safe_get(s, 'views')
+    likes = _safe_get(s, 'likes')
+    shares = _safe_get(s, 'shares')
+    retention = _safe_get(s, 'retention')
+    at = _safe_get(s, 'at')
+    if views is not None:
+        if type(views) is not int or isinstance(views, bool) or views < 0 or views > 10**12:
+            raise ValueError("Invalid views")
+    if likes is not None:
+        if type(likes) is not int or isinstance(likes, bool) or likes < 0 or likes > 10**12:
+            raise ValueError("Invalid likes")
+    if shares is not None:
+        if type(shares) is not int or isinstance(shares, bool) or shares < 0 or shares > 10**12:
+            raise ValueError("Invalid shares")
+    if retention is not None:
+        if (type(retention) not in (int, float)) or isinstance(retention, bool) or not math.isfinite(float(retention)) or not (0.0 <= float(retention) <= 1.0):
+            raise ValueError("Invalid retention")
+    if at is not None:
+        if type(at) is not int or isinstance(at, bool):
+            raise ValueError("Invalid at timestamp")
+    if views is not None:
+        if likes is not None and likes > views:
+            raise ValueError("likes cannot exceed views")
+        if shares is not None and shares > views:
+            raise ValueError("shares cannot exceed views")
+
+
 def record_snapshot(state, recipe, metrics):
     if not isinstance(state, dict):
         raise ValueError("state must be dict")
-    if "framewalaSnapshots" in state:
+    if _safe_contains(state, "framewalaSnapshots"):
         if not isinstance(state["framewalaSnapshots"], list):
             raise ValueError("framewalaSnapshots must be list")
-        category_scores(state["framewalaSnapshots"])
-    cat, ck, _axes, _rc = _validate_recipe(recipe, require_all_axes=False)
+        for s in state["framewalaSnapshots"]:
+            _validate_snapshot_entry(s)
+
+    cat, ck, _axes, _rc = _validate_recipe(recipe, require_all_axes=True)
 
     if not isinstance(metrics, dict):
         raise ValueError("metrics must be dict")
-    views = _normalize_metric_value(metrics.get("views"), "views")
-    likes = _normalize_metric_value(metrics.get("likes"), "likes")
-    shares = _normalize_metric_value(metrics.get("shares"), "shares")
-    retention = _normalize_metric_value(metrics.get("retention"), "retention", is_retention=True)
+    _reject_unknown(metrics, {"views", "likes", "shares", "retention"}, "metrics")
+
+    views = _normalize_metric_value(_safe_get(metrics, 'views'), "views")
+    likes = _normalize_metric_value(_safe_get(metrics, 'likes'), "likes")
+    shares = _normalize_metric_value(_safe_get(metrics, 'shares'), "shares")
+    retention = _normalize_metric_value(_safe_get(metrics, 'retention'), "retention", is_retention=True)
+
+    if views is not None:
+        if likes is not None and likes > views:
+            raise ValueError("likes cannot exceed views")
+        if shares is not None and shares > views:
+            raise ValueError("shares cannot exceed views")
 
     snap = {
         "combo_key": ck,
@@ -391,7 +615,7 @@ def record_snapshot(state, recipe, metrics):
         "retention": retention,
         "at": int(time.time()),
     }
-    if "framewalaSnapshots" not in state:
+    if not _safe_contains(state, "framewalaSnapshots"):
         state["framewalaSnapshots"] = []
     state["framewalaSnapshots"].append(snap)
     del state["framewalaSnapshots"][:-500]
@@ -405,43 +629,40 @@ def category_scores(snapshots):
         raise ValueError("snapshots must be list/tuple")
     if len(snapshots) > 5000:
         raise ValueError("snapshots too many")
-    agg = {}
     for s in snapshots:
-        if not isinstance(s, dict):
-            raise ValueError("snapshot entry must be dict")
-        cat = s.get('category')
-        if cat not in _CATEGORIES:
-            raise ValueError("unknown category")
-        views = s.get('views', 0)
-        shares = s.get('shares', 0)
-        if views is None:
-            views = 0
-        if shares is None:
-            shares = 0
-        if type(views) is not int or type(shares) is not int:
-            raise ValueError("views/shares must be int")
-        if isinstance(views, bool) or isinstance(shares, bool):
-            raise ValueError("views/shares cannot be bool")
-        if views < 0 or shares < 0 or views > 10**12 or shares > 10**12:
-            raise ValueError("views/shares out of range")
-        a = agg.setdefault(cat, [0, 0])
-        a[0] += views + 10 * shares
-        a[1] += 1
-    return {c: min(3.0, (v[0] / max(1, v[1])) / 1000.0)
-            for c, v in agg.items()}
+        _validate_snapshot_entry(s)
+
+    agg = {}
+    seen = {}
+    for s in snapshots:
+        cat = s["category"]
+        ck = s["combo_key"]
+        views = s.get("views")
+        shares = s.get("shares")
+        if views is None or shares is None:
+            continue  # missing metric -> excluded
+        if cat not in seen:
+            seen[cat] = set()
+        if ck in seen[cat]:
+            continue  # duplicate combo_key
+        seen[cat].add(ck)
+        # per-snapshot contribution capped at 1.0
+        contrib = min(1.0, (views + 10 * shares) / 10000.0)
+        agg[cat] = agg.get(cat, 0.0) + contrib
+    return {c: min(3.0, v) for c, v in agg.items()}
 
 
 def append_history(state, recipe):
     if not isinstance(state, dict):
         raise ValueError("state must be dict")
-    if "framewalaHistory" in state:
+    if _safe_contains(state, "framewalaHistory"):
         if not isinstance(state["framewalaHistory"], list):
             raise ValueError("framewalaHistory must be list")
         for h in state["framewalaHistory"]:
-            if not isinstance(h, dict):
-                raise ValueError("framewalaHistory entries must be dicts")
+            _parse_history_entry(h)
+
     cat, ck, axes, rc = _validate_recipe(recipe, require_all_axes=True)
-    lv = recipe.get("line_variant")
+    lv = _safe_get(recipe, "line_variant")
     if lv is not None and (isinstance(lv, bool)
                            or not isinstance(lv, int) or not 0 <= lv < 6):
         raise ValueError("line_variant galat hai")
@@ -450,8 +671,14 @@ def append_history(state, recipe):
     entry["style"] = cat
     if lv is not None:
         entry["line_variant"] = lv
+    # preserve validated trend/blueprint strings (scrubbed — raw
+    # secret recipe se state history mein na jaye)
+    for key in ("trend", "blueprint"):
+        if _safe_contains(recipe, key):
+            entry[key] = _strip_invisible(
+                _scrub_secrets(_safe_get(recipe, key)))
     entry["at"] = int(time.time())
-    if "framewalaHistory" not in state:
+    if not _safe_contains(state, "framewalaHistory"):
         state["framewalaHistory"] = []
     state["framewalaHistory"].append(entry)
     del state["framewalaHistory"][:-1000]
@@ -467,7 +694,6 @@ def validate_recipe_manifest(recipe, source_assets):
     Wapas {ok, recipe_key, combo_key, category, source_assets,
     applied_effects, problems}.
     """
-    import os as _os
     problems = []
     chosen = ck = recomputed = None
     axes = {}
@@ -479,33 +705,65 @@ def validate_recipe_manifest(recipe, source_assets):
     key = recomputed or ck
     if key is not None and ck is not None and key != ck:
         problems.append("combo_key recipe_key se nahi milta")
+
     assets = []
-    if isinstance(source_assets, (str, _os.PathLike)):
+    if isinstance(source_assets, (str, os.PathLike)):
         source_assets = [source_assets]
     if not isinstance(source_assets, (list, tuple)) or not source_assets:
         problems.append("source_assets khaali hai — asal input lazmi hai")
     else:
+        if len(source_assets) > 10:
+            problems.append("source_assets count 10 se zyada hai")
+        seen_paths = set()
+        seen_inodes = set()
+        seen_roles = set()
         for i, asset in enumerate(source_assets):
             if isinstance(asset, dict):
-                path = asset.get("path") or asset.get("file")
-                role = asset.get("role") or f"source{i + 1}"
+                try:
+                    _reject_unknown(asset, _ASSET_ALLOWED, "asset")
+                    path = asset.get("path") or asset.get("file")
+                    role = asset.get("role") or f"source{i + 1}"
+                except Exception as e:
+                    problems.append(f"source {i}: {e}")
+                    continue
             else:
                 path, role = asset, f"source{i + 1}"
             if not isinstance(path, str) or not path:
                 problems.append(f"source {i}: path galat hai")
                 continue
-            if _os.path.islink(path) or not _os.path.isfile(path):
+            if not isinstance(role, str) or not _ROLE_RE.match(role):
+                problems.append(f"source {i}: role galat hai")
+                continue
+            if role in seen_roles:
+                problems.append(f"source {i}: duplicate role {role!r}")
+                continue
+            seen_roles.add(role)
+            if os.path.islink(path):
+                problems.append(f"source {i}: symlink allowed nahi hai")
+                continue
+            if not os.path.isfile(path):
                 problems.append(f"source {i}: asal file nahi hai")
                 continue
             try:
-                size = _os.path.getsize(path)
+                real = os.path.realpath(path)
+                st = os.stat(path)
             except OSError:
                 problems.append(f"source {i}: file padhi nahi gayi")
                 continue
-            if size <= 0:
+            if real in seen_paths:
+                problems.append(f"source {i}: duplicate source path")
+                continue
+            seen_paths.add(real)
+            inode = (st.st_dev, st.st_ino)
+            if inode in seen_inodes:
+                problems.append(f"source {i}: duplicate file (hardlink)")
+                continue
+            seen_inodes.add(inode)
+            if st.st_size <= 0:
                 problems.append(f"source {i}: file khaali hai")
                 continue
-            assets.append({"role": str(role), "path": path, "bytes": size})
+            assets.append({"role": role, "path": real, "bytes": st.st_size})
+
     applied = []
     if not problems and axes:
         applied = [f"{axis}={axes[axis]}" for axis in _AXES if axis in axes]

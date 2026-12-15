@@ -210,7 +210,7 @@ class TestCommentGuardDry(unittest.TestCase):
         self.assertEqual(spam["action"], "flag_hide"); self.assertIsNone(spam["draft"])
         q = build_queue([{"id": "c1", "text": "DEMO"}, {"id": "c1", "text": "DEMO"}], "ramtech")
         self.assertEqual(len(q["queue"]), 1); self.assertEqual(q["skipped_duplicates"], 1)
-        payload = send_payload(d, ig_user_id="123")
+        payload = send_payload({**d, "needs_approval": False}, ig_user_id="123")  # approval ke baad
         self.assertEqual(payload["json"]["recipient"]["comment_id"], "1001")
         os.environ.pop("IG_ACCESS_TOKEN", None)
         self.assertIn("error", fetch_ig_comments("m1"))

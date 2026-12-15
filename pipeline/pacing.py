@@ -28,6 +28,18 @@ _ZERO_WIDTH_CHARS.add("\uFEFF")
 _ZERO_WIDTH_CHARS.add("\u2060")
 _ZERO_WIDTH_CHARS.add("\u00AD")
 
+# Bidi control characters (reject)
+_BIDI_CONTROL_CHARS = set(
+    "\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069\u061C"
+)
+
+# Secret patterns for redaction
+_SECRET_RE = re.compile(
+    r"(ghp_[A-Za-z0-9]+|gsk_[A-Za-z0-9]+|AIza[A-Za-z0-9_-]+|"
+    r"api_key\s*[:=]\s*[A-Za-z0-9_-]+)",
+    re.I,
+)
+
 
 def _is_finite_number(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
@@ -40,6 +52,40 @@ def _path_str(p):
     if not s:
         raise ValueError("rasta khaali nahi ho sakta")
     return s
+
+
+def _redact_secrets(s):
+    """Replace known secret patterns with [REDACTED]."""
+    return _SECRET_RE.sub("[REDACTED]", s)
+
+
+def _validate_text_token(text):
+    """Return list of problems for a text token (visual or word).
+
+    Rejects bidi controls, lone surrogates, and zero-width characters
+    except ZWJ/ZWNJ properly used between Devanagari letters
+    (conjuncts) — safe_zones ke naam-niyam se ek jaisa.
+    """
+    problems = []
+    for i, ch in enumerate(text):
+        cp = ord(ch)
+        if 0xD800 <= cp <= 0xDFFF:
+            problems.append("lone surrogate")
+            break
+        if ch in _BIDI_CONTROL_CHARS:
+            problems.append("bidi control character")
+            break
+        if ch in ("\u200C", "\u200D"):
+            prev = text[i - 1] if i > 0 else ""
+            nxt = text[i + 1] if i + 1 < len(text) else ""
+            if not (prev and nxt and "\u0900" <= prev <= "\u097F"
+                    and "\u0900" <= nxt <= "\u097F"):
+                problems.append("ZWJ/ZWNJ galat jagah")
+                break
+        elif ch in _ZERO_WIDTH_CHARS:
+            problems.append("zero-width character")
+            break
+    return problems
 
 
 def _canonical_visual(v):
@@ -138,7 +184,8 @@ def analyze_pacing(shots, duration=None):
     if len(shots) > 10000:
         raise ValueError("shots 10000 se zyada nahi ho sakte")
 
-    for s in shots:
+    missing_visual = []
+    for idx, s in enumerate(shots):
         if not isinstance(s, dict):
             raise ValueError("har shot dict hona chahiye")
         if "start" not in s or "end" not in s:
@@ -156,12 +203,20 @@ def analyze_pacing(shots, duration=None):
             w = s["words"]
             if isinstance(w, bool) or not isinstance(w, int) or not (0 <= w <= 100000):
                 raise ValueError("words integer 0..100000 hona chahiye")
-        if "visual" in s:
+        if "visual" not in s:
+            missing_visual.append(idx)
+        else:
             v = s["visual"]
             if not isinstance(v, str):
                 raise ValueError("visual string hona chahiye")
             if len(v) > 200 or any(ord(c) < 32 for c in v):
                 raise ValueError("visual string galat hai")
+            # Reject bidi, zero-width (except valid ZWJ/ZWNJ), lone surrogates
+            if _validate_text_token(v):
+                raise ValueError("visual string mein galat characters hain")
+            # Empty after canonicalization (zero-width/whitespace only)
+            if _canonical_visual(v) == "":
+                missing_visual.append(idx)
 
     sorted_shots = sorted(shots, key=lambda s: s["start"])
     for i in range(1, len(sorted_shots)):
@@ -227,6 +282,17 @@ def analyze_pacing(shots, duration=None):
             score -= 10
             break
 
+    # Entire video without captions when duration > 3s
+    if words == 0 and dur > 3:
+        warnings.append("puri video mein caption shabd nahi hain")
+        score -= 20
+
+    # Missing visual on any shot — har shot par asal visual lazmi
+    if missing_visual:
+        idxs = ", ".join(str(i) for i in missing_visual)
+        warnings.append(f"visual khaali hai: shot {idxs}")
+        score -= 20 * len(missing_visual)
+
     if max_hold > 6:
         warnings.append(f"ek shot {max_hold:.1f}s ruka hai (>6s) — cut/zoom badlo")
         score -= 20
@@ -250,9 +316,10 @@ def analyze_pacing(shots, duration=None):
         score -= 5
 
     score = max(0, score)
-    # ok logic: score>=70, no repeats, no gap>3s, and (hook_change or duration<=3)
-    # No single-shot exemption.
-    ok = score >= 70 and not repeats and max_gap <= 3.0 and (hook_change or dur <= 3)
+    # ok logic: score>=70, no repeats, no gap>3s, hook_change mandatory,
+    # no missing visual, and captions present if duration>3s
+    ok = (score >= 70 and not repeats and max_gap <= 3.0 and hook_change
+          and not missing_visual and not (words == 0 and dur > 3))
     return {"ok": ok, "score": score,
             "duration": dur, "shots": len(sorted_shots),
             "cuts_per_10s": round(cuts_per_10s, 2),
@@ -297,7 +364,7 @@ def _normalize_token(t):
     """Strip punctuation (incl danda), zero-width, lower."""
     t = ''.join(ch for ch in t if ch not in _ZERO_WIDTH_CHARS)
     t = t.strip().lower()
-    t = t.strip(".,!?;:|()[]{}\"'।॥")
+    t = t.strip(".,!?;:|()[]{}\"'।॥。")
     return t
 
 
@@ -339,6 +406,10 @@ def caption_qa(words, duration, expected_text=None):
         if len(text) > 200:
             problems.append(f"word {i}: text length 200 se zyada hai")
             text = text[:200]
+        # Validate text for bidi/zero-width/surrogate (naam echo nahi)
+        text_probs = _validate_text_token(text)
+        if text_probs:
+            problems.append(_redact_secrets(f"word {i}: {text_probs[0]}"))
         texts.append(_normalize_token(text))
         start, end = w.get("start"), w.get("end")
         if not _is_finite_number(start) or not _is_finite_number(end):
@@ -353,6 +424,9 @@ def caption_qa(words, duration, expected_text=None):
         # Single word duration > 4s
         if end - start > 4.0:
             problems.append(f"word {i}: ek shabd 4s se lamba hai")
+        # Single word duration too short (< 0.08s)
+        if end - start < 0.08:
+            problems.append(f"word {i}: duration bahut chhoti hai (<0.08s)")
         prev_end = max(prev_end or 0.0, float(end))
     wps = len(words) / float(duration)
     if wps > 3.2:

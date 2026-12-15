@@ -50,7 +50,9 @@ except OSError: pass
 chk("rollback memory",led.count_today("snap","youtube")==1)
 # ramtech privacy flag bypass band
 chk("privacy_masked flag bypass band",not rp.gate({"channel":"ramtech","script":"call 9876543210","privacy_masked":True,"real_demo":True})["ok"])
-chk("masked text pass",rp.gate({"channel":" RamTech ","script":"call •••masked•••","real_demo":True,"screenshot":__file__})["ok"])
+_fd,_shot=__import__("tempfile").mkstemp(suffix=".png")
+with os.fdopen(_fd,"wb") as _f: _f.write(b"\x89PNG\r\n\x1a\n"+b"\x00"*20)
+chk("masked text pass",rp.gate({"channel":" RamTech ","script":"call •••masked•••","real_demo":True,"screenshot":_shot})["ok"])
 chk("hook_line scanned",not rp.gate({"channel":"ramtech","hook_line":"mail a@b.com","real_demo":True})["ok"])
 chk("lines list scanned",not rp.gate({"channel":"ramtech","lines":["ok","phone 9876543210"],"real_demo":True})["ok"])
 # song lines no cap

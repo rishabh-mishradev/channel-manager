@@ -8,7 +8,10 @@ code par lock.
 """
 import math
 import os
+import re
+import stat
 import tempfile
+from types import MappingProxyType
 
 # (x, y, w, h) 1080x1920 par
 _DEFAULT_ZONES_9X16 = {
@@ -28,8 +31,9 @@ _DEFAULT_ZONES_THUMB = {
     "title": (40, 120, 760, 480),
 }
 
-ZONES_9X16 = dict(_DEFAULT_ZONES_9X16)
-ZONES_THUMB = dict(_DEFAULT_ZONES_THUMB)
+# Public zones — tamper-resistant read-only views.
+ZONES_9X16 = MappingProxyType(dict(_DEFAULT_ZONES_9X16))
+ZONES_THUMB = MappingProxyType(dict(_DEFAULT_ZONES_THUMB))
 FORBIDDEN_9X16 = ("top_ui", "right_rail", "bottom_ui")
 
 # Internal canonical copies used by all functions (tamper-proof).
@@ -41,15 +45,35 @@ _FORBIDDEN_9X16 = tuple(FORBIDDEN_9X16)
 _MIN_W = 24
 _MIN_H = 16
 
+# Max elements in check_layout (fail closed)
+_MAX_ELEMENTS = 64
+
+# Max fraction of safe area a single element may cover (9x16 only)
+_AREA_LIMIT = 0.30
+
 # Characters that are not allowed in element names: bidi, zero-width, control.
 _FORBIDDEN_NAME_CHARS = set()
-for _cp in range(0x202A, 0x202E + 1):  # bidi
+for _cp in range(0x202A, 0x202E + 1):  # bidi LRE/RLE/PDF/LRO/RLO
     _FORBIDDEN_NAME_CHARS.add(_cp)
-for _cp in range(0x200B, 0x200D + 1):  # zero-width
+for _cp in range(0x2066, 0x2069 + 1):  # bidi isolates
+    _FORBIDDEN_NAME_CHARS.add(_cp)
+for _cp in range(0x200B, 0x200D + 1):  # zero-width (ZWJ/ZWNJ special-case)
     _FORBIDDEN_NAME_CHARS.add(_cp)
 _FORBIDDEN_NAME_CHARS.add(0xFEFF)  # BOM
 _FORBIDDEN_NAME_CHARS.add(0x2060)  # word joiner
 _FORBIDDEN_NAME_CHARS.add(0x00AD)  # soft hyphen
+_FORBIDDEN_NAME_CHARS.add(0x061C)  # Arabic letter mark
+_FORBIDDEN_NAME_CHARS.add(0x180E)  # Mongolian vowel separator
+_FORBIDDEN_NAME_CHARS.add(0x200E)  # LRM
+_FORBIDDEN_NAME_CHARS.add(0x200F)  # RLM
+# Lone surrogates (0xD800-0xDFFF) bhi naam jaanch mein band hain.
+
+# Secret-like name patterns (never echo the actual name in errors)
+_SECRET_PATTERNS = [
+    re.compile(r"(?i)(api_key|password|token|secret)\s*="),
+    re.compile(r"(?i)(gsk_|ghp_|AIza)"),
+    re.compile(r"://[^/@]+@"),
+]
 
 
 def _is_finite_number(x):
@@ -57,7 +81,13 @@ def _is_finite_number(x):
 
 
 def _validate_box(box):
-    """Return (x,y,w,h) after strict validation."""
+    """Return integer (x,y,w,h) after strict validation.
+
+    Fractional pixels outward round hote hain (x/y floor, kinara ceil)
+    taaki jaancha gaya box asal box se kabhi chhota na ho — PIL
+    textlength wale fractional caller (thumbnail_engine) bhi chalte
+    hain aur gate dheela nahi hota.
+    """
     if not isinstance(box, (tuple, list)):
         raise ValueError("box format galat hai")
     if len(box) != 4:
@@ -67,7 +97,9 @@ def _validate_box(box):
         raise ValueError("box mein galat number hai")
     if w <= 0 or h <= 0:
         raise ValueError("box ki width/height positive honi chahiye")
-    return x, y, w, h
+    x0, y0 = math.floor(x), math.floor(y)
+    x1, y1 = math.ceil(x + w), math.ceil(y + h)
+    return x0, y0, x1 - x0, y1 - y0
 
 
 def _inside_canvas(box, canvas):
@@ -88,8 +120,13 @@ def _overlap(a, b):
     return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
 
 
+def _is_devanagari(ch):
+    return 0x0900 <= ord(ch) <= 0x097F
+
+
 def _valid_element_name(name):
-    """Check element name: non-empty after strip, no forbidden chars."""
+    """Check element name: non-empty after strip, no forbidden chars.
+    ZWJ/ZWNJ allowed only between Devanagari letters."""
     if not isinstance(name, str):
         return False
     stripped = name.strip()
@@ -97,15 +134,31 @@ def _valid_element_name(name):
         return False
     if len(stripped) > 100:
         return False
-    for ch in stripped:
-        if ord(ch) < 32 or ord(ch) in _FORBIDDEN_NAME_CHARS:
+    for i, ch in enumerate(stripped):
+        cp = ord(ch)
+        if cp < 32:
+            return False
+        if 0xD800 <= cp <= 0xDFFF:  # lone surrogate
+            return False
+        if cp in _FORBIDDEN_NAME_CHARS:
+            if cp in (0x200C, 0x200D):
+                if i == 0 or i == len(stripped) - 1:
+                    return False
+                if not (_is_devanagari(stripped[i - 1])
+                        and _is_devanagari(stripped[i + 1])):
+                    return False
+                continue
             return False
     return True
 
 
+def _looks_secret(name):
+    return any(p.search(name) for p in _SECRET_PATTERNS)
+
+
 def check_box(box, kind="9x16"):
     """box=(x,y,w,h) -> {ok, violations:[zone...]}"""
-    if kind not in ("9x16", "thumb"):
+    if not isinstance(kind, str) or kind not in ("9x16", "thumb"):
         raise ValueError("kind sirf '9x16' ya 'thumb' ho sakta hai")
     x, y, w, h = _validate_box(box)
 
@@ -128,6 +181,9 @@ def check_box(box, kind="9x16"):
                 violations.append(z)
         if not _inside_zone((x, y, w, h), safe) and not violations:
             violations.append("outside_safe")
+        # Area fraction limit (9x16 only) — poori safe jagah gherna band
+        if (w * h) / (safe[2] * safe[3]) > _AREA_LIMIT:
+            violations.append("area_too_large")
     else:
         if _overlap((x, y, w, h), badge):
             violations.append("duration_badge")
@@ -141,18 +197,46 @@ def check_box(box, kind="9x16"):
     return {"ok": not violations, "violations": violations}
 
 
+# Named zones for 9x16: naam wala element apni zone ke andar hi ho.
+# Thumb title zone jaan-boojh kar enforce nahi (asal caller 760 se
+# chauda title rakhta hai) — thumb par sirf safe/badge niyam.
+_NAMED_ZONES_9X16 = {
+    "caption": "caption",
+    "cta": "cta",
+    "hook_title": "hook_title",
+    "title": "hook_title",  # alias
+    "hook": "hook_title",   # alias
+}
+
+
 def check_layout(elements, kind="9x16"):
     """elements: {naam: box}. Saare pass tabhi ok."""
-    if kind not in ("9x16", "thumb"):
+    if not isinstance(kind, str) or kind not in ("9x16", "thumb"):
         raise ValueError("kind sirf '9x16' ya 'thumb' ho sakta hai")
     if not isinstance(elements, dict) or not elements:
         raise ValueError("elements dict hona chahiye aur khaali nahi")
+    if len(elements) > _MAX_ELEMENTS:
+        raise ValueError(
+            f"elements ki sankhya {_MAX_ELEMENTS} se zyada nahi ho sakti")
     results = {}
     boxes = {}
+    seen_canonical = set()
     for name, box in elements.items():
         if not _valid_element_name(name):
             raise ValueError("element naam galat hai")
-        results[name] = check_box(box, kind)
+        if _looks_secret(name):
+            raise ValueError("element naam galat hai")  # no echo
+        canonical = name.strip()
+        if canonical in seen_canonical:
+            raise ValueError("duplicate element name after strip")
+        seen_canonical.add(canonical)
+        res = check_box(box, kind)
+        if kind == "9x16" and canonical in _NAMED_ZONES_9X16:
+            zone = _ZONES_9X16[_NAMED_ZONES_9X16[canonical]]
+            if not _inside_zone(_validate_box(box), zone):
+                res["violations"].append("wrong_zone:" + canonical)
+                res["ok"] = False
+        results[name] = res
         boxes[name] = _validate_box(box)
 
     # Pairwise overlap
@@ -188,6 +272,18 @@ def ffmpeg_safe_overlay_filter():
     return ",".join(parts)
 
 
+def _has_symlink_ancestor(path):
+    """Return True if path ya uska koi ancestor directory symlink hai."""
+    current = path
+    while True:
+        if os.path.islink(current):
+            return True
+        parent = os.path.dirname(current)
+        if parent == current:
+            return False
+        current = parent
+
+
 def render_overlay_png(out_path, size=(1080, 1920)):
     """Safe-zone lock template PNG — kisi bhi frame par chipka kar dekho."""
     if isinstance(size, bool) or not isinstance(size, (tuple, list)) or len(size) != 2:
@@ -198,9 +294,9 @@ def render_overlay_png(out_path, size=(1080, 1920)):
     if not (16 <= w <= 4096 and 16 <= h <= 4096):
         raise ValueError("size 16 se 4096 ke beech hona chahiye")
 
-    # Aspect ratio check (9:16 ~ 0.5625, allow 0.45..0.68)
+    # Aspect ratio check: asal 9:16 = 0.5625, tolerance 0.005
     ratio = w / h if h else 0
-    if not (0.45 <= ratio <= 0.68):
+    if abs(ratio - 9 / 16) > 0.005:
         raise ValueError("size ka aspect ratio 9:16 ke paas hona chahiye")
 
     if not isinstance(out_path, (str, os.PathLike)):
@@ -211,18 +307,23 @@ def render_overlay_png(out_path, size=(1080, 1920)):
     if not dest.lower().endswith(".png"):
         raise ValueError("out_path .png hona chahiye")
 
-    parent = os.path.dirname(os.path.abspath(dest))
+    dest_abs = os.path.abspath(dest)
+    parent = os.path.dirname(dest_abs)
     if not os.path.isdir(parent):
         raise ValueError("parent directory exist nahi karti")
-    if os.path.islink(parent):
-        raise ValueError("parent directory symlink nahi ho sakti")
-    if os.path.islink(dest):
+    if _has_symlink_ancestor(parent):
+        raise ValueError("parent directory ya uske ancestors symlink nahi ho sakte")
+    if os.path.islink(dest_abs):
         raise ValueError("out_path symlink nahi ho sakta")
-    if os.path.exists(dest) and os.path.isdir(dest):
-        raise ValueError("out_path directory nahi ho sakti")
-    # Hardlink protection
-    if os.path.exists(dest) and os.stat(dest).st_nlink > 1:
-        raise ValueError("out_path hardlink hai, overwrite nahi kar sakte")
+    if os.path.exists(dest_abs):
+        if os.path.isdir(dest_abs):
+            raise ValueError("out_path directory nahi ho sakti")
+        st = os.stat(dest_abs)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError("out_path regular file nahi hai (FIFO/device etc.)")
+        if st.st_nlink > 1:
+            raise ValueError("out_path hardlink hai, overwrite nahi kar sakte")
+        # Regular .png overwrite allowed hai (overlay regeneration)
 
     from PIL import Image, ImageDraw
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
@@ -240,7 +341,7 @@ def render_overlay_png(out_path, size=(1080, 1920)):
     try:
         with os.fdopen(fd, "wb") as f:
             img.save(f, format="PNG")
-        os.replace(tmp_path, dest)
+        os.replace(tmp_path, dest_abs)
     except Exception:
         try:
             os.unlink(tmp_path)
