@@ -2326,17 +2326,35 @@ function speakReply(text){
  const clean=String(text||"").replace(/[*_#>`•]/g," ").replace(/\s+/g," ").trim().slice(0,600);
  if(!clean) return false;
  synth.cancel();
- const u=new SpeechSynthesisUtterance(clean);
- u.lang="hi-IN"; u.rate=0.98; u.pitch=1.05;
  const voices=synth.getVoices?synth.getVoices():[];
  const v=voices.find(x=>/^hi([-_]|$)/i.test(x.lang||""))
   ||voices.find(x=>/hindi/i.test(x.name||""))
   ||voices.find(x=>/^en[-_]IN/i.test(x.lang||""));
- if(v) u.voice=v;
- synth.speak(u);
+ /* Chromium >220 akshar ek utterance mein beech se chup ho jata hai, isliye sentence chunking */
+ const rawParts=clean.length<=220?[clean]:(clean.match(/[^.!?।]+[.!?।]?/g)||[clean]);
+ const chunks=[];
+ for(const part of rawParts){
+  const p=part.trim(); if(!p) continue;
+  if(chunks.length&&(chunks[chunks.length-1].length+1+p.length)<=220) chunks[chunks.length-1]+=" "+p;
+  else{ /* bina viram lamba hissa kate nahi - shabd seema par 220 ke tukde */
+   let rest=p;
+   while(rest.length>220){
+    let cut=rest.lastIndexOf(" ",220); if(cut<80) cut=220;
+    chunks.push(rest.slice(0,cut).trim()); rest=rest.slice(cut).trim();
+   }
+   if(rest) chunks.push(rest);
+  }
+ }
+ for(const chunk of (chunks.length?chunks:[clean])){
+  const u=new SpeechSynthesisUtterance(chunk);
+  u.lang="hi-IN"; u.rate=0.98; u.pitch=1.05;
+  if(v) u.voice=v;
+  synth.speak(u);
+ }
  return true;
  }catch{ return false; }
 }
+try{ if(typeof window!=="undefined"&&window.speechSynthesis&&window.speechSynthesis.getVoices){ window.speechSynthesis.getVoices(); if(typeof window.speechSynthesis.addEventListener==="function") window.speechSynthesis.addEventListener("voiceschanged",()=>window.speechSynthesis.getVoices()); } }catch{}
 function stopSpeaking(){ try{ if(window.speechSynthesis) window.speechSynthesis.cancel(); }catch{} }
 function chatReply(text){
  const box = document.getElementById("chatMsgs");
@@ -2927,7 +2945,7 @@ function aiRouterAsk(question){
  const q=loadAIQueue();
  const dup=q.find(x=>x.status!=="answered"&&normText(x.question)===normText(question));
  const entry=dup||{id:uid(),question,status:"pending",when:new Date().toLocaleString("en-IN",{day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})};
- if(!dup){ q.unshift(entry); saveAIQueue(q); }
+ if(!dup){ q.unshift(entry); saveAIQueue(q); try{ if(typeof renderAI==="function") renderAI(); }catch{} }
  const cfg=aiBackendCfg();
  if(isFeatureOn("ai_backend")&&validBackendUrl(cfg.url)){
  /* Backend ko sawal + evidence saar jata hai (ginati/READY title/pending
@@ -2946,6 +2964,7 @@ function aiRouterAsk(question){
  const ans=String(data.answer||data.reply||"").trim();
  if(!ans) throw new Error("khaali jawab");
  saveAIQueue(loadAIQueue().map(x=>x.id===entry.id?{...x,status:"answered",answer:ans,provider:data.provider||data.model||"backend AI"}:x));
+ try{ if(typeof renderAI==="function") renderAI(); }catch{}
  chatAdd(`Smart AI jawab (${data.provider||data.model||"backend AI"}, key backend mein surakshit):\n${ans}`,"bot");
  speakReply(ans);
  setMood("happy");
@@ -3889,6 +3908,13 @@ function approvalWalkReply(t){
  return null;
 }
 
+function isComplexAIQuestion(raw,t){
+ const has=(...ws)=>ws.some(w=>t.includes(w));
+ const words=t.trim().split(/\s+/).filter(Boolean).length;
+ if(has("kis format","kaunsa format","kya hona chahiye","strategy","predict","suggest","behtar rahega","zyada chalega","jyada chalega","retention kaise","growth kaise","algorithm","samjhao","explain","tulna karke","compare karke")) return true;
+ return words>=11&&has(" aur "," vs "," ya ")&&(raw.includes("?")||has("kya","kaun","kis","kaise","kyun"));
+}
+
 function botAnswer(raw){
  const t=" "+normText(raw)+" ";
  const has=(...ws)=>ws.some(w=>t.includes(w));
@@ -4000,6 +4026,8 @@ function botAnswer(raw){
  if(prevIntent==="analysis") return remember("analysis",ansAnalysis());
  if(prevChannel) return remember("channel",ansChannelDeep(prevChannel));
  }
+ /* Mushkil / strategic / compound sawal seedha smart AI router ko — shallow keyword mein na fanse */
+ if(isComplexAIQuestion(raw,t)) return remember("ai",aiRouterAsk(raw.trim()));
  if(has("queue","kaam ki list","mere kaam")) return remember("queue",ansQueueList());
  if(has("approval","approve","ready kitne","ready hai","kaunsi reel ready","haan baaki")) return remember("approval",ansApproval());
  if(has("ban rahi","making")) return remember("stage",ansStageList("MAKING"));

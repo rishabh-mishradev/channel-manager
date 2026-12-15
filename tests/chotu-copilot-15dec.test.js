@@ -209,5 +209,33 @@ const tick = () => new Promise(r => setTimeout(r, 30));
     });
   }
 
+  /* 6) Mushkil / compound sawal keyword trap mein na fanse — seedha aiRouterAsk jaye */
+  {
+    const { t, fetches } = loadApp({
+      mgmtAIBackend: JSON.stringify({ url: "https://backend.example.workers.dev" }),
+    });
+    const hardQ = "Is hafte teeno channels mein sabse zyada retention kis format se aayega aur kal ka exact plan kya hona chahiye?";
+    const reply = t.botAnswer(hardQ);
+    await tick();
+    check("mushkil compound sawal rule-based mein nahi fansa, backend AI ko gaya", () => {
+      assert.ok(reply.includes("smart AI router ko bhej diya hai"), reply);
+      assert.strictEqual(fetches.length, 1);
+      assert.strictEqual(JSON.parse(fetches[0].init.body).question, hardQ);
+    });
+  }
+
+  /* 7) Lamba bina-viram jawab awaaz mein kate nahi — har tukda <=220, poora bole */
+  {
+    const { t, spoken } = loadApp();
+    const long = "shabd ".repeat(90).trim();
+    check("speakReply lamba bina-viram hissa poora bolta hai, tukde <=220", () => {
+      assert.strictEqual(t.speakReply(long), true);
+      const utter = spoken.filter(u => u.text).map(u => u.text);
+      assert.ok(utter.length >= 3, JSON.stringify(utter.map(u => u.length)));
+      assert.ok(utter.every(u => u.length <= 220), JSON.stringify(utter.map(u => u.length)));
+      assert.strictEqual(utter.join(" "), long);
+    });
+  }
+
   console.log(`\nKul PASS: ${pass}${process.exitCode ? " (kuch FAIL hai)" : " — sab pass"}`);
 })();
