@@ -2838,7 +2838,7 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
             if offset < 0:
                 raise ValueError("segment durations too short for crossfade")
             out = f"vx{i}"
-            filt.append(f"[{prev}][{i}:v]xfade=transition=fadeblack"
+            filt.append(f"[{prev}][{i}:v]xfade=transition=dissolve"
                         f":duration={xfade}:offset={offset:.2f}[{out}]")
             prev = out
 

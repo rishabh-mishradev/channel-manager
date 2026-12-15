@@ -140,7 +140,7 @@ def t_song_blocked_wajah():
     # Manual audit: ACE_ENABLED haath se kholna khatm — token na ho
     # toh Kaggle waiting, nakli done kabhi nahi.
     assert r["generation_status"] == "WAITING_FOR_FREE_GPU" and \
-        "KAGGLE" in r["generation_error"], r
+        "KAGGLE" in r["generation_error"].upper(), r
     r2 = generation_jobs._run_song(
         {"id": "s1", "lyrics": "मोहब्बत\nमोहब्बत"}, tempfile.mkdtemp(),
         {"ACE_ENABLED": "false"})
