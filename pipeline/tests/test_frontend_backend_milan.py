@@ -57,6 +57,33 @@ def rows_opener(rows):
     return opener, seen
 
 
+def _textured_bg(path, seed, size=(1080, 1920)):
+    # Batch19: solid-color fixture media_novelty gate par sahi
+    # WAITING_FOR_MEDIA_REVIEW deta tha — gate dheela nahi, fixture
+    # asal photo jaisi textured (seed se har job ki alag).
+    import random
+    from PIL import Image, ImageDraw
+    rnd = random.Random(seed)
+    img = Image.new("RGB", size, (24, 32, 54))
+    d = ImageDraw.Draw(img)
+    for _ in range(900):
+        x, y = rnd.randint(0, size[0]), rnd.randint(0, size[1])
+        r = rnd.randint(10, 110)
+        d.ellipse([x - r, y - r, x + r, y + r],
+                  fill=(rnd.randint(35, 225), rnd.randint(30, 200),
+                        rnd.randint(40, 230)))
+    img.save(path)
+    return path
+
+
+def _verified_uploader(path, obj):
+    # Asal Supabase upload remote read-back verify karke deta hai;
+    # bina uske READY proof gate sahi rokta hai.
+    return {"url": "https://x.test/reel.mp4",
+            "remote_verified": True,
+            "remote_size": os.path.getsize(path)}
+
+
 def main():
     # ---- 1. row chunav ----
     # user row data wali + legacy nayi: user row hi, legacy nahi chhui
@@ -167,10 +194,13 @@ def main():
     def fake_reel(item, out, env):
         os.makedirs(out, exist_ok=True)
         path = os.path.join(out, "reel.mp4")
+        bg = _textured_bg(os.path.join(out, "bg.png"),
+                          str(item.get("id")))
         import subprocess as _sp
-        _sp.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
-                 "-i", "color=c=teal:s=1080x1920:r=30:d=3.2",
+        _sp.run(["ffmpeg", "-y", "-v", "error", "-loop", "1",
+                 "-framerate", "30", "-i", bg,
                  "-f", "lavfi", "-i", "sine=frequency=440:duration=3.2",
+                 "-t", "3.2",
                  "-c:v", "libx264", "-pix_fmt", "yuv420p",
                  "-c:a", "aac", "-shortest", path], check=True)
         return generation_jobs._done(path, "reel.mp4")
@@ -178,14 +208,16 @@ def main():
     with tempfile.TemporaryDirectory() as td:
         jobs = generation_jobs.run_queued_jobs(
             linked, td, env=dict(ENV), runners={"reel": fake_reel},
-            uploader=lambda path, obj: {"url": "https://x.test/reel.mp4"})
+            uploader=_verified_uploader)
     check("linked job ek baar chala, done",
           len(jobs) == 1 and jobs[0]["generation_status"] == "done")
     check("nateeja job + post dono par, queued kahin nahi bacha",
           linked["generation_jobs"][0]["generation_status"] == "done"
           and linked["generation_jobs"][0]["status"] == "done"
           and linked["generation_jobs"][0]["media_url"].endswith("reel.mp4")
+          and linked["generation_jobs"][0].get("remote_verified") is True
           and linked["posts"][0]["generation_status"] == "done"
+          and linked["posts"][0].get("remote_verified") is True
           and linked["posts"][0]["media_url"].endswith("reel.mp4")
           and "Generation (nightly): done"
           in linked["posts"][0]["analysisNote"])

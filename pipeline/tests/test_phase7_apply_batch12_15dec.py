@@ -137,7 +137,7 @@ p5["approval_fingerprint"] = fp5
 p5["approval_records"] = {"snap:youtube": {"approved": True,
                                            "fingerprint": fp5}}
 st5 = {"posts": [p5], "postingFinalOk": True, "postingLedger": []}
-plans = gj.posting_plans(st5, today=datetime.date(2026, 12, 17),
+plans = gj.posting_plans(st5, today=datetime.datetime(2026, 12, 17, 19, 30),
                          poster={"yt": yt, "ig": ig, "download": dl})
 check("wiring: youtube chala instagram gate band poster zero",
       calls == {"yt": 1, "ig": 0}
@@ -155,7 +155,7 @@ st6 = {"posts": [p6], "postingFinalOk": True, "postingLedger": []}
 calls.update(yt=0, ig=0)
 def bad_persist(state):
     raise RuntimeError("persist down")
-plans = gj.posting_plans(st6, today=datetime.date(2026, 12, 17),
+plans = gj.posting_plans(st6, today=datetime.datetime(2026, 12, 17, 19, 30),
                          poster={"yt": yt, "ig": ig, "download": dl},
                          persist=bad_persist)
 check("persist fail poster zero + attempting barkarar",
@@ -170,7 +170,7 @@ p7 = mkpost()
 st7 = {"posts": [p7], "postingLedger": []}
 calls.update(yt=0, ig=0)
 plans = gj.posting_plans(
-    st7, today=datetime.date(2026, 12, 17),
+    st7, today=datetime.datetime(2026, 12, 17, 19, 30),
     poster={"yt": lambda *a, **k: {"dry_run": True},
             "ig": lambda *a, **k: {"dry_run": True}})
 check("dry-run barkarar, attempting nahi",

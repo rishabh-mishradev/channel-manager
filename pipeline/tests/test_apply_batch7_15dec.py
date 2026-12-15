@@ -164,7 +164,7 @@ def main():
         src = open(os.path.join(pipe, name), encoding="utf-8").read()
         ok(f"guard {name}", "require_legacy_optin" in src)
     src = open(os.path.join(pipe, "make_reel.py"), encoding="utf-8").read()
-    ok("make_reel guard nahi", "require_legacy_optin" not in src)
+    ok("make_reel guard hai (15 Dec storage niyam)", "require_legacy_optin" in src)
     for name in ("make_snapbakchod_sample.py",
                  "make_snapbakchod_comedy_sample.py",
                  "make_snapbakchod_v2.py", "make_snapbakchod_v3.py"):

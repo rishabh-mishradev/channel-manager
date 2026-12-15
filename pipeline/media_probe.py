@@ -23,6 +23,12 @@ _VOLUMEDETECT_RE = re.compile(
 )
 _FALLBACK_CODECS = ("mp3", "aac", "opus", "vorbis", "flac", "pcm_s16le")
 
+# Hardened constants
+_ALLOWED_FORMAT_TOKENS = {"mp4", "mov", "m4a", "3gp", "3g2", "mj2"}
+_ALLOWED_H264_PROFILES = {"baseline", "main", "high", "constrained baseline"}
+_MAX_H264_LEVEL = 51  # 5.1
+_MIN_MEAN_VOLUME_DB = -50.0  # threshold for mean_volume, NOT VERIFIED
+
 
 def _is_nonempty_str(path):
     return isinstance(path, str) and bool(path.strip())
@@ -146,8 +152,8 @@ def _parse_probe(data, width, height, min_duration, max_duration):
     if not isinstance(format_name, str):
         problems.append("format_name nahi hai")
     else:
-        allowed = ("mp4", "mov", "m4a", "3gp", "3g2", "mj2")
-        if not any(tok in format_name.lower() for tok in allowed):
+        tokens = [t.strip().lower() for t in format_name.split(",") if t.strip()]
+        if not tokens or not all(t in _ALLOWED_FORMAT_TOKENS for t in tokens):
             problems.append(f"format {format_name!r} MP4/MOV family nahi hai")
 
     streams = data.get("streams")
@@ -160,9 +166,17 @@ def _parse_probe(data, width, height, min_duration, max_duration):
             problems.append(f"stream {idx} entry malformed")
             continue
         codec_type = s.get("codec_type")
+        if codec_type is None:
+            problems.append(f"stream {idx} codec_type missing")
+            continue
         if codec_type == "video":
             disp = s.get("disposition")
-            if isinstance(disp, dict) and disp.get("attached_pic") == 1:
+            attached_pic = False
+            if isinstance(disp, dict):
+                ap = disp.get("attached_pic")
+                if ap == 1 or ap == "1":
+                    attached_pic = True
+            if attached_pic:
                 problems.append("attached_pic video stream nahi chahiye")
             else:
                 video_streams += 1
@@ -170,7 +184,7 @@ def _parse_probe(data, width, height, min_duration, max_duration):
         elif codec_type == "audio":
             audio_streams += 1
             audio = s
-        elif codec_type is not None:
+        else:
             problems.append(f"unknown stream type: {codec_type!r}")
 
     if video is not None:
@@ -207,28 +221,89 @@ def _parse_probe(data, width, height, min_duration, max_duration):
             fps = fps_val
             if not (24 <= fps <= 60):
                 problems.append(f"fps {fps} hai, 24-60 chahiye")
-        side_rot = None
+
+        # --- New: profile and level ---
+        profile = video.get("profile")
+        if not isinstance(profile, str) or not profile:
+            problems.append("video profile missing")
+        else:
+            if profile.lower() not in _ALLOWED_H264_PROFILES:
+                problems.append(f"video profile {profile!r} allowed nahi hai")
+        level = video.get("level")
+        if level is None:
+            problems.append("video level missing")
+        else:
+            level_int = _parse_string_int(level)
+            if level_int is None:
+                problems.append("video level malformed")
+            elif level_int > _MAX_H264_LEVEL:
+                problems.append(f"video level {level_int} > {_MAX_H264_LEVEL}")
+
+        # --- New: nb_frames ---
+        if "nb_frames" in video:
+            nb = _parse_string_int(video.get("nb_frames"))
+            if nb is None:
+                problems.append("nb_frames malformed")
+            else:
+                if f_dur is not None and f_dur > 0:
+                    min_frames = int(f_dur * 12)
+                    if nb < min_frames:
+                        problems.append(
+                            f"nb_frames {nb} kam hai, minimum {min_frames} "
+                            f"(duration*12) chahiye")
+                # else duration unknown, cannot verify; we still accept if present
+        else:
+            problems.append("nb_frames missing — static slideshow risk")
+
+        # --- New: start_time ---
+        if "start_time" in video:
+            st = _parse_finite_float(video.get("start_time"))
+            if st is None:
+                problems.append("video start_time malformed")
+            elif abs(st) > 1.0:
+                problems.append(f"video start_time {st} |start| > 1.0s")
+
+        # --- New: stream duration missing ---
+        if "duration" not in video:
+            problems.append("video stream duration missing")
+        else:
+            v_dur = _parse_finite_float(video.get("duration"))
+            if v_dur is None:
+                problems.append("video stream duration malformed")
+            elif f_dur is not None and abs(v_dur - f_dur) > 1.5:
+                problems.append("video stream vs format duration mismatch >1.5s")
+
+        # --- New: rotation handling ---
+        # side_data
+        side_rot_raw = None
         side_data_list = video.get("side_data_list")
         if not isinstance(side_data_list, list):
             side_data_list = video.get("side_data")
         if isinstance(side_data_list, list):
             for item in side_data_list:
                 if isinstance(item, dict) and item.get("rotation") is not None:
-                    rot_val = item.get("rotation")
-                    if not isinstance(rot_val, bool):
-                        parsed_rot = _parse_finite_float(rot_val)
-                        if parsed_rot is not None and parsed_rot != 0.0:
-                            side_rot = parsed_rot
+                    side_rot_raw = item.get("rotation")
+                    break
+        if side_rot_raw is not None:
+            parsed_rot = _parse_finite_float(side_rot_raw)
+            if parsed_rot is None:
+                problems.append("video rotation side_data malformed")
+            else:
+                # normalize full rotations
+                if parsed_rot % 360 != 0:
+                    problems.append("video rotation side_data non-zero hai")
+        # tags
+        tags_rot_raw = None
         tags = video.get("tags")
-        tags_rot = None
         if isinstance(tags, dict):
-            tags_rot = tags.get("rotate")
-        if side_rot is not None:
-            problems.append("video rotation side_data non-zero hai")
-        if tags_rot is not None:
-            parsed_tags = _parse_finite_float(tags_rot)
-            if parsed_tags is not None and parsed_tags != 0.0:
-                problems.append("video rotation tags non-zero hai")
+            tags_rot_raw = tags.get("rotate")
+        if tags_rot_raw is not None:
+            parsed_tags = _parse_finite_float(tags_rot_raw)
+            if parsed_tags is None:
+                problems.append("video rotation tags malformed")
+            else:
+                if parsed_tags % 360 != 0:
+                    problems.append("video rotation tags non-zero hai")
 
     if audio is not None:
         a_codec = audio.get("codec_name")
@@ -243,25 +318,36 @@ def _parse_probe(data, width, height, min_duration, max_duration):
             problems.append("audio sample_rate malformed")
         else:
             sample_rate = sr
-            if sample_rate < 16000:
-                problems.append(f"sample rate {sample_rate} kam hai")
+            if not (16000 <= sr <= 192000):
+                problems.append(
+                    f"sample rate {sr} hai, 16000-192000 chahiye")
         ch = audio.get("channels")
-        if isinstance(ch, bool) or not isinstance(ch, int) or ch < 1:
-            problems.append("audio channels malformed")
+        if isinstance(ch, bool) or not isinstance(ch, int) or \
+                ch not in (1, 2):
+            problems.append("audio channels 1 ya 2 chahiye")
+
+        # --- New: start_time ---
+        if "start_time" in audio:
+            st = _parse_finite_float(audio.get("start_time"))
+            if st is None:
+                problems.append("audio start_time malformed")
+            elif abs(st) > 1.0:
+                problems.append(f"audio start_time {st} |start| > 1.0s")
+
+        # --- New: stream duration missing ---
+        if "duration" not in audio:
+            problems.append("audio stream duration missing")
+        else:
+            a_dur = _parse_finite_float(audio.get("duration"))
+            if a_dur is None:
+                problems.append("audio stream duration malformed")
+            elif f_dur is not None and abs(a_dur - f_dur) > 2.0:
+                problems.append("audio stream vs format duration mismatch >2s")
 
     if video_streams != 1 or audio_streams != 1:
         problems.append(
             f"stream ginati video={video_streams} "
             f"audio={audio_streams} hai, 1+1 chahiye")
-
-    if video is not None and f_dur is not None:
-        v_dur = _parse_finite_float(video.get("duration"))
-        if v_dur is not None and abs(v_dur - f_dur) > 1.5:
-            problems.append("video stream vs format duration mismatch >1.5s")
-    if audio is not None and f_dur is not None:
-        a_dur = _parse_finite_float(audio.get("duration"))
-        if a_dur is not None and abs(a_dur - f_dur) > 2.0:
-            problems.append("audio stream vs format duration mismatch >2s")
 
     return problems, duration, video_streams, audio_streams, video, audio, \
         width_v, height_v, video_codec, audio_codec, pix_fmt, fps, sample_rate
@@ -315,6 +401,10 @@ def _run_volumedetect(path, problems):
         problems.append("mean_volume missing / malformed")
     else:
         mean_vol = parsed["mean_volume"]
+        if mean_vol < _MIN_MEAN_VOLUME_DB:
+            problems.append(
+                f"loudness mean bahut kam hai (mean_volume < "
+                f"{_MIN_MEAN_VOLUME_DB:g}dB)")
     return max_vol, mean_vol
 
 
@@ -354,6 +444,11 @@ def validate_audio_signal(path, min_max_volume_db=-40):
             not math.isfinite(mean_vol)):
         problems.append("mean_volume malformed")
         mean_vol = None
+    elif mean_vol is not None and mean_vol < _MIN_MEAN_VOLUME_DB:
+        msg = (f"loudness mean bahut kam hai (mean_volume < "
+               f"{_MIN_MEAN_VOLUME_DB:g}dB)")
+        if msg not in problems:
+            problems.append(msg)
     return {"ok": not problems, "max_volume_db": max_vol,
             "mean_volume_db": mean_vol, "problems": problems}
 
@@ -443,6 +538,20 @@ def probe_media(path, width=1080, height=1920, min_duration=3,
         out["max_volume_db"] = max_vol
         out["mean_volume_db"] = mean_vol
 
+        # Re-check thresholds (mocked seams may skip problem appending)
+        if isinstance(max_vol, (int, float)) and not isinstance(max_vol, bool) \
+                and math.isfinite(max_vol) and max_vol < -40.0:
+            msg = "loudness bahut kam hai (max_volume < -40dB)"
+            if msg not in out["problems"]:
+                out["problems"].append(msg)
+        if isinstance(mean_vol, (int, float)) and not isinstance(mean_vol, bool) \
+                and math.isfinite(mean_vol) and \
+                mean_vol < _MIN_MEAN_VOLUME_DB:
+            msg = (f"loudness mean bahut kam hai (mean_volume < "
+                   f"{_MIN_MEAN_VOLUME_DB:g}dB)")
+            if msg not in out["problems"]:
+                out["problems"].append(msg)
+
     out["ok"] = not out["problems"]
     return out
 
@@ -521,17 +630,24 @@ def probe_audio(path, min_duration=5, max_duration=600):
             out["problems"].append(f"stream {idx} entry malformed")
             continue
         ctype = s.get("codec_type")
+        if ctype is None:
+            out["problems"].append(f"stream {idx} codec_type missing")
+            continue
         if ctype == "audio":
             audio_streams += 1
             if audio is None:
                 audio = s
         elif ctype == "video":
             disp = s.get("disposition")
-            if isinstance(disp, dict) and disp.get("attached_pic") == 1:
-                attached_pic = True
+            if isinstance(disp, dict):
+                ap = disp.get("attached_pic")
+                if ap == 1 or ap == "1":
+                    attached_pic = True
+                else:
+                    video_streams += 1
             else:
                 video_streams += 1
-        elif ctype is not None:
+        else:
             out["problems"].append(f"unknown stream type: {ctype!r}")
 
     if video_streams > 0:
@@ -563,9 +679,20 @@ def probe_audio(path, min_duration=5, max_duration=600):
         if isinstance(channels, bool) or not isinstance(channels, int) or \
                 channels not in (1, 2):
             out["problems"].append("channels 1 ya 2 chahiye")
-        a_dur = _parse_finite_float(audio.get("duration"))
-        if a_dur is not None and f_dur is not None and abs(a_dur - f_dur) > 2.0:
-            out["problems"].append("audio stream vs format duration mismatch >2s")
+        if "duration" not in audio:
+            out["problems"].append("audio stream duration missing")
+        else:
+            a_dur = _parse_finite_float(audio.get("duration"))
+            if a_dur is None:
+                out["problems"].append("audio stream duration malformed")
+            elif f_dur is not None and abs(a_dur - f_dur) > 2.0:
+                out["problems"].append("audio stream vs format duration mismatch >2s")
+        if "start_time" in audio:
+            st = _parse_finite_float(audio.get("start_time"))
+            if st is None:
+                out["problems"].append("audio start_time malformed")
+            elif abs(st) > 1.0:
+                out["problems"].append(f"audio start_time {st} |start| > 1.0s")
 
     if not (p_min <= out["duration"] <= p_max):
         out["problems"].append(
@@ -576,6 +703,20 @@ def probe_audio(path, min_duration=5, max_duration=600):
         max_vol, mean_vol = _run_volumedetect(path, out["problems"])
         out["max_volume_db"] = max_vol
         out["mean_volume_db"] = mean_vol
+
+        # Re-check thresholds (mocked seams may skip problem appending)
+        if isinstance(max_vol, (int, float)) and not isinstance(max_vol, bool) \
+                and math.isfinite(max_vol) and max_vol < -40.0:
+            msg = "loudness bahut kam hai (max_volume < -40dB)"
+            if msg not in out["problems"]:
+                out["problems"].append(msg)
+        if isinstance(mean_vol, (int, float)) and not isinstance(mean_vol, bool) \
+                and math.isfinite(mean_vol) and \
+                mean_vol < _MIN_MEAN_VOLUME_DB:
+            msg = (f"loudness mean bahut kam hai (mean_volume < "
+                   f"{_MIN_MEAN_VOLUME_DB:g}dB)")
+            if msg not in out["problems"]:
+                out["problems"].append(msg)
 
     out["ok"] = not out["problems"]
     return out

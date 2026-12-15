@@ -161,7 +161,7 @@ class ShadowEvidenceJointTests(unittest.TestCase):
 
     def test_chain_deep_copy_caller_mutation(self):
         ev = E.build_daily_evidence(
-            0, "2026-12-10", "PASS", {"items": 3}, {}, 0, 0, "",
+            0, "2026-12-10", "PASS", {"items": 3, "ready": 3}, {}, 0, 0, "",
             {"ready": 3, "checked": 3, "missing": 0}, [])
         chain = E.EvidenceChain()
         chain.append(ev)

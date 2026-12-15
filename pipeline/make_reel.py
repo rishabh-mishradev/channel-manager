@@ -240,6 +240,12 @@ def make_reel(hook, text, out, music=None, palette=0, brand="@snapbakchod"):
 
 
 if __name__ == "__main__":
+    # Storage niyam (Rishabh 15 Dec, Claude audit): laptop/phone par
+    # render/output nahi — asal render GitHub runner par hota hai.
+    # Ye purani local script sirf jaan-bujh kar opt-in par chalegi.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from legacy_guard import require_legacy_optin
+    require_legacy_optin("make_reel.py")
     ap = argparse.ArgumentParser()
     ap.add_argument("--text")
     ap.add_argument("--hook", default="")

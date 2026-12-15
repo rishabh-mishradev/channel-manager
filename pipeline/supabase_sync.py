@@ -918,6 +918,39 @@ class SupabaseState:
             return {"error": redact(
                 f"storage upload fail HTTP {status} (bucket '{bucket}' "
                 f"hai? schema.sql chalao): {text[:160]}", self.env)}
+        # Remote read-back (Claude/ChatGPT output-proof, 15 Dec): upload
+        # 200 milna saboot nahi — bucket list se wahi object + size
+        # milao. Na mile/size alag = fail-closed error, signed URL nahi
+        # banega aur job rendered/retry rahega, READY nahi.
+        _prefix, _, _name = object_path.rpartition("/")
+        _lstatus, _ltext = self._call_opener(
+            "POST", f"{self.url}/storage/v1/object/list/"
+            f"{urllib.parse.quote(bucket)}",
+            self._headers({"Content-Type": "application/json"}),
+            json.dumps({"prefix": _prefix, "search": _name,
+                        "limit": 100}).encode())
+        _remote_size = None
+        if _lstatus in (200, 201):
+            try:
+                _rows = json.loads(_ltext or "[]")
+            except Exception:
+                _rows = []
+            if isinstance(_rows, list):
+                for _row in _rows:
+                    if isinstance(_row, dict) and _row.get("name") == _name:
+                        _meta = _row.get("metadata") or {}
+                        if isinstance(_meta, dict):
+                            _remote_size = _meta.get("size")
+                        break
+        if _remote_size != size:
+            return {"error": redact(
+                f"remote read-back fail: bucket mein object/size nahi "
+                f"mila (local {size} bytes, remote {_remote_size!r}, "
+                f"list HTTP {_lstatus}) — READY band, retry hoga",
+                self.env), "bucket": bucket, "object_path": object_path,
+                "remote_verified": False, "remote_size": _remote_size}
+        import hashlib as _hl
+        _sha = "sha256-" + _hl.sha256(data).hexdigest()
         # Signed URL media_host ke maujood raaste se (7 din — app preview)
         try:
             from media_host import supabase_signed_url
@@ -939,7 +972,11 @@ class SupabaseState:
                         and _validate_url_host(returned_url, env2):
                     return {"url": returned_url, "bucket": bucket,
                             "object_path": object_path,
-                            "note": "signed URL 7 din chalega"}
+                            "remote_verified": True,
+                            "remote_size": _remote_size,
+                            "sha256": _sha, "bytes": size,
+                            "note": "signed URL 7 din chalega; remote "
+                                    "size read-back mil gaya"}
             return {"error": f"signed URL nahi bana: {signed.get('error') if isinstance(signed, dict) else 'bad response'}",
                     "bucket": bucket, "object_path": object_path}
         except Exception as e:  # noqa: BLE001 — wajah report mein jayegi
@@ -1172,6 +1209,27 @@ def merge_pack_into_state(state, pack, now=None):
     st["nightlyHookHistory"] = hooks
     st["nightlyPrompts"] = prompts
     st["nightlyReplyDrafts"] = drafts
+    # Chotu queue sync (15 Dec): pack ke aiAnswers state.aiQueue mein
+    # answered bankar wapas — app sync par wahi padhega, haath se pack
+    # import zaroori nahi. Jawab na aaye toh pending barkarar.
+    _answers = [a for a in pack.get("aiAnswers") or []
+                if isinstance(a, dict) and a.get("answer")]
+    if _answers:
+        _queue = [dict(q) for q in st.get("aiQueue") or []
+                  if isinstance(q, dict)]
+        for _a in _answers:
+            for _q in _queue:
+                if (_a.get("id") and _a.get("id") == _q.get("id")) or \
+                        (_a.get("question") and _a.get("question")
+                         == _q.get("question")):
+                    _q["status"] = "answered"
+                    _q["answer"] = _safe_json_string(_a["answer"], 4000)
+                    _q["provider"] = _safe_json_string(
+                        _a.get("provider") or "nightly AI", 100)
+        st["aiQueue"] = _queue
+    if pack.get("aiAnswersStatus"):
+        st["aiAnswersStatus"] = _safe_json_string(
+            pack["aiAnswersStatus"], 50)
 
     usage = st.get("usage") if isinstance(st.get("usage"), dict) else {}
     pack_usage = pack.get("usage")
@@ -1692,6 +1750,23 @@ def apply_job_result(state, job_id, result, now=None):
             if result.get("audio_sha256"):
                 item["audio_sha256"] = _safe_json_string(
                     result["audio_sha256"], 200)
+            # Output-proof hisaab state mein pakka (15 Dec): exact
+            # SHA/bytes + remote read-back + Approval-pending record.
+            if result.get("media_sha256"):
+                item["media_sha256"] = _safe_json_string(
+                    result["media_sha256"], 200)
+                item["asset_sha256"] = item["media_sha256"]
+            if isinstance(result.get("media_bytes"), int):
+                item["media_bytes"] = result["media_bytes"]
+            if result.get("remote_verified") is True:
+                item["remote_verified"] = True
+            if isinstance(result.get("approval_pending"), dict):
+                _ap = result["approval_pending"]
+                item["approval_pending"] = {
+                    k: _ap.get(k) for k in
+                    ("job_id", "channel", "kind", "sha256", "bytes",
+                     "bucket", "path", "rights", "probe_ok",
+                     "remote_verified", "status", "created_at")}
             item["generation_error"] = _safe_json_string(
                 result.get("generation_error") or "", 2000)
             if not result.get("_keep_generated_at"):
@@ -1704,7 +1779,12 @@ def apply_job_result(state, job_id, result, now=None):
                 # READY sirf asal video/audio par (kind jaanch ke saath).
                 _kind = str(result.get("kind")
                             or item.get("generation_kind") or "").lower()
-                if status == "done" and _kind not in ("thumbnail", "image") \
+                _proof_ok = result.get("remote_verified") is not False \
+                    and not (isinstance(result.get("approval_pending"),
+                                        dict)
+                             and result["approval_pending"].get(
+                                 "status") != "pending")
+                if status == "done" and _proof_ok and _kind not in ("thumbnail", "image") \
                         and (result.get("video_url")
                              or result.get("audio_url")
                              or (result.get("media_url")

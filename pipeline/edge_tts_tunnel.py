@@ -1,4 +1,5 @@
 import asyncio
+import ipaddress
 import os
 import re
 import ssl
@@ -20,23 +21,106 @@ _voice_re = re.compile(r"^[a-z]{2}-[A-Z]{2}-[A-Za-z]+Neural$")
 _rate_re = re.compile(r"^[+-]\d+%$")
 _pitch_re = re.compile(r"^[+-]\d+Hz$")
 
+# Characters that are never allowed in text: C0 controls except \n\t,
+# C1 controls, DEL, bidi controls, zero-width format chars, lone surrogates.
+# ZWNJ/ZWJ (U+200C/U+200D) is list mein nahi: Hindi conjunct mein virama
+# ke baad ye asal shaping control hain (ZWJ = half-form/ligature roop,
+# ZWNJ = explicit halant, ligature rok) — inhe band karne se sahi Hindi
+# line TTS par fail ho jayegi. Isliye ye sirf Devanagari ke bilkul paas
+# allow hain; Latin/standalone mein forbidden hi rahenge.
+_FORBIDDEN_TEXT_RANGES = (
+    (0x00, 0x08),   # \x00-\x08
+    (0x0B, 0x0C),   # \x0b-\x0c
+    (0x0E, 0x1F),   # \x0e-\x1f
+    (0x7F, 0x9F),   # DEL + C1 controls
+    (0x200B, 0x200B),  # zero-width space
+    (0x200E, 0x200F),  # left-to-right / right-to-left mark
+    (0x202A, 0x202E),  # bidi embeddings/overrides
+    (0x2060, 0x206F),  # word joiner, invisible operators
+    (0xFEFF, 0xFEFF),  # BOM / zero-width no-break space
+    (0xD800, 0xDFFF),  # lone surrogates
+)
+_DEVANAGARI_RANGES = ((0x0900, 0x097F), (0xA8E0, 0xA8FF), (0x1CD0, 0x1CFF))
+
+
+def _is_devanagari(ch):
+    return bool(ch) and any(lo <= ord(ch) <= hi
+                            for lo, hi in _DEVANAGARI_RANGES)
+
+
+def _contains_forbidden_char(ch, prev="", nxt=""):
+    cp = ord(ch)
+    if cp in (0x200C, 0x200D):  # ZWNJ/ZWJ: sirf Hindi conjunct context
+        return not (_is_devanagari(prev) or _is_devanagari(nxt))
+    if 0xD800 <= cp <= 0xDFFF:
+        return True
+    for lo, hi in _FORBIDDEN_TEXT_RANGES:
+        if lo <= cp <= hi:
+            return True
+    return False
+
 
 def _clean_proxy(value):
-    for ch in value:
-        if ch <= " " or ord(ch) < 32:
-            raise ValueError("invalid proxy URL")
-    p = urlparse(value)
-    if p.scheme != "http":
+    if not isinstance(value, str):
         raise ValueError("invalid proxy URL")
-    if not p.hostname:
+    # Reject any control/space chars and non-ASCII early.
+    for ch in value:
+        if ord(ch) <= 32 or ord(ch) == 127 or ord(ch) > 126:
+            raise ValueError("invalid proxy URL")
+    if "?" in value or "#" in value:
+        raise ValueError("invalid proxy URL")
+    try:
+        p = urlparse(value)
+        host = p.hostname
+    except ValueError:
+        raise ValueError("invalid proxy URL") from None
+    if p.scheme != "http":
         raise ValueError("invalid proxy URL")
     if p.username is not None or p.password is not None:
         raise ValueError("invalid proxy URL")
+    if p.path not in ("", "/"):
+        raise ValueError("invalid proxy URL")
+    if p.query or p.fragment:
+        raise ValueError("invalid proxy URL")
+    if p.params:
+        raise ValueError("invalid proxy URL")
+    if not host:
+        raise ValueError("invalid proxy URL")
+    if ":" in host:
+        # Valid bracketed IPv6 literal allow (bina zone ke); zone
+        # (%25eth0), bina bracket, ya galat literal reject.
+        if ("%" in value or not p.netloc.startswith("[")
+                or "]" not in p.netloc):
+            raise ValueError("invalid proxy URL")
+        try:
+            ipaddress.IPv6Address(host)
+        except ValueError:
+            raise ValueError("invalid proxy URL") from None
+    else:
+        # Reject percent-encoding, brackets (IPv4 literal bracket mein
+        # nahi), underscores, non-ascii.
+        if ("%" in host or "[" in p.netloc or "]" in p.netloc
+                or "_" in host):
+            raise ValueError("invalid proxy URL")
+        for ch in host:
+            o = ord(ch)
+            if not (
+                (48 <= o <= 57) or (65 <= o <= 90) or (97 <= o <= 122)
+                or ch in ".-"
+            ):
+                raise ValueError("invalid proxy URL")
     try:
         if p.port is not None and not 1 <= p.port <= 65535:
             raise ValueError
     except ValueError:
         raise ValueError("invalid proxy URL") from None
+    # Reject trailing junk like "http://host:8080/" is fine, but
+    # "http://host:8080//" is not.
+    if p.path == "/":
+        # urlparse('http://host/') -> path '/'
+        # urlparse('http://host//') -> path '//'
+        if value.rstrip("/") != value[:-1] and value.count("/") > 2:
+            raise ValueError("invalid proxy URL")
     return value
 
 
@@ -80,10 +164,18 @@ def tunnel():
                 raise RuntimeError("proxy CONNECT response headers too large")
 
         header_end = buf.index(b"\r\n\r\n")
+        # Fail closed: any bytes after header terminator are rejected.
+        if len(buf) > header_end + 4:
+            raise ConnectionError("proxy CONNECT response contains trailing data")
+
         status_part = buf[: buf.index(b"\r\n")].decode("latin-1", "replace")
         parts = status_part.split(" ")
-        if len(parts) < 2 or parts[1] != "200":
-            code = parts[1] if len(parts) >= 2 else "???"
+        if len(parts) < 3:
+            raise ConnectionError("proxy CONNECT failed (malformed status line)")
+        version, code = parts[0], parts[1]
+        if version not in ("HTTP/1.0", "HTTP/1.1"):
+            raise ConnectionError("proxy CONNECT failed (unsupported HTTP version)")
+        if code != "200":
             raise ConnectionError(f"proxy CONNECT failed (HTTP {code})")
         return sock
     except Exception:
@@ -98,20 +190,22 @@ async def synth(text, voice, out, rate="+0%", pitch="+0Hz"):
         raise ValueError("text must be a non-blank string")
     if len(text) > 5000:
         raise ValueError("text exceeds 5000 characters")
-    for ch in text:
-        if ord(ch) < 32 and ch not in "\n\t":
-            raise ValueError("text contains forbidden control characters")
+    for i, ch in enumerate(text):
+        prev = text[i - 1] if i else ""
+        nxt = text[i + 1] if i + 1 < len(text) else ""
+        if _contains_forbidden_char(ch, prev, nxt):
+            raise ValueError("text contains forbidden characters")
 
-    if not isinstance(voice, str) or not _voice_re.match(voice):
+    if not isinstance(voice, str) or not _voice_re.fullmatch(voice):
         raise ValueError("invalid voice format (expected ll-CC-NameNeural)")
 
-    if not isinstance(rate, str) or not _rate_re.match(rate):
+    if not isinstance(rate, str) or not _rate_re.fullmatch(rate):
         raise ValueError("invalid rate format (expected e.g. +0%, -14%)")
     rate_val = int(rate[:-1])
     if not -50 <= rate_val <= 100:
         raise ValueError("rate out of range (-50%..+100%)")
 
-    if not isinstance(pitch, str) or not _pitch_re.match(pitch):
+    if not isinstance(pitch, str) or not _pitch_re.fullmatch(pitch):
         raise ValueError("invalid pitch format (expected e.g. +0Hz, -2Hz)")
     pitch_val = int(pitch[:-2])
     if not -50 <= pitch_val <= 50:
@@ -138,7 +232,7 @@ async def synth(text, voice, out, rate="+0%", pitch="+0Hz"):
         cafile=ca_file if ca_file and os.path.isfile(ca_file) else None
     )
 
-    kwargs = {"ssl": ssl_context, "additional_headers": headers, "max_size": None}
+    kwargs = {"ssl": ssl_context, "additional_headers": headers, "max_size": 4 * 1024 * 1024}
     if sock is not None:
         kwargs.update(sock=sock, server_hostname="speech.platform.bing.com")
 
@@ -170,13 +264,27 @@ async def synth(text, voice, out, rate="+0%", pitch="+0Hz"):
                         if 2 + hlen > len(msg):
                             raise ValueError("malformed binary frame")
                         header = msg[2 : 2 + hlen]
-                        if b"Path:audio" in header:
+                        # Parse header lines exactly.
+                        try:
+                            header_text = header.decode("utf-8", "strict")
+                        except UnicodeDecodeError:
+                            raise ValueError("malformed binary frame header")
+                        lines = header_text.split("\r\n")
+                        is_audio = False
+                        for line in lines:
+                            if line == "Path:audio":
+                                is_audio = True
+                                break
+                        if is_audio:
                             audio.extend(msg[2 + hlen :])
                             if len(audio) > 20 * 1024 * 1024:
                                 raise ValueError("audio exceeds 20 MB")
                     else:
-                        if "Path:turn.end" in msg:
-                            break
+                        # Exact Path line check.
+                        if isinstance(msg, str):
+                            for line in msg.split("\r\n"):
+                                if line == "Path:turn.end":
+                                    return
 
             await asyncio.wait_for(recv_loop(), timeout=120)
     finally:

@@ -49,8 +49,8 @@ class TestLegacyGuard(unittest.TestCase):
     # ---------- LEGACY_SCRIPTS ----------
 
     def test_legacy_scripts_length_and_make_reel_excluded(self):
-        self.assertEqual(len(legacy_guard.LEGACY_SCRIPTS), 21)
-        self.assertNotIn("make_reel.py", legacy_guard.LEGACY_SCRIPTS)
+        self.assertEqual(len(legacy_guard.LEGACY_SCRIPTS), 22)
+        self.assertIn("make_reel.py", legacy_guard.LEGACY_SCRIPTS)  # 15 Dec storage niyam
 
     # ---------- require_legacy_optin ----------
 

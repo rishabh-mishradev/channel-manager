@@ -150,7 +150,7 @@ function seed(){
  replies:[], trends:[], generation_jobs:[], noveltyLedger:[], noveltyEvents:[], noveltyReservations:[], assetRegistry:[], mediaFingerprints:[],
  nightlyPrompts:[], nightlyReplyDrafts:[], replyLedger:[], postingLedger:[], nightlyAnalytics:null,
  nightlyWinnerFlop:null, nightlyPosting:null, nightlyPackBuilt:"", nightlyPostingPlans:[],
- nightlyAnalyticsLearning:null, nightlyResearchBriefs:{},
+ nightlyAnalyticsLearning:null, nightlyResearchBriefs:{}, aiQueue:[], aiAnswersStatus:"",
  shayari:[{id:uid(),dev:"",hing:"(Apni pehli shayari yahan jodo)",mood:"romantic",used:false,date:today()}],
  paused:{}, usage:{},
  };
@@ -210,7 +210,9 @@ function _cleanPost(x){
  vocal_report:(x.vocal_report&&typeof x.vocal_report==="object")?x.vocal_report:null,
  alignment:(x.alignment&&typeof x.alignment==="object")?x.alignment:null,
  audio_report:(x.audio_report&&typeof x.audio_report==="object")?x.audio_report:null,
- song_wait_status:String(x.song_wait_status||""),audio_sha256:String(x.audio_sha256||"")};
+ song_wait_status:String(x.song_wait_status||""),audio_sha256:String(x.audio_sha256||""),
+ media_sha256:String(x.media_sha256||""),media_bytes:+x.media_bytes||0,remote_verified:x.remote_verified===true,
+ approval_pending:(x.approval_pending&&typeof x.approval_pending==="object"&&!Array.isArray(x.approval_pending))?x.approval_pending:null};
 }
 /* Media URL sirf http(s)/relative/blob — javascript: jaisi cheez player mein nahi jayegi */
 function safeMediaUrl(u){ const v=String(u||"").trim();
@@ -368,6 +370,8 @@ function migrate(d){
  postingLedger:_objs(d.postingLedger),
  /* Owner ka Final OK migrate mein udna nahi chahiye (15 Dec CAS jaanch
     mein mila) — sirf sakht true bache, truthy 1/"true" nahi. */
+ aiQueue:_objs(d.aiQueue).filter(q=>String(q.question||"").trim()).slice(0,50).map(q=>({id:cleanId(q.id),question:String(q.question),status:q.status==="answered"?"answered":"pending",when:String(q.when||""),...(q.answer?{answer:String(q.answer)}:{}),...(q.provider?{provider:String(q.provider)}:{})})),
+ aiAnswersStatus:String(d.aiAnswersStatus||""),
  postingFinalOk:d.postingFinalOk===true,
  updatedAt:d.updatedAt||"" };
 }
@@ -2691,8 +2695,18 @@ function sanitizeAIQueue(q){
   id:cleanId(x.id),question:String(x.question),status:x.status==="answered"?"answered":"pending",
   when:String(x.when||""),...(x.answer?{answer:String(x.answer)}:{}),...(x.provider?{provider:String(x.provider)}:{})}));
 }
-const loadAIQueue=()=>{ try{ return sanitizeAIQueue(JSON.parse(localStorage.getItem(AI_QUEUE_KEY))); }catch{ return []; } };
-const saveAIQueue=q=>safeSet(AI_QUEUE_KEY,JSON.stringify(sanitizeAIQueue(q)));
+const loadAIQueue=()=>{ let local=[]; try{ local=sanitizeAIQueue(JSON.parse(localStorage.getItem(AI_QUEUE_KEY))); }catch{}
+ /* Cloud-sync wala db.aiQueue bhi milao — nightly jawab wahi aata hai;
+    answered hamesha pending par jeete, duplicate id ek hi rahe. */
+ const cloud=(typeof db!=="undefined"&&Array.isArray(db.aiQueue))?sanitizeAIQueue(db.aiQueue):[];
+ const byId=new Map(); for(const e of [...local,...cloud]){ const old=byId.get(e.id);
+  if(!old||(e.status==="answered"&&old.status!=="answered")) byId.set(e.id,e); }
+ return [...byId.values()]; };
+const saveAIQueue=q=>{ const clean=sanitizeAIQueue(q).slice(0,50);
+ const ok=safeSet(AI_QUEUE_KEY,JSON.stringify(clean));
+ /* db.aiQueue = sync hone wala sach (phone->cloud->nightly->jawab);
+    sirf localStorage par sawal nightly tak kabhi nahi pahunchta tha. */
+ try{ if(typeof db!=="undefined"&&db){ db.aiQueue=clean; save(); } }catch{} return ok; };
 const aiBackendCfg=()=>{ try{ return JSON.parse(localStorage.getItem("mgmtAIBackend"))||{}; }catch{ return {}; } };
 function validBackendUrl(u){
  if(!u) return false;

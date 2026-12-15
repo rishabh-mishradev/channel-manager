@@ -32,8 +32,12 @@ class ShadowEvidenceProbe(unittest.TestCase):
         for i in range(7): c4.append(ev(i))
         del c4.blocks[4]
         check("delete pakda", not c4.verify()["valid"])
-        c5 = E.EvidenceChain(); c5.append(ev(0)); c5.append(ev(0, date="2026-12-11"))
-        check("duplicate day pakda", not c5.verify()["valid"])
+        c5 = E.EvidenceChain(); c5.append(ev(0))
+        try:
+            c5.append(ev(0, date="2026-12-11"))
+            check("duplicate day append par ValueError", False)
+        except ValueError:
+            check("duplicate day append par ValueError", True)
         try:
             E.build_daily_evidence(True, "2026-12-10", "PASS", {}, {}, 0, 0, "", {}, [])
             check("bool day reject", False)
@@ -57,7 +61,8 @@ class ShadowEvidenceProbe(unittest.TestCase):
         check("approval ok", E.check_approval_proof({"player_checked": True, "fingerprint": sha})[0])
         check("approval truthy reject", not E.check_approval_proof({"player_checked": 1, "fingerprint": sha})[0])
         check("approval fp reject", not E.check_approval_proof({"player_checked": True, "fingerprint": "xyz"})[0])
-        items = [{"status":"ready","player_checked":True,"fingerprint":sha} for _ in range(21)]
+        items = [{"status":"ready","player_checked":True,
+                  "fingerprint":format(i, "064x")} for i in range(21)]
         ok = E.evaluate_pass_fail(c, {"short":20,"long_song":1}, 0, 0, items)
         check("pass weekly 20+1", ok["verdict"] == "PASS" and ok["ready_for_owner_final_ok"])
         check("permission hamesha False", ok["publishing_permission"] is False)

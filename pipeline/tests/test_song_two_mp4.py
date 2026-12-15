@@ -105,8 +105,13 @@ uploads = []
 
 def uploader(path, object_path):
     uploads.append(object_path)
+    # Batch19: asal Supabase upload remote read-back verify karke
+    # deta hai; bina remote_verified ke READY proof gate sahi
+    # rokta tha (background pehle se textured hai, solid nahi).
     return {"url": f"https://example.test/{object_path}",
-            "bucket": "media", "object_path": object_path}
+            "bucket": "media", "object_path": object_path,
+            "remote_verified": True,
+            "remote_size": os.path.getsize(path)}
 
 
 summary = gj.run_queued_jobs(state, os.path.join(tmp, "queue"),

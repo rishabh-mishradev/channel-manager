@@ -228,9 +228,16 @@ def run(env=None, pack=None, client=None, runners=None,
             if not isinstance(state, dict):
                 state = {}
             hashes, hooks = supabase_sync.extract_histories(state)
+            # Chotu queue state se (app db.aiQueue sync) — pending
+            # sawal nightly jawab payenge, pack merge answered wapas
+            # state mein likhega. Queue khaali = koi LLM quota nahi.
+            _aiq = state.get("aiQueue") if isinstance(
+                state.get("aiQueue"), list) else []
             pack = build_pack(history=hashes, hook_history=hooks,
                               history_source="supabase-state",
-                              posts=state.get("posts"))
+                              posts=state.get("posts"),
+                              ai_queue=_aiq if _aiq else None,
+                              state=state)
         else:
             pack = build_pack()
     if not isinstance(pack, dict):

@@ -347,7 +347,7 @@ class TempHostWiring(Base):
         _st["posts"][0]["scheduleDate"] = "2026-12-15"
         plans = gj.posting_plans(
             _st, local_files={"p1": os.path.join(tempfile.gettempdir(), "x.mp4")},
-            today=datetime.date(2026, 12, 15),
+            today=datetime.datetime(2026, 12, 15, 19, 30),
             poster={"host": boom, "ig": lambda *a, **k: {"dry_run": True},
                     "yt": lambda *a, **k: {"dry_run": True}})
         self.assertEqual(plans[0]["status"], "dry-run")
@@ -367,7 +367,7 @@ class TempHostWiring(Base):
             return {"dry_run": False, "media_id": "m1"}
         plans = gj.posting_plans(
             self._state(), local_files={"p1": os.path.join(tempfile.gettempdir(), "x.mp4")},
-            today=datetime.date(2026, 12, 17),
+            today=datetime.datetime(2026, 12, 17, 19, 30),
             poster={"host": host, "ig": ig,
                     "yt": lambda *a, **k: {"dry_run": False,
                                            "video_id": "v1"}})
@@ -384,7 +384,7 @@ class TempHostWiring(Base):
             raise RuntimeError("litterbox down")
         plans = gj.posting_plans(
             self._state(), local_files={"p1": os.path.join(tempfile.gettempdir(), "x.mp4")},
-            today=datetime.date(2026, 12, 17),
+            today=datetime.datetime(2026, 12, 17, 19, 30),
             poster={"host": host, "ig": boom,
                     "yt": lambda *a, **k: {"dry_run": False,
                                            "video_id": "v1"}})

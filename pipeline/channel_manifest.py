@@ -67,15 +67,14 @@ def ist_today(now=None):
     """Aaj ki tareekh hamesha IST (Asia/Kolkata) mein — runner UTC
     ho toh bhi 16/17 Dec ka taala IST se chalega.
 
-    Accepts: None, datetime (aware/naive), date, ISO str, int,
-    bool. Garbage -> ValueError (direct helper may raise; posting
-    paths fail closed).
+    Accepts: None, datetime (aware/naive), date. Garbage -> ValueError
+    (direct helper may raise; posting paths fail closed).
     """
     if now is None:
         return datetime.datetime.now(IST).date()
     if isinstance(now, datetime.datetime):
         if now.tzinfo is None:
-            now = now.replace(tzinfo=datetime.timezone.utc)
+            now = now.replace(tzinfo=IST)
         return now.astimezone(IST).date()
     if isinstance(now, datetime.date):
         return now
@@ -85,24 +84,6 @@ def ist_today(now=None):
         raise ValueError('int not a valid date')
     if isinstance(now, str):
         raise ValueError("str not a valid date/datetime")
-        s = now.strip()
-        if not s:
-            raise ValueError("empty date string")
-        try:
-            return datetime.date.fromisoformat(s)
-        except ValueError:
-            pass
-        # ISO datetime string
-        candidates = (s, s.replace("Z", "+00:00"))
-        for cand in candidates:
-            try:
-                dt = datetime.datetime.fromisoformat(cand)
-                if dt.tzinfo is None:
-                    dt = dt.replace(tzinfo=datetime.timezone.utc)
-                return dt.astimezone(IST).date()
-            except ValueError:
-                continue
-        raise ValueError(f"bad date string: {s!r}")
     raise ValueError(f"bad date type: {type(now).__name__}")
 
 
@@ -114,40 +95,15 @@ def ist_now(now=None):
         if now.tzinfo is None:
             now = now.replace(tzinfo=IST)
         return now.astimezone(IST)
+    if isinstance(now, datetime.date) and not isinstance(now, datetime.datetime):
+        raise ValueError("date not a valid datetime")
     if isinstance(now, bool):
         raise ValueError("bool not a valid datetime")
     if isinstance(now, int):
         raise ValueError('int not a valid datetime')
     if isinstance(now, str):
         raise ValueError("str not a valid date/datetime")
-        s = now.strip()
-        if not s:
-            raise ValueError("empty datetime string")
-        try:
-            dt = datetime.datetime.fromisoformat(s)
-        except ValueError:
-            raise ValueError(f"bad datetime string: {s!r}")
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=IST)
-        return dt.astimezone(IST)
-    try:
-        return datetime.datetime.combine(now, datetime.time(23, 59), IST)
-    except Exception:
-        raise ValueError(f"bad datetime type: {type(now).__name__}")
-
-
-def _safe_ist_now(now=None):
-    try:
-        return ist_now(now)
-    except Exception:
-        return datetime.datetime.now(IST)
-
-
-def _safe_ist_today(today=None):
-    try:
-        return ist_today(today)
-    except Exception:
-        return datetime.datetime.now(IST).date()
+    raise ValueError(f"bad datetime type: {type(now).__name__}")
 
 
 def schedule_due(post, now=None):
@@ -157,7 +113,7 @@ def schedule_due(post, now=None):
     Hardened: post non-dict (None/list/str) -> blocked with scrubbed
     wajah. Non-canonical dates (2026-2-7, 20261217, week dates) are
     rejected by strptime strict format. CRLF stripped. Huge strings
-    rejected (>100 chars).
+    rejected (>100 chars). Garbage now -> blocked (fail-closed).
     """
     if not isinstance(post, dict):
         return {"due": False, "blocked": True,
@@ -183,7 +139,12 @@ def schedule_due(post, now=None):
                              "(default time nahi)"}
         when = datetime.datetime.strptime(d + " " + t, "%Y-%m-%d %H:%M")
         when = when.replace(tzinfo=IST)
-        if when > _safe_ist_now(now):
+        try:
+            now_ist = ist_now(now)
+        except Exception:
+            return {"due": False, "blocked": True,
+                    "wajah": "now galat — schedule band"}
+        if when > now_ist:
             return {"due": False, "blocked": False,
                     "wajah": f"samay nahi aaya: {d} {t} IST"}
         return {"due": True, "blocked": False, "wajah": ""}
@@ -334,7 +295,7 @@ def posting_allowed(today=None, env=None, state=None):
     else:
         gate = floor
     try:
-        td = _safe_ist_today(today)
+        td = ist_today(today)
     except Exception:
         return False, "today galat — suraksha ke liye band"
     if td < gate:
@@ -419,6 +380,30 @@ def _ambiguous_field_str(v):
         return True
 
 
+def _approval_field_safe(v, _depth=0):
+    """Recursively check if value contains surrogates or non-str keys.
+    Returns True if safe, False otherwise. Depth cap: circular/
+    bahut gehra nested value fail-closed (RecursionError nahi)."""
+    if _depth > 32:
+        return False
+    if isinstance(v, str):
+        try:
+            v.encode("utf-8")
+            return True
+        except UnicodeEncodeError:
+            return False
+    if isinstance(v, Mapping):
+        for k, val in v.items():
+            if not isinstance(k, str) or not _approval_field_safe(k):
+                return False
+            if not _approval_field_safe(val, _depth + 1):
+                return False
+        return True
+    if isinstance(v, (list, tuple, set)):
+        return all(_approval_field_safe(item, _depth + 1) for item in v)
+    return True
+
+
 def approval_sha(post, media_bytes=None):
     """SHA-256 approval: metadata fields + exact media file ka SHA.
     Media bytes na hon toh post.asset_sha256 (registry wala) chahiye;
@@ -443,20 +428,26 @@ def approval_sha(post, media_bytes=None):
         val = post.get(k)
         if isinstance(val, str) and _ambiguous_field_str(val):
             return ""
+        if not _approval_field_safe(val):
+            return ""
     h = hashlib.sha256()
     for k in _APPROVAL_FIELDS:
         val = post.get(k)
         h.update(_canonical_value_str(val).encode("utf-8", "replace"))
         h.update(b"\0")
-    ds = post.get("destinations") or []
+    ds = post.get("destinations")
+    if ds is None:
+        ds = []
     if isinstance(ds, (set, tuple, list)):
         # Non-str destination str() se string se takra sakta hai
         # (123 vs "123") aur NUL wala bhi — fail-closed.
         if any(not isinstance(d, str) or "\x00" in d for d in ds):
             return ""
+        if not _approval_field_safe(ds):
+            return ""
         ds = sorted(ds) if isinstance(ds, (set, tuple)) else list(ds)
     else:
-        ds = []
+        return ""
     h.update(json.dumps(ds, sort_keys=True, separators=(",", ":")).encode("utf-8", "replace"))
     h.update(b"\0")
     h.update(media_hex.encode("ascii"))
@@ -479,7 +470,7 @@ def approval_valid(post, media_bytes=None):
         return {"ok": False, "wajah": "approval fingerprint nahi hai"}
     if fp.startswith("sha256-"):
         suffix = fp[7:]
-        if suffix.upper() == suffix or len(suffix) != 64:
+        if any(c.isupper() for c in suffix) or len(suffix) != 64:
             return {"ok": False, "wajah": "fingerprint padded/uppercase — band"}
         if not _re_fullmatch_hex(suffix.lower()):
             return {"ok": False, "wajah": "fingerprint non-hex — band"}
@@ -515,31 +506,35 @@ def novelty_gate(state, channel, script="", visual="", audio="", hook="",
                  topic="", title="", caption="", cta="", kind="",
                  master_id="", derivative_of=""):
     """Wrapper: validates types, catches delegate exceptions and returns
-    safe fail-closed dict (never leaks exception text)."""
+    safe fail-closed dict (never leaks exception text). Non-str non-None
+    content -> blocked; None -> ''. Channel must be exact str in
+    CHANNELS."""
     reg = _novelty()
     if reg is None:
         return {"ok": False, "result": "blocked",
                 "wajah": "novelty_registry unavailable"}
     if not isinstance(channel, str) or channel not in CHANNELS:
-        channel = str(channel) if isinstance(channel, (str, int)) else ""
-        if channel not in CHANNELS:
+        return {"ok": False, "result": "blocked",
+                "wajah": "channel invalid for novelty gate"}
+    for _name, _val in (("script", script), ("visual", visual),
+                        ("audio", audio), ("hook", hook),
+                        ("topic", topic), ("title", title),
+                        ("caption", caption), ("cta", cta),
+                        ("kind", kind), ("master_id", master_id),
+                        ("derivative_of", derivative_of)):
+        if _val is not None and not isinstance(_val, str):
             return {"ok": False, "result": "blocked",
-                    "wajah": "channel invalid for novelty gate"}
-    if not isinstance(script, str):
-        script = str(script) if script is not None else ""
-    if not isinstance(visual, str):
-        visual = str(visual) if visual is not None else ""
-    if not isinstance(audio, str):
-        audio = str(audio) if audio is not None else ""
-    if not isinstance(hook, str):
-        hook = str(hook) if hook is not None else ""
+                    "wajah": f"{_name} invalid for novelty gate"}
     _extra = {}
     for _k, _v in (("topic", topic), ("title", title),
                    ("caption", caption), ("cta", cta), ("kind", kind),
                    ("master_id", master_id),
                    ("derivative_of", derivative_of)):
-        _extra[_k] = _v if isinstance(_v, str) else (
-            str(_v) if _v is not None else "")
+        _extra[_k] = _v if _v is not None else ""
+    script = script if script is not None else ""
+    visual = visual if visual is not None else ""
+    audio = audio if audio is not None else ""
+    hook = hook if hook is not None else ""
     try:
         result = reg.gate(state, channel, script, visual, audio, hook,
                           **_extra)
@@ -665,7 +660,7 @@ def asset_register(state, sha, channel, job_id="", **meta):
     try:
         result = reg.register(state, sha, channel, job_id, **meta)
         if not isinstance(result, dict):
-            return {"ok": True}
+            return {"ok": False, "wajah": "asset register result malformed"}
         return result
     except Exception:
         return {"ok": False, "wajah": "asset register unavailable (fail-closed)"}
@@ -673,7 +668,7 @@ def asset_register(state, sha, channel, job_id="", **meta):
 
 def nightly_quota(env=None):
     """Nightly per-channel and total quota, clamped to 0..50 per
-    channel and total clamped to sum of per-channel caps (min 1).
+    channel and total clamped to sum of per-channel caps (min 0).
     env non-dict -> safe defaults. Values that are bool/float/negative/
     huge/non-numeric/zero -> safe default or clamp. Never crashes."""
     if env is None:
@@ -707,7 +702,7 @@ def nightly_quota(env=None):
             t = int(str(raw_total).strip().replace("\r", "").replace("\n", ""))
     except Exception:
         t = total_default
-    t = max(1, min(t, sum(per.values())))
+    t = max(0, min(t, sum(per.values())))
     return {"per_channel": per, "total": t, "song_cap": 1}
 
 

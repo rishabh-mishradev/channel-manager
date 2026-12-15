@@ -60,6 +60,62 @@ MAX_QUESTIONS = 20          # ek raat mein itne hi naye LLM jawab (quota suraksh
 MAX_QUESTION_CHARS = 4000   # prompt mein sawal isse bada nahi jayega
 MAX_ANSWER_CHARS = 8000
 MAX_EVIDENCE_CHARS = 6000
+MAX_QUEUE_ENTRIES = 200     # queue cap — isse zyada entries par error
+
+# ---------------------------------------------------------------------------
+# Secret scrubbing — _scrub_secrets + extra patterns
+# ---------------------------------------------------------------------------
+
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+# Bharatiya mobile (spaced bhi) ya +91 wala; tareekh (2026-12-15) nahi kategi
+_PHONE_RE = re.compile(
+    r"(?<!\w)(?:\+91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}(?!\w)"
+    r"|(?<!\w)\+\d{1,3}[\s-]\d{6,}(?!\w)")
+
+# Labelled secrets: password=..., key=..., token=..., etc.
+# NOTE: `key` standalone bhi add kiya — key=supersecretvalue123 jaisi
+# chhoti value bhi poori redact ho.
+_LABELLED_SECRET_RE = re.compile(
+    r'(?i)(\b(?:password|passwd|pwd|secret|token|key|api[_-]?key|'
+    r'access[_-]?key|private[_-]?key)\s*[:=]\s*)([^\s,;]+)'
+)
+
+# Space-wali labelled value: "mera password hunter2secret batao" —
+# label ke baad (chahe beech mein hai/is ho) digit/mix value redact.
+# Sirf akshar wala aam shabd ("password bhool gaya", "password hai
+# kya") nahi katega: value mein digit lazmi hai aur lambai >= 3.
+_LABELLED_SPACE_SECRET_RE = re.compile(
+    r'(?i)(\b(?:password|passwd|pwd|secret|token|key|api[_ -]?key|'
+    r'access[_ -]?key|private[_ -]?key)\s+(?:(?:hai|is)\s+)?["\']?)'
+    r'((?=[A-Za-z0-9@#$%^&*._+\-]*\d)'
+    r'[A-Za-z0-9][A-Za-z0-9@#$%^&*._+\-]{2,})'
+)
+
+# Long token-like strings (20+ chars, not pure hex/digits)
+_TOKEN_RE = re.compile(r'\b(?![0-9a-fA-F]+\b)[A-Za-z0-9_-]{20,}\b')
+
+
+def _scrub(text):
+    """Phone/email + _scrub_secrets + labelled/token redaction."""
+    if not isinstance(text, str):
+        return text
+    text = _EMAIL_RE.sub("[email]", text)
+    text = _PHONE_RE.sub("[phone]", text)
+    text = _scrub_secrets(text)
+    text = _LABELLED_SECRET_RE.sub(r'\1[redacted]', text)
+    text = _LABELLED_SPACE_SECRET_RE.sub(r'\1[redacted]', text)
+    text = _TOKEN_RE.sub("[redacted]", text)
+    return text
+
+
+def _norm_question(text):
+    """Dedupe key — app.js normText jaisi: chhota, nishan hata, jagah ek."""
+    text = unicodedata.normalize("NFKC", str(text or ""))
+    text = "".join(ch for ch in text
+                   if ord(ch) not in (0x200B, 0x200C, 0x200D, 0xFEFF)
+                   and not (0x202A <= ord(ch) <= 0x202E))
+    text = re.sub(r"[^\w\s]|_", " ", text.lower(), flags=re.UNICODE)
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def _is_owner(user, state):
@@ -106,35 +162,6 @@ def validate_action(action, channel, user, state):
 
 
 # ---------------------------------------------------------------------------
-# Scrub: phone/email hi. 32+ char pattern NAHI (lamba title/hash bachega).
-# ---------------------------------------------------------------------------
-
-_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-# Bharatiya mobile (spaced bhi) ya +91 wala; tareekh (2026-12-15) nahi kategi
-_PHONE_RE = re.compile(
-    r"(?<!\w)(?:\+91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}(?!\w)"
-    r"|(?<!\w)\+\d{1,3}[\s-]\d{6,}(?!\w)")
-
-
-def _scrub(text):
-    if not isinstance(text, str):
-        return text
-    text = _EMAIL_RE.sub("[email]", text)
-    text = _PHONE_RE.sub("[phone]", text)
-    return text
-
-
-def _norm_question(text):
-    """Dedupe key — app.js normText jaisi: chhota, nishan hata, jagah ek."""
-    text = unicodedata.normalize("NFKC", str(text or ""))
-    text = "".join(ch for ch in text
-                   if ord(ch) not in (0x200B, 0x200C, 0x200D, 0xFEFF)
-                   and not (0x202A <= ord(ch) <= 0x202E))
-    text = re.sub(r"[^\w\s]|_", " ", text.lower(), flags=re.UNICODE)
-    return re.sub(r"\s+", " ", text).strip()
-
-
-# ---------------------------------------------------------------------------
 # Evidence pack — asal state keys, saar hi (script/reply-text kabhi nahi)
 # ---------------------------------------------------------------------------
 
@@ -146,7 +173,7 @@ def evidence_pack(state):
     """App state (posts/replies/paused/trends/usage) ka chhota scrubbed saar.
 
     Reply status bada "PENDING" ginna hai; paused sirf `is True` par.
-    Title sirf READY walon ke (cap ke saath), phone/email scrub karke.
+    Title sirf READY walon ke (cap ke saath), phone/email + secrets scrub karke.
     """
     if not isinstance(state, dict):
         state = {}
@@ -211,9 +238,33 @@ def evidence_pack(state):
     }
 
 
+# ---------------------------------------------------------------------------
+# Prompt building — clear delimiters, injection-safe
+# ---------------------------------------------------------------------------
+
+_EVIDENCE_START = "<<<EVIDENCE_START>>>"
+_EVIDENCE_END = "<<<EVIDENCE_END>>>"
+_QUESTION_START = "<<<QUESTION_START>>>"
+_QUESTION_END = "<<<QUESTION_END>>>"
+
+
+def _sanitize_for_prompt(text):
+    """Remove any delimiter-like text to prevent breaking out."""
+    for delim in (_EVIDENCE_START, _EVIDENCE_END,
+                  _QUESTION_START, _QUESTION_END):
+        text = text.replace(delim, " ")
+    return text
+
+
 def build_prompt(question, evidence):
-    """_llm(prompt) ke liye ek hi prompt: niyam + evidence saar + sawal."""
+    """_llm(prompt) ke liye ek hi prompt: niyam + evidence saar + sawal.
+
+    Question and evidence are scrubbed and wrapped in clear delimiters.
+    """
     evidence_json = json.dumps(evidence, ensure_ascii=False)[:MAX_EVIDENCE_CHARS]
+    evidence_json = _sanitize_for_prompt(_scrub(evidence_json))
+    question = _sanitize_for_prompt(
+        _scrub(str(question)[:MAX_QUESTION_CHARS]))
     return (
         "Tum Chotu ho, Rishabh ke teen channel (SnapBakchod, RamTech Labs, "
         "FrameWala) ka sahayak. Neeche app ke asal data ka saar (evidence) "
@@ -222,8 +273,8 @@ def build_prompt(question, evidence):
         "bolo ki data mein nahi hai. Post/delete/paisa/settings tum khud "
         "kabhi nahi karte — aisi baat par owner ki haan wala rasta batao. "
         "Jawab chhota, saaf Hinglish mein do.\n\n"
-        f"Evidence: {evidence_json}\n\n"
-        f"Sawal: {str(question)[:MAX_QUESTION_CHARS]}"
+        f"{_EVIDENCE_START}\n{evidence_json}\n{_EVIDENCE_END}\n\n"
+        f"{_QUESTION_START}\n{question}\n{_QUESTION_END}"
     )
 
 
@@ -247,6 +298,10 @@ def answer_queue(queue, state=None, llm=None):
       chhod do; ajnabi status par error (fail-closed).
     - Ek sawal fail ho toh baaki chalte hain. Ek baar mein
       MAX_QUESTIONS naye sawal hi (quota suraksha), zyada par error.
+    - Queue total entries MAX_QUEUE_ENTRIES se zyada par baaki error.
+    - Duplicate id ek hi baar process hota hai.
+    - Punctuation-only sawal (norm khaali) -> question_blank, LLM call zero.
+    - Sawal/evidence/answer/provider sab secret-scrubbed hote hain.
     """
     if llm is None:
         llm = _llm
@@ -255,9 +310,19 @@ def answer_queue(queue, state=None, llm=None):
                 "errors": [{"id": None, "error": "queue_invalid"}],
                 "status": "FAILED", "provider_calls": {}}
 
+    # Queue cap: pehle MAX_QUEUE_ENTRIES entries hi process karo
+    if len(queue) > MAX_QUEUE_ENTRIES:
+        extra_errors = [{"id": entry.get("id") if isinstance(entry, dict) else None,
+                         "error": "queue_cap_exceeded"}
+                        for entry in queue[MAX_QUEUE_ENTRIES:]]
+        queue = queue[:MAX_QUEUE_ENTRIES]
+    else:
+        extra_errors = []
+
     evidence = evidence_pack(state)
     answers, errors = [], []
     seen = {}          # norm sawal -> ("ok", answer, provider) | ("err", wajah)
+    seen_ids = set()   # duplicate id rokne ke liye
     naye_sawal = 0
     provider_calls = {}
 
@@ -268,6 +333,12 @@ def answer_queue(queue, state=None, llm=None):
         qid = entry.get("id")
         if isinstance(qid, bool) or not isinstance(qid, (str, int)):
             qid = None
+        # Duplicate id skip
+        if qid is not None:
+            if qid in seen_ids:
+                continue
+            seen_ids.add(qid)
+
         status = entry.get("status")
         if status == "answered":
             continue
@@ -279,11 +350,16 @@ def answer_queue(queue, state=None, llm=None):
             errors.append({"id": qid, "error": "question_blank"})
             continue
 
+        # Punctuation-only check: normalized empty => blank
         key = _norm_question(question)
+        if not key:
+            errors.append({"id": qid, "error": "question_blank"})
+            continue
+
         if key in seen:
             kind = seen[key]
             if kind[0] == "ok":
-                answers.append({"id": qid, "question": question,
+                answers.append({"id": qid, "question": _scrub(question),
                                 "answer": kind[1], "provider": kind[2]})
             else:
                 errors.append({"id": qid, "error": kind[1]})
@@ -295,8 +371,11 @@ def answer_queue(queue, state=None, llm=None):
             continue
         naye_sawal += 1
 
+        # Scrub question before sending to LLM and storing
+        safe_question = _scrub(question)
+
         try:
-            raw = llm(build_prompt(question, evidence))
+            raw = llm(build_prompt(safe_question, evidence))
             if isinstance(raw, (tuple, list)) and len(raw) == 2:
                 provider, text = raw
             elif isinstance(raw, str):
@@ -309,12 +388,15 @@ def answer_queue(queue, state=None, llm=None):
             provider = _scrub(str(provider or "llm"))[:40].strip() or "llm"
             provider_calls[provider] = provider_calls.get(provider, 0) + 1
             seen[key] = ("ok", answer, provider)
-            answers.append({"id": qid, "question": question,
+            answers.append({"id": qid, "question": safe_question,
                             "answer": answer, "provider": provider})
         except Exception as exc:  # noqa: BLE001 — ek fail, baaki chalein
             wajah = _scrub_secrets(_scrub(str(exc)))[:200] or "llm_failed"
             seen[key] = ("err", wajah)
             errors.append({"id": qid, "error": wajah})
+
+    # Add extra errors from queue cap
+    errors.extend(extra_errors)
 
     if answers and errors:
         status_out = "PARTIAL"

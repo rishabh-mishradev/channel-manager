@@ -226,6 +226,7 @@ class MakeReelCliErrorTests(_EnvGuard):
     """Real CLI, error paths only — no render happens."""
     def _run(self, *args):
         env = {k: v for k, v in os.environ.items() if k not in ENV_VARS}
+        env["CM_ALLOW_LEGACY_MAKE"] = "1"  # 15 Dec storage guard opt-in
         return subprocess.run(
             [sys.executable, str(PIPELINE_DIR / "make_reel.py"), *args],
             capture_output=True, text=True, env=env, timeout=60)

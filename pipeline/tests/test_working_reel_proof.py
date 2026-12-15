@@ -10,6 +10,33 @@ import nightly_run
 import supabase_sync
 
 
+def _textured_reel(path, seed):
+    # Batch19: solid-color fixture media_novelty gate par sahi
+    # WAITING_FOR_MEDIA_REVIEW deta tha — gate dheela nahi, fixture
+    # asal photo jaisi textured (seed se har job ki alag).
+    import random
+    import subprocess as _sp
+    from PIL import Image, ImageDraw
+    rnd = random.Random(seed)
+    img = Image.new("RGB", (1080, 1920), (24, 32, 54))
+    d = ImageDraw.Draw(img)
+    for _ in range(900):
+        x, y = rnd.randint(0, 1080), rnd.randint(0, 1920)
+        r = rnd.randint(10, 110)
+        d.ellipse([x - r, y - r, x + r, y + r],
+                  fill=(rnd.randint(35, 225), rnd.randint(30, 200),
+                        rnd.randint(40, 230)))
+    bg = os.path.join(os.path.dirname(path), "bg.png")
+    img.save(bg)
+    _sp.run(["ffmpeg", "-y", "-v", "error", "-loop", "1",
+             "-framerate", "30", "-i", bg,
+             "-f", "lavfi", "-i", "sine=frequency=440:duration=3.2",
+             "-t", "3.2",
+             "-c:v", "libx264", "-pix_fmt", "yuv420p",
+             "-c:a", "aac", "-shortest", path], check=True)
+    return path
+
+
 def test_seed_only_on_dispatch_and_once():
     state = {"noveltyLedger": [], "posts": [], "generation_jobs": []}
     assert nightly_run.ensure_reel_job(state, {}) is None
@@ -38,12 +65,7 @@ def test_test_reel_first_despite_old_queue():
         order.append(item["id"])
         os.makedirs(out_dir, exist_ok=True)
         path = os.path.join(out_dir, "r.mp4")
-        import subprocess as _sp
-        _sp.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
-                 "-i", "color=c=teal:s=1080x1920:r=30:d=3.2",
-                 "-f", "lavfi", "-i", "sine=frequency=440:duration=3.2",
-                 "-c:v", "libx264", "-pix_fmt", "yuv420p",
-                 "-c:a", "aac", "-shortest", path], check=True)
+        _textured_reel(path, str(item.get("id")))
         return generation_jobs._done(path, "r.mp4", {"route": "t"})
     generation_jobs.run_queued_jobs(
         state, tmp_path, env={"GENERATION_JOBS_LIMIT": "1"},
@@ -59,18 +81,16 @@ def test_done_job_moves_post_ready_with_media():
     def fake_reel(item, out_dir, env):
         os.makedirs(out_dir, exist_ok=True)
         path = os.path.join(out_dir, "reel.mp4")
-        import subprocess as _sp
-        _sp.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
-                 "-i", "color=c=teal:s=1080x1920:r=30:d=3.2",
-                 "-f", "lavfi", "-i", "sine=frequency=440:duration=3.2",
-                 "-c:v", "libx264", "-pix_fmt", "yuv420p",
-                 "-c:a", "aac", "-shortest", path], check=True)
+        _textured_reel(path, str(item.get("id")))
         return generation_jobs._done(path, "reel.mp4",
                                      {"route": "test"})
 
     def fake_upload(path, object_path):
         return {"url": "https://example.supabase.co/storage/v1/object/"
-                       "sign/media-temp/" + object_path + "?token=x"}
+                       "sign/media-temp/" + object_path + "?token=x",
+                "bucket": "media-temp", "object_path": object_path,
+                "remote_verified": True,
+                "remote_size": os.path.getsize(path)}
 
     jobs = generation_jobs.run_queued_jobs(
         state, tmp_path, env={}, runners={"reel": fake_reel},
@@ -103,6 +123,8 @@ def test_upload_creates_missing_bucket_and_retries():
         calls.append(url)
         if url.endswith("/storage/v1/bucket"):
             return 201, "{}"
+        if "/object/list/" in url:
+            return 200, '[{"name":"r.mp4","metadata":{"size":1000}}]'
         if len([c for c in calls if "/object/" in c]) == 1:
             return 404, '{"error":"Bucket not found"}'
         return 200, "{}"

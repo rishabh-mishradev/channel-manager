@@ -39,7 +39,16 @@ MAX_FILE_BYTES = 200 * 1024 * 1024
 MAX_DURATION_SEC = 900
 MAX_TOKENS = 3600            # 900s / 0.25 hop
 FFMPEG_TIMEOUT = 120
+# Sane registry caps: per-job/role distinct-fp cap (3 is enough for
+# long/teaser/retry) plus a total audio-entries cap to bound registry
+# growth across many jobs. Both fail closed waiting, no eviction.
+# Total cap is a safety stop, not a routine limit: entries are small
+# token lists (~3KB for a 30s short), ~20 entries/week production
+# cadence, no eviction — 5000 entries covers years of operation.
+MAX_AUDIO_ENTRIES_PER_JOB_ROLE = 3
+MAX_AUDIO_REGISTRY_ENTRIES = 5000
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+_FP_ALLOWED_KEYS = frozenset({"kind", "version", "duration_sec", "tokens"})
 
 
 def _blocked(wajah, status="blocked"):
@@ -69,7 +78,13 @@ def fingerprint_audio_path(path):
     """Fingerprint dict ya blocked dict; exception kabhi bahar nahi."""
     if not isinstance(path, (str, os.PathLike)) or not str(path):
         return _blocked("audio path malformed")
+    # Fail-closed on symlinks and non-regular files (consistent with
+    # whisper_captions hardening).
     try:
+        if os.path.islink(path):
+            return _blocked("audio path symlink nahi ho sakta")
+        if not os.path.isfile(path):
+            return _blocked("audio file regular nahi hai")
         size = os.path.getsize(path)
     except OSError:
         return _blocked("audio file nahi mili")
@@ -101,14 +116,42 @@ def fingerprint_audio_path(path):
 
 
 def _valid_fp(fp):
-    if not isinstance(fp, dict) or fp.get("kind") != "audio" \
-            or fp.get("version") != FP_VERSION:
+    """Strict fingerprint validation.
+
+    Exact allowlisted keys (kind/version/duration_sec/tokens), duration_sec
+    finite non-bool number consistent with token count (tokens are 0.5s
+    window, 0.25s hop: duration approx (n-1)*0.25+0.5, allow small rounding
+    tolerance), silence token exactly int -1, no extra keys.
+    """
+    if not isinstance(fp, dict):
+        return False
+    if set(fp.keys()) != _FP_ALLOWED_KEYS:
+        return False
+    if fp.get("kind") != "audio" or fp.get("version") != FP_VERSION:
+        return False
+    dur = fp.get("duration_sec")
+    if isinstance(dur, bool) or not isinstance(dur, (int, float)):
+        return False
+    if not math.isfinite(float(dur)):
         return False
     toks = fp.get("tokens")
     if not isinstance(toks, list) or not toks or len(toks) > MAX_TOKENS:
         return False
+    # duration consistency: tokens are 0.5s window, 0.25s hop
+    # expected = (n-1)*0.25 + 0.5
+    expected = (len(toks) - 1) * 0.25 + 0.5
+    # Tolerance ek hop (0.25s): asal fingerprint mein aakhri hop se
+    # chhota tail token nahi banta, isliye duration expected se
+    # 0.25s tak zyada hota hai (draft ki 0.05s kasauti apne hi
+    # fingerprint ko zyadatar durations par reject kar deti thi).
+    # Isse zyada antar = forged/inconsistent, blocked.
+    if abs(float(dur) - expected) > 0.25 + 1e-6:
+        return False
     for t in toks:
         if t == -1:
+            # silence token must be exactly int -1 (not float -1.0)
+            if not isinstance(t, int) or isinstance(t, bool):
+                return False
             continue
         if not isinstance(t, list) or len(t) != NUM_BANDS or any(
                 not isinstance(x, int) or isinstance(x, bool)
@@ -180,11 +223,7 @@ def similarity_fine(fp_a, fp_b):
 def check_and_register(state, fp, job_id, channel, role, env=None):
     if not isinstance(state, dict):
         return _blocked("state malformed")
-    reg = state.get("mediaFingerprints")
-    if reg is None:
-        reg = state["mediaFingerprints"] = []
-    if not isinstance(reg, list):
-        return _blocked("mediaFingerprints list nahi")
+    # Validate everything BEFORE any state mutation.
     if not _valid_fp(fp):
         return _blocked("audio fingerprint malformed")
     if not isinstance(job_id, str) or not _ID_RE.match(job_id):
@@ -196,36 +235,102 @@ def check_and_register(state, fp, job_id, channel, role, env=None):
             or len(live) < MIN_MATCH_WINDOWS:
         return _blocked("audio zyada silent/chhota — review",
                         status="waiting")
-    _env = os.environ if env is None else env
-    shadow = (hasattr(_env, "get")
-              and _env.get("MEDIA_NOVELTY_SHADOW") == "1")
-    worst, worst_job = 0.0, None
+
+    # env failure must fail closed to non-shadow (enforcement ON),
+    # never crash, never enable shadow.
+    shadow = False
+    if env is not None:
+        try:
+            if hasattr(env, "get") and env.get("MEDIA_NOVELTY_SHADOW") == "1":
+                shadow = True
+        except Exception:
+            shadow = False
+    else:
+        shadow = os.environ.get("MEDIA_NOVELTY_SHADOW") == "1"
+
+    reg = state.get("mediaFingerprints")
+    if reg is None:
+        reg = []
+    if not isinstance(reg, list):
+        return _blocked("mediaFingerprints list nahi")
+
+    # First pass: validate all audio registry entries (fail closed on
+    # malformed), skip photo/video untouched, and check same-job
+    # idempotency.
+    same_job_role_count = 0
+    total_audio_entries = 0
     for entry in reg:
         if not isinstance(entry, dict):
             return _blocked("registry entry malformed")
         if entry.get("kind") != "audio":
             continue            # photo/video entry, is gate ka kaam nahi
-        if not _valid_fp(entry.get("fp")) \
-                or not isinstance(entry.get("job_id"), str):
+        total_audio_entries += 1
+        # Malformed audio registry entries fail closed.
+        if not _valid_fp(entry.get("fp")):
             return _blocked("audio registry entry malformed")
+        if not isinstance(entry.get("job_id"), str) \
+                or not _ID_RE.match(entry.get("job_id")):
+            return _blocked("audio registry entry job_id malformed")
+        if entry.get("channel") not in CHANNELS \
+                or entry.get("role") not in ROLES:
+            return _blocked("audio registry entry channel/role malformed")
+        if entry.get("job_id") == job_id:
+            if entry.get("role") == role:
+                same_job_role_count += 1
+                # Idempotent: identical fp for same job+role -> ok, no append.
+                if entry.get("fp") == fp:
+                    return {"ok": True, "similarity": 0.0}
+
+    # Per-job/role cap: fail closed (waiting) instead of unbounded growth.
+    if same_job_role_count >= MAX_AUDIO_ENTRIES_PER_JOB_ROLE:
+        return _blocked(
+            f"registry cap: {MAX_AUDIO_ENTRIES_PER_JOB_ROLE} entries per job/role",
+            status="waiting")
+
+    # Second pass: similarity against other jobs.
+    worst, worst_job = 0.0, None
+    for entry in reg:
+        if not isinstance(entry, dict):
+            return _blocked("registry entry malformed")
+        if entry.get("kind") != "audio":
+            continue
+        # Already validated in first pass; skip same-job.
         if entry["job_id"] == job_id:
-            continue            # same-job long/teaser/retry allowed
-        # BGM-BGM jodi par bareek kasauti (seeded bed asal mein alag
-        # hota hai, moti kasauti use bhi repeat maan leti thi); baaki
-        # har role/jodi par purani kasauti barkarar.
+            continue
         if role == "bgm" and entry.get("role") == "bgm":
             sim = similarity_fine(fp, entry["fp"])
         else:
             sim = similarity(fp, entry["fp"])
         if sim > worst:
             worst, worst_job = sim, entry["job_id"]
+
     if not shadow and worst >= SIM_BLOCK:
         return _blocked(f"duplicate audio sim={worst:.3f} job={worst_job}")
     if not shadow and worst >= SIM_WAIT:
         return _blocked(f"borderline audio sim={worst:.3f} job={worst_job}",
                         status="waiting")
-    reg.append({"kind": "audio", "channel": channel, "job_id": job_id,
-                "role": role, "fp": fp})
+
+    # In shadow mode, do NOT append an entry that would have been
+    # blocked/waiting under enforcement.
+    if shadow and worst >= SIM_WAIT:
+        out = {"ok": True, "similarity": round(worst, 3)}
+        out["shadow_warning"] = f"sim={worst:.3f} job={worst_job}"
+        return out
+
+    # Total registry cap: fail closed waiting, no eviction. This bounds
+    # registry growth across many jobs (per-job/role cap alone is not
+    # enough). Idempotent identical fps are already handled above.
+    if total_audio_entries >= MAX_AUDIO_REGISTRY_ENTRIES:
+        return _blocked(
+            f"registry cap: {MAX_AUDIO_REGISTRY_ENTRIES} total audio entries",
+            status="waiting")
+
+    # Only now mutate state.
+    if "mediaFingerprints" not in state:
+        state["mediaFingerprints"] = []
+    state["mediaFingerprints"].append(
+        {"kind": "audio", "channel": channel, "job_id": job_id,
+         "role": role, "fp": fp})
     out = {"ok": True, "similarity": round(worst, 3)}
     if shadow and worst >= SIM_WAIT:
         out["shadow_warning"] = f"sim={worst:.3f} job={worst_job}"

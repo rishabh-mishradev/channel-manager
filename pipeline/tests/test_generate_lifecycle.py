@@ -33,23 +33,43 @@ def _state(kind="reel"):
                                  "generation_status": "queued"}]}
 
 
+def _textured_bg(path, seed, size=(1080, 1920)):
+    # Batch19: solid-color fixture media_novelty gate par sahi
+    # WAITING_FOR_MEDIA_REVIEW deta tha — gate dheela nahi, fixture
+    # asal photo jaisi textured (seed se har job ki alag).
+    import random
+    from PIL import Image, ImageDraw
+    rnd = random.Random(seed)
+    img = Image.new("RGB", size, (24, 32, 54))
+    d = ImageDraw.Draw(img)
+    for _ in range(900):
+        x, y = rnd.randint(0, size[0]), rnd.randint(0, size[1])
+        r = rnd.randint(10, 110)
+        d.ellipse([x - r, y - r, x + r, y + r],
+                  fill=(rnd.randint(35, 225), rnd.randint(30, 200),
+                        rnd.randint(40, 230)))
+    img.save(path)
+    return path
+
+
 def _done_runner(url_field):
     def run(item, out_dir, env):
         # WP10 common gate: asal media hi done hoga
         import subprocess
         os.makedirs(out_dir, exist_ok=True)
+        seed = str(item.get("id")) + url_field
         if url_field == "thumbnail_url":
             path = os.path.join(out_dir, "out.png")
-            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f",
-                            "lavfi", "-i", "color=c=teal:s=1280x720",
-                            "-frames:v", "1", path], check=True)
+            _textured_bg(path, seed, size=(1280, 720))
             return generation_jobs._done(path, "out.png",
                                          {"route": "test"})
         path = os.path.join(out_dir, "out.mp4")
-        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
-                        "-i", "color=c=teal:s=1080x1920:r=30:d=3.2",
+        bg = _textured_bg(os.path.join(out_dir, "bg.png"), seed)
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-loop", "1",
+                        "-framerate", "30", "-i", bg,
                         "-f", "lavfi", "-i",
                         "sine=frequency=440:duration=3.2",
+                        "-t", "3.2",
                         "-c:v", "libx264", "-pix_fmt", "yuv420p",
                         "-c:a", "aac", "-shortest", path], check=True)
         return generation_jobs._done(path, "out.mp4", {"route": "test"})
@@ -57,7 +77,11 @@ def _done_runner(url_field):
 
 
 def _uploader(path, object_path):
-    return {"url": "https://x.test/" + object_path}
+    # Asal Supabase upload remote read-back verify karke deta hai;
+    # bina uske READY proof gate sahi rokta hai.
+    return {"url": "https://x.test/" + object_path,
+            "remote_verified": True,
+            "remote_size": os.path.getsize(path)}
 
 
 def t_running_then_ready():

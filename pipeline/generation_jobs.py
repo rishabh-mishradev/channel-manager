@@ -1590,6 +1590,13 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
                 up = {"error": "uploader non-dict return"}
 
             url = up.get("url")
+            # Remote read-back jhooth/mismatch = uploaded nahi (15 Dec)
+            if up.get("remote_verified") is False or (
+                    isinstance(up.get("remote_size"), int)
+                    and up["remote_size"] != os.path.getsize(fpath)):
+                up = {"error": "remote read-back size mismatch — "
+                               "bucket file local file se nahi mili"}
+                url = None
             if isinstance(url, str) and re.fullmatch(r'https://[^\s]+', url):
                 result["media_url"] = url
                 result["media_bucket"] = up.get("bucket") or ""
@@ -1603,6 +1610,9 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
                 if field:
                     result[field] = url
                 result["media_note"] = up.get("note") or ""
+                result["remote_verified"] = up.get("remote_verified") is True
+                if isinstance(up.get("remote_size"), int):
+                    result["remote_size"] = up["remote_size"]
             else:
                 err = up.get("error") or "unknown upload error"
                 if not isinstance(err, str):
@@ -1672,6 +1682,37 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
                                 f"{safe_err} — agla nightly retry karega")
                 _outs[_key] = _o
 
+    # Exact SHA/bytes + durable Approval-pending record (15 Dec):
+    # READY/Approval ka saboot yahi hai — file badli toh SHA badlega,
+    # purana approval apne aap bekaar. Rights asal source se, andaza nahi.
+    try:
+        import hashlib as _hl2
+        _h = _hl2.sha256()
+        with open(fpath, "rb") as _fh:
+            for _chunk in iter(lambda: _fh.read(1 << 20), b""):
+                _h.update(_chunk)
+        result["media_sha256"] = "sha256-" + _h.hexdigest()
+        result["media_bytes"] = os.path.getsize(fpath)
+    except OSError:
+        result["media_sha256"] = ""
+        result["media_bytes"] = 0
+    if result.get("generation_status") == "done" and result.get("media_url"):
+        result["approval_pending"] = {
+            "job_id": str(item.get("id") or ""),
+            "channel": str(item.get("channel") or ""),
+            "kind": kind,
+            "sha256": result["media_sha256"],
+            "bytes": result["media_bytes"],
+            "bucket": result.get("media_bucket") or "",
+            "path": result.get("media_path") or "",
+            "rights": str(result.get("rights")
+                          or item.get("rights") or "yellow"),
+            "probe_ok": (result.get("probe") or {}).get("ok") is True
+            if isinstance(result.get("probe"), dict) else False,
+            "remote_verified": result.get("remote_verified") is True,
+            "status": "pending",
+            "created_at": datetime.datetime.now(
+                datetime.timezone.utc).isoformat()}
     result.setdefault("kind", kind)
     result.setdefault("generation_status", result.get("generation_status", "blocked"))
     result.setdefault("generation_error", "")

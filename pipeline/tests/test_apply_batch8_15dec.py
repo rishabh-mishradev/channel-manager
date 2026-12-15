@@ -191,18 +191,48 @@ def t_supabase_merge_novelty():
         pass
 
 
+def _textured_bg(path, seed):
+    # Batch19: solid-color fixture media_novelty gate par sahi
+    # WAITING_FOR_MEDIA_REVIEW deta tha — gate dheela nahi, fixture
+    # asal photo jaisi textured (seed se har job ki alag).
+    import random
+    from PIL import Image, ImageDraw
+    rnd = random.Random(seed)
+    img = Image.new("RGB", (1080, 1920), (24, 32, 54))
+    d = ImageDraw.Draw(img)
+    for _ in range(900):
+        x, y = rnd.randint(0, 1080), rnd.randint(0, 1920)
+        r = rnd.randint(10, 110)
+        d.ellipse([x - r, y - r, x + r, y + r],
+                  fill=(rnd.randint(35, 225), rnd.randint(30, 200),
+                        rnd.randint(40, 230)))
+    img.save(path)
+    return path
+
+
 def _done_runner(item, out_dir, env):
     # WP10 common gate: nakli bytes done nahi — asal chhota MP4
     import subprocess
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, "out.mp4")
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
-                        "-i", "color=c=teal:s=1080x1920:r=30:d=3.2",
+    bg = _textured_bg(os.path.join(out_dir, "bg.png"),
+                      str(item.get("id")) + str(item.get("script")))
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-loop", "1",
+                        "-framerate", "30", "-i", bg,
                         "-f", "lavfi", "-i",
                         "sine=frequency=440:duration=3.2",
+                        "-t", "3.2",
                         "-c:v", "libx264", "-pix_fmt", "yuv420p",
                         "-c:a", "aac", "-shortest", path], check=True)
     return generation_jobs._done(path, "out.mp4", {"route": "test"})
+
+
+def _uploader(path, object_path):
+    # Asal Supabase upload remote read-back verify karke deta hai;
+    # bina uske READY proof gate sahi rokta hai.
+    return {"url": "https://x.test/" + object_path,
+            "remote_verified": True,
+            "remote_size": os.path.getsize(path)}
 
 
 def _job_state(script="line ek line do bilkul nayi kahani yahan"):
@@ -223,7 +253,7 @@ def t_generation_commit_and_repeat():
     with tempfile.TemporaryDirectory() as d:
         jobs = generation_jobs.run_queued_jobs(
             state, d, env={}, runners={"reel": _done_runner},
-            uploader=lambda p, o: {"url": "https://x.test/" + o})
+            uploader=_uploader)
     assert jobs[0]["generation_status"] == "done", jobs
     assert state["noveltyLedger"], state
     assert state["noveltyReservations"][0]["status"] == "GENERATED"
@@ -234,7 +264,7 @@ def t_generation_commit_and_repeat():
     with tempfile.TemporaryDirectory() as d:
         jobs = generation_jobs.run_queued_jobs(
             state, d, env={}, runners={"reel": _done_runner},
-            uploader=lambda p, o: {"url": "https://x.test/" + o})
+            uploader=_uploader)
     assert jobs[0]["generation_status"] == "blocked", jobs
 
 
@@ -246,7 +276,7 @@ def t_generation_fail_release():
     with tempfile.TemporaryDirectory() as d:
         jobs = generation_jobs.run_queued_jobs(
             state, d, env={}, runners={"reel": fail_runner},
-            uploader=lambda p, o: {"url": "https://x.test/" + o})
+            uploader=_uploader)
     assert jobs[0]["generation_status"] == "blocked", jobs
     assert state["noveltyReservations"][0]["status"] == "RELEASED"
     assert not state["noveltyLedger"]

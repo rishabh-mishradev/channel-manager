@@ -78,7 +78,7 @@ state["posts"][0]["approval_fingerprint"] = cm.approval_sha(state["posts"][0])
 plan_calls = []
 def dry_poster(*a, **k):
     plan_calls.append((a, k)); return {"dry_run": True, "status": "dry-run"}
-plans = gj.posting_plans(state, today=datetime.date(2026,12,15),
+plans = gj.posting_plans(state, today=datetime.datetime(2026,12,15,19,30),
                          poster={"yt": dry_poster, "ig": boom, "download": boom})
 check("posting_plans dry-run download/ig zero", plans[0]["status"] == "dry-run"
       and len(plan_calls) == 1 and not calls)

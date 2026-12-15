@@ -189,3 +189,29 @@ create policy "own assets insert" on public.asset_registry
   for insert to authenticated with check (owner_id = auth.uid());
 create index if not exists asset_registry_channel_idx
   on public.asset_registry (channel, created_at);
+
+-- ============================================================
+-- CLAUDE AUDIT HARDENING (15 Dec 2026) — Rishabh ke kadam
+-- ============================================================
+-- 1. PUBLIC SIGNUP BAND KARO (code se nahi hota, dashboard se hota hai):
+--    Supabase dashboard > Authentication > Sign In / Providers >
+--    Email > "Allow new users to sign up" OFF. App mein signup ka
+--    code hai hi nahi (sirf password login), par dashboard par signup
+--    khula ho toh koi bhi account bana kar authenticated ban sakta hai.
+--    RLS own-row use Rishabh ki user-id row se rokta hai, LEKIN legacy
+--    id='rishabh' row abhi har authenticated ko SELECT milti hai
+--    (migration ke liye rakhi thi) — isliye signup band + legacy-read
+--    hatana (upar MIGRATION KE BAAD wala hissa) dono zaroori hain.
+-- 2. STORAGE: media-temp bucket private hai (public=false upar).
+--    storage.objects par anon/authenticated ke liye koi policy NAHI
+--    banani — policy na hona hi deny hai; nightly service_role se
+--    upload karta hai aur app signed URL (7 din) se chalata hai.
+--    Jaanch (SQL editor mein chalakar dekho, kuch badlega nahi):
+--      select id, name, public from storage.buckets
+--        where id = 'media-temp';   -- public = false aana chahiye
+--      select policyname, roles, cmd from pg_policies
+--        where schemaname = 'storage' and tablename = 'objects';
+--    Agar wahan anon/authenticated ko select/insert dene wali koi
+--    policy dikhe toh use drop karo (naam dekh kar, andaze se nahi).
+-- 3. Ye SQL chalana Rishabh ka kadam hai; chalaye bina live haal
+--    NOT VERIFIED hai.

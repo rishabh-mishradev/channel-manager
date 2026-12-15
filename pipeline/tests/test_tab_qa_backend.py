@@ -81,6 +81,34 @@ STATE = {
 }
 
 
+def _textured_bg(path, seed, size=(1080, 1920)):
+    # Batch19: solid-color fixture media_novelty gate par sahi
+    # WAITING_FOR_MEDIA_REVIEW deta tha — gate dheela nahi, fixture
+    # asal photo jaisi textured (seed se har job ki alag).
+    import random
+    from PIL import Image, ImageDraw
+    rnd = random.Random(seed)
+    img = Image.new("RGB", size, (24, 32, 54))
+    d = ImageDraw.Draw(img)
+    for _ in range(900):
+        x, y = rnd.randint(0, size[0]), rnd.randint(0, size[1])
+        r = rnd.randint(10, 110)
+        d.ellipse([x - r, y - r, x + r, y + r],
+                  fill=(rnd.randint(35, 225), rnd.randint(30, 200),
+                        rnd.randint(40, 230)))
+    img.save(path)
+    return path
+
+
+def _verified_uploader(path, obj):
+    # Asal Supabase upload remote read-back verify karke deta hai;
+    # bina uske READY proof gate sahi rokta hai.
+    return {"url": "https://example.supabase.co/signed/reel.mp4",
+            "remote_verified": True,
+            "remote_size": os.path.getsize(path),
+            "note": "signed URL 7 din chalega"}
+
+
 def main():
     # ---- merge logic (app import ka mirror) ----
     merged, summ = supabase_sync.merge_pack_into_state(
@@ -247,10 +275,14 @@ def main():
         def fake_reel(item, out, env):
             os.makedirs(out, exist_ok=True)
             path = os.path.join(out, "reel.mp4")
+            bg = _textured_bg(os.path.join(out, "bg.png"),
+                              str(item.get("id")))
             import subprocess as _sp
-            _sp.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
-                     "-i", "color=c=teal:s=1080x1920:r=30:d=3.2",
-                     "-f", "lavfi", "-i", "sine=frequency=440:duration=3.2",
+            _sp.run(["ffmpeg", "-y", "-v", "error", "-loop", "1",
+                     "-framerate", "30", "-i", bg,
+                     "-f", "lavfi",
+                     "-i", "sine=frequency=440:duration=3.2",
+                     "-t", "3.2",
                      "-c:v", "libx264", "-pix_fmt", "yuv420p",
                      "-c:a", "aac", "-shortest", path], check=True)
             return generation_jobs._done(path, "reel.mp4")
@@ -262,14 +294,13 @@ def main():
                   "updatedAt": "2026-12-14T10:00:00Z"}
         jobs2 = generation_jobs.run_queued_jobs(
             state2, td, env=dict(ENV), runners={"reel": fake_reel},
-            uploader=lambda path, obj: {
-                "url": "https://example.supabase.co/signed/reel.mp4",
-                "note": "signed URL 7 din chalega"})
+            uploader=_verified_uploader)
         check("done job media_url ke saath",
               jobs2[0]["generation_status"] == "done"
               and jobs2[0]["media_url"].endswith("reel.mp4"))
         check("state mein done+media_url",
               state2["posts"][0]["generation_status"] == "done"
+              and state2["posts"][0].get("remote_verified") is True
               and state2["posts"][0]["media_url"].endswith("reel.mp4"))
 
         # uploader fail = done par URL khaali, wajah saaf

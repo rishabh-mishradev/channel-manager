@@ -21,13 +21,17 @@ Suraksha niyam (kabhi nahi tootenge):
 - Client secret bhi print nahi hota.
 """
 import argparse
+import base64
+import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
 import sys
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -60,11 +64,29 @@ _MAX_CODE_LEN = 8192
 _MAX_STATE_LEN = 256
 _MAX_PATH_LEN = 8192
 _CALLBACK_TIMEOUT = 300  # default
+_MAX_CALLBACK_REQUESTS = 50
+_PKCE_VERIFIER_LEN = 64  # bytes -> 86 chars base64url
+_PKCE_CHALLENGE_LEN = 43  # S256 base64url without padding
 
 
 def _is_blank_or_ws(value):
     """True if value is not a str, blank, or contains whitespace/CRLF."""
     return not isinstance(value, str) or not value.strip() or any(ch.isspace() for ch in value)
+
+
+def _validate_printable_ascii(value, maxlen, label):
+    """Require non-empty printable ASCII (33-126), no whitespace, no control, no DEL."""
+    if not isinstance(value, str) or not value:
+        raise SystemExit(f"{label} galat hai.")
+    if len(value) > maxlen:
+        raise SystemExit(f"{label} bahut lamba hai.")
+    for ch in value:
+        o = ord(ch)
+        if o < 33 or o > 126:  # printable ASCII only
+            raise SystemExit(f"{label} mein galat character hai.")
+    # no whitespace (space, tab, newline, etc.)
+    if any(ch.isspace() for ch in value):
+        raise SystemExit(f"{label} mein whitespace nahi ho sakta.")
 
 
 def _validate_channel(channel):
@@ -73,29 +95,74 @@ def _validate_channel(channel):
 
 
 def _validate_refresh_token(token):
-    if _is_blank_or_ws(token) or len(token) > _MAX_TOKEN_LEN:
-        raise SystemExit("Refresh token galat hai — dobara chalao.")
+    _validate_printable_ascii(token, _MAX_TOKEN_LEN, "Refresh token")
 
 
 def _validate_client_string(value, maxlen):
-    if _is_blank_or_ws(value) or len(value) > maxlen:
-        raise SystemExit("Client JSON invalid hai — sahi file do.")
+    _validate_printable_ascii(value, maxlen, "Client string")
 
 
 def _validate_state(state):
-    if _is_blank_or_ws(state) or len(state) > _MAX_STATE_LEN:
-        raise SystemExit("State invalid hai.")
+    _validate_printable_ascii(state, _MAX_STATE_LEN, "State")
+
+
+def _validate_code(code):
+    _validate_printable_ascii(code, _MAX_CODE_LEN, "Code")
+
+
+def _validate_access_token(access):
+    _validate_printable_ascii(access, _MAX_TOKEN_LEN, "Access token")
+
+
+def _validate_pkce_verifier(verifier):
+    """PKCE verifier: 43-128 chars, unreserved ASCII (A-Za-z0-9-._~)."""
+    if not isinstance(verifier, str) or not verifier:
+        raise SystemExit("PKCE verifier galat hai.")
+    if len(verifier) < 43 or len(verifier) > 128:
+        raise SystemExit("PKCE verifier length 43-128 honi chahiye.")
+    if not re.fullmatch(r'[A-Za-z0-9\-._~]+', verifier):
+        raise SystemExit("PKCE verifier mein galat character hai.")
+
+
+def _validate_pkce_challenge(challenge):
+    """PKCE challenge (S256): base64url without padding, length 43."""
+    if not isinstance(challenge, str) or not challenge:
+        raise SystemExit("PKCE challenge galat hai.")
+    if len(challenge) != _PKCE_CHALLENGE_LEN:
+        raise SystemExit("PKCE challenge length 43 honi chahiye.")
+    if not re.fullmatch(r'[A-Za-z0-9_-]+', challenge):
+        raise SystemExit("PKCE challenge mein galat character hai.")
 
 
 def _validate_redirect_uri(uri):
-    """Must be exactly http://127.0.0.1:<port>/ with numeric port 0-65535."""
-    import re
+    """Must be exactly http://127.0.0.1:<port>/ with port 1-65535, no leading zeros."""
     m = re.fullmatch(r'http://127\.0\.0\.1:(\d+)/', uri)
     if not m:
         raise SystemExit("Redirect URI galat hai.")
-    port = int(m.group(1))
-    if port < 0 or port > 65535:
-        raise SystemExit("Redirect URI port galat hai.")
+    port_str = m.group(1)
+    if len(port_str) > 1 and port_str[0] == '0':
+        raise SystemExit("Redirect URI port mein leading zero nahi ho sakta.")
+    port = int(port_str)
+    if port < 1 or port > 65535:
+        raise SystemExit("Redirect URI port 1-65535 hona chahiye.")
+
+
+def _is_loopback_uri(uri):
+    """Return True if uri is a valid loopback URI (127.0.0.1 or localhost) with optional port and path."""
+    if not isinstance(uri, str):
+        return False
+    m = re.fullmatch(r'http://(127\.0\.0\.1|localhost)(:\d+)?(/.*)?', uri)
+    if not m:
+        return False
+    port_str = m.group(2)
+    if port_str:
+        port_str = port_str[1:]  # remove ':'
+        if len(port_str) > 1 and port_str[0] == '0':
+            return False
+        port = int(port_str)
+        if port < 1 or port > 65535:
+            return False
+    return True
 
 
 def _validate_timeout(timeout):
@@ -156,6 +223,16 @@ def find_client_json(explicit=None):
     return candidates[0][1]
 
 
+def _reject_duplicate_keys(pairs):
+    """object_pairs_hook: reject duplicate keys at any level."""
+    d = {}
+    for k, v in pairs:
+        if k in d:
+            raise ValueError(f"Duplicate key: {k}")
+        d[k] = v
+    return d
+
+
 def load_client(path):
     """Desktop client JSON padho — id/secret wapas, print kabhi nahi."""
     p = Path(path)
@@ -168,14 +245,41 @@ def load_client(path):
     if len(raw) > _MAX_JSON_SIZE:
         raise SystemExit("Client JSON bahut badi hai.")
     try:
-        data = json.loads(raw.decode("utf-8"))
+        # utf-8-sig handles BOM
+        data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_reject_duplicate_keys)
     except Exception:
         raise SystemExit("Client JSON malformed hai.")
     if not isinstance(data, dict):
         raise SystemExit("Client JSON object nahi hai.")
-    info = data.get("installed") or data.get("web") or {}
-    if not isinstance(info, dict):
-        raise SystemExit("Client JSON mein installed/web galat hai.")
+
+    # Determine which type to use
+    if "installed" in data:
+        info = data["installed"]
+        if not isinstance(info, dict):
+            raise SystemExit("Client JSON mein installed galat hai.")
+    elif "web" in data:
+        info = data["web"]
+        if not isinstance(info, dict):
+            raise SystemExit("Client JSON mein web galat hai.")
+        # web type requires redirect_uris with at least one loopback entry
+        redirect_uris = info.get("redirect_uris")
+        if not isinstance(redirect_uris, list) or not redirect_uris:
+            raise SystemExit("Web client ke liye redirect_uris zaroori hai.")
+        for uri in redirect_uris:
+            if not isinstance(uri, str) or not _is_loopback_uri(uri):
+                raise SystemExit("Web client ka redirect_uri loopback nahi hai.")
+    else:
+        raise SystemExit("Client JSON mein installed/web dono nahi hai.")
+
+    # If redirect_uris present in installed, also validate loopback
+    redirect_uris = info.get("redirect_uris")
+    if redirect_uris is not None:
+        if not isinstance(redirect_uris, list):
+            raise SystemExit("redirect_uris list honi chahiye.")
+        for uri in redirect_uris:
+            if not isinstance(uri, str) or not _is_loopback_uri(uri):
+                raise SystemExit("redirect_uri loopback nahi hai.")
+
     client_id = info.get("client_id")
     client_secret = info.get("client_secret")
     _validate_client_string(client_id, _MAX_CLIENT_ID_LEN)
@@ -183,7 +287,7 @@ def load_client(path):
     return client_id, client_secret
 
 
-def build_auth_url(client_id, redirect_uri, state):
+def build_auth_url(client_id, redirect_uri, state, code_challenge=None):
     _validate_client_string(client_id, _MAX_CLIENT_ID_LEN)
     _validate_state(state)
     _validate_redirect_uri(redirect_uri)
@@ -196,14 +300,36 @@ def build_auth_url(client_id, redirect_uri, state):
         "prompt": "consent",           # har baar refresh token pakka mile
         "state": state,
     }
+    if code_challenge is not None:
+        _validate_pkce_challenge(code_challenge)
+        params["code_challenge"] = code_challenge
+        params["code_challenge_method"] = "S256"
     return AUTH_URL + "?" + urllib.parse.urlencode(params)
 
 
-class _CallbackHandler(BaseHTTPRequestHandler):
-    result = {}
+class _CallbackState:
+    """Shared state between handler and wait_for_code loop."""
+    def __init__(self, expected_state, deadline):
+        self.expected_state = expected_state
+        self.deadline = deadline
+        self.result = None          # dict when valid callback
+        self.done = False
+        self.request_count = 0
+        self.max_requests = _MAX_CALLBACK_REQUESTS
 
+
+class _CallbackHandler(BaseHTTPRequestHandler):
+    # state will be set on server instance
     def do_GET(self):
-        # Only accept exactly '/' path; others 404 & do not record
+        state = self.server.state
+        state.request_count += 1
+        if state.request_count > state.max_requests:
+            self._send_404()
+            return
+        if time.time() > state.deadline:
+            self._send_404()
+            return
+
         if len(self.path) > _MAX_PATH_LEN:
             self._send_404()
             return
@@ -211,16 +337,42 @@ class _CallbackHandler(BaseHTTPRequestHandler):
         if parsed.path != '/':
             self._send_404()
             return
-        query = urllib.parse.parse_qs(parsed.query)
-        # first value each
-        res = {k: v[0] for k, v in query.items() if v}
-        # cap total length of keys/values to avoid memory abuse
-        if len(str(res)) > _MAX_PATH_LEN:
-            self._send_404()
+
+        # Parse query, detect duplicates
+        pairs = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+        seen = set()
+        query = {}
+        for k, v in pairs:
+            if k in seen:
+                self._send_400()
+                return
+            seen.add(k)
+            query[k] = v
+
+        # Must have exactly one state matching expected
+        state_val = query.get("state")
+        if state_val is None or not isinstance(state_val, str):
+            self._send_400()
             return
-        _CallbackHandler.result = res
-        # HTML never echoes code/error values
-        ok = "code" in _CallbackHandler.result
+        try:
+            if not secrets.compare_digest(state_val, state.expected_state):
+                self._send_400()
+                return
+        except TypeError:
+            self._send_400()
+            return
+
+        # Must have code xor error
+        has_code = "code" in query
+        has_error = "error" in query
+        if has_code == has_error:  # both or neither
+            self._send_400()
+            return
+
+        # Valid callback
+        state.result = query
+        state.done = True
+        ok = has_code
         body = (
             "<h2>Ho gaya bhai!</h2><p>Ab ye tab band kar do, "
             "terminal par wapas jao.</p>" if ok else
@@ -238,6 +390,12 @@ class _CallbackHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b"<h2>404 Not Found</h2>")
 
+    def _send_400(self):
+        self.send_response(400)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(b"<h2>400 Bad Request</h2>")
+
     def log_message(self, *args):  # URL mein code hota hai — log kabhi nahi
         pass
 
@@ -246,11 +404,21 @@ def wait_for_code(state, timeout=300):
     """Loopback server kholo, browser se code lo. (code, redirect_uri)"""
     _validate_state(state)
     _validate_timeout(timeout)
-    _CallbackHandler.result = {}  # clear stale
+    deadline = time.time() + timeout
     server = HTTPServer(("127.0.0.1", 0), _CallbackHandler)
+    server.state = _CallbackState(state, deadline)
+    server.timeout = 1.0  # periodic check
     port = server.server_address[1]
     redirect_uri = f"http://127.0.0.1:{port}/"
-    thread = threading.Thread(target=server.handle_request, daemon=True)
+
+    def _serve_loop():
+        try:
+            while not server.state.done and time.time() < deadline:
+                server.handle_request()
+        finally:
+            server.server_close()
+
+    thread = threading.Thread(target=_serve_loop, daemon=True)
     thread.start()
     return redirect_uri, server, thread
 
@@ -260,34 +428,38 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def exchange_code(client_id, client_secret, code, redirect_uri):
+def exchange_code(client_id, client_secret, code, redirect_uri, code_verifier=None):
     """Code -> refresh token (purana API barkarar). Print kabhi nahi."""
     return exchange_code_full(client_id, client_secret, code,
-                              redirect_uri)[0]
+                              redirect_uri, code_verifier=code_verifier)[0]
 
 
-def exchange_code_full(client_id, client_secret, code, redirect_uri):
+def exchange_code_full(client_id, client_secret, code, redirect_uri, code_verifier=None):
     """Code -> (refresh, access_token, granted_scope). batch15 identity
     jaanch ke liye access/scope chahiye; koi token print kabhi nahi."""
     _validate_client_string(client_id, _MAX_CLIENT_ID_LEN)
     _validate_client_string(client_secret, _MAX_CLIENT_SECRET_LEN)
-    if _is_blank_or_ws(code) or len(code) > _MAX_CODE_LEN:
-        raise SystemExit("Code invalid hai.")
+    _validate_code(code)
     _validate_redirect_uri(redirect_uri)
-    payload = urllib.parse.urlencode({
+    if code_verifier is not None:
+        _validate_pkce_verifier(code_verifier)
+
+    payload_dict = {
         "client_id": client_id,
         "client_secret": client_secret,
         "code": code,
         "grant_type": "authorization_code",
         "redirect_uri": redirect_uri,
-    }).encode()
+    }
+    if code_verifier is not None:
+        payload_dict["code_verifier"] = code_verifier
+    payload = urllib.parse.urlencode(payload_dict).encode()
+
     req = urllib.request.Request(TOKEN_URL, data=payload)
-    # Install a no-redirect opener temporarily to avoid leaking secret to other hosts
-    _orig_opener = urllib.request._opener
+    # Use a local opener; never touch global opener
+    opener = urllib.request.build_opener(_NoRedirect)
     try:
-        no_redirect_opener = urllib.request.build_opener(_NoRedirect)
-        urllib.request.install_opener(no_redirect_opener)
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with opener.open(req, timeout=30) as resp:
             raw = resp.read(64 * 1024 + 1)  # cap to 64KB + 1 to detect oversize
             if len(raw) > 64 * 1024:
                 raise SystemExit("Token response bahut badi hai.")
@@ -298,16 +470,25 @@ def exchange_code_full(client_id, client_secret, code, redirect_uri):
         raise SystemExit("Network error hua. Dobara chalao bhai.")
     except Exception:
         raise SystemExit("Token exchange fail hua. Dobara chalao bhai.")
-    finally:
-        urllib.request.install_opener(_orig_opener) if _orig_opener else None
+
     if not isinstance(data, dict):
         raise SystemExit("Token response galat hai.")
+
+    # Validate token_type (required, Bearer case-insensitive)
+    token_type = data.get("token_type")
+    if not isinstance(token_type, str) or token_type.lower() != "bearer":
+        raise SystemExit("Token type Bearer nahi hai.")
+
+    # Validate expires_in if present
+    if "expires_in" in data:
+        expires_in = data["expires_in"]
+        if isinstance(expires_in, bool) or not isinstance(expires_in, int) or expires_in <= 0:
+            raise SystemExit("expires_in galat hai.")
+
     refresh = data.get("refresh_token")
     _validate_refresh_token(refresh)
     access = data.get("access_token")
-    if _is_blank_or_ws(access) or len(access) > _MAX_TOKEN_LEN:
-        raise SystemExit("Access token galat hai — identity jaanch band, "
-                         "kuch store nahi hua.")
+    _validate_access_token(access)
     scope = data.get("scope")
     if not isinstance(scope, str) or not scope.strip() or len(scope) > 4096:
         raise SystemExit("Granted scope nahi mila — kuch store nahi hua.")
@@ -334,24 +515,45 @@ def store_token(channel, refresh_token):
             print("gh CLI se secret set nahi hua, local file wala raasta le raha hoon.")
         except (subprocess.TimeoutExpired, OSError):
             print("gh CLI stop ho gaya, local file wala raasta le raha hoon.")
+
     out = Path.cwd() / f"yt_refresh_{channel}.txt"
-    # refuse symlink
+
+    # Refuse symlink
     if out.is_symlink():
         raise SystemExit("Local file symlink hai — suraksha ke liye rok diya.")
-    # open with O_NOFOLLOW if available, create with 0600
+
+    # Refuse existing hardlink (nlink > 1)
+    if out.exists():
+        try:
+            st = out.stat()
+            if st.st_nlink > 1:
+                raise SystemExit("Local file ke multiple hardlinks hain — rok diya.")
+        except OSError:
+            raise SystemExit("Local file stat nahi ho paya.")
+
+    # Open with O_NOFOLLOW if available, create with 0600
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
     try:
         fd = os.open(str(out), flags, 0o600)
         try:
-            os.fchmod(fd, 0o600) if hasattr(os, "fchmod") else None
-            os.ftruncate(fd, 0)
-            os.write(fd, refresh_token.encode("utf-8"))
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o600)
+            data = refresh_token.encode("utf-8")
+            # Write loop until all bytes written
+            view = memoryview(data)
+            while view:
+                written = os.write(fd, view)
+                if written == 0:
+                    raise OSError("Short write")
+                view = view[written:]
+            os.fsync(fd)
         finally:
             os.close(fd)
     except OSError:
         raise SystemExit("Local file nahi likh paye.")
+
     print(f"\nToken is file mein likha hai: {out}")
     print("Ab ye kadam karo bhai:")
     print(f"  1. GitHub kholo: https://github.com/{REPO}/settings/secrets/actions/new")
@@ -378,6 +580,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     _validate_channel(args.channel)
+
+    # Validate expect-channel-id early, before browser opens
+    if args.expect_channel_id is not None:
+        if not re.fullmatch(r'UC[A-Za-z0-9_-]{22}', args.expect_channel_id):
+            raise SystemExit("--expect-channel-id format galat hai (UC...).")
+
     client_path = find_client_json(args.client)
     client_id, client_secret = load_client(client_path)
     print(f"Channel: {CHANNELS[args.channel]}")
@@ -385,14 +593,21 @@ def main(argv=None):
     print(f"Secret naam hoga: {secret_name(args.channel)}")
 
     if args.dry_run:
-        url = build_auth_url(client_id, "http://127.0.0.1:0/", "dry")
+        # Use a valid placeholder port (not 0)
+        url = build_auth_url(client_id, "http://127.0.0.1:8080/", "dry")
         print("Dry-run theek hai — scopes:", ", ".join(s.rsplit('/', 1)[-1] for s in SCOPES))
         print("Auth URL banta hai (client_id chhupa rakha hai).")
         return 0
 
     state = secrets.token_urlsafe(16)
     redirect_uri, server, thread = wait_for_code(state)
-    url = build_auth_url(client_id, redirect_uri, state)
+    # Generate PKCE verifier and challenge
+    verifier = secrets.token_urlsafe(_PKCE_VERIFIER_LEN)
+    challenge = base64.urlsafe_b64encode(
+        hashlib.sha256(verifier.encode()).digest()
+    ).rstrip(b'=').decode()
+    url = build_auth_url(client_id, redirect_uri, state, code_challenge=challenge)
+
     print("\nBrowser khul raha hai — channel wali Gmail se login karke Allow dabao.")
     print("Dhyaan: sahi Gmail chuno, galat account = galat channel jud jayega.")
     try:
@@ -403,29 +618,27 @@ def main(argv=None):
     except Exception:
         server.server_close()
         raise SystemExit("Browser nahi khula. Dobara chalao bhai.")
+
     try:
         thread.join(timeout=300)
     finally:
         server.server_close()
 
-    result = _CallbackHandler.result
+    result = server.state.result if hasattr(server, 'state') else None
     if not result:
         raise SystemExit("5 minute mein login pura nahi hua. Dobara chalao bhai.")
-    # use compare_digest for state to avoid timing attacks
-    try:
-        if not secrets.compare_digest(result.get("state", ""), state):
-            raise SystemExit("State match nahi hua — suraksha ke liye rok diya. Dobara chalao.")
-    except TypeError:
-        raise SystemExit("State invalid hai.")
+
+    # state already validated in handler, but double-check
     if "error" in result:
         raise SystemExit("Google ne mana kiya. Dobara chalao bhai.")
-
     code = result.get("code")
     if not code:
         raise SystemExit("Code nahi mila. Dobara chalao bhai.")
 
     refresh, access, granted = exchange_code_full(
-        client_id, client_secret, code, redirect_uri)
+        client_id, client_secret, code, redirect_uri,
+        code_verifier=verifier)
+
     # batch15: store se PEHLE scope + asal channel identity jaanch.
     # Galat Gmail = token galat secret mein chup-chaap, ye rok hai.
     try:
@@ -455,26 +668,43 @@ def main(argv=None):
         raise SystemExit("Channel identity jaanch fail ("
                          + str(_decision.get("reason") or _decision.get("action"))
                          + ") — kuch store nahi hua.")
+
+    # Store token FIRST
+    store_token(args.channel, refresh)
+
+    # Then write identity record
     import datetime as _dt
     _record = _ident.issued_record(
         args.channel, _parsed["channel_id"], _parsed.get("title") or "",
         granted, _dt.datetime.now(_dt.timezone.utc).isoformat())
     print("Identity pakki: " + json.dumps(_record, ensure_ascii=False))
+
     if args.identity_record:
         _rp = Path(args.identity_record)
         if _rp.is_symlink():
-            raise SystemExit("Identity record path symlink hai — rok diya.")
-        _flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-        if hasattr(os, "O_NOFOLLOW"):
-            _flags |= os.O_NOFOLLOW
-        _fd = os.open(str(_rp), _flags, 0o600)
-        try:
-            os.fchmod(_fd, 0o600) if hasattr(os, "fchmod") else None
-            os.write(_fd, (json.dumps(_record, ensure_ascii=False,
-                                      indent=2) + "\n").encode("utf-8"))
-        finally:
-            os.close(_fd)
-    store_token(args.channel, refresh)
+            print("Warning: identity record path symlink hai — record nahi likha.")
+        else:
+            _flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+            if hasattr(os, "O_NOFOLLOW"):
+                _flags |= os.O_NOFOLLOW
+            try:
+                _fd = os.open(str(_rp), _flags, 0o600)
+                try:
+                    if hasattr(os, "fchmod"):
+                        os.fchmod(_fd, 0o600)
+                    _data = (json.dumps(_record, ensure_ascii=False,
+                                        indent=2) + "\n").encode("utf-8")
+                    _view = memoryview(_data)
+                    while _view:
+                        _written = os.write(_fd, _view)
+                        if _written == 0:
+                            raise OSError("Short write")
+                        _view = _view[_written:]
+                    os.fsync(_fd)
+                finally:
+                    os.close(_fd)
+            except OSError:
+                print("Warning: identity record nahi likh paye, par token store ho chuka hai.")
     return 0
 
 

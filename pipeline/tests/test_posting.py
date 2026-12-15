@@ -115,7 +115,7 @@ def main():
     def _dl(url):
         fd, path = _tf.mkstemp(suffix=".mp4")
         os.write(fd, b"x" * 20000); os.close(fd); return path
-    _plans = _gj.posting_plans(_st, today=datetime.date(2026,12,17), poster={"yt": _yt, "ig": _ig,
+    _plans = _gj.posting_plans(_st, today=datetime.datetime(2026,12,17,19,30), poster={"yt": _yt, "ig": _ig,
                                             "download": _dl})
     _post = _st["posts"][0]
     check("P0 publish POSTED+posted_url+posted_at save",
@@ -123,7 +123,7 @@ def main():
           and bool(_post["posted_url"]) and bool(_post["posted_at"])
           and bool(_post["posted_urls"]["instagram"]))
     _post["status"] = "APPROVED"
-    _gj.posting_plans(_st, today=datetime.date(2026,12,17), poster={"yt": _yt, "ig": _ig, "download": _dl})
+    _gj.posting_plans(_st, today=datetime.datetime(2026,12,17,19,30), poster={"yt": _yt, "ig": _ig, "download": _dl})
     check("P0 ledger duplicate rok", _calls == {"yt": 1, "ig": 1})
     _fd, _path = _tf.mkstemp(suffix=".mp3")
     os.write(_fd, b"not audio" * 10000); os.close(_fd)

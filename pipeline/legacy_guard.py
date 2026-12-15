@@ -8,6 +8,7 @@ LEGACY_SCRIPTS = (
     "make_batch_week1_snap.py",
     "make_editing_reel_week1.py",
     "make_lyrics_v8.py",
+    "make_reel.py",
     "make_ramtech_week1.py",
     "make_shayari_v5.py",
     "make_shayari_v7.py",
