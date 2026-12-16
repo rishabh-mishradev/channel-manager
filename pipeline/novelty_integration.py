@@ -372,15 +372,6 @@ def near_duplicate_check(candidate_bag, state, channel, exclude_job_ids=()):
         # duplicate nahi hai (nightly #23 jad).
         if str(e.get("job_id") or "") in _exclude:
             continue
-        # A song/video master may naturally share a legacy script sig
-        # with its own visual derivative. Do not mistake a photo_post
-        # derivative for a second master; other song/reel masters remain
-        # fully subject to exact + perceptual novelty checks.
-        _cand_kind = str(candidate_bag.get("kind") or "")
-        _entry_kind = str(e.get("kind") or "")
-        if (_cand_kind in {"song", "song_reel", "reel", "video", "long_video"}
-                and _entry_kind in {"photo_post", "thumbnail", "image"}):
-            continue
         e_fp = e.get("_fp")
         e_script_h = []
         e_hook_h = []
@@ -597,7 +588,9 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
                      or item.get("reel_kind") or ""),
             master_id=str(master_id or ""),
             self_job_id=str(job_id),
-            self_post_id=str(item.get("post_id") or ""))
+            # Some legacy mirrored jobs predate explicit post_id.
+            # Their stable id is the same weekly post/master id.
+            self_post_id=str(item.get("post_id") or item.get("id") or ""))
     except Exception as e:
         return {"ok": False, "status": "blocked", "verdict": "error",
                 "message": "gate failed"}
@@ -642,6 +635,13 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
     # ---------- near-duplicate check ----------
     _same_post_jobs = [job_id]
     if _item_post:
+        # Old derivative records may no longer have a mirrored post row;
+        # their persisted ledger post_id is still authoritative.
+        for _entry in state.get("noveltyLedger") or []:
+            if (isinstance(_entry, dict)
+                    and str(_entry.get("post_id") or "") == _item_post
+                    and _entry.get("job_id")):
+                _same_post_jobs.append(str(_entry["job_id"]))
         for _cont in ("generation_jobs", "posts"):
             for _it in state.get(_cont) or []:
                 if isinstance(_it, dict) and str(
