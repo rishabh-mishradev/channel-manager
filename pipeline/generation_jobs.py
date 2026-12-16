@@ -730,19 +730,36 @@ def _run_photo_post(item, out_dir, env):
     if channel not in supabase_sync.CHANNEL_NAMES:
         return _blocked(f"photo_post channel galat/khaali: {channel!r}")
     caption = None
-    # Lyrics hon toh photo par lyrics hi aayein, sirf title nahi
-    # (16 Dec photo proof: title aaya, lyrics nahi).
+    # Only explicit lyric fields may be overlaid. Ordinary script is a
+    # reel narration and must never be silently promoted to a photo caption.
+    def _split_lyrics(value):
+        if not isinstance(value, str):
+            return []
+        return [part.strip() for part in value.replace("|", "\n").splitlines()
+                if part.strip()]
+
     _lyr = item.get("lyrics_record")
     _lines = []
     if isinstance(_lyr, dict) and isinstance(_lyr.get("lines"), list):
-        _lines = [str(r.get("display_text") or "").strip()
-                  for r in _lyr["lines"] if isinstance(r, dict)]
-    if not any(_lines) and isinstance(item.get("lyrics"), str):
-        _lines = [ln.strip() for ln in item["lyrics"].splitlines()]
-    if not any(_lines) and isinstance(item.get("script"), str) \
-            and item.get("kind") in ("photo_post", "song", "song_reel"):
-        _lines = [ln.strip() for ln in item["script"].splitlines()]
-    _lines = [ln for ln in _lines if ln]
+        _lines = [str(row.get("display_text") or row.get("text") or "").strip()
+                  for row in _lyr["lines"] if isinstance(row, dict)]
+    elif isinstance(_lyr, list):
+        for row in _lyr:
+            if isinstance(row, str):
+                _lines.extend(_split_lyrics(row))
+            elif isinstance(row, dict):
+                _lines.extend(_split_lyrics(
+                    row.get("display_text") or row.get("text")))
+    _lines = [line for line in _lines if line]
+    if not _lines:
+        _lines = _split_lyrics(item.get("lyrics"))
+    if not _lines and isinstance(item.get("lines"), list):
+        for line in item["lines"]:
+            _lines.extend(_split_lyrics(line))
+    if not _lines:
+        _caption_lines = _split_lyrics(item.get("caption"))
+        if len(_caption_lines) > 1:
+            _lines = _caption_lines
     if _lines:
         caption = "\n".join(_lines)
     for field in (() if caption else ("caption", "title")):
