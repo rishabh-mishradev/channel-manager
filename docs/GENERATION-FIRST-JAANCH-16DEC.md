@@ -209,3 +209,24 @@ taaki ye 6 file bhi jaayein, warna weekly flag phir kagaz rahega.
 - SnapBakchod: har din ek short (7/week: 3 shayari Som/Budh/Shukra + 4 comedy Mangal/Guru/Shani/Ravi) aur Ravivaar ko short ke saath song long video bhi extra.
 - Kul short masters 19/week (7+6+6) + 1 song long; song teaser long se nikla derivative hai, alag short master nahi.
 - Seed job mein scheduled_weekday/scheduled_day aata hai. Posting taale band: POSTING_ENABLED=false, POSTING_NOT_BEFORE=2026-12-17.
+
+## Rishabh faisla 16 Dec 11:45 IST — FrameWala variety + RamTech occupation
+
+- FrameWala sirf before/after nahi: Package 1-16 vishay (portrait grade,
+  bicycle crop, architecture perspective, night-market low-light, monsoon
+  B&W, sprinter panning, macro marigold, Narmada panorama, thali white
+  balance, Bhopal HDR, Bee Falls ND, Hanle Milky Way, potter flash, CPL
+  glass bangles, aperture Old Delhi, kite silhouette) + AI photo par asal
+  edit filter wala before/after = 17 format, har din alag, hafta+slot
+  rotation, repeat nahi. Asal before/after jodi mile toh wahi pehle;
+  na mile toh AI photo sirf photo-quality route (Cloudflare/Zhipu) se,
+  draft route band, phir asal Pillow edit filter.
+- RamTech: asal services (docs/HISAAB-PLAN.md, demo mirror
+  ramtechlabs-demo.surge.sh) — websites, apps, online store, QR ordering,
+  booking, billing/POS, CRM/admin, lab/clinic software, landing page,
+  WhatsApp automation, logo/brand, NFC review card, SEO/Google profile,
+  maintenance. Har din alag occupation (kirana, cafe, clinic, salon,
+  coaching, garage, kapda dukaan, guest house, lab, restaurant aadi 18
+  rotation) + service + asal problem. Asal screenshot na ho toh saaf
+  "concept demo" label ke saath video chalega; bina label mockup HOLD.
+  Jhootha client/result/price nahi.

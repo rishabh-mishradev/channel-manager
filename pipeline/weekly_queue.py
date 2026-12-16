@@ -483,6 +483,102 @@ _SEED_TOPICS = {
         "clinic appointment demo", "guest house booking demo"),
 }
 
+# Rishabh faisla 16 Dec 11:45 IST:
+# FrameWala sirf before/after nahi — Package 1-16 ke vishay + AI photo
+# par asal edit filter wala before/after ek format ke roop mein.
+# Har din alag format, hafta+slot se ghumta hai, repeat nahi.
+FRAMEWALA_FORMATS = (
+    ("portrait_grade", "Portrait grade",
+     "AI portrait photo par skin-tone aur colour grade edit"),
+    ("bicycle_crop", "Bicycle crop",
+     "AI bicycle photo par sahi crop aur composition edit"),
+    ("architecture_perspective", "Architecture perspective",
+     "AI building photo par perspective correction edit"),
+    ("night_market_low_light", "Night-market low-light",
+     "AI night market photo par low-light roshni sudhaar edit"),
+    ("monsoon_bw", "Monsoon black and white",
+     "AI monsoon photo par black and white edit"),
+    ("sprinter_panning", "Sprinter panning",
+     "AI sprinter photo par panning motion blur edit"),
+    ("macro_marigold", "Macro marigold",
+     "AI marigold macro photo par detail aur sharpness edit"),
+    ("narmada_panorama", "Narmada panorama",
+     "AI river panorama photo par wide crop aur grade edit"),
+    ("thali_white_balance", "Thali white balance",
+     "AI thali photo par white balance sudhaar edit"),
+    ("bhopal_hdr", "Bhopal HDR",
+     "AI city photo par HDR roshni santulan edit"),
+    ("bee_falls_nd", "Bee Falls ND",
+     "AI waterfall photo par ND long-exposure jaisa smooth edit"),
+    ("hanle_milky_way", "Hanle Milky Way",
+     "AI night sky photo par Milky Way contrast edit"),
+    ("potter_flash", "Potter off-camera flash",
+     "AI potter photo par off-camera flash jaisi roshni edit"),
+    ("cpl_glass_bangles", "CPL glass bangles",
+     "AI glass bangles photo par CPL reflection kam karne wala edit"),
+    ("aperture_old_delhi", "Aperture Old Delhi",
+     "AI Old Delhi gali photo par aperture depth-of-field edit"),
+    ("kite_silhouette", "Kite silhouette Ahmedabad",
+     "AI kite photo par silhouette contrast edit"),
+    ("ai_before_after", "AI photo before/after",
+     "AI se bani photo par asal edit filter se before/after"),
+)
+
+# RamTech asal services (docs/HISAAB-PLAN.md, ramtechlabs-demo mirror se):
+# websites, apps, online store, QR ordering, booking, billing/POS,
+# CRM/admin, lab/clinic software, landing page, WhatsApp automation,
+# logo/brand, NFC review card, SEO/Google profile, maintenance.
+# Site: ramtechlabs-demo.surge.sh (demo mirror). Har din alag
+# occupation + service + asal problem; jhootha client/result/price nahi.
+RAMTECH_ROTATION = (
+    ("kirana dukaan", "billing/POS aur online store",
+     "udhaar aur stock ka hisaab copy mein uljha rehta hai"),
+    ("cafe", "QR ordering",
+     "rush mein order lene aur table tak pahunchane mein deri hoti hai"),
+    ("clinic", "clinic appointment software",
+     "phone par appointment aur patient ki baari sambhalna mushkil hai"),
+    ("salon", "booking aur WhatsApp automation",
+     "booking aur reminder phone par hi atke rehte hain"),
+    ("coaching", "website aur CRM/admin panel",
+     "enquiry aur fees follow-up kagaz par bikhra rehta hai"),
+    ("garage", "website aur WhatsApp automation",
+     "gaadi ready hone ki khabar aur estimate graahak tak der se jata hai"),
+    ("kapda dukaan", "online store aur website",
+     "naye design graahak ko ghar baithe dikhte hi nahi"),
+    ("guest house", "booking system",
+     "kamra khaali hai ya bhara, ye phone kiye bina pata nahi chalta"),
+    ("pathology lab", "lab/clinic software",
+     "report taiyaar hone ki khabar patient ko samay par nahi milti"),
+    ("restaurant", "QR ordering aur billing/POS",
+     "order, bill aur table ka hisaab alag-alag jagah bikhra hai"),
+    ("mithaas dukaan", "NFC review card aur SEO/Google profile",
+     "khush graahak bhi Google par review dena bhool jata hai"),
+    ("hardware dukaan", "billing/POS aur CRM/admin panel",
+     "purane graahak ka udhaar aur rate yaad rakhna mushkil hai"),
+    ("boutique", "logo/brand aur online store",
+     "achha kaam hai par pehchan aur online dikhai kam hai"),
+    ("mobile repair dukaan", "CRM/admin panel aur WhatsApp automation",
+     "repair status poochhne ke phone din bhar aate rehte hain"),
+    ("school", "website aur landing page",
+     "admission ki jaankari parents ko ek jagah nahi milti"),
+    ("wedding car rental", "booking system aur website",
+     "taareekh par gaadi uplabdh hai ya nahi, ye saaf nahi hota"),
+    ("gym", "CRM/admin panel aur WhatsApp automation",
+     "member ki fees aur renewal ka follow-up choot jata hai"),
+    ("chhota business", "website aur maintenance",
+     "website hai par purani jaankari aur toote page graahak bhaga dete hain"),
+)
+
+
+def _rotation_index(week_key, slot, total):
+    """Hafta+slot se ghumta index — ek hafte ke 6 slot alag, agla
+    hafta wahi se aage jahan pichhla chhoda tha (repeat nahi)."""
+    try:
+        year = int(week_key[:4]); week = int(week_key[-2:])
+    except (TypeError, ValueError):
+        year, week = 0, 0
+    return ((year * 53 + week) * 6 + slot) % total
+
 
 def _seed_script_title(channel, kind, week_key, slot):
     """Seed ke liye (script, title) placeholder — asal content NAHI.
@@ -553,6 +649,23 @@ def _generate_job(channel, kind, week_key, date_str, slot):
     _topics = _SEED_TOPICS.get((channel, kind)) or ("",)
     _week_no = int(week_key[-2:]) if week_key[-2:].isdigit() else 0
     topic = _topics[(_week_no + slot) % len(_topics)]
+    extra = {}
+    if (channel, kind) == ("editing", "reels"):
+        fmt_id, fmt_label, fmt_topic = FRAMEWALA_FORMATS[
+            _rotation_index(week_key, slot, len(FRAMEWALA_FORMATS))]
+        topic = fmt_topic
+        extra = {"format": fmt_id, "format_label": fmt_label,
+                 "visual_source": "ai_photo_edit_filter"}
+    elif (channel, kind) == ("ramtech", "reels"):
+        occupation, service, problem = RAMTECH_ROTATION[
+            _rotation_index(week_key, slot, len(RAMTECH_ROTATION))]
+        topic = (f"{occupation} ke liye {service} — "
+                 f"problem: {problem}")
+        extra = {"occupation": occupation, "service": service,
+                 "problem": problem,
+                 "visual_source": "concept_demo",
+                 "concept_label": "concept demo",
+                 "concept_only": True}
     _days = _CADENCE_DAYS.get((channel, kind), (0,))
     _weekday = _days[slot % len(_days)]
     return {
@@ -572,6 +685,7 @@ def _generate_job(channel, kind, week_key, date_str, slot):
         "status": job_status,                    # legacy compatibility
         "generation_status": job_status,
         "derivatives": derivatives,
+        **extra,
     }
 
 

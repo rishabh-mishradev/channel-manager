@@ -203,9 +203,26 @@ def gate(item):
         _asal_file(item.get("screen_record"))
 
     if not real:
+        # Rishabh faisla 16 Dec 11:45 IST: service/occupation/problem
+        # wala video bina jhoothe screenshot ke ban sakta hai, basharte
+        # visual par saaf "concept demo" label ho. Bina label wala
+        # mockup ab bhi HOLD — nakli demo asal bolkar nahi chalega.
+        label = _canon(item.get("concept_label") or "").replace("_", "")
+        visual = _canon(item.get("visual_source") or "").replace("_", "")
+        has_brief = all(
+            isinstance(item.get(k), str) and item.get(k).strip()
+            for k in ("occupation", "service", "problem"))
+        if (label == "conceptdemo" and visual == "conceptdemo"
+                and has_brief):
+            return {"ok": True, "status": "concept_demo",
+                    "wajah": "concept demo label ke saath service/"
+                             "occupation/problem video chalega; "
+                             "asal screenshot ka daava nahi"}
         return {"ok": False, "status": "hold",
                 "wajah": "mockup sirf CONCEPT hai — HOLD, asal "
-                         "screenshot/screen-record mile tabhi READY"}
+                         "screenshot/screen-record mile tabhi READY; "
+                         "ya concept demo label + occupation/service/"
+                         "problem ke saath bhejo"}
 
     return {"ok": True}
 
@@ -277,8 +294,10 @@ WEEKLY_TOPICS = (
 )
 
 def weekly_seed(state, today=None):
-    """Hafte ke 6 RamTech topic, har platform alag seed (12) — duplicate nahi, sab HOLD
-    (concept) jab tak asal demo na jude. Wapas seeded id list."""
+    """Hafte ke 6 RamTech topic, har platform alag seed (12) — duplicate nahi.
+    Rishabh 16 Dec 11:45: occupation/service/problem rotation, visual
+    saaf "concept demo" label ke saath; generation seed weekly_queue
+    hai, ye idea-pool hai isliye status IDEA rehta hai. Wapas id list."""
     import datetime
 
     if not isinstance(state, dict):
@@ -296,8 +315,19 @@ def weekly_seed(state, today=None):
     have = {p.get("id") for p in state.get("posts") or []
             if isinstance(p, dict)}
 
+    try:
+        import weekly_queue as _wq
+        rotation = _wq.RAMTECH_ROTATION
+    except Exception:
+        rotation = ()
     seeded = []
     for i, (slug, topic, cta) in enumerate(WEEKLY_TOPICS, 1):
+        occ = svc = prob = ""
+        if rotation:
+            occ, svc, prob = rotation[
+                _wq._rotation_index(f"{iso[0]}-W{iso[1]:02d}", i - 1,
+                                    len(rotation))]
+            topic = f"{occ} ke liye {svc} — problem: {prob}"
         for plat, tag in (("youtube", "yt"), ("instagram", "ig")):
             jid = f"{prefix}{i}-{slug}-{tag}"
             if jid in have:
@@ -309,11 +339,13 @@ def weekly_seed(state, today=None):
                 "id": jid, "channel": "ramtech",
                 "platform": plat, "destinations": [plat],
                 "title": topic, "topic": topic, "cta": cta, "script": "",
+                "occupation": occ, "service": svc, "problem": prob,
                 "description": "", "caption": "", "rights": "NOT_VERIFIED",
                 "status": "IDEA", "generation_status": "hold",
                 "generation_kind": "reel", "reel_kind": "ramtech",
-                "concept_only": True, "visual_source": "mockup_concept",
-                "source": "weekly-6-per-platform seed (concept HOLD)",
+                "concept_only": True, "visual_source": "concept_demo",
+                "concept_label": "concept demo",
+                "source": "weekly-6-per-platform seed (concept demo label)",
                 "ledger_ok": "pending", "requested_at": today.isoformat()})
             seeded.append(jid)
     return seeded

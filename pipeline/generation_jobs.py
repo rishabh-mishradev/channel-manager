@@ -13,9 +13,9 @@ item uthata hai aur yahan bhejta hai:
                  draft route yahan kabhi nahi, Rishabh ka niyam)
   kind thumbnail -> FLUX (Cloudflare/Zhipu, 1280x720) background +
                  thumbnail_engine Pillow text A/B/C variant. FLUX bg
-                 sirf Snap par (RamTech/FrameWala par AI visual BAN —
-                 wahan asal screenshot/before-after bg_path se aayega,
-                 warna brand-rang Pillow variant, note mein saaf).
+                 Snap/FrameWala par (FrameWala AI photo par asal edit
+                 filter, 16 Dec 11:45; RamTech par asal screenshot
+                 ya labeled concept demo, AI daava nahi).
   kind reel/video (default) -> reel_factory.render_with_meta
                  (andar gen_images per-line photo + quality gate)
 
@@ -870,7 +870,10 @@ def _run_thumbnail(item, out_dir, env):
             return _blocked(f"bg corrupt: {bg_path} - {e}")
         bg_route = "asal-screenshot"
     else:
-        if channel == 'snap':
+        # Rishabh 16 Dec 11:45: FrameWala par AI photo chalegi (usi
+        # par asal edit filter); RamTech par asal screenshot ya
+        # labeled concept demo, AI background ka jhootha daava nahi.
+        if channel in ('snap', 'editing'):
             scene = item.get('image_prompt') or item.get('topic') or title
             try:
                 bg_path, route_or_err = _flux_bg(scene, out_dir, env)
@@ -883,7 +886,7 @@ def _run_thumbnail(item, out_dir, env):
                 if require_flux:
                     return _blocked('FLUX thumbnail maanga tha par bg nahi bana: ' + bg_note)
         else:
-            bg_note = f"{supabase_sync.CHANNEL_NAMES[channel]} par FLUX/AI background niyam se band hai (asal demo/before-after chahiye) — bg_path mein asal screenshot do toh variant C usi par banega"
+            bg_note = f"{supabase_sync.CHANNEL_NAMES[channel]} par AI background asal screenshot bolkar nahi chalega — bg_path mein asal screenshot do toh variant C usi par banega, warna concept demo label wala visual chalega"
     
     os.makedirs(out_dir, exist_ok=True)
     
@@ -1140,6 +1143,13 @@ def _run_reel(item, out_dir, env):
     job = {"id": job_id, "channel": channel, "kind": kind,
            "lines": lines or None, "topic": topic, "variety_history": vh,
            "snap_history": snap_history}
+    # Rishabh 16 Dec 11:45: FrameWala format / RamTech occupation-
+    # service-problem rotation renderer tak jaaye, raste mein na ruke.
+    for _k in ("format", "format_label", "occupation", "service",
+               "problem", "visual_source", "concept_label",
+               "concept_only", "ai_photo_path"):
+        if item.get(_k) is not None:
+            job[_k] = item.get(_k)
     # blocked-path: retry par purana snap_plan seed (sirf snap)
     if channel == "snap" and isinstance(item.get("snap_plan"), dict):
         job["snap_plan"] = dict(item["snap_plan"])

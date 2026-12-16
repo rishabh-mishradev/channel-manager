@@ -7,8 +7,8 @@ quota/number kahin nahi — jo chala wahi likha jata hai).
 
 Channel format niyam (audit 13 Dec 2026, sahi point):
 - SnapBakchod: har line ki ekdum real-life photo, subject kuch bhi ho (painting/anime/cartoon BAN).
-- RamTech: painting/generic slideshow BAN — asal software demo/screen-record.
-- FrameWala: fake AI demo BAN — asal before/after split-screen.
+- RamTech: painting/generic slideshow BAN — asal software demo/screen-record, ya saaf concept demo label ke saath service/occupation/problem video (16 Dec 11:45).
+- FrameWala: variety format har din alag; AI photo par asal edit filter se before/after chalega, nakli edit ka daava BAN (16 Dec 11:45).
 """
 import copy
 import hashlib
@@ -29,13 +29,13 @@ _FALLBACK_BRAND_BIBLE = {
              "cta": "Follow karo, roz nayi reel",
              "forbidden": ["painting style", "anime/cartoon/illustration/CGI", "wahi photo baar-baar", "sar-sar background", "rough awaaz"]},
     "ramtech": {"tone": "professional, naram samjhane wali Hinglish",
-                "visual": "ASAL software demo — screen recording / UI mockup, painting BAN",
+                "visual": "ASAL software demo — screen recording, ya concept demo label ke saath service/occupation/problem samjhaya hua, painting BAN",
                 "cta": "Comment DEMO",
                 "forbidden": ["AI painting", "generic slideshow", "nakli number/rate"]},
     "editing": {"tone": "visual proof pehle, baat baad mein",
-                "visual": "ASAL before/after split-screen + settings card, fake AI demo BAN",
+                "visual": "har din alag format; AI photo par asal edit filter se before/after split-screen + settings card",
                 "cta": "Comment EDIT",
-                "forbidden": ["fake AI image par editing demo", "personal photo bina haan"]},
+                "forbidden": ["bina edit filter ke nakli before/after daava", "personal photo bina haan", "ek hi format baar-baar"]},
 }
 
 _SECRET_PATTERNS = [

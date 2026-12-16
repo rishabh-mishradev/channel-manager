@@ -979,9 +979,11 @@ def _text(d, xy, s, size, fill, font_path=SANS_R, anchor=None):
            anchor=anchor)
 
 
-def ramtech_scene(idx, total):
+def ramtech_scene(idx, total, concept_demo=False):
     """Motion-graphics shop + phone website scene (painting BAN hai).
-    Har line par alag element highlight hota hai."""
+    Har line par alag element highlight hota hai. concept_demo=True
+    par screen par saaf "CONCEPT DEMO" label lagta hai — asal
+    screenshot ka jhootha daava kabhi nahi."""
     from PIL import Image, ImageDraw
     img = _gradient((6, 18, 44), (10, 44, 84))
     d = ImageDraw.Draw(img, "RGBA")
@@ -1072,6 +1074,9 @@ def ramtech_scene(idx, total):
             d.ellipse([122, cy + 54, 136, cy + 68], fill=(10, 24, 44))
         _text(d, (188, cy + 28), a, 36, (255, 255, 255), SANS)
         _text(d, (188, cy + 74), b, 32, (180, 205, 240))
+    if concept_demo:
+        _rr(d, [60, 250, 470, 330], 20, fill=(255, 176, 32, 240))
+        _text(d, (265, 290), "CONCEPT DEMO", 42, (24, 18, 8), SANS, "mm")
     return _scrim(img)
 
 
@@ -1354,6 +1359,158 @@ def _before_after_image(before_path, after_path, idx):
     return img
 
 
+def apply_edit_filter(img, format_id):
+    """AI photo par asal Pillow edit filter (Rishabh 16 Dec 11:45).
+
+    Har FrameWala format ka apna asal edit hai — naam ka blueprint
+    nahi, pixel asal mein badalte hain. Wapas nayi RGB image.
+    """
+    from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+    im = img.convert("RGB")
+    f = str(format_id or "ai_before_after")
+    if f == "monsoon_bw":
+        return ImageOps.autocontrast(ImageOps.grayscale(im).convert("RGB"))
+    if f == "kite_silhouette":
+        g = ImageOps.grayscale(im)
+        return ImageEnhance.Contrast(g.convert("RGB")).enhance(1.9)
+    if f == "night_market_low_light":
+        im = ImageEnhance.Brightness(im).enhance(1.45)
+        im = ImageEnhance.Color(im).enhance(1.35)
+        return ImageEnhance.Sharpness(im).enhance(1.4)
+    if f == "hanle_milky_way":
+        im = ImageEnhance.Contrast(im).enhance(1.55)
+        im = ImageEnhance.Brightness(im).enhance(1.12)
+        return ImageEnhance.Color(im).enhance(1.25)
+    if f == "thali_white_balance":
+        # garam peela cast kam karo, thanda santulan lao
+        r, g, b = im.split()
+        r = r.point(lambda v: int(v * 0.88))
+        b = b.point(lambda v: min(255, int(v * 1.18)))
+        return ImageEnhance.Color(Image.merge("RGB", (r, g, b))).enhance(1.2)
+    if f == "bhopal_hdr":
+        im = ImageOps.autocontrast(im, cutoff=1)
+        im = ImageEnhance.Color(im).enhance(1.3)
+        return im.filter(ImageFilter.UnsharpMask(radius=2, percent=90))
+    if f == "bee_falls_nd":
+        smooth = im.filter(ImageFilter.GaussianBlur(radius=3))
+        return Image.blend(im, smooth, 0.55)
+    if f == "sprinter_panning":
+        blur = im.filter(ImageFilter.GaussianBlur(radius=6))
+        mask = Image.new("L", im.size, 0)
+        from PIL import ImageDraw as _ID
+        _ID.Draw(mask).ellipse(
+            [im.width * 0.22, im.height * 0.18,
+             im.width * 0.78, im.height * 0.82], fill=255)
+        return Image.composite(im, blur, mask.filter(
+            ImageFilter.GaussianBlur(radius=40)))
+    if f == "aperture_old_delhi":
+        blur = im.filter(ImageFilter.GaussianBlur(radius=7))
+        mask = Image.new("L", im.size, 0)
+        from PIL import ImageDraw as _ID
+        _ID.Draw(mask).ellipse(
+            [im.width * 0.18, im.height * 0.22,
+             im.width * 0.82, im.height * 0.78], fill=255)
+        return Image.composite(im, blur, mask.filter(
+            ImageFilter.GaussianBlur(radius=50)))
+    if f == "bicycle_crop":
+        w, h = im.size
+        crop = im.crop((int(w * 0.12), int(h * 0.08),
+                        int(w * 0.88), int(h * 0.92)))
+        return ImageEnhance.Sharpness(
+            crop.resize((w, h), Image.LANCZOS)).enhance(1.5)
+    if f == "narmada_panorama":
+        w, h = im.size
+        crop = im.crop((0, int(h * 0.22), w, int(h * 0.78)))
+        crop = crop.resize((w, h), Image.LANCZOS)
+        return ImageEnhance.Color(crop).enhance(1.35)
+    if f == "architecture_perspective":
+        w, h = im.size
+        # upar ki taraf halka keystone sudhaar (asal transform)
+        im = im.transform(
+            (w, h), Image.PERSPECTIVE,
+            (1, 0.06, -int(w * 0.03), 0, 1, 0, 0, -0.00008),
+            Image.BICUBIC)
+        return ImageEnhance.Sharpness(im).enhance(1.4)
+    if f == "macro_marigold":
+        im = im.filter(ImageFilter.UnsharpMask(radius=2, percent=160))
+        return ImageEnhance.Color(im).enhance(1.45)
+    if f == "cpl_glass_bangles":
+        im = ImageEnhance.Contrast(im).enhance(1.35)
+        return ImageEnhance.Color(im).enhance(1.5)
+    if f == "potter_flash":
+        im = ImageEnhance.Brightness(im).enhance(1.22)
+        im = ImageEnhance.Contrast(im).enhance(1.3)
+        return ImageEnhance.Sharpness(im).enhance(1.35)
+    # portrait_grade / ai_before_after / baaki: grade + glow + sharp
+    im = ImageEnhance.Color(im).enhance(1.4)
+    im = ImageEnhance.Contrast(im).enhance(1.22)
+    im = ImageEnhance.Brightness(im).enhance(1.08)
+    return im.filter(ImageFilter.UnsharpMask(radius=2, percent=110))
+
+
+def _ai_photo_edit_images(job, n_lines, out_dir):
+    """FrameWala: AI photo (sirf photo-quality route) + asal edit
+    filter. Asal before/after jodi na ho toh ye raasta hai
+    (Rishabh 16 Dec 11:45). Photo na bane toh ValueError wajah ke
+    saath — drawn/mockup fallback kabhi nahi.
+    Wapas (images, bg_source)."""
+    from PIL import Image, ImageDraw
+    fmt = str(job.get("format") or "ai_before_after")
+    topic = str(job.get("topic") or "FrameWala photo edit")
+    assets = os.path.join(out_dir, "assets")
+    os.makedirs(assets, exist_ok=True)
+    ai_path = job.get("ai_photo_path")
+    route = "ai-photo-provided"
+    if not (isinstance(ai_path, str) and _safe_image_file(ai_path)):
+        ai_path = os.path.join(
+            assets, f"{_safe_id(job)}-framewala-ai-photo.jpg")
+        if _safe_image_file(ai_path) and os.path.getsize(ai_path) > 20000:
+            route = _read_route_safe(ai_path + ".route") or "route-unknown"
+        else:
+            if os.environ.get("REEL_FACTORY_NO_NET") == "1":
+                raise ValueError(
+                    "FrameWala render blocked: AI photo chahiye par "
+                    "network band hai (REEL_FACTORY_NO_NET=1) aur "
+                    "asal before/after jodi bhi nahi hai")
+            import gen_images
+            prompt = ensure_real_photo_prompt(
+                f"real-life photograph for photo editing lesson: {topic}")
+            route = gen_images.generate(
+                prompt, ai_path,
+                seed=int(hashlib.sha256(
+                    _safe_id(job).encode("utf-8")).hexdigest()[:8], 16)
+                % gen_images.MAX_SEED)
+        import gen_images as _gi
+        if route not in _gi.PHOTO_QUALITY_ROUTES:
+            raise ValueError(
+                f"FrameWala render blocked: AI photo draft route "
+                f"{route} se aayi — sirf Cloudflare/Zhipu photo "
+                f"route chalegi, painting/draft band")
+    before = _cover_image(ai_path)
+    after = _scrim(apply_edit_filter(before, fmt))
+    imgs = []
+    for idx in range(n_lines):
+        frac = [0.2, 0.5, 0.8, 1.0][idx % 4] if n_lines > 1 else 1.0
+        split = int(W * frac)
+        img = after.copy()
+        if split < W:
+            img.paste(before.crop((0, 0, split, H)), (0, 0))
+        d = ImageDraw.Draw(img, "RGBA")
+        if 0 < split < W:
+            d.line([(split, 0), (split, H)], fill=(255, 255, 255), width=7)
+        _rr(d, [40, 300, 300, 375], 18, fill=(20, 20, 26, 205))
+        _text(d, (170, 338), "BEFORE", 38, (220, 220, 220), SANS, "mm")
+        _rr(d, [W - 300, 300, W - 40, 375], 18, fill=(255, 122, 26, 235))
+        _text(d, (W - 170, 338), "AFTER", 38, (255, 255, 255), SANS, "mm")
+        label = str(job.get("format_label") or fmt)
+        _rr(d, [40, 400, 40 + 30 + 22 * len(label), 470], 18,
+            fill=(10, 10, 16, 200))
+        _text(d, (60, 435), label, 34, (255, 214, 120), SANS_R, "lm")
+        imgs.append(img)
+    return imgs, (f"AI photo via {route} + asal edit filter "
+                  f"({fmt}) before/after")
+
+
 # WP2d/WP2e: snap per-line asal photo lazmi — hero/borrowed/drawn
 # fallback band, missing photo = SnapPhotoUnavailable (WAIT).
 SNAP_KINDS = ("song", "shayari", "bakchodi", "snap")
@@ -1522,6 +1679,15 @@ def backgrounds(job, n_lines, out_dir, lines=None):
             return [_cover_image(shots[i % len(shots)])
                     for i in range(n_lines)], \
                 f"asal software screenshot x{len(shots)} (painting BAN)"
+        # Rishabh 16 Dec 11:45: asal screenshot na ho toh service/
+        # occupation/problem video saaf "concept demo" label ke
+        # saath chalega; bina label wala mockup gate par rukega.
+        if (str(job.get("visual_source") or "") == "concept_demo"
+                and str(job.get("concept_label") or "").strip().lower()
+                == "concept demo"):
+            return [ramtech_scene(i, n_lines, concept_demo=True)
+                    for i in range(n_lines)], \
+                "concept demo label motion-graphics (asal screenshot nahi)"
         return [ramtech_scene(i, n_lines) for i in range(n_lines)], \
             "drawn-motion-graphics MOCKUP"
 
@@ -1538,9 +1704,11 @@ def backgrounds(job, n_lines, out_dir, lines=None):
                                          afters[i % len(afters)], i)
                     for i in range(n_lines)], \
                 f"asal before/after jodi x{min(len(befores), len(afters))}"
-        raise ValueError(
-            "FrameWala render blocked: actual before/after photos are "
-            "required; drawn/mockup fallback is disabled")
+        # Rishabh 16 Dec 11:45: asal jodi na ho toh AI se photo
+        # banwaye aur usi par asal edit filter se before/after kare.
+        # Format har din alag (weekly_queue rotation); drawn/mockup
+        # fallback ab bhi band hai.
+        return _ai_photo_edit_images(job, n_lines, out_dir)
 
     safe_job_id = _safe_id(job)
     assets = os.path.join(out_dir, "assets")
@@ -2717,7 +2885,16 @@ def quality_gate(bg_images, lines, kind, audio_meta=None,
             reasons.append("bg_source must be string or None")
         elif kind in ("ramtech", "editing"):
             low = bg_source.lower()
-            if any(k in low for k in ("mockup", "drawn", "concept")):
+            # RamTech labeled concept demo chalega (Rishabh 16 Dec
+            # 11:45); bina label mockup/drawn ab bhi band. FrameWala
+            # AI photo + asal edit filter bhi chalega.
+            labeled_concept = (kind == "ramtech"
+                               and "concept demo label" in low)
+            ai_edit = (kind == "editing"
+                       and "ai photo via" in low
+                       and "asal edit filter" in low)
+            if not labeled_concept and not ai_edit and any(
+                    k in low for k in ("mockup", "drawn", "concept")):
                 reasons.append(
                     f"background mockup/drawn hai ({bg_source}) — "
                     "asal screenshot/before-after bina preview-ready nahi")
