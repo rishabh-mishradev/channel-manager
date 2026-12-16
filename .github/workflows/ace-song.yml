@@ -1,10 +1,10 @@
 # ACE-Step asal gaya gaana — sirf haath se (workflow_dispatch), schedule nahi.
-# HF_TOKEN GitHub Secret se aata hai; code/chat mein kabhi nahi.
+# HF ZeroGPU quota route disabled hai; is workflow ko HF_TOKEN ki zaroorat nahi.
 # Posting ismein hai hi nahi — audio sirf artifact mein milega.
 # Chalane ka ek kadam: GitHub repo > Actions > ace-song > Run workflow,
 # phir run ke neeche "ace-song" artifact download karo.
 # Default route Kaggle-only while HF ZeroGPU quota is exhausted.
-# HF routes remain explicit manual choices; never used by default.
+# No HF/ZeroGPU fallback: quota exhaustion means WAITING, not another paid route.
 #
 # Hardening (15 Dec 2026):
 # - Lyrics cap: max 40 lines, 8000 total chars — early fail, payload banne se pehle.

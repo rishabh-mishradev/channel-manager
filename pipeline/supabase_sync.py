@@ -2055,6 +2055,49 @@ def find_queued_jobs(state):
     return out
 
 
+def _photo_route_proof_ok(result):
+    """Photo READY ke liye provider + source/final byte chain validate karo."""
+    if not isinstance(result, dict):
+        return False
+    route = result.get("image_route")
+    model = result.get("image_model")
+    proof = result.get("image_route_proof")
+    if route not in ("cloudflare", "zhipu") or not isinstance(model, str) or not model.strip() or not isinstance(proof, dict):
+        return False
+    if (proof.get("version") != 1 or proof.get("verified") is not True or
+            proof.get("source") != "generated" or proof.get("route") != route or
+            proof.get("model") != model):
+        return False
+    for key in ("source_sha256", "prompt_sha256", "final_sha256"):
+        value = proof.get(key)
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+            return False
+    media_sha = result.get("media_sha256")
+    if not isinstance(media_sha, str):
+        return False
+    media_hex = media_sha[7:] if media_sha.startswith("sha256-") else media_sha
+    if not re.fullmatch(r"[0-9a-f]{64}", media_hex) or media_hex != proof.get("final_sha256"):
+        return False
+    def positive_int(value):
+        return isinstance(value, int) and not isinstance(value, bool) and value > 0
+    source_bytes = proof.get("source_bytes")
+    source_width = proof.get("source_width")
+    source_height = proof.get("source_height")
+    final_bytes = proof.get("final_bytes")
+    final_width = proof.get("final_width")
+    final_height = proof.get("final_height")
+    caption_lines = proof.get("caption_line_count")
+    media_bytes = result.get("media_bytes")
+    if not (positive_int(source_bytes) and positive_int(source_width) and
+            positive_int(source_height) and positive_int(final_bytes) and
+            positive_int(media_bytes) and final_bytes == media_bytes and
+            final_width == 1080 and final_height == 1350 and
+            isinstance(caption_lines, int) and not isinstance(caption_lines, bool) and
+            1 <= caption_lines <= 4):
+        return False
+    return True
+
+
 def apply_job_result(state, job_id, result, now=None):
     """Job ka nateeja usi jagah wapas likho jahan se utha tha, aur jude
     hue dusre hisse par bhi: job chala toh job + uska post (post_id),
@@ -2091,9 +2134,37 @@ def apply_job_result(state, job_id, result, now=None):
             status = _s.lower()
         else:
             status = _s
+    # Jude hue id: job_id khud + job ka post + post ke job.
+    target_ids = {job_id}
+    for job in st.get("generation_jobs") or []:
+        if not isinstance(job, dict):
+            continue
+        if _job_id(job.get("id")) == job_id and _job_id(job.get("post_id")):
+            target_ids.add(_job_id(job.get("post_id")))
+        if _job_id(job.get("post_id")) == job_id and _job_id(job.get("id")):
+            target_ids.add(_job_id(job.get("id")))
+    _result_kind = str(result.get("kind") or "").strip().lower()
+    if not _result_kind:
+        for _container in JOB_CONTAINERS:
+            for _item in st.get(_container) or []:
+                if isinstance(_item, dict) and _job_id(_item.get("id")) in target_ids:
+                    _result_kind = str(_item.get("generation_kind") or _item.get("kind") or "").strip().lower()
+                    if _result_kind:
+                        break
+            if _result_kind:
+                break
+    _photo_route_ok = True
+    if status == "done" and _result_kind in ("photo_post", "photo-post"):
+        _photo_route_ok = _photo_route_proof_ok(result)
+        if not _photo_route_ok:
+            status = "blocked"
+            result["generation_status"] = "blocked"
+            result["generation_error"] = "photo provider proof missing/mismatch — Approval READY band"
     note_bits = [_safe_json_string(status, 100)]
     if result.get("route"):
         note_bits.append(f"route: {_safe_json_string(result['route'], 200)}")
+    if result.get("image_route"):
+        note_bits.append(f"image provider: {_safe_json_string(result['image_route'], 80)}")
     if result.get("media_url"):
         note_bits.append(_safe_json_string(result["media_url"], 2000))
     elif result.get("artifact"):
@@ -2103,15 +2174,6 @@ def apply_job_result(state, job_id, result, now=None):
     if result.get("generation_error"):
         note_bits.append(_safe_json_string(result["generation_error"], 300))
     note_line = f"{NOTE_PREFIX} {' — '.join(note_bits)}"
-    # Jude hue id: job_id khud + job ka post + post ke job
-    target_ids = {job_id}
-    for job in st.get("generation_jobs") or []:
-        if not isinstance(job, dict):
-            continue
-        if _job_id(job.get("id")) == job_id and _job_id(job.get("post_id")):
-            target_ids.add(_job_id(job.get("post_id")))
-        if _job_id(job.get("post_id")) == job_id and _job_id(job.get("id")):
-            target_ids.add(_job_id(job.get("id")))
     touched = 0
     for container in JOB_CONTAINERS:
         items = st.get(container)
@@ -2142,6 +2204,21 @@ def apply_job_result(state, job_id, result, now=None):
             item["generation_lifecycle"] = lifecycle_of(status, item)
             if container == "generation_jobs":
                 item["status"] = status     # app ka dusra naam bhi wahi haal
+            if _result_kind in ("photo_post", "photo-post"):
+                item.pop("image_route", None)
+                item.pop("image_model", None)
+                item.pop("image_route_proof", None)
+                if status == "done" and _photo_route_ok:
+                    _pr = result["image_route_proof"]
+                    item["image_route"] = result["image_route"]
+                    item["image_model"] = result["image_model"]
+                    item["image_route_proof"] = {
+                        k: _pr.get(k) for k in (
+                            "version", "verified", "source", "route", "model",
+                            "source_sha256", "source_bytes", "source_width",
+                            "source_height", "prompt_sha256", "seed",
+                            "final_sha256", "final_bytes", "final_width",
+                            "final_height", "caption_line_count", "created_at")}
             if result.get("media_url"):
                 item["media_url"] = _safe_json_string(result["media_url"], 2000)
             for _f in ("media_bucket", "media_path", "media_expires_at"):
@@ -2259,6 +2336,8 @@ def apply_job_result(state, job_id, result, now=None):
                                  and _ap.get("probe_ok") is True)
                 _proof_ok = (result.get("remote_verified") is True
                              and _sha_ok and _bytes_ok and _probe_ok
+                             and (_kind not in ("photo_post", "photo-post")
+                                  or _photo_route_ok)
                              and not (isinstance(_ap, dict)
                                       and _ap.get("status")
                                       != "pending"))

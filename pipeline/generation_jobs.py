@@ -696,9 +696,8 @@ def _run_image(item, out_dir, env):
                          f"{_dt.date.today().isoformat()}")
             _seed = int(_hl2.sha256(
                 _seed_src.encode()).hexdigest()[:8], 16) % 100000
-            data = fn(gen_images.scene_prompt(str(prompt)),
-                      w=width,
-                      h=height, seed=_seed)
+            scene = gen_images.scene_prompt(str(prompt))
+            data = fn(scene, w=width, h=height, seed=_seed)
 
             # Validate data type
             if not isinstance(data, (bytes, bytearray)):
@@ -741,7 +740,23 @@ def _run_image(item, out_dir, env):
 
             with open(path, "wb") as f:
                 f.write(data)
-            return _done(path, os.path.basename(path), {"route": name})
+            _source_bytes = bytes(data)
+            _source_sha = hashlib.sha256(_source_bytes).hexdigest()
+            _prompt_sha = hashlib.sha256(scene.encode("utf-8")).hexdigest()
+            if name == "cloudflare":
+                _model = str(getattr(gen_images, "_last_cf_model", "") or "unknown")
+            else:
+                _model = str(gen_images._route_provenance_model(name, fn) or "unknown")
+            _route_proof = {
+                "version": 1, "verified": True, "source": "generated",
+                "route": name, "model": _model[:160],
+                "source_sha256": _source_sha, "source_bytes": len(_source_bytes),
+                "source_width": w_img, "source_height": h_img,
+                "prompt_sha256": _prompt_sha, "seed": _seed,
+            }
+            return _done(path, os.path.basename(path), {
+                "route": name, "image_route": name, "image_model": _model[:160],
+                "image_route_proof": _route_proof})
 
         except Exception as e:  # noqa: BLE001
             msg = redact(f"{name}: {e}")
@@ -880,6 +895,36 @@ def _run_photo_post(item, out_dir, env):
     if not isinstance(photo_path, str) or not photo_path:
         return _blocked("photo_post image done par file missing")
 
+    import gen_images
+    image_route = img.get("image_route") or img.get("route")
+    image_model = img.get("image_model")
+    source_proof = img.get("image_route_proof")
+    if image_route not in gen_images.PHOTO_QUALITY_ROUTES or image_route not in ("cloudflare", "zhipu"):
+        return _blocked("photo_post provider proof missing/route not allowed")
+    if not isinstance(image_model, str) or not image_model.strip():
+        return _blocked("photo_post provider model proof missing")
+    if not isinstance(source_proof, dict) or source_proof.get("version") != 1 or source_proof.get("verified") is not True or source_proof.get("source") != "generated" or source_proof.get("route") != image_route or source_proof.get("model") != image_model:
+        return _blocked("photo_post provider provenance malformed")
+    for _key in ("source_sha256", "prompt_sha256"):
+        _value = source_proof.get(_key)
+        if not isinstance(_value, str) or not _HEX64_RE.fullmatch(_value):
+            return _blocked("photo_post provider provenance hash malformed")
+    try:
+        with open(photo_path, "rb") as _source_file:
+            _source_digest = hashlib.sha256(_source_file.read()).hexdigest()
+        _source_size = os.path.getsize(photo_path)
+        _source_bytes = source_proof.get("source_bytes")
+        _source_w = source_proof.get("source_width")
+        _source_h = source_proof.get("source_height")
+        if (source_proof["source_sha256"] != _source_digest or
+                isinstance(_source_bytes, bool) or not isinstance(_source_bytes, int) or
+                _source_bytes <= 0 or _source_bytes != _source_size or
+                isinstance(_source_w, bool) or not isinstance(_source_w, int) or _source_w < 512 or
+                isinstance(_source_h, bool) or not isinstance(_source_h, int) or _source_h < 512):
+            return _blocked("photo_post source file/provenance mismatch")
+    except OSError:
+        return _blocked("photo_post source proof read failed")
+
     import channel_formats
     rendered = channel_formats.render_photo_post(
         photo_path=photo_path, caption=caption, channel=channel,
@@ -894,12 +939,41 @@ def _run_photo_post(item, out_dir, env):
         return _blocked("photo_post novelty_hash galat/missing — done band")
     if not isinstance(out_path, str) or not out_path:
         return _blocked("photo_post output_path missing — done band")
+    try:
+        with open(out_path, "rb") as _final_file:
+            _final_data = _final_file.read()
+        _final_sha = hashlib.sha256(_final_data).hexdigest()
+        _final_bytes = len(_final_data)
+        from PIL import Image as _PILImage
+        with _PILImage.open(out_path) as _final_image:
+            _final_image.load()
+            _final_width, _final_height = _final_image.size
+    except Exception:
+        return _blocked("photo_post final proof read failed")
+    _expected_dimensions = tuple(channel_formats.PHOTO_POST_DIMENSIONS)
+    if (_final_sha != novelty or _final_bytes <= 0 or
+            (_final_width, _final_height) != _expected_dimensions):
+        return _blocked("photo_post final bytes/hash/dimensions mismatch")
+    _caption_lines = rendered.get("caption_lines") or []
+    if not isinstance(_caption_lines, list) or not _caption_lines or len(_caption_lines) > 4:
+        return _blocked("photo_post lyric/caption line proof malformed")
+    _route_proof = {
+        **source_proof,
+        "version": 1, "verified": True, "source": "generated",
+        "route": image_route, "model": image_model,
+        "final_sha256": _final_sha, "final_bytes": _final_bytes,
+        "final_width": _final_width, "final_height": _final_height,
+        "caption_line_count": len(_caption_lines),
+        "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+    }
     return _done(out_path, os.path.basename(out_path),
                  {"novelty_hash": novelty, "route": "photo_post",
+                  "image_route": image_route, "image_model": image_model,
+                  "image_route_proof": _route_proof,
                   "dry_run": True,
                   "dimensions": rendered.get("dimensions"),
                   "contrast_ratio": rendered.get("contrast_ratio"),
-                  "caption_lines": rendered.get("caption_lines") or []})
+                  "caption_lines": _caption_lines})
 
 
 # ---------------- thumbnail: FLUX bg + Pillow text ----------------

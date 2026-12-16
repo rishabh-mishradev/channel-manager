@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""ChatGPT security fix jaanch: ACE auto, Kaggle fail-fast, XSS cleanId,
-headers, signed-URL renewal bucket/path, RLS legacy taiyaari."""
+"""Security regression checks: Kaggle-only ACE, XSS cleanId, headers,
+signed-URL renewal bucket/path, RLS legacy taiyaari."""
 import datetime, os, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
@@ -11,10 +11,13 @@ import ace_kaggle_generate as kg
 
 def read(*p): return open(os.path.join(ROOT, *p), encoding="utf-8").read()
 
-# ACE auto fallback workflow mein pakka, quota par rukta hai
+# HF ZeroGPU quota ko bachane ke liye manual workflow Kaggle-only hai.
 wf = read(".github", "workflows", "ace-song.yml")
-assert 'default: "auto"' in wf and "submit_with_fallback" in wf
-assert "quota" in wf and "official_error" in wf
+assert 'default: "kaggle"' in wf
+assert 'options: ["kaggle"]' in wf
+assert "Hugging Face ZeroGPU route is disabled" in wf
+assert 'route not in ("kaggle",)' in wf
+assert "KAGGLE_KEY" in wf and "quota" in wf
 
 # Kaggle fail-fast: init nateeja sakhti se, buri job id roki
 assert kg._init_ok(True) and kg._init_ok(None) and kg._init_ok((True, "ok"))
