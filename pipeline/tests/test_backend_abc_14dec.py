@@ -187,32 +187,41 @@ class TestAceSongJob(unittest.TestCase):
         self.assertIn("lyrics", r["generation_error"])
         self.assertEqual(self.calls, [])      # quota bilkul nahi jala
 
-    def test_gate_env_aur_submitter_env_ek(self):
-        # Pehle env dict mein ACE/HF hone par bhi ace_submit os.environ
-        # padh kar dry-run deta tha — ab wahi env aage jata hai.
-        gj.ACE_SUBMITTERS["official"] = self._fake("official")
+    def test_gate_env_aur_kaggle_submitter_env_ek(self):
+        # The selected Kaggle route receives the caller's environment;
+        # this is a mocked success and spends no external GPU quota.
+        import kaggle_api
+        fake = self._fake("kaggle")
         item = {"id": "s2", "lyrics": ["मोहब्बत", "मोहब्बत"],
                 "bpm": 90, "duration": 45}
+        env = dict(self.ENV, ACE_ROUTE="kaggle",
+                   KAGGLE_USERNAME="testuser", KAGGLE_KEY="testkey123")
         with tempfile.TemporaryDirectory() as td:
-            r = gj._run_song(item, td, dict(self.ENV))
+            with patch.object(kaggle_api, "configured", return_value=True), \
+                 patch.object(kaggle_api, "run_song_job", side_effect=fake):
+                r = gj._run_song(item, td, env)
         self.assertEqual(r["generation_status"], "done")
-        self.assertEqual(r["route"], "ace-step-official")
-        name, payload, env = self.calls[0]
-        self.assertEqual(env["HF_TOKEN"], "test-token")
+        self.assertEqual(r["route"], "ace-step-kaggle-api")
+        name, payload, submitted_env = self.calls[0]
+        self.assertEqual(name, "kaggle")
+        self.assertEqual(submitted_env["ACE_ROUTE"], "kaggle")
+        self.assertEqual(submitted_env["KAGGLE_USERNAME"], "testuser")
         self.assertEqual(payload["bpm"], 90)
         self.assertEqual(payload["duration"], 45)
         self.assertIn("मोहब्बत", payload["lyrics"])
 
-    def test_official_fail_does_not_trigger_implicit_fallback(self):
-        gj.ACE_SUBMITTERS["official"] = self._fake(
-            "official", status="error", error="Space queue bhara hai")
+    def test_explicit_hf_routes_fail_closed_without_provider_calls(self):
+        gj.ACE_SUBMITTERS["official"] = self._fake("official")
         gj.ACE_SUBMITTERS["fallback"] = self._fake("fallback")
-        with tempfile.TemporaryDirectory() as td:
-            r = gj._run_song({"id": "s3", "lyrics": ["मोहब्बत"]}, td,
-                             dict(self.ENV, ACE_ROUTE="official"))
-        self.assertNotEqual(r["generation_status"], "done")
-        self.assertEqual([c[0] for c in self.calls], ["official"])
-        self.assertNotIn("fallback", [c[0] for c in self.calls])
+        for route in ("official", "fallback"):
+            with tempfile.TemporaryDirectory() as td:
+                r = gj._run_song(
+                    {"id": "s3", "lyrics": ["मोहब्बत"]}, td,
+                    dict(self.ENV, ACE_ROUTE=route))
+            self.assertEqual(r["generation_status"], "blocked")
+            self.assertIn("HF ZeroGPU route disabled",
+                          r["generation_error"])
+        self.assertEqual(self.calls, [])
 
     def test_kaggle_quota_wait_never_calls_hf(self):
         import kaggle_api
@@ -237,45 +246,54 @@ class TestAceSongJob(unittest.TestCase):
         self.assertIn("HTTP Error 429", r["generation_error"])
         self.assertEqual(self.calls, [])
 
-    def test_nakli_audio_done_nahi(self):
-        def bad_audio(payload, out_dir, env):
-            self.calls.append(("official", payload, env))
+    def test_kaggle_html_audio_never_passes_qa(self):
+        import kaggle_api
+        def bad_audio(job, out_dir, env=None):
             path = os.path.join(out_dir, "ace-song.mp3")
+            os.makedirs(out_dir, exist_ok=True)
             with open(path, "wb") as f:
                 f.write(b"<html>error</html>" + b"x" * 30000)
             return {"status": "audio-ready", "audio_file": path}
-        gj.ACE_SUBMITTERS["official"] = bad_audio
-        gj.ACE_SUBMITTERS["fallback"] = self._fake(
-            "fallback", status="error", error="down")
         with tempfile.TemporaryDirectory() as td:
-            # Four approved lyrics lines clear canonical pronunciation
-            # review so this test reaches malformed-audio QA, not the wait gate.
             lyrics = [
                 "अभी शौक़ के लिए लिखता हूँ",
                 "कभी ज़रूरत बन जाएगी",
                 "आज लफ़्ज़ों में बयान करता हूँ",
                 "कल यही मोहब्बत बन जाएगी",
             ]
-            r = gj._run_song({"id": "s5", "lyrics": lyrics}, td,
-                             dict(self.ENV, ACE_ROUTE="official"))
-        # HTML bytes may never become audio-ready; no implicit fallback.
+            with patch.object(kaggle_api, "configured", return_value=True), \
+                 patch.object(kaggle_api, "run_song_job", side_effect=bad_audio):
+                r = gj._run_song(
+                    {"id": "s5", "lyrics": lyrics}, td,
+                    dict(self.ENV, ACE_ROUTE="kaggle",
+                         KAGGLE_USERNAME="testuser",
+                         KAGGLE_KEY="testkey123"))
         self.assertNotEqual(r["generation_status"], "done")
         self.assertEqual(r.get("song_wait_status"), "QA_FAILED")
-        self.assertEqual([c[0] for c in self.calls], ["official"])
+        self.assertIn("ffprobe", r["generation_error"].lower()
+                      + str(r.get("audio_report") or "").lower()
+                      if r.get("audio_report") else
+                      r["generation_error"].lower())
 
     def test_ek_raat_ek_gaana_cap(self):
+        import kaggle_api
         state = {"noveltyLedger": [], "generation_jobs": [
             {"id": f"g{i}", "channel": "snap",
              "generation_kind": "song", "generation_status": "queued",
              "lyrics": ["मोहब्बत"]} for i in range(2)], "posts": []}
-        gj.ACE_SUBMITTERS["official"] = self._fake("official")
+        fake = self._fake("kaggle")
+        env = dict(self.ENV, ACE_ROUTE="kaggle",
+                   KAGGLE_USERNAME="testuser", KAGGLE_KEY="testkey123",
+                   GENERATION_JOBS_LIMIT="3")
         with tempfile.TemporaryDirectory() as td:
-            jobs = gj.run_queued_jobs(
-                state, td, env=dict(self.ENV, GENERATION_JOBS_LIMIT="3"))
+            with patch.object(kaggle_api, "configured", return_value=True), \
+                 patch.object(kaggle_api, "run_song_job", side_effect=fake):
+                jobs = gj.run_queued_jobs(state, td, env=env)
         self.assertEqual([j["generation_status"] for j in jobs],
                          ["done", "queued"])
         self.assertIn("ACE_SONGS_PER_NIGHT", jobs[1]["error"])
         self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.calls[0][0], "kaggle")
 
 
 class TestFluxThumbnail(unittest.TestCase):
