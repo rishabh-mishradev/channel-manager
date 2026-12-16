@@ -37,6 +37,7 @@ import re
 import sys
 import tempfile
 import ipaddress
+import time
 from urllib.parse import urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -101,6 +102,44 @@ def _env_get(env, key, default=None):
     if val is None:
         return default
     return val
+
+
+_TRANSIENT_UPSERT_RE = re.compile(
+    r"(?:\b(?:408|429|500|502|503|504)\b|timeout|timed out|"
+    r"connection reset|connection aborted|temporar(?:y|ily)|"
+    r"service unavailable|bad gateway)", re.I)
+
+
+def _transient_upsert_error(error):
+    """Whether a state write may safely be retried.
+
+    SupabaseConflictError already has its own fetch/rebase/CAS loop;
+    retrying it here could hide a real concurrent-write conflict.  Other
+    validation/auth errors are likewise terminal.  Only short-lived HTTP or
+    transport failures get another attempt.
+    """
+    if isinstance(error, supabase_sync.SupabaseConflictError):
+        return False
+    return bool(_TRANSIENT_UPSERT_RE.search(str(error or "")))
+
+
+def _upsert_with_retry(client, state, attempts=3, sleep=time.sleep):
+    """Persist state with bounded retry for transient Supabase failures.
+
+    Returns the normal upsert result plus attempt metadata.  On final or
+    terminal failure it re-raises the original error, so callers keep their
+    fail-closed behaviour and summary reason.
+    """
+    max_attempts = max(1, min(int(attempts or 1), 3))
+    for attempt in range(1, max_attempts + 1):
+        try:
+            result = client.upsert(state)
+            return result, {"attempts": attempt, "retried": attempt - 1}
+        except Exception as error:  # noqa: BLE001
+            if attempt >= max_attempts or not _transient_upsert_error(error):
+                raise
+            # Small bounded backoff; no hidden infinite wait in the nightly.
+            sleep(min(2 ** (attempt - 1), 2))
 
 
 def _ramtech_weekly_seed_summary(result):
@@ -710,7 +749,8 @@ def run(env=None, pack=None, client=None, runners=None,
             "publishing_permission": False}
     _first_upsert_failed = False
     try:
-        client.upsert(state)
+        _first_upsert, _first_upsert_meta = _upsert_with_retry(client, state)
+        summary["first_upsert"] = _first_upsert_meta
     except Exception as e:  # noqa: BLE001
         # WP11: pehla upsert fail = synced jhootha True kabhi nahi
         _first_upsert_failed = True
@@ -971,7 +1011,7 @@ def run(env=None, pack=None, client=None, runners=None,
     except Exception as e:  # noqa: BLE001
         summary["telegram_alert"] = {"error": type(e).__name__}
     try:
-        _up = client.upsert(state)
+        _up, _final_upsert_meta = _upsert_with_retry(client, state)
         summary["supabase"] = {
             # pehla upsert fail hua tha toh synced False hi rahega,
             # final upsert safal alag se dikhega (sach, jhooth nahi)
@@ -980,6 +1020,7 @@ def run(env=None, pack=None, client=None, runners=None,
             "first_upsert_error": summary.get("upsert_error"),
             "state_id": getattr(client, "state_id", None),
             "state_row_source": getattr(client, "row_source", None),
+            "final_upsert": _final_upsert_meta,
             "updated_at": state.get("updatedAt") if isinstance(state, dict) else None}
         if isinstance(_up, dict) and _up.get("cas_retries"):
             summary["supabase"]["cas_retries"] = _up["cas_retries"]
