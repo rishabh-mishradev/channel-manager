@@ -88,6 +88,7 @@ jobs:
           ACE_DURATION: ${{ inputs.duration }}
           ACE_STYLE: ${{ inputs.style }}
           ACE_ROUTE: ${{ inputs.route }}
+          KAGGLE_POLL_MAX_SECONDS: "2400"
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
         run: |
