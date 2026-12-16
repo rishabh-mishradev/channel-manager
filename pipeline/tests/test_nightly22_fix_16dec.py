@@ -53,11 +53,13 @@ with tempfile.TemporaryDirectory() as td:
     r = cf.render_photo_post(photo, lyrics + "\nek aur line", "ramtech", td)
     assert r["status"] == "rejected", r
 
-# 4. Worker har fetch par redirect error (deploy test mel)
+# 4. Worker har fetch par redirect manual (error mode compat
+# date 2026-12-15 par TypeError deta hai, nightly #24 jad)
 wsrc = open(os.path.join(os.path.dirname(__file__), "..", "..",
                          "worker", "chotu-worker.js"),
             encoding="utf-8").read()
-assert wsrc.count('redirect: "error"') >= 3, wsrc.count('redirect: "error"')
-assert wsrc.count("await fetch(") == wsrc.count('redirect: "error"')
+assert wsrc.count('redirect: "manual"') >= 3, wsrc.count('redirect: "manual"')
+assert wsrc.count("await fetch(") == wsrc.count('redirect: "manual"')
+assert 'redirect: "error"' not in wsrc
 
 print("nightly22 fix PASS")

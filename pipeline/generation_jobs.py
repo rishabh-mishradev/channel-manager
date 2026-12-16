@@ -2965,7 +2965,8 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                             datetime.datetime.now(
                                 datetime.timezone.utc).isoformat(),
                             ch, str(cid), _nov_res.get("candidate"),
-                            candidate_kwargs=_nov_cand)
+                            candidate_kwargs=_nov_cand,
+                            post_id=str(item.get("post_id") or cid))
                         if not (isinstance(_commit, dict)
                                 and _commit.get("ok") is True):
                             result["generation_status"] = "blocked"

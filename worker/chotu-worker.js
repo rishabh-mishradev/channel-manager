@@ -156,6 +156,10 @@ async function verifyOwner(request, env) {
   }
   // SUPABASE_URL secret mein path/trailing slash ho toh fetch
   // auth_network par girta tha — origin pakka karke chalao.
+  // redirect "error" NAHI: compatibility_date 2026-12-15 par
+  // fetch_redirect_error flag bina woh har fetch par TypeError
+  // deta hai (nightly #24 auth_network_typeerror jad). Manual +
+  // 3xx par saaf reject, suraksha wahi.
   let origin;
   try {
     origin = new URL(String(env.SUPABASE_URL).trim()).origin;
@@ -170,7 +174,7 @@ async function verifyOwner(request, env) {
         r = await fetch(origin + "/auth/v1/user", {
           method: "GET",
           headers: { apikey: String(env.SUPABASE_ANON_KEY).trim(), Authorization: auth.trim() },
-          redirect: "error",
+          redirect: "manual",
           signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
         });
         lastErr = null;
@@ -184,6 +188,9 @@ async function verifyOwner(request, env) {
       const nm = lastErr && lastErr.name ? String(lastErr.name) : "Error";
       return { error_code: nm === "TimeoutError" ? "auth_network_timeout"
                             : "auth_network_" + nm.toLowerCase(), status: 503 };
+    }
+    if ([301,302,303,307,308].includes(r.status)) {
+      return { error_code: "auth_redirect_" + r.status, status: 503 };
     }
     if (!r.ok) {
       // Supabase ne token/anon-key jodi reject ki: token expire, ya
@@ -213,9 +220,10 @@ async function openAICompat(url, key, model, prompt) {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
     body: JSON.stringify({ model, messages: [{ role: "user", content: prompt }], max_tokens: 2000 }),
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
   });
+  if ([301,302,303,307,308].includes(r.status)) throw new Error("redirect " + r.status);
   if (!r.ok) throw new Error("http " + r.status);
   const d = await readJsonCapped(r);
   const text = d?.choices?.[0]?.message?.content?.trim();
@@ -231,9 +239,10 @@ async function gemini(key, prompt) {
       contents: [{ parts: [{ text: prompt }] }],
       generationConfig: { maxOutputTokens: 1200 },
     }),
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
   });
+  if ([301,302,303,307,308].includes(r.status)) throw new Error("redirect " + r.status);
   if (!r.ok) throw new Error("http " + r.status);
   const d = await readJsonCapped(r);
   const text = d?.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("").trim();

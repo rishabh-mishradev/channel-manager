@@ -581,7 +581,9 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
             topic=FIELD_MAP["topic"](item), title=FIELD_MAP["title"](item),
             caption=FIELD_MAP["caption"](item), cta=FIELD_MAP["cta"](item),
             kind=str(item.get("kind") or ""),
-            master_id=str(master_id or ""))
+            master_id=str(master_id or ""),
+            self_job_id=str(job_id),
+            self_post_id=str(item.get("post_id") or ""))
     except Exception as e:
         return {"ok": False, "status": "blocked", "verdict": "error",
                 "message": "gate failed"}
@@ -624,8 +626,15 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
                     "gate": gate_res}
 
     # ---------- near-duplicate check ----------
+    _same_post_jobs = [job_id]
+    if _item_post:
+        for _cont in ("generation_jobs", "posts"):
+            for _it in state.get(_cont) or []:
+                if isinstance(_it, dict) and str(
+                        _it.get("post_id") or _it.get("id") or "") == _item_post:
+                    _same_post_jobs.append(str(_it.get("id") or ""))
     nd = {"allowed": True} if _self_match else near_duplicate_check(
-        cand, state, channel, exclude_job_ids=(job_id, _matched_job if _same_post else ""))
+        cand, state, channel, exclude_job_ids=tuple(_same_post_jobs))
     if not nd.get("allowed", False):
         return {"ok": False, "status": nd.get("verdict", "blocked"),
                 "verdict": nd.get("verdict"), "message": nd.get("reasons", []),
@@ -662,7 +671,7 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
 
 
 def commit_after_generation(state, reservation_id, lease_version, asset_sha,
-                            now_iso, channel, job_id, candidate_bag, candidate_kwargs=None):  # Muse splice bulk3
+                            now_iso, channel, job_id, candidate_bag, candidate_kwargs=None, post_id=""):  # Muse splice bulk3
     if not isinstance(state, dict):
         return {"ok": False, "status": "blocked", "phase": "commit",
                 "reason": "malformed state"}
@@ -683,7 +692,7 @@ def commit_after_generation(state, reservation_id, lease_version, asset_sha,
 
     # 2) ledger record (MUST be visible — never swallowed)
     try:
-        rec = _get_manifest_record()(state, channel, job_id=job_id, candidate_bag=candidate_bag, **(candidate_kwargs or {}))  # Muse splice bulk3
+        rec = _get_manifest_record()(state, channel, job_id=job_id, post_id=str(post_id or ""), candidate_bag=candidate_bag, **(candidate_kwargs or {}))  # Muse splice bulk3
     except Exception as e:
         # Asset exists; do NOT release. Allow caller to retry record idempotently.
         return {"ok": False, "status": "blocked", "phase": "record",
@@ -691,7 +700,10 @@ def commit_after_generation(state, reservation_id, lease_version, asset_sha,
 
     if not isinstance(rec, dict) or not rec.get("ok", False):
         return {"ok": False, "status": "blocked", "phase": "record",
-                "reason": "record returned non-ok", "record": rec,
+                "reason": "record returned non-ok: " + str(
+                    (rec or {}).get("wajah") or (rec or {}).get("verdict")
+                    or "unknown") if isinstance(rec, dict)
+                else "record returned non-ok", "record": rec,
                 "reservation_id": reservation_id}
 
     return {"ok": True, "commit": commit_res, "record": rec}

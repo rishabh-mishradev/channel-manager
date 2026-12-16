@@ -532,9 +532,27 @@ def _max_valid_seq(state):
     return max_seq
 
 
+def _entry_post_id(state, entry):
+    """Ledger entry ka post_id: stored ho toh wahi, warna purani
+    entry (post_id store nahi hota tha) ke job ko state
+    generation_jobs/posts mein dhoondh kar. Na mile toh "" —
+    tab sirf job_id self-match chalega, baaki block barkarar."""
+    pid = str(entry.get("post_id") or "")
+    if pid:
+        return pid
+    jid = str(entry.get("job_id") or "")
+    if not jid or not isinstance(state, dict):
+        return ""
+    for coll in ("generation_jobs", "posts"):
+        for item in state.get(coll) or []:
+            if isinstance(item, dict) and str(item.get("id") or "") == jid:
+                return str(item.get("post_id") or item.get("id") or "")
+    return ""
+
+
 def gate(state, channel, script="", visual="", audio="", hook="", topic="",
          structure=None, title="", caption="", cta="", kind="",
-         master_id="", derivative_of=""):
+         master_id="", derivative_of="", self_job_id="", self_post_id=""):
     """Gate: old ok/status/wajah/sig + explainable verdict keys.
 
     Extra args:
@@ -596,6 +614,18 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
 
     best = None
     for e in _last60(state, channel):
+        # Apna hi record (wahi job retry, ya wahi post ka
+        # derivative — photo/song ek hi post) duplicate nahi hai
+        # (nightly #24: reserve self-skip tha par record() ke
+        # andar gate bina self jaankari chalta tha, photo upload
+        # ke baad "record returned non-ok" blocked; song par
+        # pehla legacy match derivative entry tha, gate wahi
+        # break karke self entry tak pahuncha hi nahi).
+        # Dusre post ka duplicate ab bhi blocked.
+        if self_job_id and str(e.get("job_id") or "") == str(self_job_id):
+            continue
+        if self_post_id and _entry_post_id(state, e) == str(self_post_id):
+            continue
         if _legacy_match(filled, e):
             best = {
                 "verdict": "EXACT_DUPLICATE", "allowed": False,
@@ -683,7 +713,7 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
         "fingerprint_version": FP_SCHEMA_VERSION,
     }
 
-def record(state, channel, job_id="", master_id="", derivative_of="", candidate_bag=None, **kw):
+def record(state, channel, job_id="", master_id="", derivative_of="", candidate_bag=None, post_id="", **kw):
     """Record a candidate as a success event (gate must pass).
 
     If `master_id` or `derivative_of` is provided the entry is recorded as a
@@ -744,7 +774,8 @@ def record(state, channel, job_id="", master_id="", derivative_of="", candidate_
     if _CONTROL_BIDI_RE.search(master_id):
         return _blocked_generic(detail="master_id contains control/bidi chars")
 
-    r = gate(state, channel, master_id=master_id, **kw)
+    r = gate(state, channel, master_id=master_id,
+             self_job_id=job_id, self_post_id=str(post_id or ""), **kw)
     if not r["ok"] and not (master_id and r.get("allowed_as_derivative")):
         return r
     if master_id and r.get("allowed_as_derivative"):
@@ -794,7 +825,8 @@ def record(state, channel, job_id="", master_id="", derivative_of="", candidate_
     # do NOT add derivative to ledger (doesn't consume slot)
     if not master_id:
         _bag = candidate_bag if isinstance(candidate_bag, dict) else {}
-        entry = {"channel": channel, "job_id": job_id, "seq": seq,
+        entry = {"channel": channel, "job_id": job_id,
+                 "post_id": str(post_id or ""), "seq": seq,
                  "creative_id": event["creative_id"], "kind": kw.get("kind", ""),
                  **{k: v for k, v in r["sig"].items() if k != "_fp"},
                  **{k: v for k, v in _bag.items()

@@ -404,7 +404,7 @@ test("sabhi provider fail -> 503, attempts safe reasons", async () => {
   }
 });
 
-test("fetch options: redirect error + AbortSignal.timeout", async () => {
+test("fetch options: redirect manual + AbortSignal.timeout", async () => {
   const env = makeEnv();
   const calls = setupMock(async (entry) => {
     if (entry.url.includes("/auth/v1/user")) return jsonResponse(defaultSupabaseUser(env.CHOTU_OWNER_EMAIL));
@@ -414,7 +414,7 @@ test("fetch options: redirect error + AbortSignal.timeout", async () => {
   const req = makeRequest({ headers: { Authorization: "Bearer token" }, body: JSON.stringify({ question: "hi" }) });
   await worker.fetch(req, env);
   for (const c of calls) {
-    assert.equal(c.options.redirect, "error", `redirect error hona chahiye: ${c.url}`);
+    assert.equal(c.options.redirect, "manual", `redirect manual hona chahiye (error mode compat date par TypeError deta hai): ${c.url}`);
     assert.ok(c.options.signal, `signal hona chahiye: ${c.url}`);
   }
 });
