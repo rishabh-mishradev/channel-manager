@@ -80,6 +80,25 @@ with tempfile.TemporaryDirectory() as td:
     item["title"] = "Title caption"
     r = gj._run_photo_post(item, td, {})
     chk("title fallback done", r["generation_status"] == "done", r)
+
+    # Explicit canonical lyrics_record (dict) must be overlaid and
+    # returned verbatim as QA evidence, not replaced by title/caption.
+    lyric_lines = ["Aaj teri yaad aayi", "Raat bhar sitare jagmagaye"]
+    r_lyrics = gj._run_photo_post(
+        {**base, "lyrics_record": {"lines": [
+            {"display_text": lyric_lines[0]},
+            {"display_text": lyric_lines[1]},
+        ]}}, td, {})
+    chk("lyrics_record overlay done",
+        r_lyrics["generation_status"] == "done"
+        and r_lyrics.get("caption_lines") == lyric_lines, r_lyrics)
+
+    # Legacy/list-shaped canonical lyric payload is supported too.
+    r_list = gj._run_photo_post(
+        {**base, "lyrics_record": lyric_lines}, td, {})
+    chk("lyrics list overlay done",
+        r_list["generation_status"] == "done"
+        and r_list.get("caption_lines") == lyric_lines, r_list)
     chk("novelty_hash done mein",
         isinstance(r.get("novelty_hash"), str)
         and len(r["novelty_hash"]) == 64, r)
