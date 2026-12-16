@@ -11,6 +11,30 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import nightly_run
 
 
+class TestRamtechWeeklySeedSummary(unittest.TestCase):
+    def test_list_of_ids_is_reported_as_seeded(self):
+        result = nightly_run._ramtech_weekly_seed_summary(
+            ["ramtech-2026w51-1-crm-yt", "ramtech-2026w51-1-crm-ig"])
+        self.assertEqual(result["status"], "seeded")
+        self.assertEqual(result["seeded_count"], 2)
+        self.assertEqual(len(result["job_ids"]), 2)
+
+    def test_empty_list_is_no_new_ideas_not_error(self):
+        result = nightly_run._ramtech_weekly_seed_summary([])
+        self.assertEqual(result, {
+            "status": "no_new_ideas", "seeded_count": 0, "job_ids": []})
+
+    def test_dict_contract_preserved(self):
+        expected = {"applied": False, "reason": "flag_off"}
+        self.assertEqual(
+            nightly_run._ramtech_weekly_seed_summary(expected), expected)
+
+    def test_malformed_return_is_visible(self):
+        result = nightly_run._ramtech_weekly_seed_summary(None)
+        self.assertEqual(result["error"], "unexpected weekly_seed return")
+        self.assertEqual(result["return_type"], "NoneType")
+
+
 class TestValidThumbnailUrl(unittest.TestCase):
     def test_public_url_passes(self):
         self.assertTrue(nightly_run._valid_thumbnail_url(
