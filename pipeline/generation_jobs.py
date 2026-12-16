@@ -805,7 +805,7 @@ def _run_photo_post(item, out_dir, env):
     image_route = image_route.strip()[:64]
     return _done(out_path, os.path.basename(out_path),
                  {"novelty_hash": novelty, "route": "photo_post",
-                  "image_route": image_route,
+                  "image_route": image_route, "photo_caption": caption,
                   "media_note": ("Photo input provider: " + image_route
                                  + "; caption rendered on generated image"),
                   "dry_run": True,
