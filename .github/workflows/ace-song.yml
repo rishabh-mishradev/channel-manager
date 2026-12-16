@@ -237,6 +237,11 @@ jobs:
                       FALLBACK_BUDGET, "fallback-spaces")
                   if not isinstance(job, dict):
                       job = {"status": "error", "space": "fallback-spaces", "error": str(job)}
+              elif job is None and route == "kaggle":
+                  # Fail closed even if Kaggle returned an unexpected shape.
+                  # This branch must never fall through to HF ZeroGPU.
+                  job = {"status": "error", "space": "kaggle-primary",
+                         "error": "Kaggle returned no result; HF ZeroGPU disabled"}
               elif job is None:
                   job = guarded_call(
                       lambda: rf.ace_submit(payload, "output/ace_step_test"),
