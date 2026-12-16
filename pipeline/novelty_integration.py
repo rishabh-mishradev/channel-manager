@@ -541,7 +541,23 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
                                   "terminal_job_sweep", now_iso)
     except Exception:
         pass
-    # Idempotent same-job retry: look for active reservation first.
+    # Candidate ko pehle rebuild karo. Reservation record mein raw
+    # candidate bag store nahi hota; purana code .get("candidate") se
+    # None lautata tha, baad mein novelty commit fail hota tha.
+    try:
+        cand = build_candidate(item, channel)
+        try:
+            from novelty_registry import strip_canon_fp as _strip_canon
+        except ImportError:
+            from .novelty_registry import strip_canon_fp as _strip_canon
+        current_fp = _strip_canon(cand.get("_fp"))
+    except Exception:
+        return {"ok": False, "status": "blocked", "verdict": "error",
+                "message": "build_candidate failed"}
+
+    # Same-job retry idempotent sirf jab usi channel/job ki active
+    # reservation ka exact canonical fingerprint wahi ho. Candidate
+    # bag reconstructed hai, so commit_after_generation never sees None.
     reservs = state.get("noveltyReservations")
     if isinstance(reservs, list):
         for r in reservs:
@@ -550,18 +566,13 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
                     and r.get("status") in ("RESERVED", "GENERATING")
                     and r.get("reservation_id")
                     and _not_expired(r.get("expires_at"), now_iso)):
-                return {"ok": True,
-                        "reservation_id": r.get("reservation_id"),
-                        "lease_version": r.get("lease_version"),
-                        "candidate": r.get("candidate"),
-                        "already": True}
-
-    # ---------- build candidate ----------
-    try:
-        cand = build_candidate(item, channel)
-    except Exception as e:
-        return {"ok": False, "status": "blocked", "verdict": "error",
-                "message": "build_candidate failed"}
+                stored_fp = r.get("candidate_fingerprint")
+                if isinstance(stored_fp, dict) and stored_fp == current_fp:
+                    return {"ok": True,
+                            "reservation_id": r.get("reservation_id"),
+                            "lease_version": r.get("lease_version"),
+                            "candidate": cand,
+                            "already": True}
 
     # ---------- canonical gate ----------
     script = FIELD_MAP["script"](item)
@@ -610,12 +621,8 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
 
     # ---------- lifecycle reserve ----------
     try:
-        try:
-            from novelty_registry import strip_canon_fp as _strip_canon
-        except ImportError:
-            from .novelty_registry import strip_canon_fp as _strip_canon
         res = _get_lifecycle_reserve()(state, channel, job_id,
-                                       _strip_canon(cand.get("_fp")), now_iso,
+                                       current_fp, now_iso,
                                        ttl_seconds=ttl_seconds)
     except Exception as e:
         return {"ok": False, "status": "blocked", "verdict": "error",
