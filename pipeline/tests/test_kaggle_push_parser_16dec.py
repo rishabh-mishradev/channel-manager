@@ -148,11 +148,15 @@ class KagglePushParser(unittest.TestCase):
                 state["push"] += 1
                 return MockResponse(
                     push_body or b'{"versionNumber": 8, "error": ""}')
-            if method == "GET" and "/kernels/status" in path:
+            if method == "POST" and "GetKernelSessionStatus" in path:
                 i = min(state["status_i"], len(statuses) - 1)
                 state["status_i"] += 1
                 return MockResponse(json.dumps(statuses[i]).encode())
-            if method == "GET" and "/kernels/output" in path:
+            if method == "POST" and "ListKernelSessionOutput" in path:
+                return MockResponse(json.dumps({"files": [{
+                    "fileName": "ace_out.zip",
+                    "url": "https://storage.googleapis.com/x/ace_out.zip"}]}).encode())
+            if method == "GET" and "storage.googleapis.com" in req.full_url:
                 i = min(state["output_i"], len(zips) - 1)
                 state["output_i"] += 1
                 return MockResponse(zips[i])

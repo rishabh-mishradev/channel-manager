@@ -22,7 +22,23 @@ import zipfile
 import tempfile
 
 API = "https://www.kaggle.com/api/v1"
+# Official SDK (kaggle 2.2.5/kagglesdk) prod RPC base. Push www par
+# chalta hai; status/output RPC www par 404 de toh isi par fallback.
+API_RPC_FALLBACK = "https://api.kaggle.com/v1"
 KERNEL_SLUG = "channel-manager-ace-song"
+# Asal status/output raasta REST GET nahi hai: GET
+# /kernels/status/<user>/<slug> live mein HTTP 404 HTML home page
+# deta hai (16 Dec version 8 push success ke baad). Official SDK
+# POST RPC use karta hai:
+#   kernels.KernelsApiService/GetKernelSessionStatus
+#   kernels.KernelsApiService/ListKernelSessionOutput
+# body {userName, kernelSlug, versionLabel:"v<N>"}.
+STATUS_RPC_PATH = "/kernels.KernelsApiService/GetKernelSessionStatus"
+OUTPUT_RPC_PATH = "/kernels.KernelsApiService/ListKernelSessionOutput"
+# Signed output URL sirf in hosts se, bina Authorization header ke.
+_SIGNED_URL_HOSTS = ("storage.googleapis.com",)
+_MAX_OUTPUT_FILES = 200
+_MAX_OUTPUT_PAGES = 10
 NOTEBOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                         "ace_kaggle", "ace_kaggle.ipynb")
 
@@ -42,12 +58,19 @@ _VALID_ASCII = frozenset(
 _KNOWN_STATUSES = frozenset({
     "complete", "completed", "error", "cancelled", "canceled",
     "queued", "running", "pending", "waiting", "unknown",
+    "cancel_requested", "cancel_acknowledged", "new_script",
 })
+# KernelWorkerStatus enum (kagglesdk): JSON mein naam ya number,
+# dono aa sakte hain — dono pakdo.
+_STATUS_BY_ENUM = {0: "queued", 1: "running", 2: "complete",
+                   3: "error", 4: "cancel_requested",
+                   5: "cancel_acknowledged", 6: "new_script"}
 # Non-terminal: GPU/session ka intezaar ya asal run — poll jaari rakho,
 # har poll log mein dikhe (16 Dec: chup-chaap 45 min poll + step kill
 # par log mein kuch nahi tha, asal haal masked tha).
 _NON_TERMINAL_STATUSES = frozenset({
     "queued", "running", "pending", "waiting", "unknown",
+    "cancel_requested", "new_script",
 })
 
 
@@ -206,65 +229,33 @@ def build_notebook(job):
 
 
 def _validate_request(env, method, path):
-    """Allowlist: exactly the three real Kaggle API routes.
+    """Allowlist: exactly teen asal Kaggle routes, sab POST.
 
     - POST /kernels/push
-    - GET /kernels/status/<username>/channel-manager-ace-song
-    - GET /kernels/output?user_name=<username>&kernel_slug=channel-manager-ace-song
+    - POST /kernels.KernelsApiService/GetKernelSessionStatus
+    - POST /kernels.KernelsApiService/ListKernelSessionOutput
 
-    Query is strictly limited to exactly those two params, values must be
-    strict slugs. No extra params, fragments, CRLF, or "..".
+    Purana GET /kernels/status/<user>/<slug> aur GET
+    /kernels/output?... asal API mein hai hi nahi — live mein
+    404 HTML home page mila (16 Dec, version 8). Query/fragment/
+    CRLF/".." sab band.
     """
     if not isinstance(path, str) or not path:
         return False
     if not path.startswith("/"):
         return False
-    if "\r" in path or "\n" in path:
-        return False
-    if "\x00" in path:
+    if any(c in path for c in ("\r", "\n", "\x00", "?", "#")):
         return False
     if ".." in path:
         return False
-
-    username = env.get("KAGGLE_USERNAME")
-    if not _valid_username(username):
+    if not _valid_username(env.get("KAGGLE_USERNAME")):
         return False
+    if method != "POST":
+        return False
+    return path in ("/kernels/push", STATUS_RPC_PATH, OUTPUT_RPC_PATH)
 
-    if method == "POST":
-        return path == "/kernels/push"
-
-    if method == "GET":
-        # Exact status path, no query
-        if path == f"/kernels/status/{username}/{KERNEL_SLUG}":
-            return True
-
-        # Output path with exactly two query params
-        prefix = "/kernels/output?"
-        if not path.startswith(prefix):
-            return False
-        query = path[len(prefix):]
-        if not query:
-            return False
-        parts = query.split("&")
-        if len(parts) != 2:
-            return False
-        params = {}
-        for part in parts:
-            if "=" not in part:
-                return False
-            k, v = part.split("=", 1)
-            if not k or not v:
-                return False
-            if k in params:
-                return False
-            params[k] = v
-        return (params.get("user_name") == username and
-                params.get("kernel_slug") == KERNEL_SLUG)
-
-    return False
-
-
-def _call(env, method, path, payload=None, opener=None, raw=False):
+def _call(env, method, path, payload=None, opener=None, raw=False,
+          base=None):
     if not isinstance(env, collections.abc.Mapping):
         raise RuntimeError("env dict nahi hai")
     if not _valid_username(env.get("KAGGLE_USERNAME")) or \
@@ -287,8 +278,10 @@ def _call(env, method, path, payload=None, opener=None, raw=False):
     else:
         data = None
 
+    if base is not None and base not in (API, API_RPC_FALLBACK):
+        raise RuntimeError("request base galat hai")
     req = urllib.request.Request(
-        API + path, data=data, method=method,
+        (base or API) + path, data=data, method=method,
         headers={"Authorization": _auth(env),
                  "Content-Type": "application/json"})
 
@@ -430,21 +423,62 @@ def _push_id(out):
     return isinstance(v, str) and bool(v.strip())
 
 
-def kernel_status_detail(env, opener=None):
-    """Status + asal detail (failureMessage/message). Pehle detail
-    phenk di jaati thi — notebook error par sirf 'Kaggle run error'
-    dikhta tha, asal wajah masked. Detail redacted + capped hai."""
+def _rpc_payload(env, version=None, page_token=None):
+    payload = {"userName": env["KAGGLE_USERNAME"],
+               "kernelSlug": KERNEL_SLUG}
+    if version is not None:
+        # API versionLabel "v<N>" maangta hai, bare number par 404
+        # (official kaggle CLI _kernel_version_label).
+        if isinstance(version, bool) or not isinstance(version, int) \
+                or version <= 0:
+            raise RuntimeError("kernel version positive int hona chahiye")
+        payload["versionLabel"] = f"v{version}"
+    if page_token:
+        payload["pageToken"] = page_token
+    return payload
+
+
+def _rpc_call(env, path, payload, opener=None):
+    """RPC POST www par; 404 mile toh official SDK base
+    api.kaggle.com/v1 par ek baar fallback. Dono par 404 = asal
+    error saaf dikhega, HTML home page status nahi banega."""
+    try:
+        return _call(env, "POST", path, payload, opener=opener)
+    except RuntimeError as e:
+        if not str(e).startswith("HTTP 404"):
+            raise
+        return _call(env, "POST", path, payload, opener=opener,
+                     base=API_RPC_FALLBACK)
+
+
+def kernel_status_detail(env, opener=None, version=None):
+    """Status + asal detail (failureMessage). RPC raasta hai,
+    purana GET path 404 HTML deta tha. Status naam ya enum
+    number dono chalega."""
     if not configured(env):
         raise RuntimeError("KAGGLE credentials set nahi hain")
-    path = f"/kernels/status/{env['KAGGLE_USERNAME']}/{KERNEL_SLUG}"
-    out = _call(env, "GET", path, opener=opener)
+    out = _rpc_call(env, STATUS_RPC_PATH,
+                    _rpc_payload(env, version=version), opener=opener)
     if not isinstance(out, dict):
         raise RuntimeError("Kaggle status response dict nahi hai")
-    status = str(out.get("status") or "").strip().lower()
+    raw_status = out.get("status")
+    if isinstance(raw_status, bool):
+        status = ""
+    elif isinstance(raw_status, int):
+        status = _STATUS_BY_ENUM.get(raw_status, "")
+        if not status:
+            raise RuntimeError(
+                f"unknown Kaggle status: {raw_status}")
+    else:
+        status = str(raw_status or "").strip().lower()
+        # Enum naam kabhi KernelWorkerStatus.COMPLETE roop mein
+        status = status.rsplit(".", 1)[-1]
     if not status:
         raise RuntimeError("Kaggle status response khaali hai")
     if status not in _KNOWN_STATUSES:
         raise RuntimeError(f"unknown Kaggle status: {_cap_text(status)}")
+    if status == "cancel_acknowledged":
+        status = "cancelled"
     detail = ""
     for key in ("failureMessage", "failure_message", "message", "error"):
         val = out.get(key)
@@ -454,19 +488,108 @@ def kernel_status_detail(env, opener=None):
     return {"status": status, "detail": detail}
 
 
-def kernel_status(env, opener=None):
-    return kernel_status_detail(env, opener=opener)["status"]
+def kernel_status(env, opener=None, version=None):
+    return kernel_status_detail(env, opener=opener,
+                                version=version)["status"]
 
 
-def download_output(env, opener=None):
+def _download_signed(url, opener=None):
+    """Signed output URL se file — Authorization header KABHI nahi
+    (credential leak band), sirf https + allowlisted host, size cap.
+    Redirect opener par nirbhar hai; host jaanch pehle hoti hai."""
+    if not isinstance(url, str) or not url:
+        raise RuntimeError("output file url khaali hai")
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not (
+            host in _SIGNED_URL_HOSTS or host.endswith(".kaggle.com")
+            or host == "kaggle.com"):
+        raise RuntimeError(
+            f"output signed url host allowlist mein nahi: {host!r}")
+    if opener is not None and not callable(opener):
+        raise RuntimeError("opener callable nahi hai — network band")
+    open_ = opener or urllib.request.urlopen
+    req = urllib.request.Request(url, method="GET")
+    try:
+        with open_(req, timeout=300) as resp:
+            body = resp.read(MAX_RAW_RESPONSE + 1)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"HTTP {e.code}: output download fail")
+    except Exception as e:
+        raise RuntimeError("network error: " + _cap_text(e))
+    if len(body) > MAX_RAW_RESPONSE:
+        raise RuntimeError("output file bahut badi hai")
+    return body
+
+
+def download_output(env, opener=None, version=None):
+    """ListKernelSessionOutput RPC se files list, phir signed URL
+    se download. Return zip bytes (extract_audio ka purana
+    contract): ace_out.zip mile toh wahi seedha; warna
+    manifest.json + audio files ka zip bana kar. Cap breach par
+    hard fail — aadha gaana ready kabhi nahi."""
     if not configured(env):
         raise RuntimeError("KAGGLE credentials set nahi hain")
-    params = urllib.parse.urlencode(
-        {"user_name": env["KAGGLE_USERNAME"],
-         "kernel_slug": KERNEL_SLUG})
-    path = f"/kernels/output?{params}"
-    return _call(env, "GET", path, opener=opener, raw=True)
-
+    files = []
+    page_token = None
+    for _page in range(_MAX_OUTPUT_PAGES):
+        payload = _rpc_payload(env, version=version,
+                               page_token=page_token)
+        payload["pageSize"] = 100
+        out = _rpc_call(env, OUTPUT_RPC_PATH, payload, opener=opener)
+        if not isinstance(out, dict):
+            raise RuntimeError("Kaggle output response dict nahi hai")
+        page_files = out.get("files") or []
+        if not isinstance(page_files, list):
+            raise RuntimeError("Kaggle output files list nahi hai")
+        files.extend(page_files)
+        if len(files) > _MAX_OUTPUT_FILES:
+            raise RuntimeError("output files bahut zyada hain — cap fail")
+        page_token = out.get("nextPageToken") or out.get("next_page_token")
+        if not page_token:
+            break
+    else:
+        raise RuntimeError("output pagination cap khatm — hard fail")
+    entries = []
+    seen = set()
+    for item in files:
+        if not isinstance(item, dict):
+            raise RuntimeError("output file entry dict nahi hai")
+        name = item.get("fileName") or item.get("file_name") or ""
+        url = item.get("url") or ""
+        if not isinstance(name, str) or not name or "\x00" in name:
+            raise RuntimeError("output fileName galat hai")
+        norm = name.replace("\\", "/").lstrip("/")
+        if ".." in norm.split("/"):
+            raise RuntimeError(f"output fileName unsafe: {name!r}")
+        if norm in seen:
+            raise RuntimeError(f"duplicate output file: {norm!r}")
+        seen.add(norm)
+        entries.append((norm, url))
+    if not entries:
+        raise RuntimeError("Kaggle output mein koi file nahi")
+    # ace_out.zip hi poora packet hai (manifest+audio andar) —
+    # sirf wahi download karo, baaki quota/memory bachaao.
+    for norm, url in entries:
+        if norm == "ace_out.zip" or norm.endswith("/ace_out.zip"):
+            return _download_signed(url, opener=opener)
+    wanted = [(n, u) for n, u in entries
+              if n.endswith("manifest.json")
+              or n.lower().endswith((".wav", ".mp3"))]
+    if not any(n.endswith("manifest.json") for n, _ in wanted):
+        raise RuntimeError(
+            "Kaggle output mein ace_out.zip/manifest.json nahi: "
+            + ", ".join(n for n, _ in entries[:10]))
+    buf = io.BytesIO()
+    total = 0
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for norm, url in wanted:
+            data = _download_signed(url, opener=opener)
+            total += len(data)
+            if total > MAX_RAW_RESPONSE:
+                raise RuntimeError("output kul size cap se bada — hard fail")
+            z.writestr(norm, data)
+    return buf.getvalue()
 
 def _validate_wav(data):
     """Strict WAV validation: RIFF/WAVE + fmt + data chunks, sane params,
@@ -1134,7 +1257,8 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
         last_status, last_detail = "", ""
         while True:
             info = _retry_readonly(
-                lambda: kernel_status_detail(env, opener=opener),
+                lambda: kernel_status_detail(
+                    env, opener=opener, version=kernel_version),
                 sleep, "status")
             status, detail = info["status"], info["detail"]
             last_status, last_detail = status, detail
