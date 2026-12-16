@@ -282,7 +282,8 @@ def build_candidate(item, channel):
     title = FIELD_MAP["title"](item)
     caption = FIELD_MAP["caption"](item)
     cta = FIELD_MAP["cta"](item)
-    kind = item.get("kind") or item.get("generation_kind") or ""
+    kind = (item.get("kind") or item.get("generation_kind")
+            or item.get("reel_kind") or "")
     cand = _get_registry_candidate()(script, visual, audio, hook, topic, structure,
                                      title, caption, cta, kind)
     if channel == "ramtech":
@@ -588,10 +589,11 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
             state, channel, script, visual, audio, hook,
             topic=FIELD_MAP["topic"](item), title=FIELD_MAP["title"](item),
             caption=FIELD_MAP["caption"](item), cta=FIELD_MAP["cta"](item),
-            kind=str(item.get("kind") or item.get("generation_kind") or ""),
+            kind=str(item.get("kind") or item.get("generation_kind")
+                     or item.get("reel_kind") or ""),
             master_id=str(master_id or ""),
             self_job_id=str(job_id),
-            self_post_id=str(item.get("post_id") or ""))
+            self_post_id=str(item.get("post_id") or item.get("id") or ""))
     except Exception as e:
         return {"ok": False, "status": "blocked", "verdict": "error",
                 "message": "gate failed"}
@@ -610,7 +612,8 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
     # se mile toh woh bhi apna hi record hai, duplicate nahi.
     _matched_job = str(_g0.get("matched_job_id") or "")
     _same_post = False
-    _item_post = str(item.get("post_id") or "")
+    # Older queued song jobs identify their post by the stable job id.
+    _item_post = str(item.get("post_id") or item.get("id") or "")
     if _matched_job and _item_post:
         for _cont in ("generation_jobs", "posts"):
             for _it in state.get(_cont) or []:
@@ -636,6 +639,14 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
     # ---------- near-duplicate check ----------
     _same_post_jobs = [job_id]
     if _item_post:
+        # Legacy mirrored photo/song derivatives can lack a state-row
+        # mirror; a persisted ledger post_id remains the exact identity.
+        for _entry in state.get("noveltyLedger") or []:
+            if (isinstance(_entry, dict)
+                    and _entry.get("channel") == channel
+                    and str(_entry.get("post_id") or "") == _item_post
+                    and _entry.get("job_id")):
+                _same_post_jobs.append(str(_entry["job_id"]))
         for _cont in ("generation_jobs", "posts"):
             for _it in state.get(_cont) or []:
                 if isinstance(_it, dict) and str(
