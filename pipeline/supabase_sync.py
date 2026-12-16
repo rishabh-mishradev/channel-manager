@@ -1917,15 +1917,33 @@ def mark_job_running(state, job_id, now=None):
 
 
 def _free_provider_ready(job, env=None):
-    """Resume se pehle free provider pakka: gaana=Kaggle/HF chaabi,
-    baaki=koi free chaabi. Na ho toh WAITING hi rahe, queue nahi."""
+    """Resume se pehle wahi provider credentials pakke karo jo runner lega.
+
+    Song route default/legacy auto = Kaggle-only. HF_TOKEN akela song
+    resume nahi kar sakta, warna unavailable Kaggle par job galat queued
+    ho jata. Explicit official/fallback route ko uska HF credential chahiye.
+    """
     import os
     env = os.environ if env is None else env
-    kind = str(job.get("generation_kind") or "")
-    if kind in ("song", "song_reel"):
-        return bool(env.get("KAGGLE_KEY") or env.get("HF_TOKEN"))
-    return any(env.get(k) for k in ("GROQ_API_KEY","GEMINI_API_KEY",
-               "CLOUDFLARE_API_TOKEN","NVIDIA_API_KEY","HF_TOKEN"))
+    if not isinstance(env, collections.abc.Mapping):
+        return False
+    kind = str(job.get("generation_kind") or "").strip().lower()
+    if kind in ("song", "song_reel", "song_video", "gaana_video"):
+        route = str(env.get("ACE_ROUTE") or "kaggle").strip().lower()
+        if route in ("", "auto"):
+            route = "kaggle"
+        if route == "kaggle":
+            try:
+                import kaggle_api
+                return kaggle_api.configured(env)
+            except Exception:
+                return False
+        if route in ("official", "fallback"):
+            return bool(env.get("HF_TOKEN") or
+                        str(env.get("ACE_ANONYMOUS") or "").lower() == "true")
+        return False
+    return any(env.get(k) for k in ("GROQ_API_KEY", "GEMINI_API_KEY",
+               "CLOUDFLARE_API_TOKEN", "NVIDIA_API_KEY", "HF_TOKEN"))
 
 def resume_waiting(state, job_id, env=None):
     """WAITING job explicit resume — ek hi baar. Dobara resume
