@@ -344,7 +344,6 @@ class TestCall(unittest.TestCase):
 
 
 class TestPushKernel(unittest.TestCase):
-class TestPushKernel(unittest.TestCase):
     def test_empty_response_rejected(self):
         env = make_env()
         opener = MockOpener([("POST", "/kernels/push", b"{}")])
