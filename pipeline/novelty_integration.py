@@ -630,6 +630,9 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
                     "gate": gate_res}
 
     # ---------- near-duplicate check ----------
+    _item_post = str(item.get("post_id") or item.get("id") or "")
+    _candidate_kind = str(item.get("kind") or item.get("generation_kind")
+                          or item.get("reel_kind") or "")
     _same_post_jobs = [str(job_id)]
     if master_id:
         _same_post_jobs.append(str(master_id))
