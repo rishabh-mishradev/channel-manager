@@ -21,7 +21,7 @@
 # Chalu karna ho toh Rishabh ke final OK ke baad hi POSTING_ENABLED=true.
 #
 # HARDENING (15 Dec 2026):
-# - workflow_dispatch sirf main branch se (ref guard).
+# - workflow_dispatch main ya exact generation-proof QA branch se (ref guard).
 # - Artifact allowlist: sirf media ext (mp4/mp3/wav/jpg/png/json;
 #   ace-out mein mp4/mp3/wav/json) — poori directory nahi.
 # - nightly-pack if-no-files-found=error (schedule bina pack green nahi).
@@ -80,10 +80,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Guard — dispatch sirf main branch se
-        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+      - name: Guard — dispatch main ya generation-proof QA branch se
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/fix/generation-proof-16dec-main'
         run: |
-          echo "::error::workflow_dispatch sirf main branch se chalta hai (current: ${{ github.ref }})"
+          echo "::error::workflow_dispatch sirf main ya fix/generation-proof-16dec-main se chalta hai (current: ${{ github.ref }})"
           exit 1
 
       - uses: actions/setup-python@v6
@@ -146,9 +146,9 @@ jobs:
           PYEOF
 
       - name: Nightly chakkar (pack + queued job + Supabase sync)
-        # Song budget hisaab: Kaggle poll 2400s + HF official 420s +
-        # fallback 3 Space x 180s = 3360s = 56m; baaki queued jobs
-        # ke liye jagah mila kar 70m. Pehle 25m tha — Kaggle poll
+        # Song budget hisaab: Kaggle-only poll max 2400s (40m) +
+        # audio QA/Whisper/photo derivatives/render + baaki queued jobs
+        # ke liye jagah mila kar 70m. HF/Spaces fallback disabled.
         # (default 2700s) beech mein kill ho jaata tha, MP3 download
         # hi nahi hota tha.
         timeout-minutes: 70

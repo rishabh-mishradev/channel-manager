@@ -237,6 +237,8 @@ else:
     gen_images._last_cf_model = old_cf_model
 
 # Apply writer: only a complete provider/final-media proof can reach READY.
+# Use deterministic provider fixture after real-router integration test.
+gj._run_image = fake_image_ok
 with tempfile.TemporaryDirectory() as td:
     photo_ready = gj._run_photo_post(
         {**base, "id": "photo-proof-1"}, td, {})

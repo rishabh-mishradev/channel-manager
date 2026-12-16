@@ -2,7 +2,7 @@
 
 Reads the actual workflow file and asserts the hardening contracts:
 - posting gate locked (POSTING_ENABLED=false, POSTING_NOT_BEFORE=2026-12-17)
-- dispatch ref guard (main only)
+- dispatch ref guard (main + exact proof branch only)
 - artifact allowlists (media ext only, poori directory nahi)
 - nightly-pack requires files (error, not warn)
 - required secret preflight (SUPABASE_URL / SERVICE_ROLE)
@@ -64,6 +64,7 @@ class TestNightlyWorkflowHardening(unittest.TestCase):
         cond = guard.get("if", "")
         self.assertIn("github.event_name == 'workflow_dispatch'", cond)
         self.assertIn("github.ref != 'refs/heads/main'", cond)
+        self.assertIn("github.ref != 'refs/heads/fix/generation-proof-16dec-main'", cond)
         self.assertIn("exit 1", guard.get("run", ""))
 
     # --- preflight ---
