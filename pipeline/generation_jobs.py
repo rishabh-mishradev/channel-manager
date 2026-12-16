@@ -739,9 +739,6 @@ def _run_photo_post(item, out_dir, env):
                   for r in _lyr["lines"] if isinstance(r, dict)]
     if not any(_lines) and isinstance(item.get("lyrics"), str):
         _lines = [ln.strip() for ln in item["lyrics"].splitlines()]
-    if not any(_lines) and isinstance(item.get("script"), str) \
-            and item.get("kind") in ("photo_post", "song", "song_reel"):
-        _lines = [ln.strip() for ln in item["script"].splitlines()]
     _lines = [ln for ln in _lines if ln]
     if _lines:
         caption = "\n".join(_lines)
@@ -802,8 +799,15 @@ def _run_photo_post(item, out_dir, env):
         return _blocked("photo_post novelty_hash galat/missing — done band")
     if not isinstance(out_path, str) or not out_path:
         return _blocked("photo_post output_path missing — done band")
+    image_route = img.get("route")
+    if not isinstance(image_route, str) or not image_route.strip():
+        return _blocked("photo_post image provider route proof missing — done band")
+    image_route = image_route.strip()[:64]
     return _done(out_path, os.path.basename(out_path),
                  {"novelty_hash": novelty, "route": "photo_post",
+                  "image_route": image_route,
+                  "media_note": ("Photo input provider: " + image_route
+                                 + "; caption rendered on generated image"),
                   "dry_run": True,
                   "dimensions": rendered.get("dimensions"),
                   "contrast_ratio": rendered.get("contrast_ratio")})
