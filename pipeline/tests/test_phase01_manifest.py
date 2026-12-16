@@ -36,7 +36,12 @@ def test_novelty_gate_last60():
 
 def test_quota_router_wait_no_paid():
     assert cm.quota_route("song", {"kaggle": True})["route"] == "kaggle"
-    assert cm.quota_route("song", {"kaggle": False, "hf_zerogpu": True})["route"] == "hf_zerogpu"
+    # HF ZeroGPU is exhausted/disabled now; even a stale "available"
+    # flag must not route a song there until the manifest is re-enabled.
+    hf_stale = cm.quota_route(
+        "song", {"kaggle": False, "hf_zerogpu": True})
+    assert hf_stale["route"] is None
+    assert hf_stale["status"] == "WAITING_FOR_FREE_GPU"
     assert cm.quota_route("song", {"kaggle": False})["route"] is None  # unknown = wait
     r = cm.quota_route("song", {"kaggle": False, "hf_zerogpu": False})
     assert r["status"] == "WAITING_FOR_FREE_GPU" and r["route"] is None
