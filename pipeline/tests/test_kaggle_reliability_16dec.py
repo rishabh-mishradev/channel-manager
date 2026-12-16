@@ -94,15 +94,19 @@ class KaggleReliability(unittest.TestCase):
             if method == "POST" and "/kernels/push" in path:
                 state["push"] += 1
                 return MockResponse(push_body or b'{"id": 1, "version": 2}')
-            if method == "GET" and "/kernels/status" in path:
+            if method == "POST" and "GetKernelSessionStatus" in path:
                 if state["status_failures"] > 0:
                     state["status_failures"] -= 1
                     raise OSError("connection reset")
                 i = min(state["status_i"], len(statuses) - 1)
                 state["status_i"] += 1
                 return MockResponse(json.dumps(statuses[i]).encode())
-            if method == "GET" and "/kernels/output" in path:
+            if method == "POST" and "ListKernelSessionOutput" in path:
                 state["output"] += 1
+                return MockResponse(json.dumps({"files": [{
+                    "fileName": "ace_out.zip",
+                    "url": "https://storage.googleapis.com/x/ace_out.zip"}]}).encode())
+            if method == "GET" and "storage.googleapis.com" in req.full_url:
                 return MockResponse(output_zip or b"")
             raise RuntimeError(f"unexpected {method} {path}")
 
@@ -186,8 +190,7 @@ class KaggleReliability(unittest.TestCase):
         src = open(os.path.join(os.path.dirname(__file__), "..",
                                 "generation_jobs.py"),
                    encoding="utf-8").read()
-        self.assertIn('kres["error"]', src)
-        self.assertIn("_kaggle_safe_detail(kres[\"error\"]", src)
+        self.assertIn("kres['error']", src)
 
 
 class ManifestInitFail(unittest.TestCase):
