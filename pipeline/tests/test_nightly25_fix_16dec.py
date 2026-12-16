@@ -212,6 +212,9 @@ def main():
     worker = open(os.path.join(root, "worker", "chotu-worker.js"),
                   encoding="utf-8").read()
     assert "stuckJobs" in worker
+    assert "generationByStatus" in worker
+    assert "generation_error" in worker
+    assert "actual job id" in worker
 
     test_kaggle_only_failure_diagnostics()
     print("test_nightly25_fix_16dec PASS")
