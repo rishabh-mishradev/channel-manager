@@ -172,8 +172,7 @@ class TestAceSongJob(unittest.TestCase):
             return {"status": status, "error": error or "Space down"}
         return submit
 
-    # Tests of the HF official provider must opt in explicitly; legacy auto
-    # is Kaggle-only while ZeroGPU quota is exhausted.
+    # Legacy explicit-HF env fixture: the runtime must reject it fail-closed.
     ENV = {"ACE_ENABLED": "true", "ACE_ROUTE": "official",
            "HF_TOKEN": "test-token"}
 
@@ -249,8 +248,8 @@ class TestAceSongJob(unittest.TestCase):
     def test_kaggle_html_audio_never_passes_qa(self):
         import kaggle_api
         def bad_audio(job, out_dir, env=None):
-            path = os.path.join(out_dir, "ace-song.mp3")
             os.makedirs(out_dir, exist_ok=True)
+            path = os.path.join(out_dir, "ace-song.mp3")
             with open(path, "wb") as f:
                 f.write(b"<html>error</html>" + b"x" * 30000)
             return {"status": "audio-ready", "audio_file": path}
