@@ -37,10 +37,105 @@ FIELDS_FOR_FINGERPRINT = [
     "audio_url","channel","platform","scheduleDate","scheduleTime",
     "asset_id","metadata_sha256","rights","source","musicSource",
     "thumbnail_url","thumbnail_sha256","audio_sha256","format",
+    # Cycle79 (16 Dec): kind fingerprint mein — photo_post->reel
+    # badlav approval stale karega (channel_manifest/app.js twin).
+    "generation_kind","kind",
+    # Cycle80 (16 Dec): privacy teeno fallback field fingerprint
+    # mein — private->public badlav approval stale karega.
+    "youtube_privacy","privacy","visibility",
+    # Cycle81 (16 Dec): thumbnail_path fingerprint mein —
+    # approve hua thumbnail badalna approval stale karega.
+    "thumbnail_path",
 ]
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _TIME_RE = re.compile(r"^\d{2}:\d{2}(:\d{2})?$")
+
+
+
+# Cycle88 (16 Dec): JS Number::toString canonical — pehle python
+# json.dumps 1.0->"1.0", 1e16->"1e+16", 1e-05 jaisa likhta tha jabki
+# app.js JSON.stringify 1.0->"1", 1e16 fixed, 0.00001 deta hai; isse
+# title=1.0 vs 1 python mein alag / JS mein ek fingerprint, aur string
+# "1.0" python mein fail-closed / JS mein hash hoti thi. Ab dono python
+# twin JS-canonical encoder use karte hain; normal all-string post ka
+# fingerprint bilkul barkarar. Unsafe int (|v|>2^53-1) _approval_
+# field_safe mein fail-closed (Mercury Cycle88 shart) — float-round
+# karne se 9007199254740993=...992 collision banta.
+_JS_MAX_SAFE_INT = 2 ** 53 - 1
+
+
+def _js_number_str(x):
+    """ECMA Number::toString (JSON.stringify number wala roop)."""
+    if x == 0:
+        return "0"
+    sign = "-" if x < 0 else ""
+    s = repr(abs(float(x)))
+    if "e" in s or "E" in s:
+        mant, _, exp = s.replace("E", "e").partition("e")
+        exp = int(exp)
+        digits = mant.replace(".", "").lstrip("0")
+        n = exp + 1  # decimal point digits ke shuru se kitna aage
+    else:
+        int_part, _, frac_part = s.partition(".")
+        if int_part.strip("0"):
+            digits = (int_part + frac_part).lstrip("0")
+            n = len(int_part.lstrip("0"))
+        else:
+            zeros = len(frac_part) - len(frac_part.lstrip("0"))
+            digits = frac_part.lstrip("0")
+            n = -zeros
+    digits = digits.rstrip("0") or "0"
+    k = len(digits)
+    if k <= n <= 21:
+        return sign + digits + "0" * (n - k)
+    if 0 < n <= 21:
+        return sign + digits[:n] + "." + digits[n:]
+    if -6 < n <= 0:
+        return sign + "0." + "0" * (-n) + digits
+    mant = digits if k == 1 else digits[0] + "." + digits[1:]
+    e = n - 1
+    return sign + mant + "e" + ("+" if e >= 0 else "-") + str(abs(e))
+
+
+def _js_quote(s):
+    out = json.dumps(s, ensure_ascii=False)
+    # JS JSON.stringify lone surrogate ko \udXXX escape karta hai
+    return "".join(
+        ("\\u%04x" % ord(c)) if 0xD800 <= ord(c) <= 0xDFFF else c
+        for c in out)
+
+
+def _js_canonical(v):
+    """Canonical JSON, app.js _approvalCanon twin. Non-finite float /
+    non-JSON type par ValueError (caller fail-closed / not-ambiguous
+    tay karta hai). Dict key JS sort (UTF-16 code unit) order mein."""
+    if v is None:
+        return "null"
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int):
+        if abs(v) <= _JS_MAX_SAFE_INT:
+            return str(v)
+        return _js_number_str(float(v))  # JS JSON.parse rounding twin
+    if isinstance(v, float):
+        if v != v or v in (float("inf"), float("-inf")):
+            raise ValueError("non-finite")
+        return _js_number_str(v)
+    if isinstance(v, str):
+        return _js_quote(v)
+    if isinstance(v, (list, tuple)):
+        return "[" + ",".join(_js_canonical(i) for i in v) + "]"
+    if isinstance(v, Mapping):
+        keys = sorted(v.keys(),
+                      key=lambda k: k.encode("utf-16-be", "surrogatepass"))
+        return "{" + ",".join(
+            _js_quote(k) + ":" + _js_canonical(v[k]) for k in keys) + "}"
+    raise ValueError("non-JSON type")
+
+
+def _reject_json_constant(name):
+    raise ValueError(name)
 
 
 def _js_string(v):
@@ -52,8 +147,7 @@ def _js_string(v):
     if isinstance(v, str):
         return v
     try:
-        return json.dumps(v, sort_keys=True, separators=(",", ":"),
-                          ensure_ascii=False, default=str)
+        return _js_canonical(v)
     except Exception:
         return str(type(v).__name__)
 
@@ -78,17 +172,55 @@ def _ambiguous_field_str(v):
     if "\x00" in v:
         return True
     try:
-        parsed = json.loads(v)
+        # Cycle88: "Infinity"/"NaN" JSON.parse reject karta hai —
+        # python json.loads default mein maan leta tha, isliye woh
+        # string python mein fail-closed / JS mein hash hoti thi.
+        parsed = json.loads(v, parse_constant=_reject_json_constant)
     except Exception:
         return False
     if isinstance(parsed, str):
         return False
     try:
-        return json.dumps(parsed, sort_keys=True,
-                          separators=(",", ":"),
-                          ensure_ascii=False) == v
+        return _js_canonical(parsed) == v
     except Exception:
+        # 1e400 jaisa overflow: JS canon null-sentinel, string se
+        # takrata nahi — hash hoga, fail-closed nahi (app.js twin).
+        return False
+
+def _approval_field_safe(v, _depth=0):
+    """Cycle86 (16 Dec): fingerprint field sirf JSON-allowlist type
+    (str/None/bool/int/finite-float/list/tuple/str-key Mapping),
+    depth<=32, lone surrogate nahi. Baaki sab (non-str dict key,
+    set/frozenset, bytes, complex, NaN/Inf, circular/deep) fail-
+    closed — pehle approval_core in par hash bana deta tha jabki
+    channel_manifest "" deta tha, aur set/frozenset repr order
+    nondeterministic tha. Dono python twin bilkul ek jaisa."""
+    if _depth > 32:
+        return False
+    if v is None or isinstance(v, bool):
         return True
+    if isinstance(v, str):
+        try:
+            v.encode("utf-8")
+            return True
+        except UnicodeEncodeError:
+            return False
+    if isinstance(v, int):
+        # Cycle88: unsafe int JS mein exact nahi — fail-closed
+        return abs(v) <= _JS_MAX_SAFE_INT
+    if isinstance(v, float):
+        return v == v and v not in (float("inf"), float("-inf"))
+    if isinstance(v, Mapping):
+        for k, val in v.items():
+            if not isinstance(k, str) or not _approval_field_safe(k):
+                return False
+            if not _approval_field_safe(val, _depth + 1):
+                return False
+        return True
+    if isinstance(v, (list, tuple)):
+        return all(_approval_field_safe(item, _depth + 1) for item in v)
+    return False
+
 
 # ---------------------------------------------------------------------------
 # 1. exact_file_fingerprint
@@ -206,16 +338,27 @@ def approval_fingerprint(post):
     if not isinstance(post, dict):
         return ""
 
+    # Cycle82 (16 Dec): dono SHA field maujood hon toh barabar+valid
+    # zaroori, warna fail-closed "" (channel_manifest twin). Pehle
+    # invalid asset chhod kar media se fingerprint ban jata tha.
     media_sha = ""
+    _pair = []
     for _k in ("asset_sha256", "media_sha256"):
         _v = post.get(_k)
-        if isinstance(_v, str):
-            _v = _v.strip().lower()
-            if _v.startswith("sha256-"):
-                _v = _v[7:]
-            if _is_valid_sha256_hex(_v):
-                media_sha = _v
-                break
+        if _v is None or _v == "":
+            continue
+        if not isinstance(_v, str):
+            return ""
+        _v = _v.strip().lower()
+        if _v.startswith("sha256-"):
+            _v = _v[7:].strip()
+        if not _is_valid_sha256_hex(_v):
+            return ""
+        _pair.append(_v)
+    if len(_pair) == 2 and _pair[0] != _pair[1]:
+        return ""
+    if _pair:
+        media_sha = _pair[0]
     if not media_sha:
         return ""
 
@@ -223,21 +366,33 @@ def approval_fingerprint(post):
         v = post.get(f)
         if isinstance(v, str) and _ambiguous_field_str(v):
             return ""
+        # Cycle86: non-JSON/malformed nested field fail-closed
+        # (channel_manifest _approval_field_safe twin).
+        if not _approval_field_safe(v):
+            return ""
     _dests = post.get("destinations")
     if _dests is not None:
-        if not isinstance(_dests, (list, tuple)):
+        if not isinstance(_dests, (list, tuple, set, frozenset)):
             return ""
-        if any(isinstance(d, str) and "\x00" in d for d in _dests):
+        # Cycle83 (16 Dec): non-str entry bhi fail-closed
+        # (channel_manifest twin) — pehle ["youtube",123] par yahan
+        # fingerprint banta tha, posting lane "" deta tha.
+        if any(not isinstance(d, str) or "\x00" in d for d in _dests):
             return ""
 
     base = "".join(_js_string(post.get(f)) + "\x00"
                    for f in FIELDS_FOR_FINGERPRINT)
 
-    # destinations must be a list/tuple (or None -> empty)
+    # Cycle85 (16 Dec): list order barkarar (app.js JSON array twin);
+    # tuple/set/frozenset backend-only unordered container hain —
+    # channel_manifest twin jaisa canonical sort, warna type badalne
+    # se fingerprint badal jata tha / set par yahan "" aata tha.
     dest = post.get("destinations")
     if dest is None:
         dest = []
-    if not isinstance(dest, (list, tuple)):
+    if isinstance(dest, (tuple, set, frozenset)):
+        dest = sorted(dest)
+    if not isinstance(dest, list):
         return ""
     try:
         dest_json = _js_json(dest)
@@ -245,7 +400,12 @@ def approval_fingerprint(post):
         return ""
 
     full = base + dest_json + "\x00" + media_sha
-    return "sha256-" + hashlib.sha256(full.encode("utf-8")).hexdigest()
+    try:
+        return "sha256-" + hashlib.sha256(full.encode("utf-8")).hexdigest()
+    except UnicodeEncodeError:
+        # Cycle85: lone surrogate field/destination — crash nahi,
+        # fail-closed "" (channel_manifest _approval_field_safe twin).
+        return ""
 
 
 # ---------------------------------------------------------------------------

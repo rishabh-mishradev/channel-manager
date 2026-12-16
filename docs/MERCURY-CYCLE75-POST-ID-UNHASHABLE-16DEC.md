@@ -1,0 +1,7 @@
+# Mercury Cycle75 — post id unhashable crash (16 Dec 2026 ~05:53 IST)
+
+> Muse-verify (16 Dec 05:50 IST wali 5-min jaanch mein atki lane aage badhai): asal bug reproduce kiya — post id list/dict (malformed state) ho toh `_pid in _seen_ids` TypeError unhashable se poora posting_plans crash ho jata tha, baaki saare valid APPROVED post bhi us run mein bina plan reh jate the. Mercury audit (2,792 completion token, finish=stop) verdict READY: non-str id reject fail-closed surakshit (local_files key str hai, int id waise bhi match nahi hota), duplicate risk nahi, whitespace-only blocked par valid id strip NAHI (ledger/local_files matching asal value se). Uski non-dict post wali chetaavni pehle se guarded hai (isinstance check id se pehle). Narrow apply generation_jobs.py posting_plans mein: non-str/khaali id blocked entry + continue. Test pipeline/tests/test_cycle75_post_id_unhashable_16dec.py 9/9 PASS + Cycle74–59 regression PASS (FAILURES: none). Live post NOT VERIFIED, post/push/deploy nahi, posting 17 Dec + Rishabh final OK tak band.
+
+## Mercury draft (saar, jaisa aaya)
+
+**Verdict READY.** Malformed id blocked + continue crash theek karta hai. Duplicate-post risk: koi nahi — blocked post _seen_ids mein jata hi nahi, plan banta hi nahi, dobara aaye toh dobara blocked. Non-str id reject surakshit hai kyunki local_files key string hain. Whitespace-only blocked karo, par valid id strip mat karo — stripping stored state (ledger post_id, local_files key) se matching tod degi; strip sirf khaali-jaancha ke liye.

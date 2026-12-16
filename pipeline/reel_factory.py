@@ -722,7 +722,9 @@ def script_lines(job, history=None, hook=None):
         # song/reference, history se repeat band (dedupe).
         import framewala_variety
         hist = list(job.get("variety_history") or []) + list(history or [])
-        pick = framewala_variety.pick_next(hist, seed=job.get("id", ""))
+        pick = framewala_variety.pick_next(
+            hist, seed=job.get("id", ""),
+            effect_ledger=job.get("effect_ledger"))
         job["variety"] = pick
         job["topic"] = (f"FrameWala {pick['label']} editing, "
                         f"effect {pick['effect']}, reference "
@@ -744,7 +746,8 @@ def script_lines(job, history=None, hook=None):
         if not pick:
             import framewala_variety
             pick = framewala_variety.pick_next(
-                job.get("variety_history"), seed=job.get("id", ""))
+                job.get("variety_history"), seed=job.get("id", ""),
+                effect_ledger=job.get("effect_ledger"))
             job["variety"] = pick
         return list(pick["lines"]), f"framewala-variety:{pick['style']}"
     fall = {

@@ -265,6 +265,159 @@ def fingerprint_video_path(path, runner=None, fractions=(0.1, 0.5, 0.9)):
         return _blocked(f"video fingerprint fail: {e}")
 
 
+# --- cover frame selection (Batch28, Mercury COVER-FRAME draft apply) ---
+# Draft ke jo hisse asal code se nahi mile, woh REJECT hue:
+# - cv2/Haar face score: cv2 na installed hai na requirements-render.txt
+#   mein hai; thumbnail_engine khud kehta hai "cv2 uplabdh nahi".
+#   Nakli face daava nahi — scoring PIL+numpy (asal deps) se hai,
+#   weights dobara baante: sharpness 0.6 + text-safe 0.4.
+# - select_cover_frame(path, duration): caller ka diya duration
+#   bharosemand nahi; asal pattern fingerprint_video_path jaisa hai —
+#   ffprobe se khud duration, runner injectable (tests).
+# - Return shape module ke _blocked/{ok,status,wajah} se milaya gaya.
+# COVER_MIN_TOTAL asal channel media par calibrate NAHI hua (NOT
+# VERIFIED) — threshold draft ka hi hai, gate dheela nahi kiya.
+COVER_FRACTIONS = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
+COVER_W_SHARPNESS = 0.6
+COVER_W_TEXT_SAFE = 0.4
+COVER_MIN_TOTAL = 0.30
+COVER_TARGET_RATIO = 9.0 / 16.0
+
+
+def _cover_scores(img):
+    """(sharpness, text_safe) 0..1, PIL+numpy se. Laplacian variance
+    sharpness; upar/neeche caption band mein edge density zyada =
+    wahan pehle se text hone ka sanket = text_safe kam (heuristic,
+    OCR nahi — NOT VERIFIED asal reel frames par)."""
+    import numpy as np
+    gray_img = img.convert("L")
+    if gray_img.width > 640:
+        gray_img = gray_img.resize(
+            (640, max(1, round(gray_img.height * 640 / gray_img.width))))
+    g = np.asarray(gray_img, dtype=np.float64)
+    if g.shape[0] < 3 or g.shape[1] < 3:
+        return 0.0, 0.0
+    lap = (-4.0 * g[1:-1, 1:-1] + g[:-2, 1:-1] + g[2:, 1:-1]
+           + g[1:-1, :-2] + g[1:-1, 2:])
+    sharpness = min(float(lap.var()) / 500.0, 1.0)
+    gx = np.abs(np.diff(g, axis=1))
+    gy = np.abs(np.diff(g, axis=0))
+    edge = np.zeros_like(g)
+    edge[:, :-1] += gx
+    edge[:-1, :] += gy
+    h = g.shape[0]
+    band = max(1, int(h * 0.15))
+    density = max(float((edge[:band] > 32).mean()),
+                  float((edge[h - band:] > 32).mean()))
+    text_safe = max(0.0, 1.0 - density * 5.0)
+    return sharpness, text_safe
+
+
+def _cover_crop_9_16(img):
+    """Center-x, upar-bias-y 9:16 crop (thumbnail_engine ke
+    _cover_crop_box wala siddhant: chehra upar hota hai, centre
+    crop sir kaat deta hai). Upscale kabhi nahi."""
+    w, h = img.size
+    if w / h > COVER_TARGET_RATIO:
+        new_w, new_h = max(1, int(h * COVER_TARGET_RATIO)), h
+        x, y = (w - new_w) // 2, 0
+    else:
+        new_w, new_h = w, max(1, int(w / COVER_TARGET_RATIO))
+        x, y = 0, (h - new_h) // 3
+    return img.crop((x, y, x + new_w, y + new_h))
+
+
+def select_cover_frame(path, runner=None):
+    """Video se best cover frame chuno + 9:16 cover PNG banao.
+    Fail-closed har kadam par: galat path/symlink/badi file, ffmpeg/
+    ffprobe na mile, frame extract/read fail, saare frame solid, ya
+    best score COVER_MIN_TOTAL se kam = {ok:False,...} blocked.
+    Consumer (posting/IG cover) abhi wired NAHI — NOT VERIFIED."""
+    if Image is None:
+        return _blocked("Pillow nahi mila — cover jaanch band")
+    try:
+        import numpy  # noqa: F401  (scoring dep; na mile toh band)
+    except Exception:
+        return _blocked("numpy nahi mila — cover scoring band")
+    if not isinstance(path, str) or not path:
+        return _blocked("video rasta galat hai")
+    try:
+        if os.path.islink(path) or not os.path.isfile(path):
+            return _blocked("video file nahi mili")
+        if os.path.getsize(path) > _MAX_FILE_BYTES:
+            return _blocked("video file bahut badi hai")
+        if os.path.getsize(path) == 0:
+            return _blocked("video file khaali hai")
+    except OSError:
+        return _blocked("video file padhi nahi gayi")
+
+    def run(cmd):
+        if runner is not None:
+            return runner(cmd)
+        proc = subprocess.run(cmd, capture_output=True, timeout=60)
+        if proc.returncode != 0:
+            raise RuntimeError(cmd[0] + " fail")
+        return proc.stdout
+
+    try:
+        if runner is None and (not shutil.which("ffmpeg")
+                               or not shutil.which("ffprobe")):
+            return _blocked("ffmpeg/ffprobe nahi mila — cover jaanch band")
+        out = run(["ffprobe", "-v", "error", "-show_entries",
+                   "format=duration", "-of", "csv=p=0", path])
+        duration = float(out.decode("utf-8", "replace").strip())
+        if not (0 < duration <= 86400):
+            return _blocked("video duration galat hai")
+        best = None
+        solid_skipped = 0
+        with tempfile.TemporaryDirectory() as td:
+            for i, frac in enumerate(COVER_FRACTIONS):
+                frame = os.path.join(td, f"cover_{i}.png")
+                run(["ffmpeg", "-v", "error", "-ss", str(duration * frac),
+                     "-i", path, "-frames:v", "1", "-y", frame])
+                if not os.path.isfile(frame):
+                    return _blocked(
+                        f"cover frame extract fail at frac={frac}")
+                fp = fingerprint_image_path(frame)
+                if not fp.get("ok"):
+                    return _blocked("cover frame jaanch fail: "
+                                    + fp.get("wajah", ""))
+                if fp.get("solid"):
+                    solid_skipped += 1
+                    continue
+                with Image.open(frame) as im:
+                    im.load()
+                    img = im.convert("RGB")
+                if img.width < 16 or img.height < 16:
+                    return _blocked("cover frame bahut chhota hai")
+                sharpness, text_safe = _cover_scores(img)
+                total = (COVER_W_SHARPNESS * sharpness
+                         + COVER_W_TEXT_SAFE * text_safe)
+                if best is None or total > best["total"]:
+                    best = {"img": img, "frac": frac,
+                            "sharpness": sharpness,
+                            "text_safe": text_safe, "total": total}
+        if best is None:
+            return _blocked("saare cover frame solid hain — cover nahi")
+        if best["total"] < COVER_MIN_TOTAL:
+            return _blocked(
+                f"koi acceptable cover frame nahi mila "
+                f"(best {best['total']:.3f} < {COVER_MIN_TOTAL})")
+        cover = _cover_crop_9_16(best["img"])
+        buf = io.BytesIO()
+        cover.save(buf, format="PNG")
+        return {"ok": True, "status": "ok",
+                "cover_png": buf.getvalue(),
+                "width": cover.width, "height": cover.height,
+                "selected_frac": best["frac"],
+                "solid_skipped": solid_skipped,
+                "scores": {"sharpness": round(best["sharpness"], 4),
+                           "text_safe": round(best["text_safe"], 4),
+                           "total": round(best["total"], 4)}}
+    except Exception as e:
+        return _blocked(f"cover frame fail: {e}")
+
+
 def _valid_fp(fp):
     if not isinstance(fp, dict) or fp.get("ok") is not True:
         return False

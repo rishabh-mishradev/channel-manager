@@ -69,7 +69,7 @@ const has = (s, sub) => assert.ok(String(s).includes(sub), `jawab mein "${sub}" 
     has(a, "Khud code nahi badalta"); has(a, "Bina tumhari haan post");
     has(a, "Groq"); has(a, "Gemini"); has(a, "NVIDIA Nemotron");
     assert.ok(!a.includes("GLM/OpenRouter"), "jhootha GLM/OpenRouter naam ab bhi hai");
-    has(a, "backend"); has(a, "juda nahi"); has(a, "GitHub Secrets");
+    has(a, "backend"); has(a, "juda hai"); has(a, "GitHub Secrets");
   });
   check("powers chhota jawab (bakwas nahi)", () => {
     assert.ok(t.ansPowers().length < 1600, "powers jawab bahut lamba: " + t.ansPowers().length);
@@ -269,9 +269,9 @@ const has = (s, sub) => assert.ok(String(s).includes(sub), `jawab mein "${sub}" 
   const { t } = loadApp({ mgmtAppV1: bad });
   check("boot par kharab data repair, sahi tareekh aur nightly pack bacha", () => {
     const p = t.getDb().posts[0];
-    assert.strictEqual(p.channel, "snap");
-    assert.strictEqual(p.status, "READY");
-    assert.strictEqual(p.views, 500);
+    assert.strictEqual(p.channel, "\ufeff\0malformed-channel", "uppercase channel sentinel fail-closed (Cycle93)");
+    assert.strictEqual(p.status, "IDEA", "lowercase status strict IDEA");
+    assert.strictEqual(p.views, 0, "string views strict 0 (Cycle100)");
     assert.ok(p.scheduleDate, "sahi tareekh galti se saaf ho gayi");
     assert.strictEqual(t.getDb().nightlyPrompts.length, 1, "nightly pack reload par gum ho gaya");
     has(t.botAnswer("briefing do"), "briefing");

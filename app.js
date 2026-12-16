@@ -61,6 +61,22 @@ const FORMAT_RULES = {
  ramtech: {rule:"Asal demo/screen-record, motion-graphics explainer, Pexels/Pixabay real B-roll, live demo aur mockup clip chalega — painting/anime/cartoon phir bhi BAN", banned:["painting","anime","cartoon","illustration","cgi","ai visual"], allowed:["motion-graphics explainer","motion graphics explainer","pexels real b-roll","pixabay real b-roll","real b-roll","live demo","mockup clip","screen-record","screen record"]},
  editing: {rule:"Asal before/after split-screen hi chalega — fake AI demo BAN", banned:["fake ai","ai demo","painting","anime","cartoon","illustration","cgi"], allowed:["before/after","split-screen","asal kaam"]},
 };
+/* Phase A-C (2026-12-16) effect registry + 50-cooldown — asal suchi
+ pipeline/effect_registry.py se; test UI/manifest/python teeno barabar
+ rakhta hai. Effect abhi blueprint star par hai (renderer alag filter
+ nahi chalata) — entry mein renderer:"blueprint_only" saaf hai. */
+const EFFECT_COOLDOWN_WINDOW = 50;
+const EFFECT_REGISTRY = [{"id":"frame_by_frame_pop","label":"Frame By Frame Pop","kind":"style","style":"animation_2d","source":"framewala_variety","renderer":"blueprint_only"},{"id":"kinetic_word_pop","label":"Kinetic Word Pop","kind":"style","style":"lyric_typography","source":"framewala_variety","renderer":"blueprint_only"},{"id":"sketch_stroke_reveal","label":"Sketch Stroke Reveal","kind":"style","style":"pencil_art","source":"framewala_variety","renderer":"blueprint_only"},{"id":"glow_skin_tone_grade","label":"Glow Skin Tone Grade","kind":"style","style":"portrait_edit","source":"framewala_variety","renderer":"blueprint_only"},{"id":"slow_motion_film_grain","label":"Slow Motion Film Grain","kind":"style","style":"wedding_cinematic","source":"framewala_variety","renderer":"blueprint_only"},{"id":"yellow_splash_beat_cut","label":"Yellow Splash Beat Cut","kind":"style","style":"haldi_edit","source":"framewala_variety","renderer":"blueprint_only"},{"id":"lut_swipe_grade","label":"Lut Swipe Grade","kind":"style","style":"color_grade","source":"framewala_variety","renderer":"blueprint_only"},{"id":"template_beat_sync","label":"Template Beat Sync","kind":"style","style":"vn_template","source":"framewala_variety","renderer":"blueprint_only"},{"id":"confetti_beat_burst","label":"Confetti Beat Burst","kind":"style","style":"party_edit","source":"framewala_variety","renderer":"blueprint_only"},{"id":"slider_split_reveal","label":"Slider Split Reveal","kind":"style","style":"before_after","source":"framewala_variety","renderer":"blueprint_only"},{"id":"beat_pop","label":"Beat Pop","kind":"recipe","style":null,"source":"effect_recipe","renderer":"blueprint_only"},{"id":"zoom_punch","label":"Zoom Punch","kind":"recipe","style":null,"source":"effect_recipe","renderer":"blueprint_only"},{"id":"glitch_cut","label":"Glitch Cut","kind":"recipe","style":null,"source":"effect_recipe","renderer":"blueprint_only"},{"id":"smooth_slide","label":"Smooth Slide","kind":"recipe","style":null,"source":"effect_recipe","renderer":"blueprint_only"},{"id":"spin_reveal","label":"Spin Reveal","kind":"recipe","style":null,"source":"effect_recipe","renderer":"blueprint_only"},{"id":"mask_wipe","label":"Mask Wipe","kind":"recipe","style":null,"source":"effect_recipe","renderer":"blueprint_only"},{"id":"flash_cut","label":"Flash Cut","kind":"recipe","style":null,"source":"effect_recipe","renderer":"blueprint_only"},{"id":"slow_push","label":"Slow Push","kind":"recipe","style":null,"source":"effect_recipe","renderer":"blueprint_only"}];
+function effectCooldownStatus(ledger){
+ const rows=Array.isArray(ledger)?ledger.filter(e=>e&&typeof e==="object"):[];
+ /* Cycle101: effect_id=["beat_pop"] String() laundering band —
+    malformed par sentinel (blocked mein dikhe, asal id nahi banega). */
+ const recent=rows.slice(-EFFECT_COOLDOWN_WINDOW).map(e=>typeof e.effect_id==="string"?e.effect_id:(e.effect_id==null||e.effect_id===""?"":"\ufeff\0malformed-field"));
+ const blocked=[...new Set(recent)].sort();
+ const available=EFFECT_REGISTRY.filter(e=>e.kind==="recipe"&&!blocked.includes(e.id)).map(e=>e.id);
+ return {window:EFFECT_COOLDOWN_WINDOW,total_recorded:rows.length,
+  recent_effect_ids:recent,blocked_effect_ids:blocked,
+  available_recipe_effect_ids:available}; }
 const PLATFORM_HI = { youtube:"YouTube", instagram:"Instagram", both:"YouTube + Instagram" };
 const STAGES = ["IDEA","SCRIPT","MAKING","READY","APPROVED","POSTED","ANALYSED","IMPROVE"];
 const STAGE_HI = {IDEA:"Idea",SCRIPT:"Script",MAKING:"Ban rahi",READY:"Ready",APPROVED:"Approved",POSTED:"Posted",ANALYSED:"Analysis",IMPROVE:"Sudhaar"};
@@ -85,12 +101,31 @@ const today = () => _dstr(new Date());
 const plusDays = n => { const d=new Date(); d.setDate(d.getDate()+n); return _dstr(d); };
 const esc = s =>String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 /* B3: bahar se aayi har id isi jaanch se guzregi — onclick/data- mein injection nahi */
-const isCleanId = id =>/^[A-Za-z0-9_-]{1,64}$/.test(String(id||""));
-const cleanId = id =>isCleanId(id)?String(id):uid();
-const cleanBucket = b =>/^[A-Za-z0-9_-]{1,64}$/.test(String(b||""))?String(b):"";
-const cleanObjectPath = s =>{ const v=String(s||""); return (/^[A-Za-z0-9_\/-]{1,240}\.[A-Za-z0-9]{2,5}$/.test(v)&&!v.includes("..")&&!v.startsWith("/"))?v:""; };
+/* Cycle94: id/bucket/path sirf asal string — ["p1"]/["bkt"]/["a/v.mp4"]
+   String() se asal pehchan/media ban jata tha (identity laundering).
+   Malformed id par fresh uid (purana vyavhaar), bucket/path par "". */
+const isCleanId = id =>typeof id==="string"&&/^[A-Za-z0-9_-]{1,64}$/.test(id);
+const cleanId = id =>isCleanId(id)?id:uid();
+const cleanBucket = b =>(typeof b==="string"&&/^[A-Za-z0-9_-]{1,64}$/.test(b))?b:"";
+const cleanObjectPath = s =>(typeof s==="string"&&/^[A-Za-z0-9_\/-]{1,240}\.[A-Za-z0-9]{2,5}$/.test(s)&&!s.includes("..")&&!s.startsWith("/"))?s:"";
 /* B17: "false"/"0"/0 used nahi hai */
 const truthyUsed = v =>v===true||v===1||(typeof v==="string"&&["true","1","yes"].includes(v.trim().toLowerCase()));
+/* Cycle98: used ka malformed saboot unused NAHI — used=["true"]/{}/"used"
+   truthyUsed se false ban kar istemaal-shuda shayari dobara chal sakti
+   thi (anti-repeat tootta tha). Pehchana hua true/false hi chalega;
+   absent/null/"" legacy unused, baaki present malformed par true
+   (fail-closed, saboot bacha rahega, dobara istemaal nahi). */
+const _cleanUsedField = v =>{ if(v==null||v==="")return false;
+ if(v===true||v===1)return true;
+ if(v===false||v===0)return false;
+ if(typeof v==="string"){ const s=v.trim().toLowerCase();
+  if(["true","1","yes"].includes(s))return true;
+  if(["false","0","no"].includes(s))return false; }
+ return true; };
+/* Cycle98: trend score sirf asal number/numeric string — ["9"]/true
+   +v se 9/1 ban jata tha; malformed par purana default 5, clamp 1-10. */
+const _cleanTrendScore = v =>{ const n=(typeof v==="number"||(typeof v==="string"&&v.trim()!==""))?+v:NaN;
+ return Math.max(1,Math.min(10,Number.isFinite(n)&&n?n:5)); };
 /* B9: quota bhara ho toh throw nahi, toast + UI chalta rahe */
 function safeSet(key,value){ try{ localStorage.setItem(key,value); return true; }
  catch{ try{ toast("Storage bhara hai — Settings se backup export karke purana data saaf karo"); }catch{} return false; } }
@@ -147,7 +182,7 @@ function seed(){
  {id:uid(),channel:"ramtech",platform:"youtube",format:"long",title:"LONG: Website banane ka poora demo",script:"10-15 min screen-record + awaaz, chapter ke saath",description:"",caption:"",source:"Apna kaam",musicSource:"Pixabay",rights:"green",status:"IDEA",scheduleDate:"",scheduleTime:"",views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()},
  {id:uid(),channel:"editing",platform:"youtube",format:"long",title:"LONG: Wedding film poora sample",script:"5-10 min asal kaam, pehle-baad",description:"",caption:"",source:"Purana kaam",musicSource:"Library music",rights:"green",status:"IDEA",scheduleDate:"",scheduleTime:"",views:0,likes:0,comments:0,shares:0,saves:0,retention:0,flops:0,analysisNote:"",created:today()},
  ],
- replies:[], trends:[], generation_jobs:[], noveltyLedger:[], noveltyEvents:[], noveltyReservations:[], assetRegistry:[], mediaFingerprints:[],
+ replies:[], trends:[], generation_jobs:[], noveltyLedger:[], noveltyEvents:[], noveltyReservations:[], assetRegistry:[], rightsJournal:[], mediaFingerprints:[], effectCooldownLedger:[],
  nightlyPrompts:[], nightlyReplyDrafts:[], replyLedger:[], postingLedger:[], nightlyAnalytics:null,
  nightlyWinnerFlop:null, nightlyPosting:null, nightlyPackBuilt:"", nightlyPostingPlans:[],
  nightlyAnalyticsLearning:null, nightlyResearchBriefs:{}, aiQueue:[], aiAnswersStatus:"",
@@ -162,68 +197,297 @@ function cleanApprovalRecords(v){ if(!v||typeof v!=="object"||Array.isArray(v))r
   if(!/^[a-z]+:(youtube|instagram)$/.test(k))continue;
   if(!r||typeof r!=="object"||Array.isArray(r))continue;
   if(r.approved!==true&&r.approved!==false)continue;
-  const fp=String(r.fingerprint||""); if(!/^sha256-[0-9a-f]{64}$/.test(fp))continue;
+  /* Cycle92: fingerprint=[fp] String() se asal approved record ban
+     jata tha (Cycle91 wala laundering approval_records mein bacha tha)
+     — sirf asal string fp chalega. Khali fp sirf rejected record ka
+     (rejectDestination waisa likhta hai; pehle woh bhi ud jata tha,
+     "roka gaya" ki jagah "approval baaki" dikhta tha). Timestamp
+     non-string ho toh "" (array String() laundering nahi). */
+  if(typeof r.fingerprint!=="string")continue;
+  const fp=r.fingerprint;
+  if(fp? !/^sha256-[0-9a-f]{64}$/.test(fp) : r.approved!==false)continue;
   out[k]={approved:r.approved,fingerprint:fp,
    player_checked:r.player_checked===true,
-   approved_at:String(r.approved_at||""),rejected_at:String(r.rejected_at||"")}; }
+   approved_at:typeof r.approved_at==="string"?r.approved_at:"",
+   rejected_at:typeof r.rejected_at==="string"?r.rejected_at:""}; }
  return out; }
-/* SEV-1: schedule sirf asal tareekh/samaya — 2026-02-31 (JS rollover) bhi reject */
-function _cleanScheduleDate(v){ const s=String(v||"").trim();
- const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(s); if(!m) return "";
+/* Cycle93: fingerprint-bound field ka String()/case/default laundering
+   band — title=["Hello"], media_url=[url], channel=["snap"]/"SNAP"/
+   "evil", rights=["green"], format=["long"], scheduleDate=["2026-12-20"]
+   clean hokar asal approved value ban jate the aur fingerprint genuine
+   approval se mil jata tha (Cycle87/91/92 ke baad bacha hua raasta);
+   status=["APPROVED"]/"approved" stage bhi launder hota tha.
+   Mercury audit: text/media/channel critical, rights/format high.
+   Muse sudhaar: Mercury ka CHANNELS mein __invalid__ jodna UI mein
+   chautha channel ghusa deta, isliye channel sentinel + unguarded
+   (CHANNELS[p.channel]||{}).name||"channel tay nahi" wali jagah guard; rights malformed par
+   sentinel ki jagah "red" (dikhai de, approve band, fingerprint
+   mismatch); status malformed par "IDEA" (safe stage).
+   Absent/null/"" par purane legacy fallback barkarar; normal
+   all-string valid post byte-identical. */
+function _cleanFpStr(v,fallback){ if(v==null||v==="")return fallback||"";
+ return typeof v==="string"?v:"\ufeff\0malformed-field"; }
+function _cleanMediaUrlField(v){ if(v==null||v==="")return "";
+ if(typeof v!=="string"||v.includes("\0"))return "\ufeff\0malformed-media-url";
+ return safeMediaUrl(v); }
+function _cleanChannelField(v){ if(v==null||v==="")return "snap";
+ return (typeof v==="string"&&CHANNELS[v])?v:"\ufeff\0malformed-channel"; }
+function _cleanRightsField(v){ if(v==null||v==="")return "yellow";
+ return ["green","yellow","red"].includes(v)?v:"red"; }
+function _cleanFormatField(v){ if(v==null||v==="")return "short";
+ return (v==="long"||v==="short")?v:"\ufeff\0malformed-format"; }
+function _cleanStatusField(v){ return STAGES.includes(v)?v:"IDEA"; }
+/* Cycle94: platform=["youtube"]/"evil" "" ban kar bina-platform wale
+   approval se mil jata tha — absent/null/"" hi "", exact
+   youtube/instagram/both hi chalega, baaki sentinel (fingerprint
+   fail-closed, postDestinations koi destination nahi dega). */
+function _cleanPlatformField(v){ if(v==null||v==="")return "";
+ return ["youtube","instagram","both"].includes(v)?v:"\ufeff\0malformed-platform"; }
+/* Cycle97: reply platform alag — "both" reply ke liye valid nahi,
+   absent par legacy "youtube", malformed/evil par sentinel
+   (chup-chaap youtube nahi). */
+function _cleanReplyPlatformField(v){ if(v==null||v==="")return "youtube";
+ return ["youtube","instagram"].includes(v)?v:"\ufeff\0malformed-platform"; }
+/* Cycle103: paused raw pass-through tha — {snap:"false"}/{snap:["false"]}
+   truthiness se channel ruka dikhata tha, ajnabi key/array form bhi
+   zinda rehte the, health repair !! se "false" ko true bana deta tha.
+   Mercury audit Medium APPROVE-WITH-TWEAKS: sirf asal channel +
+   strict true bache (postingFinalOk jaisa), false/absent ek barabar
+   (saare consumer truthiness, toggle !paused[k]). Muse sudhaar:
+   migrate mein console.warn nahi (har boot shor), health repair
+   fixed[] mein batayega. */
+function _cleanPaused(v){ if(!v||typeof v!=="object"||Array.isArray(v))return {};
+ const out={}; for(const k of Object.keys(CHANNELS)) if(v[k]===true) out[k]=true;
+ return out; }
+/* Cycle104: updatedAt raw pass-through tha — ["2999-..."] array sync
+   jeet jata tha (cloudAt>localAt coercion, casRebase String() compare),
+   Date.parse(array) se CAS token saal 2999 ka banta tha, aur status
+   ka db.updatedAt.slice().replace() crash karta tha; 29990101/true
+   bhi crash, "zzz" garbage string har ISO se badi. Mercury audit
+   High APPROVE-WITH-TWEAKS: sirf asal ISO string bache, baaki ""
+   (maujooda no-time haalat, cloudBinaSamay sambhalta hai), aur
+   offset wala samay toISOString se normalize — warna +05:00 wali
+   purani ghadi string-compare mein nayi Z ghadi ko hara deti.
+   Asal lekhak: app millis+Z, python seconds+Z — dono barkarar
+   (seconds wala .000Z banega, wahi pal). Bhavishya ki asal ISO
+   ghadi (clock skew) jaan-bujh kar clamp nahi. */
+function _cleanUpdatedAt(v){ if(typeof v!=="string")return "";
+ if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:?\d{2})$/.test(v))return "";
+ const p=Date.parse(v); return Number.isFinite(p)?new Date(p).toISOString():""; }
+/* Cycle106: usage raw pass-through tha — array form countUse ke named
+   prop JSON mein uda deta tha, calls=["999"]/"999"/true countUse ++ se
+   asal ginati ban jate the, last=["..."]/123 quota screen crash karta
+   tha (slice array, replace undefined), last="zzz" har max-merge
+   jeet jata tha; casMergeUsage Number() se wahi laundering karta tha.
+   Mercury audit APPROVE-WITH-TWEAKS: malformed entry drop (zero wala
+   nakli entry asal local ginati ko delta se kaat sakta hai), calls
+   sirf asal int>=0 (string "999" bhi 0 — python _merge_usage int()
+   se 999 padhta hai, ye jaan-boojh kar sakht divergence hai, asal
+   lekhak hamesha number likhte hain), last sirf asal ISO
+   (_cleanUpdatedAt, +00:00 -> Z wahi pal; epoch kabhi likha nahi
+   gaya). Normal {calls,last-millis-Z} entry byte-identical. */
+function _cleanUsageCalls(v){ return (typeof v==="number"&&Number.isInteger(v)&&v>=0)?v:0; }
+function _cleanUsage(v){ if(!v||typeof v!=="object"||Array.isArray(v))return {};
+ const out={};
+ for(const [name,info] of Object.entries(v)){
+  if(name==="__proto__"||name==="constructor"||name==="prototype")continue;
+  if(!info||typeof info!=="object"||Array.isArray(info))continue;
+  out[name]={...info,calls:_cleanUsageCalls(info.calls),last:_cleanUpdatedAt(info.last)}; }
+ return out; }
+/* SEV-1: schedule sirf asal tareekh/samaya — 2026-02-31 (JS rollover) bhi reject.
+   Cycle93: non-string/whitespace/galat present value "" nahi, sentinel
+   ("" ban kar bina-schedule wale approval se mil sakta tha). */
+function _cleanScheduleDate(v){ if(v==null||v==="")return "";
+ if(typeof v!=="string")return "\ufeff\0malformed-schedule-date";
+ const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(v); if(!m) return "\ufeff\0malformed-schedule-date";
  const d=new Date(Date.UTC(+m[1],+m[2]-1,+m[3]));
- return (d.getUTCFullYear()===+m[1]&&d.getUTCMonth()===+m[2]-1&&d.getUTCDate()===+m[3])?s:""; }
-function _cleanScheduleTime(v){ const s=String(v||"").trim();
- return /^([01]\d|2[0-3]):[0-5]\d$/.test(s)?s:""; }
+ return (d.getUTCFullYear()===+m[1]&&d.getUTCMonth()===+m[2]-1&&d.getUTCDate()===+m[3])?v:"\ufeff\0malformed-schedule-date"; }
+function _cleanScheduleTime(v){ if(v==null||v==="")return "";
+ if(typeof v!=="string")return "\ufeff\0malformed-schedule-time";
+ return /^([01]\d|2[0-3]):[0-5]\d$/.test(v)?v:"\ufeff\0malformed-schedule-time"; }
+/* Cycle91: SHA field ka String() laundering band — migrate/_cleanPost
+   asset_sha256=[],0,[SHA] ko absent/valid bana kar Cycle90 fail-closed
+   ko bypass kar deta tha (normal fingerprint ban jata tha), aur
+   approval_fingerprint=[fp]/audio_sha256=[SHA] bhi string ban jate the.
+   Ab: undefined/null/"" hi absent; string as-is; baaki non-string par
+   BOM+NUL sentinel — mediaShaHex use malformed (registry fallback bhi
+   nahi), approvalFieldStr NUL par fail-closed, approvalStale mismatch.
+   Normal all-string post byte-identical. */
+function _cleanShaField(v){ if(v==null||v==="")return "";
+ return typeof v==="string"?v:"\ufeff\0malformed-sha"; }
+/* Cycle92: destinations filter-laundering band — ["youtube",123,null]
+   ya "youtube" (non-array) clean hokar ["youtube"] ban jata tha aur
+   Cycle83/89 ka fail-closed fingerprint normal ho jata tha; purana
+   approval bhi wapas zinda ho sakta tha. Ab malformed present
+   destinations par NUL sentinel (approvalFingerprint "" dega,
+   postDestinations use filter karke koi destination nahi dega).
+   Absent/null/khaali = pehle jaisa [] (platform fallback barkarar);
+   sirf youtube/instagram wali asal list byte-identical. */
+function _cleanDestinations(v){ if(v==null)return [];
+ if(!Array.isArray(v))return ["\ufeff\0malformed-destination"];
+ for(let i=0;i<v.length;i++){ if(!(i in v)||!["youtube","instagram"].includes(v[i]))
+  return ["\ufeff\0malformed-destination"]; }
+ return v.slice(); }
+/* Cycle95: generation_jobs migrate ka String() laundering band —
+   title=["Hello"], generation_kind=["photo_post"],
+   generation_status=["ready"], media_url=[url] clean hokar asal ban
+   jate the; postMedia job media ko approvalFingerprint mein bandhta
+   hai aur mediaShaHex job 'ready' ko lifecycleOk maanta hai, isliye
+   malformed job laundered media + nakli ready de sakta tha.
+   channel="evil" chup-chaap "snap" aur channel=["ramtech"] array hi
+   reh jata tha (CHANNELS[["ramtech"]] truthy). Mercury audit READY:
+   lines malformed par sentinel list ([] se alag, kharab saboot bache),
+   generation_kind/status fallback sirf primary absent/null/"" par —
+   malformed primary par fallback nahi, sentinel. Normal all-string
+   job byte-identical. */
+function _cleanJobLines(v){ if(v==null)return [];
+ if(!Array.isArray(v))return ["\ufeff\0malformed-lines"];
+ for(let i=0;i<v.length;i++){ if(!(i in v)||typeof v[i]!=="string")
+  return ["\ufeff\0malformed-lines"]; }
+ return v.slice(); }
+const _fpFallback=(primary,fallback)=>
+ (primary==null||primary==="")?fallback:primary;
+/* Cycle99: aiQueue String() laundering band — question=["sawal"],
+   answer=["nakli jawab"], provider=["Groq"]/{} migrate +
+   sanitizeAIQueue dono jagah asal answered entry ban jate the;
+   nakli "answered" loadAIQueue merge mein asal pending sawal ko
+   daba deta tha, nightly jawab deta hi nahi. Mercury audit high
+   severity READY-WITH-CONDITIONS: malformed question sentinel nahi,
+   drop (sentinel sawal nightly ko asal pending ban kar jata);
+   answered sirf asal non-empty string answer ke saath, warna
+   pending (nightly asal jawab dega); provider malformed par omit;
+   when malformed par sentinel upstream nahi, "" (absent jaisa);
+   drop/demote par console.warn saboot. Normal entry byte-identical. */
+function _cleanAIQueue(q){
+ if(!Array.isArray(q)) return [];
+ const out=[];
+ for(const x of q){
+  if(!x||typeof x!=="object"||Array.isArray(x)) continue;
+  if(typeof x.question!=="string"||!x.question.trim()){
+   if(x.question!=null&&x.question!=="") try{ console.warn("aiQueue: malformed question drop kiya",x.id); }catch{}
+   continue; }
+  const answer=(typeof x.answer==="string"&&x.answer)?x.answer:null;
+  const answered=x.status==="answered"&&!!answer;
+  if(x.status==="answered"&&!answered) try{ console.warn("aiQueue: bina asal answer wala answered pending kiya",x.id); }catch{}
+  out.push({id:cleanId(x.id),question:x.question,
+   status:answered?"answered":"pending",
+   when:typeof x.when==="string"?x.when:"",
+   ...(answer?{answer}:{}),
+   ...((typeof x.provider==="string"&&x.provider)?{provider:x.provider}:{})}); }
+ return out; }
+/* Cycle100: _cleanPost numeric + bache String() laundering band —
+   views=[5000]/likes="999"/flops=[3]/revenue=[12345] +x coercion se
+   asal number ban kar verdict Winner, 3-flop format-band aur nakli
+   revenue/analysis dete the; subscribers=true->1, media_bytes=
+   ["999999"], human_file_size=[777] bhi. analysisNote/created/
+   avg_view_duration/human_file_name/type String() se ["..."] asal
+   ban jate the (created purani tareekh = nakli age/stuck hisaab,
+   human file nakli pehchan). Mercury audit high severity,
+   READY-WITH-CONDITIONS: asal writers (CSV/prompt/python) hamesha
+   number likhte hain, isliye numeric string bhi malformed -> 0;
+   negative finite as-is (purana vyavhaar, subscribers_lost/revenue
+   jaise field), NaN/Infinity -> 0. Muse sudhaar: Mercury ka created
+   malformed par today() sujhav nahi liya — _ageDays sentinel par
+   surakshit null deta hai, aur sentinel kharab saboot bachata hai
+   (replies/trends created jaisa hi pattern); today() sirf absent par.
+   Normal post byte-identical. */
+/* Cycle105: crash/retry counter raw pass-through band — "0"/["0"]/
+   true/-5/1.5/null migrate se zinda sync ho jate the. Backend
+   (supabase_sync _safe_counter) fail-closed hai: None=0, asal
+   int>=0 wahi, corrupt=cap 3 (blocked, fresh retry nahi). JS mein
+   corrupt ko 0 karna laundering hota — blocked job fresh retry
+   pa jata. Isliye yahi parity: null/undefined 0, valid int wahi,
+   baaki sab 3. Mercury audit approve, medium-high. */
+function _cleanCounter(v){ if(v==null)return 0;
+ return (typeof v==="number"&&Number.isInteger(v)&&v>=0)?v:3; }
+function _cleanNum(v){ return (typeof v==="number"&&Number.isFinite(v))?v:0; }
+/* Cycle96: post-level status/timestamp String() laundering band —
+   generation_status=["ready"]/generation_lifecycle=["ready"] asal
+   "ready" ban kar genLifecycle Ready + mediaShaHex lifecycleOk
+   (assetRegistry SHA fallback) de sakta tha; approval_status=
+   ["approved"], posting_status, approved_at=[timestamp] nakli
+   approval/posting saboot ban jate the; source_type=["human_upload"]
+   isHumanPost launder karta tha. Mercury audit high severity,
+   READY sharton ke saath (media_urls hai hi nahi, assetRegistry
+   _objs se aata hai String() nahi, sentinel pehle se backend sync
+   mein ja raha hai). Ab _cleanFpStr: absent/null/"" par "",
+   asal string as-is, malformed par sentinel. Normal post
+   byte-identical. */
 function _cleanPost(x){
  if(!x||typeof x!=="object") return null;
- const _ch=String(x.channel||"").toLowerCase(); const ch=CHANNELS[_ch]?_ch:"snap";
- return {id:cleanId(x.id),channel:ch,platform:["youtube","instagram","both"].includes(x.platform)?x.platform:"",
- title:String(x.title||"Bina title"),script:String(x.script||""),description:String(x.description||""),caption:String(x.caption||""),
- source:String(x.source||""),musicSource:String(x.musicSource||""),rights:["green","yellow","red"].includes(String(x.rights||"").toLowerCase())?String(x.rights).toLowerCase():"yellow",
- status:STAGES.includes(String(x.status||"").toUpperCase())?String(x.status).toUpperCase():"IDEA",scheduleDate:_cleanScheduleDate(x.scheduleDate),scheduleTime:_cleanScheduleTime(x.scheduleTime),
- views:+x.views||0,likes:+x.likes||0,comments:+x.comments||0,shares:+x.shares||0,saves:+x.saves||0,retention:+x.retention||0,
- flops:+x.flops||0,analysisNote:String(x.analysisNote||""),created:String(x.created||today()),format:x.format==="long"?"long":"short",
+ return {id:cleanId(x.id),channel:_cleanChannelField(x.channel),platform:_cleanPlatformField(x.platform),
+ title:_cleanFpStr(x.title,"Bina title"),script:_cleanFpStr(x.script),description:_cleanFpStr(x.description),caption:_cleanFpStr(x.caption),
+ source:_cleanFpStr(x.source),musicSource:_cleanFpStr(x.musicSource),rights:_cleanRightsField(x.rights),
+ status:_cleanStatusField(x.status),scheduleDate:_cleanScheduleDate(x.scheduleDate),scheduleTime:_cleanScheduleTime(x.scheduleTime),
+ views:_cleanNum(x.views),likes:_cleanNum(x.likes),comments:_cleanNum(x.comments),shares:_cleanNum(x.shares),saves:_cleanNum(x.saves),retention:_cleanNum(x.retention),
+ flops:_cleanNum(x.flops),analysisNote:_cleanFpStr(x.analysisNote),created:_cleanFpStr(x.created,today()),format:_cleanFormatField(x.format),
  /* Backend se aaye field migrate mein udne nahi chahiye — media player, generation
     queue, approval aur asal posting ka saboot yahi hai. */
- media_url:safeMediaUrl(x.media_url),video_url:safeMediaUrl(x.video_url),audio_url:safeMediaUrl(x.audio_url),
- media_bucket:cleanBucket(x.media_bucket),media_path:cleanObjectPath(x.media_path),media_expires_at:String(x.media_expires_at||""),
- thumbnail_url:safeMediaUrl(x.thumbnail_url),generation_status:String(x.generation_status||""),
- generation_error:String(x.generation_error||""),generation_artifact:String(x.generation_artifact||""),
- generation_kind:String(x.generation_kind||""),generation_lifecycle:String(x.generation_lifecycle||""),
- started_at:String(x.started_at||""),finished_at:String(x.finished_at||""),
- generated_at:String(x.generated_at||""),
- requested_at:String(x.requested_at||""),approved_at:String(x.approved_at||""),
- approval_status:String(x.approval_status||""),posting_status:String(x.posting_status||""),
- approval_fingerprint:String(x.approval_fingerprint||""),asset_sha256:String(x.asset_sha256||""),
+ media_url:_cleanMediaUrlField(x.media_url),video_url:_cleanMediaUrlField(x.video_url),audio_url:_cleanMediaUrlField(x.audio_url),
+ media_bucket:cleanBucket(x.media_bucket),media_path:cleanObjectPath(x.media_path),media_expires_at:_cleanFpStr(x.media_expires_at),
+ thumbnail_url:_cleanMediaUrlField(x.thumbnail_url),generation_status:_cleanFpStr(x.generation_status),
+ generation_error:_cleanFpStr(x.generation_error),generation_artifact:_cleanFpStr(x.generation_artifact),
+ generation_kind:_cleanFpStr(x.generation_kind),generation_lifecycle:_cleanFpStr(x.generation_lifecycle),
+ /* Cycle94: fingerprint-bound field migrate mein udte the — asset_id/
+    metadata_sha256/thumbnail_sha256/kind/youtube_privacy/privacy/
+    visibility/thumbnail_path approvalFingerprint + python twins dono
+    bandhte hain, par _cleanPost copy hi nahi karta tha: private wala
+    post bina-privacy wale approval se mil jata tha. Ab asal string
+    barkarar (thumbnail_path raw, cleanObjectPath normalization python
+    parity todta), non-string sentinel; absent par "" (purana
+    fingerprint byte-identical). */
+ asset_id:_cleanFpStr(x.asset_id),metadata_sha256:_cleanShaField(x.metadata_sha256),
+ thumbnail_sha256:_cleanShaField(x.thumbnail_sha256),kind:_cleanFpStr(x.kind),
+ youtube_privacy:_cleanFpStr(x.youtube_privacy),privacy:_cleanFpStr(x.privacy),
+ visibility:_cleanFpStr(x.visibility),thumbnail_path:_cleanFpStr(x.thumbnail_path),
+ started_at:_cleanFpStr(x.started_at),finished_at:_cleanFpStr(x.finished_at),
+ generated_at:_cleanFpStr(x.generated_at),
+ requested_at:_cleanFpStr(x.requested_at),approved_at:_cleanFpStr(x.approved_at),
+ approval_status:_cleanFpStr(x.approval_status),posting_status:_cleanFpStr(x.posting_status),
+ approval_fingerprint:_cleanShaField(x.approval_fingerprint),asset_sha256:_cleanShaField(x.asset_sha256),
  player_checked:x.player_checked===true,
- crash_requeue_count:(x.crash_requeue_count===undefined?0:x.crash_requeue_count),
- retry_count:(x.retry_count===undefined?0:x.retry_count),
+ crash_requeue_count:_cleanCounter(x.crash_requeue_count),
+ retry_count:_cleanCounter(x.retry_count),
  approval_records:cleanApprovalRecords(x.approval_records),
- destinations:Array.isArray(x.destinations)?x.destinations.filter(d=>["youtube","instagram"].includes(d)):[],
- posted_url:safeMediaUrl(x.posted_url),posted_at:String(x.posted_at||""),
- watch_time_hours:+x.watch_time_hours||0,avg_percentage_viewed:+x.avg_percentage_viewed||0,
- avg_view_duration:String(x.avg_view_duration||""),impressions:+x.impressions||0,ctr:+x.ctr||0,
- subscribers:+x.subscribers||0,subscribers_lost:+x.subscribers_lost||0,revenue:+x.revenue||0,
- song_outputs:(x.song_outputs&&typeof x.song_outputs==="object")?x.song_outputs:null,
- song_package:(x.song_package&&typeof x.song_package==="object")?x.song_package:null,
- lyrics_record:(x.lyrics_record&&typeof x.lyrics_record==="object")?x.lyrics_record:null,
- vocal_report:(x.vocal_report&&typeof x.vocal_report==="object")?x.vocal_report:null,
- alignment:(x.alignment&&typeof x.alignment==="object")?x.alignment:null,
- audio_report:(x.audio_report&&typeof x.audio_report==="object")?x.audio_report:null,
- song_wait_status:String(x.song_wait_status||""),audio_sha256:String(x.audio_sha256||""),
- media_sha256:String(x.media_sha256||""),media_bytes:+x.media_bytes||0,remote_verified:x.remote_verified===true,
+ destinations:_cleanDestinations(x.destinations),
+ /* Cycle93: posted saboot bhi launder nahi — [url]/[timestamp] se
+    nakli POSTED nahi banega, sirf asal string chalega. */
+ posted_url:typeof x.posted_url==="string"?safeMediaUrl(x.posted_url):"",posted_at:typeof x.posted_at==="string"?x.posted_at:"",
+ watch_time_hours:_cleanNum(x.watch_time_hours),avg_percentage_viewed:_cleanNum(x.avg_percentage_viewed),
+ avg_view_duration:_cleanFpStr(x.avg_view_duration),impressions:_cleanNum(x.impressions),ctr:_cleanNum(x.ctr),
+ subscribers:_cleanNum(x.subscribers),subscribers_lost:_cleanNum(x.subscribers_lost),revenue:_cleanNum(x.revenue),
+ /* Cycle108: song nested-object array-form laundering band —
+    song_outputs/song_package/lyrics_record/vocal_report/alignment/
+    audio_report par !Array.isArray chhoota tha (approval_pending par
+    pehle se tha), typeof []==="object" se array pass, named prop
+    JSON sync mein ud jate the. Mercury audit APPROVE (1151 token):
+    asal lekhak plain dict hi likhta hai, fallback null (absent/
+    string wala hi), reader null pehle se jhelta hai. Normal dict
+    byte-identical. */
+ song_outputs:(x.song_outputs&&typeof x.song_outputs==="object"&&!Array.isArray(x.song_outputs))?x.song_outputs:null,
+ song_package:(x.song_package&&typeof x.song_package==="object"&&!Array.isArray(x.song_package))?x.song_package:null,
+ lyrics_record:(x.lyrics_record&&typeof x.lyrics_record==="object"&&!Array.isArray(x.lyrics_record))?x.lyrics_record:null,
+ vocal_report:(x.vocal_report&&typeof x.vocal_report==="object"&&!Array.isArray(x.vocal_report))?x.vocal_report:null,
+ alignment:(x.alignment&&typeof x.alignment==="object"&&!Array.isArray(x.alignment))?x.alignment:null,
+ audio_report:(x.audio_report&&typeof x.audio_report==="object"&&!Array.isArray(x.audio_report))?x.audio_report:null,
+ song_wait_status:_cleanFpStr(x.song_wait_status),audio_sha256:_cleanShaField(x.audio_sha256),
+ media_sha256:_cleanShaField(x.media_sha256),media_bytes:_cleanNum(x.media_bytes),remote_verified:x.remote_verified===true,
  approval_pending:(x.approval_pending&&typeof x.approval_pending==="object"&&!Array.isArray(x.approval_pending))?x.approval_pending:null,
  /* Human apni video: file khud sync nahi hoti (blob URL mar jata hai),
     sirf pehchan + SHA bachta hai — preview session ka hai. */
  human_presence:x.human_presence===true,
- source_type:x.source_type==="human_upload"?"human_upload":String(x.source_type||""),
- human_file_name:String(x.human_file_name||"").slice(0,180),
- human_file_type:String(x.human_file_type||"").slice(0,80),
- human_file_size:+x.human_file_size||0,
- human_file_last_modified:+x.human_file_last_modified||0};
+ source_type:_cleanFpStr(x.source_type),
+ human_file_name:_cleanFpStr(x.human_file_name).slice(0,180),
+ human_file_type:_cleanFpStr(x.human_file_type).slice(0,80),
+ human_file_size:_cleanNum(x.human_file_size),
+ human_file_last_modified:_cleanNum(x.human_file_last_modified)};
 }
 /* Media URL sirf http(s)/relative/blob — javascript: jaisi cheez player mein nahi jayegi */
-function safeMediaUrl(u){ const v=String(u||"").trim();
+/* Cycle101: media_url=["https://.../x.mp4"]/{toString} String() se
+   asal media ban jata tha (runtime reader laundering) — sirf asal
+   string hi URL hai, baaki "". */
+function safeMediaUrl(u){ if(typeof u!=="string") return "";
+ const v=u.trim();
  if(/[\s\u0000-\u001f"'<>\\]/.test(v)) return "";
  return (/^https:\/\//i.test(v)||/^blob:/i.test(v)||/^\/(?!\/)/.test(v)||/^[\w.-]+\/[\w./-]*$/.test(v))?v:""; }
 function postMedia(p){ if(!p) return {};
@@ -320,7 +584,11 @@ async function attachHumanVideoFile(postId,file){
  const v=validateHumanVideoFile(file);
  if(!v.ok){ toast(v.error); return null; }
  const sha=await humanFileSha256(file);
- const stored=String(p.asset_sha256||p.media_sha256||"").toLowerCase().replace(/^sha256[-:]/,"");
+ /* Cycle101: asset_sha256=[sha] String() se asal pehchan ban jata
+    tha — present malformed par sentinel (dusri file reject,
+    kharab saboot mitega nahi), absent par media_sha256 chain. */
+ const _rawSha=(p.asset_sha256!=null&&p.asset_sha256!=="")?p.asset_sha256:p.media_sha256;
+ const stored=(typeof _rawSha==="string"?_rawSha.toLowerCase().replace(/^sha256-/,""):(_rawSha==null||_rawSha===""?"":"\ufeff\0malformed-field"));
  if(stored&&sha&&stored!==sha){
   toast("Ye dusri file hai — SHA purani file se nahi mila, preview nahi juda. Wahi file chuno jo pehle chuni thi"); return null; }
  if(stored&&!sha){ toast("Is browser mein SHA jaanch nahi hui — preview nahi juda"); return null; }
@@ -340,8 +608,12 @@ window.attachHumanVideoFile=attachHumanVideoFile;
    Backend status queued/running/done/blocked rakhta hai; done+media
    aur post READY ho toh Ready, done par media/READY na ho toh Generated. */
 function genLifecycle(x,post){
- const st=String((x&&x.song_wait_status)||(x&&x.generation_status)||(x&&x.status)||"").toLowerCase();
- const lc=String((x&&x.generation_lifecycle)||"").toLowerCase();
+ /* Cycle101: generation_status=["done"]/lifecycle=["ready"] String()
+    se nakli Ready ban jata tha — sirf asal string; malformed skip
+    karke agla asal status (Mercury tweak), sab malformed toh "". */
+ const _firstStr=(...fs)=>{ for(const f of fs){ if(typeof f==="string"&&f.trim()!=="") return f.trim().toLowerCase(); } return ""; };
+ const st=_firstStr(x&&x.song_wait_status,x&&x.generation_status,x&&x.status);
+ const lc=_firstStr(x&&x.generation_lifecycle);
  if(st==="waiting_for_free_gpu"||lc==="waiting_for_free_gpu") return "WaitingFreeGPU";
  if(st==="waiting_for_free_quota"||lc==="waiting_for_free_quota") return "WaitingFreeQuota";
  if(st==="waiting_for_lyrics"||lc==="waiting_for_lyrics") return "WaitingForLyrics";
@@ -356,7 +628,9 @@ function genLifecycle(x,post){
  if(st==="running"||lc==="running") return "Running";
  if(st==="queued"||lc==="queued") return "Queued";
  if(st==="done"||lc==="generated"||lc==="ready"){
-   const hasMedia=!!((x&&(x.media_url||x.video_url||x.audio_url||x.thumbnail_url))||(post&&(post.media_url||post.video_url||post.audio_url||post.thumbnail_url)));
+   /* Cycle101: media_url=[url] truthy hone se hasMedia nakli true
+      hota tha — safeMediaUrl se asal string URL hi saboot hai. */
+   const hasMedia=[x&&x.media_url,x&&x.video_url,x&&x.audio_url,x&&x.thumbnail_url,post&&post.media_url,post&&post.video_url,post&&post.audio_url,post&&post.thumbnail_url].some(u=>safeMediaUrl(u));
    if(!hasMedia) return "QAFailed";
    if(lc==="ready"||(post&&post.status==="READY")) return "Ready";
    return "Generated"; }
@@ -374,7 +648,10 @@ function playerCheckedFor(p,fp){ return !!p&&!!fp&&_playerPlayed.get(p.id)===fp;
 /* Batch27: signed URL expiry guzar chuki ho toh play saboot nahi
    gina jayega — purana/expired link asal playback ka saboot nahi. */
 function mediaUrlExpired(u){
- try{ const q=new URL(String(u||""),location.href).searchParams;
+ /* Cycle101: non-string src par play saboot nahi — expired maan
+    kar fail-closed (null src par bhi notePlayerPlayed nahi). */
+ if(typeof u!=="string"||!u) return true;
+ try{ const q=new URL(u,location.href).searchParams;
   for(const k of ["Expires","expires","exp","expiry"]){
    const v=q.get(k); if(v===null) continue;
    const n=Number(v); if(Number.isFinite(n)&&n>0)
@@ -393,6 +670,7 @@ function mediaPlayerHTML(p){ const hp=humanPreviewUrl(p);
  if(m.audio) h+=`<div class="media-preview">${m.thumb&&!m.video?`<img class="media-thumb" src="${esc(m.thumb)}" alt="Thumbnail preview">`:""}<audio controls preload="metadata" data-player-post="${esc(p.id||"")}" src="${esc(m.audio)}" data-media-error="Audio load nahi hua — net ya file jaancho"></audio><div class="meta"><a href="${esc(m.audio)}" target="_blank" rel="noopener">Gaana kholo / download</a></div></div>`;
  if(h) return h+(p.asset_sha256?`<div class="meta">SHA: ${esc(p.asset_sha256)}</div>`:"");
  if(m.thumb) return `<div class="media-preview"><img class="media-thumb" src="${esc(m.thumb)}" alt="Thumbnail preview"></div>`;
+ if(m.generic&&/\.(jpe?g|png|webp|gif)(\?|#|$)/i.test(m.generic)) return `<div class="media-preview"><img class="media-thumb" src="${esc(m.generic)}" alt="Photo preview"><div class="meta"><a href="${esc(m.generic)}" target="_blank" rel="noopener">Photo kholo / download</a></div></div>`+(p.asset_sha256?`<div class="meta">SHA: ${esc(p.asset_sha256)}</div>`:"");
  if(m.generic) return `<div class="media-preview"><a href="${esc(m.generic)}" target="_blank" rel="noopener">Media kholo (preview nahi ban paya)</a></div>`;
  if(isHumanPost(p)) return `<div class="media-empty">Apni video ka preview is session mein nahi hai — wahi .mp4/.mov file phir chuno, preview yahi chalega. Bina dekhe approve band hai.</div>`;
  return `<div class="media-empty">Media abhi nahi aaya — video/audio/thumbnail backend se aane par yahi dikhega. Bina dekhe approve karna hai toh warning par haan karna hoga.</div>`; }
@@ -432,27 +710,61 @@ function migrate(d){
  : Array.isArray(d.reels) ? d.reels.map(r=>({platform:"",description:"",source:"",scheduleDate:"",scheduleTime:"",
  likes:0,comments:0,shares:0,saves:0,retention:0,analysisNote:"",...r})) : [];
  return { posts:raw.map(_cleanPost).filter(Boolean),
- replies:_objs(d.replies).map(r=>({id:cleanId(r.id),comment_id:String(r.comment_id||r.id||""),
-  channel:CHANNELS[r.channel]?r.channel:"snap",
-  platform:r.platform==="instagram"?"instagram":"youtube",author:String(r.author||""),text:String(r.text||""),
-  draft:String(r.draft||""),kind:String(r.kind||""),action:String(r.action||""),
-  needs_approval:r.needs_approval!==false,dedup_key:String(r.dedup_key||""),
+ /* Cycle97: replies migrate String() laundering band — channel=
+    ["ramtech"] array hi reh jata tha, "evil" chup-chaap "snap",
+    platform evil/["instagram"] chup-chaap "youtube",
+    comment_id=["c1"]/dedup_key=["key"] asal ban kar replyLedger
+    dedupe match launder karte the, approved_at/sent_at=[timestamp]
+    nakli approval/sent saboot bante the. Mercury audit high
+    severity READY-WITH-CONDITIONS: sentinel dedup_key ledger se
+    match nahi karega (fail-closed, sahi), status SENT/APPROVED
+    PENDING reset nahi (dobara bhejna zyada khatarnak), sentinel
+    channel par renderReplies/ansPending guard. Normal reply
+    byte-identical, absent par purane default. */
+ replies:_objs(d.replies).map(r=>({id:cleanId(r.id),
+  comment_id:_cleanFpStr(_fpFallback(r.comment_id,cleanId(r.id))),
+  channel:_cleanChannelField(r.channel),
+  platform:_cleanReplyPlatformField(r.platform),author:_cleanFpStr(r.author),text:_cleanFpStr(r.text),
+  draft:_cleanFpStr(r.draft),kind:_cleanFpStr(r.kind),action:_cleanFpStr(r.action),
+  needs_approval:r.needs_approval!==false,dedup_key:_cleanFpStr(r.dedup_key),
   status:["DONE","SENT","APPROVED"].includes(r.status)?r.status:"PENDING",
-  approved_at:String(r.approved_at||""),sent_at:String(r.sent_at||""),
-  reply_error:String(r.reply_error||""),created:String(r.created||today())})),
+  approved_at:_cleanFpStr(r.approved_at),sent_at:_cleanFpStr(r.sent_at),
+  reply_error:_cleanFpStr(r.reply_error),created:_cleanFpStr(r.created,today())})),
  replyLedger:_objs(d.replyLedger||d.reply_ledger),
- trends:_objs(d.trends).map(t=>({id:cleanId(t.id),channel:CHANNELS[t.channel]?t.channel:"snap",
-  topic:String(t.topic||""),source:String(t.source||""),score:Math.max(1,Math.min(10,+t.score||5)),created:String(t.created||today())})),
- shayari:_objs(d.shayari).map(x=>({id:cleanId(x.id),dev:String(x.dev||""),hing:String(x.hing||""),
-  mood:String(x.mood||""),used:truthyUsed(x.used),date:String(x.date||today())})),
- paused:(d.paused&&typeof d.paused==="object")?d.paused:{}, usage:(d.usage&&typeof d.usage==="object")?d.usage:{},
+ /* Cycle98: trends+shayari migrate String() laundering band — trend
+    channel=["ramtech"] array hi reh jata tha, "evil" chup-chaap "snap"
+    (galat channel par rights-green idea), topic/source/created array
+    asal ban jate the; shayari dev/hing/mood/date array asal text aur
+    used=["true"] unused ban kar anti-repeat tootta tha. Mercury audit
+    high severity READY-WITH-CONDITIONS: malformed text par bhi
+    used=true (sentinel script wala garbage post bhi nahi), score
+    strict, health-check loop _cleanUsedField se, sentinel channel
+    trend render/stats filter se bahar (fail-closed) + health mein
+    dikhega. Normal trend/shayari byte-identical, absent par default. */
+ trends:_objs(d.trends).map(t=>({id:cleanId(t.id),channel:_cleanChannelField(t.channel),
+  topic:_cleanFpStr(t.topic),source:_cleanFpStr(t.source),score:_cleanTrendScore(t.score),created:_cleanFpStr(t.created,today())})),
+ shayari:_objs(d.shayari).map(x=>({id:cleanId(x.id),dev:_cleanFpStr(x.dev),hing:_cleanFpStr(x.hing),
+  mood:_cleanFpStr(x.mood),
+  used:_cleanUsedField(x.used)||[x.dev,x.hing,x.mood].some(v=>v!=null&&v!==""&&typeof v!=="string"),
+  date:_cleanFpStr(x.date,today())})),
+ paused:_cleanPaused(d.paused), usage:_cleanUsage(d.usage),
  nightlyPrompts:_objs(d.nightlyPrompts), nightlyReplyDrafts:_objs(d.nightlyReplyDrafts),
  /* Backend ke nightly hisaab migrate mein udne nahi chahiye — Analysis
     tab nightlyAnalytics dikhata hai, baaki bhi saath rehte hain. */
- nightlyAnalytics:(d.nightlyAnalytics&&typeof d.nightlyAnalytics==="object")?d.nightlyAnalytics:null,
- nightlyWinnerFlop:(d.nightlyWinnerFlop&&typeof d.nightlyWinnerFlop==="object")?d.nightlyWinnerFlop:null,
- nightlyPosting:(d.nightlyPosting&&typeof d.nightlyPosting==="object")?d.nightlyPosting:null,
- nightlyPackBuilt:String(d.nightlyPackBuilt||""),
+ /* Cycle107: nightlyAnalytics/WinnerFlop/Posting array-form
+    laundering band — typeof []==="object" se array pass ho jata tha
+    (baaki sibling nightlyAnalyticsLearning/ResearchBriefs par
+    !Array.isArray pehle se tha, ye teen chhoote the), named prop
+    JSON sync mein ud jate the. Pack import bhi koi bhi truthy
+    (string/array/number) le leta tha. Mercury audit APPROVE-WITH-
+    TWEAKS (2584 token): asal lekhak plain dict likhta hai, fallback
+    null (seed null, card !a jaanchta hai), import par malformed
+    aaye toh purana asal data barkarar (null se overwrite nahi),
+    reader card par bhi Array guard. Normal dict byte-identical. */
+ nightlyAnalytics:(d.nightlyAnalytics&&typeof d.nightlyAnalytics==="object"&&!Array.isArray(d.nightlyAnalytics))?d.nightlyAnalytics:null,
+ nightlyWinnerFlop:(d.nightlyWinnerFlop&&typeof d.nightlyWinnerFlop==="object"&&!Array.isArray(d.nightlyWinnerFlop))?d.nightlyWinnerFlop:null,
+ nightlyPosting:(d.nightlyPosting&&typeof d.nightlyPosting==="object"&&!Array.isArray(d.nightlyPosting))?d.nightlyPosting:null,
+ nightlyPackBuilt:_cleanFpStr(d.nightlyPackBuilt),
  nightlyPostingPlans:_objs(d.nightlyPostingPlans),
  nightlyAnalyticsLearning:(d.nightlyAnalyticsLearning&&typeof d.nightlyAnalyticsLearning==="object"&&!Array.isArray(d.nightlyAnalyticsLearning))?d.nightlyAnalyticsLearning:null,
  nightlyResearchBriefs:(d.nightlyResearchBriefs&&typeof d.nightlyResearchBriefs==="object"&&!Array.isArray(d.nightlyResearchBriefs))?d.nightlyResearchBriefs:{},
@@ -463,37 +775,47 @@ function migrate(d){
  generation_jobs:(()=>{ const seen=new Set(),out=[];
   for(const j of [..._objs(d.generation_jobs),..._objs(d.generationQueue)]){
    const id=cleanId(j.id); if(seen.has(id)) continue; seen.add(id);
-   const st=String(j.generation_status||j.status||"");
+   const st=_cleanFpStr(_fpFallback(j.generation_status,j.status));
    out.push({id,post_id:j.post_id?cleanId(j.post_id):"",
-    channel:CHANNELS[j.channel]?j.channel:"snap",title:String(j.title||""),
-    script:String(j.script||""),description:String(j.description||""),
-    caption:String(j.caption||""),generation_kind:String(j.generation_kind||j.kind||""),
-    status:st,generation_status:st,requested_at:String(j.requested_at||""),
-    source:String(j.source||""),media_url:safeMediaUrl(j.media_url),
-    media_bucket:cleanBucket(j.media_bucket),media_path:cleanObjectPath(j.media_path),media_expires_at:String(j.media_expires_at||""),
-    video_url:safeMediaUrl(j.video_url),audio_url:safeMediaUrl(j.audio_url),
-    thumbnail_url:safeMediaUrl(j.thumbnail_url),lyrics:String(j.lyrics||""),
-    lines:Array.isArray(j.lines)?j.lines.map(String):[],
-    reel_kind:String(j.reel_kind||""),thumbnail_title:String(j.thumbnail_title||""),
-    image_prompt:String(j.image_prompt||""),topic:String(j.topic||""),
-    generation_lifecycle:String(j.generation_lifecycle||""),
-    started_at:String(j.started_at||""),finished_at:String(j.finished_at||""),
-    route:String(j.route||""),generation_note:String(j.generation_note||""),
-    generation_error:String(j.generation_error||""),
-    generation_artifact:String(j.generation_artifact||""),
-    crash_requeue_count:(j.crash_requeue_count===undefined?0:j.crash_requeue_count),
-    retry_count:(j.retry_count===undefined?0:j.retry_count),
-    generated_at:String(j.generated_at||"")}); }
+    channel:_cleanChannelField(j.channel),title:_cleanFpStr(j.title),
+    script:_cleanFpStr(j.script),description:_cleanFpStr(j.description),
+    caption:_cleanFpStr(j.caption),
+    generation_kind:_cleanFpStr(_fpFallback(j.generation_kind,j.kind)),
+    status:st,generation_status:st,requested_at:_cleanFpStr(j.requested_at),
+    source:_cleanFpStr(j.source),media_url:_cleanMediaUrlField(j.media_url),
+    media_bucket:cleanBucket(j.media_bucket),media_path:cleanObjectPath(j.media_path),media_expires_at:_cleanFpStr(j.media_expires_at),
+    video_url:_cleanMediaUrlField(j.video_url),audio_url:_cleanMediaUrlField(j.audio_url),
+    thumbnail_url:_cleanMediaUrlField(j.thumbnail_url),lyrics:_cleanFpStr(j.lyrics),
+    lines:_cleanJobLines(j.lines),
+    reel_kind:_cleanFpStr(j.reel_kind),thumbnail_title:_cleanFpStr(j.thumbnail_title),
+    image_prompt:_cleanFpStr(j.image_prompt),topic:_cleanFpStr(j.topic),
+    generation_lifecycle:_cleanFpStr(j.generation_lifecycle),
+    started_at:_cleanFpStr(j.started_at),finished_at:_cleanFpStr(j.finished_at),
+    route:_cleanFpStr(j.route),generation_note:_cleanFpStr(j.generation_note),
+    generation_error:_cleanFpStr(j.generation_error),
+    generation_artifact:_cleanFpStr(j.generation_artifact),
+    crash_requeue_count:_cleanCounter(j.crash_requeue_count),
+    retry_count:_cleanCounter(j.retry_count),
+    generated_at:_cleanFpStr(j.generated_at)}); }
   return out; })(),
- noveltyLedger:_objs(d.noveltyLedger), noveltyEvents:_objs(d.noveltyEvents), noveltyReservations:_objs(d.noveltyReservations), assetRegistry:_objs(d.assetRegistry),
+ noveltyLedger:_objs(d.noveltyLedger), noveltyEvents:_objs(d.noveltyEvents), noveltyReservations:_objs(d.noveltyReservations), assetRegistry:_objs(d.assetRegistry), rightsJournal:_objs(d.rightsJournal),
  mediaFingerprints:_objs(d.mediaFingerprints),
+ effectCooldownLedger:_objs(d.effectCooldownLedger),
  postingLedger:_objs(d.postingLedger),
+ /* Photo-post novelty hashes (Cycle52 apply, 16 Dec): sirf
+    64-hex lowercase, dedupe, cap 1000 — galat entry chup-chaap
+    saaf, baaki ledger jaisa hi migrate vyavhaar. */
+ photoPostSeenHashes:(()=>{ const seen=new Set(),out=[];
+  for(const h of Array.isArray(d.photoPostSeenHashes)?d.photoPostSeenHashes:[]){
+   if(typeof h==="string"&&/^[0-9a-f]{64}$/.test(h)&&!seen.has(h)){
+    seen.add(h); out.push(h); } }
+  return out.slice(-1000); })(),
  /* Owner ka Final OK migrate mein udna nahi chahiye (15 Dec CAS jaanch
     mein mila) — sirf sakht true bache, truthy 1/"true" nahi. */
- aiQueue:_objs(d.aiQueue).filter(q=>String(q.question||"").trim()).slice(0,50).map(q=>({id:cleanId(q.id),question:String(q.question),status:q.status==="answered"?"answered":"pending",when:String(q.when||""),...(q.answer?{answer:String(q.answer)}:{}),...(q.provider?{provider:String(q.provider)}:{})})),
- aiAnswersStatus:String(d.aiAnswersStatus||""),
+ aiQueue:_cleanAIQueue(d.aiQueue).slice(0,50),
+ aiAnswersStatus:_cleanFpStr(d.aiAnswersStatus),
  postingFinalOk:d.postingFinalOk===true,
- updatedAt:d.updatedAt||"" };
+ updatedAt:_cleanUpdatedAt(d.updatedAt) };
 }
 let db;
 const _rawBoot=(()=>{ try{ return localStorage.getItem("mgmtAppV1"); }catch{ return null; } })();
@@ -517,7 +839,7 @@ function rightsTag(r){
 }
 /* Khaali platform par "• •" double bullet banta tha — sirf bhare
    hisse bullet se jodo, khaali hissa bullet ke saath nahi. */
-const metaHead = p => [CHANNELS[p.channel]?CHANNELS[p.channel].name:"",
+const metaHead = p => [CHANNELS[p.channel]?(CHANNELS[p.channel]||{}).name||"channel tay nahi":"",
  PLATFORM_HI[p.platform]||"",
  p.scheduleDate?esc(p.scheduleDate)+(p.scheduleTime?" "+esc(p.scheduleTime):""):""]
  .filter(Boolean).join(" • ");
@@ -666,10 +988,17 @@ function resumeWaitingJob(jobId){
  return job; }
 window.resumeWaitingJob=resumeWaitingJob;
 function queueGeneration(postId,kind,opts){ opts=opts||{};
- kind=["reel","song","song_reel","thumbnail","image"].includes(kind)?kind:"reel";
+ kind=["reel","song","song_reel","thumbnail","image","photo_post"].includes(kind)?kind:"reel";
  const post=(db.posts||[]).find(p=>p.id===postId); if(!post) return null;
  const reason=formatViolation(post.channel,post);
  if(reason){ toast("Roka gaya: "+reason); return null; }
+ /* Cycle54 apply (Mercury draft + Muse sudhaar, 16 Dec): photo_post
+    caption sirf caption -> title (script/topic kabhi nahi), backend
+    500 seema app par bhi; throw nahi, toast + return null. */
+ if(kind==="photo_post"){
+  const cap=String(post.caption||"").trim()||String(post.title||"").trim();
+  if(!cap){ toast("Photo Post roka gaya: caption ya title zaroori hai"); return null; }
+  if(cap.length>500){ toast("Photo Post roka gaya: caption bahut lamba hai (>500)"); return null; } }
  db.generation_jobs=Array.isArray(db.generation_jobs)?db.generation_jobs:[];
  /* MED-11: Uploaded/Generated/Ready terminal — duplicate job nahi; naya sirf
     opts.regenerate===true par, woh bhi sirf terminal ke liye (QAFailed/Blocked
@@ -687,14 +1016,14 @@ function queueGeneration(postId,kind,opts){ opts=opts||{};
    if(!lyrics){ toast("Lyrics bina gaana queue mein nahi gaya — pehle script/lyrics likho"); return null; } }
  const requested_at=new Date().toISOString();
  const job={id:uid(),post_id:post.id,channel:post.channel,title:post.title,
-  script:/^Generation queue mein hai/.test(post.script||"")?"":(post.script||""),
+  script:kind==="photo_post"?"":(/^Generation queue mein hai/.test(post.script||"")?"":(post.script||"")),
   description:post.description||"",caption:post.caption||"",
   generation_kind:kind,status:"queued",generation_status:"queued",
   generation_lifecycle:"queued",requested_at,started_at:"",finished_at:"",
   source:opts.source||"Generate button",lyrics,
   lines:lyrics?lyrics.split(/\n/).map(x=>x.trim()).filter(Boolean):[],
-  reel_kind:(kind==="song"||kind==="song_reel")?"song":(post.reel_kind||""),
-  thumbnail_title:post.title,image_prompt:post.script||post.title,topic:post.title,
+  reel_kind:(kind==="song"||kind==="song_reel")?"song":(kind==="photo_post"?"":(post.reel_kind||"")),
+  thumbnail_title:post.title,image_prompt:kind==="photo_post"?(post.image_prompt||post.topic||post.title):(post.script||post.title),topic:post.topic||post.title,
   media_url:"",video_url:"",audio_url:"",thumbnail_url:"",
   generation_error:"",generation_artifact:"",generated_at:""};
  db.generation_jobs.push(job);
@@ -708,7 +1037,7 @@ function queueGeneration(postId,kind,opts){ opts=opts||{};
  let syncNote="sync hote hi backend uthayega";
  try{ if(typeof authCfg==="function"&&authCfg()&&authCfg().access_token
    &&typeof syncNow==="function"){ syncNow(); syncNote="cloud sync bhej diya, backend uthayega"; } }catch{}
- toast({reel:"Reel",song:"Gaana",song_reel:"Gaana video",thumbnail:"Thumbnail",image:"Photo"}[kind]
+ toast({reel:"Reel",song:"Gaana",song_reel:"Gaana video",thumbnail:"Thumbnail",image:"Photo",photo_post:"Photo Post"}[kind]
   +" queue mein gaya (generation_status: queued) — generation abhi shuru nahi hua, abhi bana nahi hai, "+syncNote+" (nightly/backend 02:00 IST ya GitHub Run workflow)");
  return job; }
 window.queueGeneration=queueGeneration;
@@ -720,7 +1049,9 @@ function noveltyStats(state){
  const out={}; Object.keys(CHANNELS).forEach(k=>out[k]=empty()); out.unknown=empty();
  const known=ch=>typeof ch==="string"&&Object.prototype.hasOwnProperty.call(CHANNELS,ch)?ch:"unknown";
  const plain=e=>!!e&&typeof e==="object"&&!Array.isArray(e);
- const rcOf=v=>{ if(v===null||v===undefined) return ""; try{return String(v).toUpperCase();}catch{return "";} };
+ /* Cycle101: reason_code=["EXACT"] String() laundering band —
+    malformed par sentinel, taaki cleared bhi na gina jaye. */
+ const rcOf=v=>{ if(v===null||v===undefined||v==="") return ""; return typeof v==="string"?v.toUpperCase():"\ufeff\0MALFORMED-FIELD"; };
  arr("noveltyLedger").forEach(e=>{ if(!plain(e))return; const s=out[known(e.channel)];
   if(s.last60_coverage<60)s.last60_coverage++;
   if(!(plain(e._fp)))s.legacy_unverified++; });
@@ -761,6 +1092,7 @@ function renderPipeline(){
  <button class="btn small" type="button" data-action="generateForPost" data-id="${esc(p.id)}" data-arg="reel">Reel banao</button>
  <button class="btn small" type="button" data-action="generateForPost" data-id="${esc(p.id)}" data-arg="song_reel">Gaana video banao</button>
  <button class="btn ghost small" type="button" data-action="generateForPost" data-id="${esc(p.id)}" data-arg="thumbnail">Thumbnail banao</button>
+ <button class="btn ghost small" type="button" data-action="generateForPost" data-id="${esc(p.id)}" data-arg="photo_post">Photo Post banao</button>
  <button class="btn ghost small" type="button" data-action="copyPostPack" data-id="${esc(p.id)}">Title+Desc+Caption copy</button>
  <button class="btn danger small" type="button" data-action="delPost" data-id="${esc(p.id)}" aria-label="Delete karo">Delete</button>
  </div></div>`).join("") : `<div class="stage-empty">Is stage mein abhi kuch nahi</div>`) + `</div>`;
@@ -937,8 +1269,24 @@ function sha256Hex(str){
      (H[4]+e)>>>0,(H[5]+f)>>>0,(H[6]+g)>>>0,(H[7]+h)>>>0]; }
  return H.map(x=>x.toString(16).padStart(8,"0")).join(""); }
 function mediaShaHex(p){
- const norm=v=>String(v||"").toLowerCase().replace(/^sha256[-:]/,"");
- const raw=norm(p.asset_sha256||p.media_sha256);
+ /* Cycle84: sirf sha256- prefix, colon wala fail-closed (python twins) */
+ /* Cycle90: String() coercion band — [],0,false,"   ","sha256-  ",
+    [SHA] pehle absent/valid maan kar hash ban jata tha, python twins
+    fail-closed "" dete the. Ab: undefined/null/"" hi absent; baaki
+    non-string, whitespace/prefix-only, BOM wala malformed -> null.
+    Trim python strip jaisa (\x1c-\x1f,\x85 bhi; BOM python nahi
+    kaat-ta, isliye reject). Malformed par registry fallback bhi nahi. */
+ const _trim=s=>s.replace(/^[\s\x1c-\x1f\x85]+|[\s\x1c-\x1f\x85]+$/g,"");
+ const norm=v=>{ if(v==null||v==="")return "";
+  if(typeof v!=="string"||v.includes("\ufeff"))return null;
+  const s=_trim(_trim(v).toLowerCase().replace(/^sha256-/,""));
+  return s===""?null:s; };
+ /* Cycle82: dono SHA maujood hon toh barabar+valid zaroori, warna
+    fail-closed "" (registry fallback se bhi nahi) — backend twin. */
+ const _a=norm(p.asset_sha256),_m=norm(p.media_sha256);
+ if(_a===null||_m===null)return ""; /* Cycle90 malformed SHA */
+ if(_a&&_m){ return (_a===_m&&/^[0-9a-f]{64}$/.test(_a))?_a:""; }
+ const raw=_a||_m;
  if(/^[0-9a-f]{64}$/.test(raw))return raw;
  /* MED-7: registry fallback purane media se na bandhe — post par media url ho
     toh sirf url-match par; url na ho toh sirf Ready/Uploaded/Rendered
@@ -954,7 +1302,7 @@ function mediaShaHex(p){
  const lifecycle=genLifecycle(p,p);
  const rawLc=[p.generation_lifecycle,p.generation_status,
   ...jobs.flatMap(j=>[j.generation_lifecycle,j.generation_status])]
-  .map(v=>String(v||"").toLowerCase());
+  .map(v=>typeof v==="string"?v.toLowerCase():""); /* Cycle101: ["ready"] laundering band */
  const lifecycleOk=["Ready","Uploaded","Rendered"].includes(lifecycle)
   ||rawLc.some(v=>["ready","uploaded","rendered"].includes(v));
  const hit=[...reg].reverse().find(e=>{
@@ -968,15 +1316,74 @@ function mediaShaHex(p){
    return eu.some(u=>urls.has(u)); }
   return lifecycleOk; });
  return hit?norm(hit.sha||hit.sha256):""; }
+/* Cycle87: JS field canonicalization python twins jaisi — pehle
+   String(v||"") se title=123/"123", ["a"]/"a", null/0/false/""/NaN
+   sab ek fingerprint dete the, {x:1} "[object Object]" hash hota tha,
+   "null"/"123" ambiguous string hash ho jati thi (python fail-closed).
+   Ab: string raw (NUL/ambiguous-canonical-JSON/lone-surrogate par
+   fail-closed), non-string canonical JSON sorted-keys, NaN/Inf/
+   circular/depth>32/non-plain/nested-undefined fail-closed.
+   Asymmetry jaan-boojh kar: undefined (missing, _cleanPost kuch field
+   drop karta hai) -> "" legacy, python missing -> "null"; normal
+   all-string post ka fingerprint bilkul barkarar. -0 aur 0 ek hi
+   ("0", JS semantics), duplicate key last-wins (JS object). */
+function _approvalCanon(v,depth,seen){
+ if(depth>32)return null;
+ if(v===null||typeof v==="boolean")return JSON.stringify(v);
+ if(typeof v==="number")return Number.isFinite(v)?JSON.stringify(v):null;
+ if(typeof v==="string"){ try{encodeURIComponent(v);}catch(e){return null;}
+  return JSON.stringify(v); }
+ if(Array.isArray(v)){ if(seen.has(v))return null; seen.add(v);
+  const parts=[];
+  for(let i=0;i<v.length;i++){ if(!(i in v)){seen.delete(v);return null;}
+   const c=_approvalCanon(v[i],depth+1,seen);
+   if(c===null){seen.delete(v);return null;} parts.push(c); }
+  seen.delete(v); return "["+parts.join(",")+"]"; }
+ if(typeof v==="object"){ const proto=Object.getPrototypeOf(v);
+  if(proto!==Object.prototype&&proto!==null)return null;
+  if(seen.has(v))return null; seen.add(v);
+  const parts=[];
+  for(const k of Object.keys(v).sort()){
+   try{encodeURIComponent(k);}catch(e){seen.delete(v);return null;}
+   const c=_approvalCanon(v[k],depth+1,seen);
+   if(c===null){seen.delete(v);return null;}
+   parts.push(JSON.stringify(k)+":"+c); }
+  seen.delete(v); return "{"+parts.join(",")+"}"; }
+ return null; }
+function approvalFieldStr(v){
+ if(v===undefined)return "";
+ if(typeof v==="string"){
+  if(v.includes("\0"))return null;
+  try{encodeURIComponent(v);}catch(e){return null;}
+  try{ const parsed=JSON.parse(v);
+   if(typeof parsed!=="string"&&_approvalCanon(parsed,0,new Set())===v)
+    return null; }catch(e){}
+  return v; }
+ return _approvalCanon(v,0,new Set()); }
 function approvalFingerprint(p){ const media=mediaShaHex(p); if(!media)return "";
+ /* Cycle83: destinations list-of-str na ho toh fail-closed "" (python twins) */
+ /* Cycle89: lone-surrogate/sparse-hole destination bhi fail-closed —
+    pehle .some hole skip karta tha aur surrogate JSON.stringify
+    escape se hash ban jata tha, python twins "" dete the. */
+ if(p.destinations!=null){ if(!Array.isArray(p.destinations))return "";
+  for(let i=0;i<p.destinations.length;i++){ const d=p.destinations[i];
+   if(!(i in p.destinations)||typeof d!=="string"||d.includes("\0"))return "";
+   try{encodeURIComponent(d);}catch(e){return "";} } }
  /* SEV-2: fingerprint asal dikhai dene wale (resolved) media se bandha hai —
     job se aaya video/audio/thumb/generic bhi shaamil. Formula badla hai:
     purane approval_fingerprint stale dikhenge, ye jaan-boojh kar hai. */
  const resolved=postMedia(p);
- const fields=[p.title,p.script,p.caption,p.description,p.media_url,p.video_url,p.audio_url,p.channel,p.platform,p.scheduleDate,p.scheduleTime,p.asset_id,p.metadata_sha256,p.rights,p.source,p.musicSource,p.thumbnail_url,p.thumbnail_sha256,p.audio_sha256,p.format,resolved.video,resolved.audio,resolved.thumb,resolved.generic];
- return "sha256-"+sha256Hex(fields.map(v=>String(v||"")+"\0").join("")+JSON.stringify(p.destinations||[])+"\0"+media); }
+ const fields=[p.title,p.script,p.caption,p.description,p.media_url,p.video_url,p.audio_url,p.channel,p.platform,p.scheduleDate,p.scheduleTime,p.asset_id,p.metadata_sha256,p.rights,p.source,p.musicSource,p.thumbnail_url,p.thumbnail_sha256,p.audio_sha256,p.format,p.generation_kind,p.kind,p.youtube_privacy,p.privacy,p.visibility,p.thumbnail_path,resolved.video,resolved.audio,resolved.thumb,resolved.generic];
+ const strs=fields.map(approvalFieldStr);
+ if(strs.some(s=>s===null))return "";
+ /* Cycle85: lone surrogate par encodeURIComponent URIError deta tha — crash nahi, fail-closed "" (python twins) */
+ try{ return "sha256-"+sha256Hex(strs.map(s=>s+"\0").join("")+JSON.stringify(p.destinations||[])+"\0"+media); }catch(e){ return ""; } }
 /* SEV-3: approval ke baad content/media badla toh stale saaf dikhe */
-function approvalStale(p){ const stored=String((p&&p.approval_fingerprint)||"");
+function approvalStale(p){ const raw=p&&p.approval_fingerprint;
+ /* Cycle91: [fp]/0 jaisa non-string stored String() se fp ke barabar
+    nahi hoga — malformed stored hamesha stale. */
+ if(raw!=null&&raw!==""&&typeof raw!=="string")return true;
+ const stored=raw||"";
  if(!stored) return false;
  return approvalFingerprint(p)!==stored; }
 function markApproved(p){ const fp=approvalFingerprint(p);
@@ -1018,7 +1425,7 @@ function renderReplies(){
    needs_approval:true,dedup_key:d.dedup_key||"",status:"PENDING",created:today()}); }
  const list = db.replies.filter(r=>["PENDING","APPROVED"].includes(r.status));
  document.getElementById("replyList").innerHTML = list.length ? list.map(r=>`
- <div class="item"><h3>${esc(r.author||"Koi")} — ${CHANNELS[r.channel].name} ${PLATFORM_HI[r.platform]||""}</h3>
+ <div class="item"><h3>${esc(r.author||"Koi")} — ${(CHANNELS[r.channel]||{}).name||"channel tay nahi"} ${PLATFORM_HI[r.platform]||""}</h3>
  <div class="meta">“${esc(r.text)}”<br>Jawab draft: ${esc(r.draft||"— draft baaki hai")}</div>
  <div class="actions">
  <button class="btn small" type="button" data-action="autoDraft" data-id="${esc(r.id)}">Draft banao</button>
@@ -1141,13 +1548,13 @@ function learningCard(state) {
   return h;
 }
 function nightlyAnalyticsCard(){
- const a=db.nightlyAnalytics; if(!a||typeof a!=="object") return "";
+ const a=db.nightlyAnalytics; if(!a||typeof a!=="object"||Array.isArray(a)) return "";
  const part=(label,v)=>{ if(!v||typeof v!=="object") return "";
   if(v.error) return `<div class="meta">${esc(label)}: ${esc(v.error)}</div>`;
   const rows=Array.isArray(v.rows)?v.rows.length:null;
   return `<div class="meta">${esc(label)}: ${rows!==null?rows+" row aaya":"data aaya"}${v.source?" ("+esc(v.source)+")":""}</div>`; };
  const wf=db.nightlyWinnerFlop;
- const wfLine=(wf&&typeof wf==="object")?(wf.enough_data
+ const wfLine=(wf&&typeof wf==="object"&&!Array.isArray(wf))?(wf.enough_data
   ?`<div class="meta">Winner/flop: ${esc(wf.note||"winner par 3 angle, flop format 14 din band")}</div>`
   :`<div class="meta">Winner/flop: ${esc(wf.note||"abhi data kam hai")}</div>`):"";
  return `<div class="card"><h3>Nightly analytics (backend)</h3>
@@ -1245,7 +1652,7 @@ function _metricPlatform(v){ const s=String(v||"").trim().toLowerCase();
  if(["instagram","insta","ig"].includes(s)) return "instagram";
  return ""; }
 function _metricDate(v){ const s=String(v||"").trim(); if(!s) return "";
- const iso=_cleanScheduleDate(s.slice(0,10)); if(iso) return iso;
+ const iso=_cleanScheduleDate(s.slice(0,10)); if(/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
  const months={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,sept:9,oct:10,nov:11,dec:12};
  let m=/^(\d{1,2})\s+([A-Za-z]+)\.?\s+(\d{4})$/.exec(s);
  if(m&&months[m[2].slice(0,4).toLowerCase()]||m&&months[m[2].slice(0,3).toLowerCase()])
@@ -1315,7 +1722,10 @@ window.markWinner=id=>{ const p=db.posts.find(x=>x.id===id); if(!p)return;
  cron dynamic prompt/SEO/reply draft bana kar nightly-pack.json deta hai,
  woh pack Settings se import hota hai. Browser mein sirf template backup
  chalta hai aur app saaf bolti hai — link kholne wala key nahi le sakta. */
-function countUse(name){ db.usage=db.usage||{}; const u=db.usage[name]||{calls:0,last:""};
+/* Cycle109: usage=[] par named prop JSON.stringify mein ud jate the
+   (ginati har save par gayab) — health check mein paused jaisa
+   !Array guard chhoota tha; countUse bhi khud theek kare. */
+function countUse(name){ if(!db.usage||typeof db.usage!=="object"||Array.isArray(db.usage))db.usage={}; const u=db.usage[name]||{calls:0,last:""};
  u.calls++; u.last=new Date().toISOString(); db.usage[name]=u; save(); }
 const AI_NOTE="AI draft raat ke GitHub cron se aayega (key GitHub Secrets mein hai, browser mein nahi)";
 
@@ -1443,19 +1853,52 @@ function renderAI(){
 /* Cloud default juda hai (publishable key public client key hai, suraksha login+RLS se hai).
    Settings mein apni setting save ho toh woh chalegi, warna ye default. */
 const DEFAULT_CLOUD={url:"https://liwfvgotjqzpjeuttdhg.supabase.co",anon:"sb_publishable_ebIl1aSl2UW9MBJJGbsSDg_6-u7pyXb"};
-const cloudCfg=()=>{ let s={}; try{s=JSON.parse(localStorage.getItem("mgmtCloud"))||{}}catch{}
- return {url:String(s.url||"").trim()||DEFAULT_CLOUD.url, anon:String(s.anon||"").trim()||DEFAULT_CLOUD.anon}; };
+/* Cycle112: String-laundering band — url=["https://evil"] ya {} ya 123
+   default ko bypass karke cloud/login wahan bhej deta tha, http wala
+   url writer ki https shart todta tha. Sirf asal string + https hi
+   chalega, warna default. Writer hamesha trimmed string likhta hai. */
+const cloudCfg=()=>{ let s={}; try{const p=JSON.parse(localStorage.getItem("mgmtCloud"));
+ if(p&&typeof p==="object"&&!Array.isArray(p)) s=p;}catch{}
+ const url=typeof s.url==="string"?s.url.trim():"";
+ const anon=typeof s.anon==="string"?s.anon.trim():"";
+ return {url:/^https:\/\//i.test(url)?url:DEFAULT_CLOUD.url, anon:anon||DEFAULT_CLOUD.anon}; };
 const SYNC_WARN="Phone-laptop ek hi data: jo device par sabse naya kaam hoga wahi dono par dikhega. "+
  "App khulte hi aur net aate hi sync khud ho jata hai. Dono taraf ek saath badlaav ho jaye toh dono ka kaam jod kar rakha jata hai (CAS rebase) aur purani copy is device par backup mein surakshit reh jati hai — kuch nahi udega.";
-const authCfg=()=>{ try{return JSON.parse(localStorage.getItem("mgmtAuth"))||null}catch{return null} };
+/* Cycle115: authCfg String-laundering band — access_token=["token"]
+   "Bearer token" ban jata tha, expiresAt="9999999999999" string
+   coercion se refresh hamesha rukta tha, user_id=["evil"] cloud row
+   ban jata tha, {} token par "login hai" dikhta tha. Writer (saveAuth)
+   hamesha plain object + string token/email/user_id + number expiresAt
+   likhta hai; wahi shape chalega, baaki khaali/0. Mercury audit
+   APPROVE-WITH-TWEAKS (3592 token): expiresAt upar ki hadd (2100)
+   li, trim nahi (writer token trim nahi karta); null-wala sujhav
+   nahi liya — saare reader pehle se null sambhalte hain
+   (authCfg()||{} / authCfg()&&...), logged-out matlab null hi rahe. */
+const authCfg=()=>{ try{ const p=JSON.parse(localStorage.getItem("mgmtAuth"));
+ if(!p||typeof p!=="object"||Array.isArray(p)) return null;
+ const s=v=>typeof v==="string"&&v.trim()?v:"";
+ const exp=typeof p.expiresAt==="number"&&Number.isFinite(p.expiresAt)
+  &&p.expiresAt>0&&p.expiresAt<4102444800000?p.expiresAt:0;
+ return {access_token:s(p.access_token),refresh_token:s(p.refresh_token),
+  expiresAt:exp,email:s(p.email),user_id:s(p.user_id)};
+ }catch{return null} };
 /* Cloud row id ab user-id based hai (pehle hardcoded "rishabh" tha).
    User id login jawab (user.id) se, na mile toh JWT ke sub se; dono na milein
    toh purani legacy row hi chalegi taaki sync toote nahi. */
 const LEGACY_CLOUD_ROW="rishabh";
+/* Cycle121: jwtSub laundering band — sub=["evil-row"] cloud row
+   "evil-row" ban jata tha, sub={} par "[object Object]", sub="  "
+   par khaali row, aur payload khud JSON string ho toh .sub
+   String.prototype.sub function bankar row mein ghus jata tha.
+   Asal Supabase sub hamesha saaf UUID string hai; wahi chalega
+   (trim karke), baaki "" = legacy row wala safe raasta.
+   Mercury audit APPROVE-WITH-TWEAKS (1500 token): trim liya. */
 function jwtSub(tok){ try{ const part=String(tok||"").split(".")[1]||"";
   const b64=part.replace(/-/g,"+").replace(/_/g,"/");
   const json=atob(b64+"=".repeat((4-b64.length%4)%4)); /* JWT mein padding nahi hoti, atob ko chahiye */
-  return JSON.parse(json).sub||""; }catch{ return ""; } }
+  const p=JSON.parse(json);
+  if(!p||typeof p!=="object"||Array.isArray(p)) return "";
+  return typeof p.sub==="string"?p.sub.trim():""; }catch{ return ""; } }
 function cloudRowId(){ const a=authCfg()||{};
  return String(a.user_id||jwtSub(a.access_token)||LEGACY_CLOUD_ROW); }
 /* Login-expire jad (14 Dec): Supabase refresh_token EK hi baar chalta hai (rotation).
@@ -1540,9 +1983,9 @@ document.getElementById("nightlyPackFile").addEventListener("change",async e=>{
  const f=e.target.files[0]; if(!f)return;
  try{ const pack=JSON.parse(await f.text());
  db.nightlyPrompts=pack.prompts||[]; db.nightlyReplyDrafts=pack.replyDrafts||[];
- if(pack.analytics) db.nightlyAnalytics=pack.analytics;
- if(pack.winnerFlop) db.nightlyWinnerFlop=pack.winnerFlop;
- if(pack.posting) db.nightlyPosting=pack.posting;
+ if(pack.analytics&&typeof pack.analytics==="object"&&!Array.isArray(pack.analytics)) db.nightlyAnalytics=pack.analytics;
+ if(pack.winnerFlop&&typeof pack.winnerFlop==="object"&&!Array.isArray(pack.winnerFlop)) db.nightlyWinnerFlop=pack.winnerFlop;
+ if(pack.posting&&typeof pack.posting==="object"&&!Array.isArray(pack.posting)) db.nightlyPosting=pack.posting;
  if(pack.analyticsLearning&&typeof pack.analyticsLearning==="object"&&!Array.isArray(pack.analyticsLearning)&&typeof pack.analyticsLearning.enabled==="boolean") db.nightlyAnalyticsLearning=pack.analyticsLearning;
  if(pack.researchBriefs&&typeof pack.researchBriefs==="object"&&!Array.isArray(pack.researchBriefs)&&Object.keys(pack.researchBriefs).every(k=>["snap","ramtech","editing"].includes(k)&&pack.researchBriefs[k]&&typeof pack.researchBriefs[k]==="object"&&!Array.isArray(pack.researchBriefs[k]))) db.nightlyResearchBriefs=pack.researchBriefs;
  if(pack.built) db.nightlyPackBuilt=pack.built;
@@ -1630,23 +2073,35 @@ const CAS_NIGHTLY_FIELDS=new Set(["generation_status","generation_lifecycle",
  "started_at","finished_at","route","media_url","media_bucket","media_path",
  "media_expires_at","video_url","audio_url","thumbnail_url","posted_url"]);
 function casMergeUsage(base,local,fresh){
- const b=base&&typeof base==="object"?base:{},l=local&&typeof local==="object"?local:{};
- const out=casClone(fresh&&typeof fresh==="object"?fresh:{});
- for(const [name,info] of Object.entries(l)){ if(!info||typeof info!=="object") continue;
-  const bi=b[name]&&typeof b[name]==="object"?b[name]:{};
-  const delta=(Number(info.calls)||0)-(Number(bi.calls)||0);
-  const cur=out[name]&&typeof out[name]==="object"?out[name]:{};
-  const last=String(cur.last||"")>String(info.last||"")?cur.last:info.last;
-  out[name]={...cur,calls:(Number(cur.calls)||0)+delta,last:last||cur.last||""}; }
+ const plain=v=>(v&&typeof v==="object"&&!Array.isArray(v))?v:{};
+ const b=plain(base),l=plain(local),out=_cleanUsage(casClone(plain(fresh)));
+ for(const [name,info] of Object.entries(l)){
+  if(name==="__proto__"||name==="constructor"||name==="prototype")continue;
+  if(!info||typeof info!=="object"||Array.isArray(info))continue;
+  const bi=plain(b[name]),cur=out[name]||{};
+  const delta=_cleanUsageCalls(info.calls)-_cleanUsageCalls(bi.calls);
+  const cl=_cleanUpdatedAt(cur.last),il=_cleanUpdatedAt(info.last);
+  out[name]={...cur,calls:Math.max(0,_cleanUsageCalls(cur.calls)+delta),
+   last:cl>il?cl:il}; }
  return out; }
+/* Cycle123: id String() laundering band — fresh id=["p1"] asal
+   local p1 mein merge hokar nightly field ghusa deta tha, id=123
+   "123" se, do object id "[object Object]" se takrate the (Python
+   _merge_id_list mein 123/"123", True/"True"). Asal id hamesha
+   non-empty string (uid/cleanId). Malformed id = no-id item:
+   jaisa hai waisa bacha, na merge, na kisi ko dabaye, na dabe;
+   delete bhi sirf asal string id par (malformed delete no-op).
+   casIsIdList gate waisa hi — ek malformed id par poori list
+   whole-key local-wins par nahi girti. Mercury APPROVE-WITH-TWEAKS. */
+const casValidIdItem=i=>!!i&&typeof i==="object"&&!Array.isArray(i)&&typeof i.id==="string"&&i.id!=="";
 function casMergeIdList(base,local,fresh,notes,key){
  const idx=items=>{ const m=new Map();
-  for(const i of items||[]) if(i&&typeof i==="object"&&i.id!==undefined&&i.id!==null) m.set(String(i.id),i);
+  for(const i of items||[]) if(casValidIdItem(i)) m.set(i.id,i);
   return m; };
  const baseBy=idx(base),localBy=idx(local),freshBy=idx(fresh),result=[];
  for(const item of fresh||[]){
-  if(!item||typeof item!=="object"||item.id===undefined||item.id===null){ result.push(casClone(item)); continue; }
-  const iid=String(item.id);
+  if(!casValidIdItem(item)){ result.push(casClone(item)); continue; }
+  const iid=item.id;
   if(!localBy.has(iid)){
    if(baseBy.has(iid)&&casEq(item,baseBy.get(iid))) continue; /* local ne hataya, fresh ne chhua nahi */
    if(baseBy.has(iid)) notes.push(key+"["+iid+"] delete-vs-edit: cloud rakha");
@@ -1663,22 +2118,38 @@ function casMergeIdList(base,local,fresh,notes,key){
     notes.push(key+"["+iid+"]."+field+" takkar: is device ka rakha"); } }
   result.push(merged); }
  for(const item of local||[]){
-  if(!item||typeof item!=="object"||item.id===undefined||item.id===null){
+  if(!casValidIdItem(item)){
    if(!(base||[]).some(x=>casEq(x,item))) result.push(casClone(item)); continue; }
-  const iid=String(item.id);
+  const iid=item.id;
   if(freshBy.has(iid)) continue;
   if(baseBy.has(iid)&&casEq(item,baseBy.get(iid))) continue; /* cloud ne hataya, local ne chhua nahi */
   if(baseBy.has(iid)) notes.push(key+"["+iid+"] delete-vs-edit: is device ka rakha");
   result.push(casClone(item)); }
  return result; }
 const LEDGER_RANK={blocked:0,failed:1,attempting:2,outcome_unknown:3,posted:4};
+/* Cycle122: mergePostingLedger laundering band — post_id=["p1"] +
+   status=["posted"] asal posted entry bankar asal failed ko hara
+   deta tha, post_id=123 chal jata tha, status="toString"/
+   "constructor" prototype se `in` pass karke entry ban jata tha,
+   posted_url=["https://x"] tie-break jeet jata tha. Python backend
+   (merge_posting_ledger) pehle se sakht hai; JS usi ka aaina:
+   post_id sirf non-empty string (trim), status LEDGER_RANK ki apni
+   property, nakli posted_url "" (entry bachi — duplicate guard
+   kamzor nahi), missing/khaali url jaisa hai waisa. Mercury audit
+   APPROVE-WITH-TWEAKS (692 token): hasOwnProperty .call se. */
 function mergePostingLedger(...lists){ const m=new Map();
  for(const list of lists) for(const e of Array.isArray(list)?list:[]){
-  if(!e||typeof e!=="object"||!e.post_id||!["youtube","instagram"].includes(e.platform))continue;
-  if(!(e.status in LEDGER_RANK))continue;
-  const k=e.post_id+"\0"+e.platform, cur=m.get(k);
-  if(!cur||LEDGER_RANK[e.status]>LEDGER_RANK[cur.status]||
-     (LEDGER_RANK[e.status]===LEDGER_RANK[cur.status]&&!cur.posted_url&&e.posted_url))m.set(k,{...e}); }
+  if(!e||typeof e!=="object"||Array.isArray(e))continue;
+  if(typeof e.post_id!=="string"||!e.post_id.trim())continue;
+  if(!["youtube","instagram"].includes(e.platform))continue;
+  if(typeof e.status!=="string"||!Object.prototype.hasOwnProperty.call(LEDGER_RANK,e.status))continue;
+  const entry={...e,post_id:e.post_id.trim()};
+  const url=entry.posted_url;
+  if(url!==undefined&&url!==null&&!(typeof url==="string"&&!url.trim()))
+   entry.posted_url=(typeof url==="string"&&/^https:\/\//i.test(url.trim()))?url.trim():"";
+  const k=entry.post_id+"\0"+entry.platform, cur=m.get(k);
+  if(!cur||LEDGER_RANK[entry.status]>LEDGER_RANK[cur.status]||
+     (LEDGER_RANK[entry.status]===LEDGER_RANK[cur.status]&&!cur.posted_url&&entry.posted_url))m.set(k,entry); }
  return [...m.values()]; }
 function casRebase(base,local,fresh,notes){
  const b0=base&&typeof base==="object"?base:{};
@@ -1688,6 +2159,7 @@ function casRebase(base,local,fresh,notes){
  for(const key of new Set([...Object.keys(b0),...Object.keys(l0),...Object.keys(f0)])){
   if(key==="generation_jobs"||key==="generationQueue") continue; /* neeche ek saath */
   if(key==="postingLedger"||key==="publishLedger") continue; /* neeche union-merge */
+  if(key==="photoPostSeenHashes") continue; /* neeche union-merge */
   const b=b0[key],loc=l0[key],fre=f0[key];
   if(key==="postingFinalOk"){
    /* Owner wala hamesha: is device par toggle badla ho toh wahi,
@@ -1696,7 +2168,8 @@ function casRebase(base,local,fresh,notes){
    if(!casEq(loc,b)){ if(key in l0) result[key]=casClone(loc); }
    else if(key in f0) result[key]=casClone(fre);
    continue; }
-  if(key==="updatedAt"){ result[key]=String(loc||"")>String(fre||"")?loc:fre; continue; }
+  if(key==="updatedAt"){ const cl=_cleanUpdatedAt(loc),cf=_cleanUpdatedAt(fre);
+   result[key]=cl>cf?cl:cf; continue; }
   if(casEq(loc,b)){ if(key in f0) result[key]=casClone(fre); continue; }
   if(casEq(fre,b)||casEq(loc,fre)){ if(key in l0) result[key]=casClone(loc); continue; }
   /* dono taraf badla, alag-alag */
@@ -1715,8 +2188,11 @@ function casRebase(base,local,fresh,notes){
  const jobSide=s=>{ const seen=new Set(),out=[];
   for(const c of ["generation_jobs","generationQueue"])
    for(const j of Array.isArray(s[c])?s[c]:[]){
-    if(!j||typeof j!=="object"||j.id===undefined||seen.has(String(j.id))) continue;
-    seen.add(String(j.id)); out.push(j); }
+    if(!j||typeof j!=="object"||j.id===undefined) continue;
+    /* Cycle123: dedupe sirf asal string id par — malformed id wala
+       job bacha rahe par asal job ko block na kare. */
+    if(casValidIdItem(j)){ if(seen.has(j.id)) continue; seen.add(j.id); }
+    out.push(j); }
   return out; };
  if(["generation_jobs","generationQueue"].some(k=>k in b0||k in l0||k in f0))
   result.generation_jobs=casMergeIdList(jobSide(b0),jobSide(l0),jobSide(f0),notes,"generation_jobs");
@@ -1724,6 +2200,16 @@ function casRebase(base,local,fresh,notes){
   const legacy=[b0,l0,f0].reduce((n,src)=>n+(src.publishLedger&&typeof src.publishLedger==="object"?Object.keys(src.publishLedger).length:0),0);
   if(legacy) notes.push("publishLedger legacy "+legacy+" key — entry nahi bani, postingLedger hi sach");
   result.postingLedger=mergePostingLedger(b0.postingLedger,l0.postingLedger,f0.postingLedger); }
+ /* Photo-post hashes union: kisi taraf ka hash CAS takkar mein khoye
+    nahi, warna wahi photo dobara novelty pass kar jayegi. Teeno
+    taraf absent ho toh key judti hi nahi. */
+ if(["photoPostSeenHashes"].some(k=>k in b0||k in l0||k in f0)){
+  const seen=new Set(),out=[];
+  for(const side of [b0,l0,f0]){
+   for(const h of Array.isArray(side.photoPostSeenHashes)?side.photoPostSeenHashes:[]){
+    if(typeof h==="string"&&/^[0-9a-f]{64}$/.test(h)&&!seen.has(h)){
+     seen.add(h); out.push(h); } } }
+  result.photoPostSeenHashes=out.slice(-1000); }
  return result; }
 /* Naya token padhe token se sakht aage: ek hi millisecond ki do
    likhaiyon ka token takraye nahi, warna CAS filter purani row par
@@ -1732,6 +2218,30 @@ function casRebase(base,local,fresh,notes){
 function casNextToken(prev){ const p=Date.parse(prev||"");
  const ms=Math.max(Date.now(),Number.isNaN(p)?0:p+1);
  return new Date(ms).toISOString(); }
+/* Cycle120: mgmtSyncBaseline/mgmtSyncBase raw parse hote the —
+   data=[] (array bhi object hai) baseValid=true de deta tha, cloud
+   adopt ruk kar khaali base se rebase hota, cloud edits dab jate;
+   token=123 bhi chal jata tha. Writer hamesha {local,cloud} ISO/""
+   aur {rowId,token string,data plain object} likhta hai. Mercury
+   audit APPROVE (1205 token): kharaab record null = maujooda safe
+   raasta (baseline null -> dono badle; base null -> latest-wins +
+   backup), asal record nahi girta. */
+function loadSyncBaseline(){
+ try{ const b=JSON.parse(localStorage.getItem("mgmtSyncBaseline"));
+  if(!b||typeof b!=="object"||Array.isArray(b))return null;
+  if(typeof b.local!=="string"||typeof b.cloud!=="string")return null;
+  const local=_cleanUpdatedAt(b.local),cloud=_cleanUpdatedAt(b.cloud);
+  if((b.local&&!local)||(b.cloud&&!cloud))return null;
+  return {local,cloud};
+ }catch{ return null; } }
+function loadSyncBase(){
+ try{ const s=JSON.parse(localStorage.getItem("mgmtSyncBase"));
+  if(!s||typeof s!=="object"||Array.isArray(s))return null;
+  if(typeof s.rowId!=="string"||!s.rowId)return null;
+  if(typeof s.token!=="string")return null;
+  if(!s.data||typeof s.data!=="object"||Array.isArray(s.data))return null;
+  return {rowId:s.rowId,token:s.token,data:s.data};
+ }catch{ return null; } }
 function syncNow(){ if(syncPromise) return syncPromise;
  syncPromise=syncOnce().finally(()=>{ syncPromise=null; }); return syncPromise; }
 async function syncOnce(){
@@ -1754,12 +2264,12 @@ async function syncOnce(){
    if(t2){ token=t2; head={...head,Authorization:"Bearer "+t2};
     r=await fetch(url,{...opts,headers:{...head,...(opts.headers||{})}}); } }
   return r; };
- const baseline=(()=>{ try{ return JSON.parse(localStorage.getItem("mgmtSyncBaseline"))||null; }catch{ return null; } })();
+ const baseline=loadSyncBaseline();
  const setBaseline=(local,cloud)=>safeSetSilent("mgmtSyncBaseline",JSON.stringify({local:local||"",cloud:cloud||""}));
  /* Pichhle sync ka cloud snapshot = three-way rebase ka base. Storage
     bhara ho toh purana base rehta hai — purana ancestor bhi sahi merge
     deta hai, sirf zyada field takraav mein aate hain. */
- const baseSnap=(()=>{ try{ return JSON.parse(localStorage.getItem("mgmtSyncBase"))||null; }catch{ return null; } })();
+ const baseSnap=loadSyncBase();
  const setBaseSnap=(rowId,token,data)=>safeSetSilent("mgmtSyncBase",
   JSON.stringify({rowId,token:token||"",data}));
  const backupLocal=side=>rotateBackup(side,db);
@@ -1793,8 +2303,8 @@ async function syncOnce(){
     if(Array.isArray(lr)&&lr.length&&!rowKhaali(lr[0])){ rows=lr; fromLegacy=true; } } }catch{} }
  if(gen!==sessionGen) return;
  const cloudData=rows.length&&!rowKhaali(rows[0])?rows[0].data:null;
- const cloudAt=cloudData?(cloudData.updatedAt||""):"";
- let localAt=db.updatedAt||"";
+ const cloudAt=_cleanUpdatedAt(cloudData&&cloudData.updatedAt);
+ let localAt=_cleanUpdatedAt(db.updatedAt);
  /* Cloud data hai par updatedAt nahi aur local bhi khaali/seed hai toh
     cloud hi asal hai — seed push karke use dabana nahi hai. */
  const cloudBinaSamay=!!cloudData&&!cloudAt&&!localAt;
@@ -2004,7 +2514,20 @@ function sanitizeImport(d){
  const clean=_dropProto(JSON.parse(JSON.stringify(d)));
  clean.postingFinalOk=false;
  const fixPost=p=>{ if(!p||typeof p!=="object")return p;
-  const proof=typeof p.posted_url==="string"&&/^https:\/\//.test(p.posted_url)&&!!p.posted_at&&!isNaN(Date.parse(p.posted_at));
+  /* Cycle102: posted_at=["2026-..."]/2026 Date.parse coercion se proof
+     ban jata tha — purani approval import mein zinda, phir migrate
+     posted_at="" karke saboot mita deta tha. Mercury audit HIGH
+     APPROVE-WITH-TWEAKS; Muse sudhaar: https shart barkarar
+     (safeMediaUrl akela blob/relative bhi deta), status exact STAGES
+     string (ANALYSED asal posted history na ude, ["APPROVED"]/
+     "approved" laundering band), fingerprint/records proof mein nahi
+     (bina-fingerprint asal POSTED history barkarar; malformed ko
+     migrate sentinel/{} karke fail-closed karta hai). */
+  const proof=typeof p.posted_url==="string"&&/^https:\/\//.test(p.posted_url)
+   &&safeMediaUrl(p.posted_url)===p.posted_url
+   &&typeof p.posted_at==="string"&&p.posted_at.trim()!==""
+   &&!isNaN(Date.parse(p.posted_at))
+   &&typeof p.status==="string"&&STAGES.includes(p.status);
   if(!proof){ if(String(p.status||"").toUpperCase()==="APPROVED"||String(p.status||"").toUpperCase()==="POSTED")p.status="READY";
    p.approval_status="";p.approval_fingerprint="";p.approval_records={};p.approved_at="";p.player_checked=false; }
   return p; };
@@ -2090,7 +2613,7 @@ const ACTION_HANDLERS = Object.assign(Object.create(null), {
   togglePostingFinalOk: () => togglePostingFinalOk(),
   sync: () => { const b=document.getElementById('syncBtn'); if(b) b.click(); },
   stepPost: (el) => { const id=el.getAttribute('data-id'); const d=Number(el.getAttribute('data-arg')); if(id&&(d===-1||d===1)) window.stepPost(id,d); },
-  generateForPost: (el) => { const id=el.getAttribute('data-id'); const kind=el.getAttribute('data-arg'); if(id&&['reel','song_reel','thumbnail'].includes(kind)) window.generateForPost(id,kind); },
+  generateForPost: (el) => { const id=el.getAttribute('data-id'); const kind=el.getAttribute('data-arg'); if(id&&['reel','song_reel','thumbnail','photo_post'].includes(kind)) window.generateForPost(id,kind); },
   copyPostPack: (el) => { const id=el.getAttribute('data-id'); if(id) window.copyPostPack(id); },
   delPost: (el) => { const id=el.getAttribute('data-id'); if(id) window.delPost(id); },
   approveDestination: (el) => { const id=el.getAttribute('data-id'); const pl=el.getAttribute('data-arg'); if(id&&['youtube','instagram'].includes(pl)) window.approveDestination(id,pl); },
@@ -2267,14 +2790,38 @@ const QUEUE_KEY = "mgmtWorkQueue";
 /* B3: import/sync se aayi queue bhi saaf hokar hi save/load hogi — id, plan, status sab jaancha hua */
 function sanitizeQueue(q){
  if(!Array.isArray(q)) return [];
- return q.filter(x=>x&&typeof x==="object"&&String(x.text||"").trim()).map(x=>{
-  const item={id:cleanId(x.id),text:String(x.text),status:x.status==="done"?"done":"pending",
-   when:String(x.when||""),ts:Number(x.ts)||0};
-  if(x.kind) item.kind=String(x.kind);
-  if(x.doneWhen) item.doneWhen=String(x.doneWhen);
-  if(x.plan&&typeof x.plan==="object") item.plan={...x.plan,screen:String(x.plan.screen||""),
-   priority:Math.max(0,Math.min(100,Number(x.plan.priority)||0)),
-   test:Array.isArray(x.plan.test)?x.plan.test.map(String):[]};
+ /* Cycle113: queue top-level String()/Number() laundering band —
+    text=["kaam"]/123/{toString} asal kaam, when/kind/doneWhen array/
+    object se asal, ts=["123"]/true/-5/Infinity launder hote the
+    (plan Cycle110 mein band hua tha, top-level bacha tha). Mercury
+    audit APPROVE-WITH-TWEAKS (2583 token): sirf asal string text
+    (khaali nahi, trim nahi — normal jaisa tha waisa), when sirf
+    string, kind/doneWhen sirf non-empty string, ts sirf integer
+    0..MAX_SAFE_INTEGER, array-form item bahar. cleanId pehle se
+    strict hai (Cycle94). */
+ return q.filter(x=>x&&typeof x==="object"&&!Array.isArray(x)&&typeof x.text==="string"&&x.text.trim()).map(x=>{
+  const item={id:cleanId(x.id),text:x.text,status:x.status==="done"?"done":"pending",
+   when:typeof x.when==="string"?x.when:"",
+   ts:(typeof x.ts==="number"&&Number.isInteger(x.ts)&&x.ts>=0&&x.ts<=Number.MAX_SAFE_INTEGER)?x.ts:0};
+  if(typeof x.kind==="string"&&x.kind) item.kind=x.kind;
+  if(typeof x.doneWhen==="string"&&x.doneWhen) item.doneWhen=x.doneWhen;
+  /* Cycle110: plan spread tha — import/sync ki ajnabi key hamesha
+     localStorage mein zinda, array-form plan pass, kaise="string"
+     planFullText ka .map crash karta tha, screen=["Pipeline"]/
+     test=[123] String() se asal ban jate the. Mercury audit
+     APPROVE-WITH-TWEAKS (2567 token): sirf plain-object plan,
+     writer wale 11 field allowlist (naya field jude toh yahan bhi
+     jodo), string field sirf asal string, kaise/test sirf string
+     tatva. Normal plan jaisa tha waisa. */
+  if(x.plan&&typeof x.plan==="object"&&!Array.isArray(x.plan)){
+   const ps=v=>typeof v==="string"?v:"";
+   const pa=v=>Array.isArray(v)?v.filter(s=>typeof s==="string"):[];
+   item.plan={name:ps(x.plan.name),kyun:ps(x.plan.kyun),
+    screen:ps(x.plan.screen),channel:ps(x.plan.channel),
+    kaise:pa(x.plan.kaise),suraksha:ps(x.plan.suraksha),
+    test:pa(x.plan.test),mehnat:ps(x.plan.mehnat),
+    priority:Math.max(0,Math.min(100,Number(x.plan.priority)||0)),
+    priorityLabel:ps(x.plan.priorityLabel),raw:ps(x.plan.raw)}; }
   return item;
  });
 }
@@ -2390,7 +2937,7 @@ function chatReply(text){
 }
 
 /* --- Asal data ke hisaab (koi number hawa se nahi) --- */
-const plainLine = p => `• ${p.title} — ${CHANNELS[p.channel].name}${p.scheduleDate?` • ${p.scheduleDate} ${p.scheduleTime||""}`:" • tareekh nahi"} • ${STAGE_HI[p.status]}${p.rights==="red"?" • rights red":p.rights==="yellow"?" • rights jaanch baaki":""}`;
+const plainLine = p => `• ${p.title} — ${(CHANNELS[p.channel]||{}).name||"channel tay nahi"}${p.scheduleDate?` • ${p.scheduleDate} ${p.scheduleTime||""}`:" • tareekh nahi"} • ${STAGE_HI[p.status]}${p.rights==="red"?" • rights red":p.rights==="yellow"?" • rights jaanch baaki":""}`;
 const ACTIVE = p => !["POSTED","ANALYSED","IMPROVE"].includes(p.status);
 const bySchedule = (a,b)=>(a.scheduleDate+(a.scheduleTime||"")).localeCompare(b.scheduleDate+(b.scheduleTime||""));
 const stagePosts = st =>db.posts.filter(p=>p.status===st);
@@ -2530,7 +3077,7 @@ function ansBriefing(){
  :`Aaj kuch schedule nahi hai — ye sabse badi kami hai.\n`;
  out+=`Approval baaki: ${s.ready.length}${s.ready.length?" ("+s.ready.map(p=>p.title).join(", ")+")":""}\n`;
  out+=`Reply baaki: ${s.replyP.length} • Analysis baaki: ${s.analysisDue.length} • Queue baaki: ${s.queue.length}\n`;
- out+= next?`Agla post: ${next.title} — ${dateLabel(next.scheduleDate)} ${next.scheduleTime||""} (${CHANNELS[next.channel].name})\n`:`Agla post schedule khaali hai.\n`;
+ out+= next?`Agla post: ${next.title} — ${dateLabel(next.scheduleDate)} ${next.scheduleTime||""} (${(CHANNELS[next.channel]||{}).name||"channel tay nahi"})\n`:`Agla post schedule khaali hai.\n`;
  out+=`Pipeline: ${Object.entries(CHANNELS).map(([k,c])=>`${db.posts.filter(p=>p.channel===k&&ACTIVE(p)).length}`).join(" • ")} • Kul views ${(s.totalViews).toLocaleString("en-IN")}\n`;
  if(s.trends.length) out+=`Top trend: ${s.trends[0].topic} (${s.trends[0].score}/10)\n`;
  out+= adv.length?`\nSabse zaroori abhi: ${adv[0]}`:`\nSab saaf hai — koi kaam atka nahi. Nayi reel ki taiyaari karo.`;
@@ -2560,7 +3107,7 @@ function ansDayPlan(){
  if(takraav.length) out+=`\nTakraav chetaavni: ${takraav[0].text}`;
  const bk=backupState();
  if(bk.age===null||bk.age>=7) out+=`\nBackup yaad: ${bk.age===null?"record nahi hai":bk.age+" din purana hai"} — Settings se export kar lo.`;
- out+= next?`\n\nAgla post: ${next.title} — ${dateLabel(next.scheduleDate)} ${next.scheduleTime||""} (${CHANNELS[next.channel].name}, ${STAGE_HI[next.status]}).`
+ out+= next?`\n\nAgla post: ${next.title} — ${dateLabel(next.scheduleDate)} ${next.scheduleTime||""} (${(CHANNELS[next.channel]||{}).name||"channel tay nahi"}, ${STAGE_HI[next.status]}).`
   :`\n\nAgla post schedule khaali hai — pehle ek reel ko tareekh do.`;
  if(adv.length) out+=`\nSabse zaroori [${adv[0].score}]: ${adv[0].text}`;
  if(plus) out+=`\n${plus}`;
@@ -2598,7 +3145,7 @@ function ansNext(k){
  const when=new Date(p.scheduleDate+"T"+(p.scheduleTime||"")+":00");
  const hrs=Math.round((when-new Date())/36e5);
  const bacha=hrs<0?`samay nikal chuka hai, post/approval jaancho`:hrs<1?`1 ghante se kam bacha hai`:hrs<48?`lagbhag ${hrs} ghante bache hain`:`lagbhag ${Math.round(hrs/24)} din bache hain`;
- return `Agla post: ${p.title} (${CHANNELS[p.channel].name})\n${dateLabel(p.scheduleDate)} ${p.scheduleTime||""} • ${STAGE_HI[p.status]} • ${bacha}.`+
+ return `Agla post: ${p.title} (${(CHANNELS[p.channel]||{}).name||"channel tay nahi"})\n${dateLabel(p.scheduleDate)} ${p.scheduleTime||""} • ${STAGE_HI[p.status]} • ${bacha}.`+
  (p.status!=="APPROVED"&&p.status!=="READY"?`\nYe abhi ${STAGE_HI[p.status]} stage par hai — samay par ready karna padega.`:"");
 }
 function ansApproval(){
@@ -2697,7 +3244,7 @@ function ansGaana(){
 function ansReply(){
  const pending=db.replies.filter(r=>r.status==="PENDING");
  if(!pending.length) return "Reply queue khaali hai Naya comment/DM aaye toh Reply tab mein daalo, draft system banayega, bhejna tumhari haan se hoga.";
- return ` ${pending.length} reply baaki hai:\n`+pending.slice(0,6).map(r=>`• ${r.author||"Koi"} (${CHANNELS[r.channel].name}): “${String(r.text||"").slice(0,70)}”${r.draft?" — draft taiyaar":" — draft baaki"}`).join("\n")+
+ return ` ${pending.length} reply baaki hai:\n`+pending.slice(0,6).map(r=>`• ${r.author||"Koi"} (${(CHANNELS[r.channel]||{}).name||"channel tay nahi"}): “${String(r.text||"").slice(0,70)}”${r.draft?" — draft taiyaar":" — draft baaki"}`).join("\n")+
  `\n\nReply tab mein draft jaanch kar bhejo.`;
 }
 function ansTrend(k){
@@ -2806,7 +3353,7 @@ function ansSearchPost(t){
  }
  if(!best||bestScore<Math.min(2,words.length)) return null;
  chatCtx.channel=best.channel;
- return `Mil gayi: ${best.title} (${CHANNELS[best.channel].name})\n`+
+ return `Mil gayi: ${best.title} (${(CHANNELS[best.channel]||{}).name||"channel tay nahi"})\n`+
  `Stage: ${STAGE_HI[best.status]} • ${best.scheduleDate?dateLabel(best.scheduleDate)+" "+(best.scheduleTime||""):"tareekh nahi di"} • Rights: ${best.rights}\n`+
  `Views ${best.views||0} • Like ${best.likes||0} • Comment ${best.comments||0}${best.script?`\nScript: ${best.script}`:""}`;
 }
@@ -2890,12 +3437,7 @@ const AI_ROUTER_CHAIN=[
  {name:"ACE-Step 1.5 Turbo",role:"sirf gaana generation — lyrics se gaya gaana, Hindi (text fallback nahi)",where:"HF token GitHub Secrets mein, ace-song workflow"},
 ];
 const AI_QUEUE_KEY="mgmtAIQueue";
-function sanitizeAIQueue(q){
- if(!Array.isArray(q)) return [];
- return q.filter(x=>x&&typeof x==="object"&&String(x.question||"").trim()).map(x=>({
-  id:cleanId(x.id),question:String(x.question),status:x.status==="answered"?"answered":"pending",
-  when:String(x.when||""),...(x.answer?{answer:String(x.answer)}:{}),...(x.provider?{provider:String(x.provider)}:{})}));
-}
+function sanitizeAIQueue(q){ return _cleanAIQueue(q); }
 const loadAIQueue=()=>{ let local=[]; try{ local=sanitizeAIQueue(JSON.parse(localStorage.getItem(AI_QUEUE_KEY))); }catch{}
  /* Cloud-sync wala db.aiQueue bhi milao — nightly jawab wahi aata hai;
     answered hamesha pending par jeete, duplicate id ek hi rahe. */
@@ -2908,9 +3450,24 @@ const saveAIQueue=q=>{ const clean=sanitizeAIQueue(q).slice(0,50);
  /* db.aiQueue = sync hone wala sach (phone->cloud->nightly->jawab);
     sirf localStorage par sawal nightly tak kabhi nahi pahunchta tha. */
  try{ if(typeof db!=="undefined"&&db){ db.aiQueue=clean; save(); } }catch{} return ok; };
-const aiBackendCfg=()=>{ try{ return JSON.parse(localStorage.getItem("mgmtAIBackend"))||{}; }catch{ return {}; } };
+/* Cycle116: aiBackendCfg laundering band — stored {"url":["https://evil"]}
+   par validBackendUrl ka new URL(array) coercion se sach ho jata tha aur
+   aiRouterAsk fetch(cfg.url) usi pate par sawal+evidence (login ho toh
+   Bearer header ke saath) bhej deta tha. Writer (form, ekmatra) hamesha
+   {url:trimmedString} likhta hai; wahi shape chalega, baaki url="".
+   Mercury audit APPROVE (2072 completion token). */
+/* Live-proof fix 16 Dec: Chotu worker live hai par default URL khaali
+   tha, isliye har device par haath se form bharna padta tha. Kuch
+   stored na ho toh apna worker default; form se khaali save = opt-out
+   barkarar. URL public hai, suraksha worker ke owner-login+CORS se. */
+const CHOTU_BACKEND_DEFAULT="https://channel-manager-chotu.rishabhmishwork.workers.dev";
+const aiBackendCfg=()=>{ try{ const raw=localStorage.getItem("mgmtAIBackend");
+ if(raw===null||raw===undefined) return {url:CHOTU_BACKEND_DEFAULT};
+ const p=JSON.parse(raw);
+ if(!p||typeof p!=="object"||Array.isArray(p)) return {url:""};
+ return {url:typeof p.url==="string"?p.url.trim():""}; }catch{ return {url:""}; } };
 function validBackendUrl(u){
- if(!u) return false;
+ if(typeof u!=="string"||!u.trim()) return false;
  try{ const x=new URL(u);
  return x.protocol==="https:"||((x.hostname==="localhost"||x.hostname==="127.0.0.1")&&x.protocol==="http:");
  }catch{ return false; }
@@ -3053,11 +3610,22 @@ const FEATURES={
 };
 const FLAGS_KEY="mgmtFeatureFlags";
 function sanitizeFlags(d){
- const out={flags:{},kill:!!(d&&d.kill),log:[]};
- if(d&&d.flags&&typeof d.flags==="object")
-  for(const k of Object.keys(FEATURES)) if(k in d.flags) out.flags[k]=!!d.flags[k];
- if(d&&Array.isArray(d.log)) out.log=d.log.filter(l=>l&&typeof l==="object"&&(l.feature==="__kill"||FEATURES[l.feature]))
-  .slice(0,50).map(l=>({when:String(l.when||""),feature:l.feature,from:!!l.from,to:!!l.to,by:String(l.by||"")}));
+ /* Cycle111: !!"false"===true — import/localStorage se kill="false"
+    kill switch CHALU kar deta tha, flag "false" feature chalu rakhta
+    tha, log from="false" rollback ko ON par le jata tha, when/by
+    String-launder hote the. Mercury audit APPROVE-WITH-TWEAKS
+    (2284 token): sirf asal boolean; uska tweak — purana numeric 0
+    OFF hi rahe (drop hota toh default-ON flip ho jata). Writer
+    hamesha boolean/string likhta hai, normal data jaisa tha waisa. */
+ const plain=v=>!!v&&typeof v==="object"&&!Array.isArray(v);
+ const out={flags:{},kill:plain(d)&&d.kill===true,log:[]};
+ if(plain(d)&&plain(d.flags))
+  for(const k of Object.keys(FEATURES)){
+   if(typeof d.flags[k]==="boolean") out.flags[k]=d.flags[k];
+   else if(d.flags[k]===0) out.flags[k]=false; }
+ if(plain(d)&&Array.isArray(d.log)) out.log=d.log.filter(l=>plain(l)&&(l.feature==="__kill"||FEATURES[l.feature]))
+  .slice(0,50).map(l=>({when:typeof l.when==="string"?l.when:"",feature:l.feature,
+   from:l.from===true,to:l.to===true,by:typeof l.by==="string"?l.by:""}));
  return out;
 }
 function loadFlags(){
@@ -3295,13 +3863,40 @@ function featureIntent(raw,t){
 function setSyncState(ok,msg){
  return safeSetSilent("mgmtSyncState",JSON.stringify({ok,msg,when:new Date().toISOString()}));
 }
+/* Cycle118: syncState laundering band — stored ok="false"/["false"]
+   truthy hokar health mein sync-fail chhupa deta tha, "x"/[]/123 par
+   jhoothi sync-fail dikkat aati thi, msg/when object "[object Object]"
+   dikhata tha. Writer (setSyncState, ekmatra) hamesha boolean ok +
+   string msg + ISO when likhta hai; wahi shape chalega, non-boolean
+   ok = haal pata nahi (null), andaze se true/false nahi. Mercury
+   audit APPROVE (2913 token). */
+function loadSyncState(){
+ try{ const s=JSON.parse(localStorage.getItem("mgmtSyncState"));
+ if(!s||typeof s!=="object"||Array.isArray(s)||typeof s.ok!=="boolean") return null;
+ return {ok:s.ok,msg:typeof s.msg==="string"?s.msg:"",when:typeof s.when==="string"?s.when:""};
+ }catch{ return null; }
+}
 let lastHealthFixes=[];
 /* Health repair ka snapshot — repair se pehle wala data, taaki
  "health rollback" (haan ke baad) se wapas liya ja sake. */
 const HEALTH_SNAP_KEY="mgmtHealthSnapshot";
 function loadHealthSnapshot(){
+ /* Cycle114: db=[]/"nakli" truthy hokar pass, fixes=[123,{}] ginati
+    badhate, when={} "[object Object]" dikhata, fixes=[] par bhi
+    rollback data badal deta tha. Mercury audit APPROVE-WITH-TWEAKS
+    (1400 token): plain-object s/db, fixes sirf non-empty asal string
+    (kam se kam 1, writer hamesha >=1 likhta hai), when sirf string.
+    Muse sudhaar: db mein posts/reels array zaroori (khaali db par
+    migrate khaali data dekar rollback se asal data ud jata), ajnabi
+    top-level key bahar. Normal snapshot jaisa tha waisa. */
  try{ const s=JSON.parse(localStorage.getItem(HEALTH_SNAP_KEY));
- if(s&&s.db&&Array.isArray(s.fixes)) return s; }catch{}
+ const plain=v=>!!v&&typeof v==="object"&&!Array.isArray(v);
+ if(!plain(s)||!plain(s.db)||(!Array.isArray(s.db.posts)&&!Array.isArray(s.db.reels))) return null;
+ const fixes=Array.isArray(s.fixes)?s.fixes.filter(f=>typeof f==="string"&&f.trim()):[];
+ if(!fixes.length) return null;
+ return {when:(typeof s.when==="string"&&s.when)?s.when:"pata nahi",fixes,db:s.db,
+  queue:Array.isArray(s.queue)?s.queue:undefined,
+  aiQueue:Array.isArray(s.aiQueue)?s.aiQueue:undefined}; }catch{}
  return null;
 }
 function doHealthRollback(){
@@ -3340,13 +3935,13 @@ function healthCheck(autoFix){
  if(!Array.isArray(db[k])){ if(fix){ db[k]=[]; dbChanged=true; fixed.push(`${k} data kharab tha, khaali list se repair kiya`); }
  else problems.push(` ${k} data kharab hai (list nahi hai)`); }
  }
- if(!db.paused||typeof db.paused!=="object"){ if(fix){ db.paused={}; dbChanged=true; fixed.push("paused setting repair ki"); } }
- if(!db.usage||typeof db.usage!=="object"){ if(fix){ db.usage={}; dbChanged=true; fixed.push("usage ginati repair ki"); } }
+ if(!db.paused||typeof db.paused!=="object"||Array.isArray(db.paused)){ if(fix){ db.paused={}; dbChanged=true; fixed.push("paused setting repair ki"); } }
+ if(!db.usage||typeof db.usage!=="object"||Array.isArray(db.usage)){ if(fix){ db.usage={}; dbChanged=true; fixed.push("usage ginati repair ki"); } }
  if(!Array.isArray(db.nightlyPrompts)){ if(fix){ db.nightlyPrompts=[]; dbChanged=true; fixed.push("nightly pack list repair ki"); } }
  /* Paused mein ajnabi channel / galat value saaf karo (surakshit) */
  if(db.paused&&typeof db.paused==="object") for(const k of Object.keys(db.paused)){
  if(!CHANNELS[k]){ if(fix){ delete db.paused[k]; dbChanged=true; fixed.push(`paused setting se ajnabi channel “${k}” hataya`); } }
- else if(typeof db.paused[k]!=="boolean"&&fix){ db.paused[k]=!!db.paused[k]; dbChanged=true; }
+ else if(typeof db.paused[k]!=="boolean"&&fix){ db.paused[k]=db.paused[k]===true; dbChanged=true; fixed.push(`paused setting “${k}” ki galat value saaf ki`); }
  }
  /* Har post ki jaanch + surakshit repair */
  const seenIds=new Set();
@@ -3371,7 +3966,7 @@ function healthCheck(autoFix){
  }
  if(!["green","yellow","red"].includes(p.rights)){ if(fix){ p.rights="yellow"; dbChanged=true; fixed.push(`“${p.title}” ke rights jaanch-baaki (yellow) par rakhe`); }
  else problems.push(` “${p.title}” ke rights galat hain (${p.rights})`); }
- if(p.platform&&!PLATFORM_HI[p.platform]&&fix){ p.platform=""; dbChanged=true; fixed.push(`“${p.title}” ka platform dono (YouTube+Instagram) par repair kiya`); }
+ if(p.platform&&!PLATFORM_HI[p.platform]&&!p.platform.includes("\0")&&fix){ p.platform=""; dbChanged=true; fixed.push(`“${p.title}” ka platform dono (YouTube+Instagram) par repair kiya`); }
  for(const n of ["views","likes","comments","shares","saves","retention","flops"]){
  /* Number string mein pada ho ("1200") toh number bana do — data wahi, roop sahi */
  if(typeof p[n]==="string"&&p[n].trim()!==""&&Number.isFinite(Number(p[n]))&&fix){
@@ -3413,12 +4008,13 @@ function healthCheck(autoFix){
  if(r.status&&!["PENDING","DONE","SENT"].includes(r.status)) problems.push(`Ek reply ka status galat hai (${r.status}) — jaanch karo, main andaze se nahi badlunga`);
  }
  for(const sh of db.shayari||[]){
- if(sh.used!==truthyUsed(sh.used)&&fix){ sh.used=truthyUsed(sh.used); dbChanged=true; fixed.push("Shayari ka used nishan sahi kiya (\"false\" matlab unused)"); }
+ if(sh.used!==_cleanUsedField(sh.used)&&fix){ sh.used=_cleanUsedField(sh.used); dbChanged=true; fixed.push("Shayari ka used nishan sahi kiya (\"false\" matlab unused, kharab saboot par used)"); }
  if(cleanId(sh.id)!==sh.id&&fix){ sh.id=cleanId(sh.id); dbChanged=true; fixed.push("Ek shayari ki kharab id nayi banayi"); }
  if(typeof sh.mood==="string"&&sh.mood!==sh.mood.trim().toLowerCase()&&fix){ sh.mood=sh.mood.trim().toLowerCase(); dbChanged=true; }
  }
  const trendSeen=new Map(); let trendChanged=false;
  for(const tr of db.trends||[]){
+ if(!CHANNELS[tr.channel]) problems.push(`Ek trend ka channel galat hai (${tr.channel}) — list mein nahi dikhega, andaze se nahi badlunga`);
  if(cleanId(tr.id)!==tr.id&&fix){ tr.id=cleanId(tr.id); trendChanged=true; fixed.push("Ek trend ki kharab id nayi banayi"); }
  if(typeof tr.score==="string"&&Number.isFinite(Number(tr.score))&&fix){ tr.score=Number(tr.score); trendChanged=true; }
  if(Number.isFinite(tr.score)&&(tr.score<0||tr.score>10)&&fix){ tr.score=Math.max(0,Math.min(10,tr.score)); trendChanged=true; fixed.push(`Trend “${tr.topic}” ka score 0-10 ke andar roka (${tr.score})`); }
@@ -3492,9 +4088,9 @@ function healthCheck(autoFix){
  }
  /* Sync haal */
  const cloud=cloudCfg();
- let syncState=null; try{ syncState=JSON.parse(localStorage.getItem("mgmtSyncState")); }catch{}
+ const syncState=loadSyncState();
  if(!(authCfg()&&authCfg().access_token)) problems.push("Cloud login nahi hai — sync nahi chalega, Settings mein Cloud login karo; data device par surakshit hai");
- else if(syncState&&!syncState.ok) problems.push(`Sync fail hua tha (${syncState.msg||"galti"}, ${String(syncState.when||"").slice(0,16).replace("T"," ")}) — net jaanch kar Sync dabao, data device par surakshit hai`);
+ else if(syncState&&!syncState.ok) problems.push(`Sync fail hua tha (${syncState.msg||"galti"}, ${syncState.when.slice(0,16).replace("T"," ")}) — net jaanch kar Sync dabao, data device par surakshit hai`);
  if(dbChanged&&fix) save();
  if(fixed.length) lastHealthFixes=fixed;
  lastHealthProblems=problems;
@@ -3668,7 +4264,7 @@ function findConflicts(){
    next:"kuch agle khaali din par le jao, roz ka kram zyada kaam karta hai"}); }
  for(const p of act){
   if(db.paused[p.channel]&&p.scheduleDate>=today())
-   out.push({score:78,text:`Ruke channel par schedule: “${p.title}” (${CHANNELS[p.channel].name} ruka hai, ${dateLabel(p.scheduleDate)} ${p.scheduleTime||""})`,
+   out.push({score:78,text:`Ruke channel par schedule: “${p.title}” (${(CHANNELS[p.channel]||{}).name||"channel tay nahi"} ruka hai, ${dateLabel(p.scheduleDate)} ${p.scheduleTime||""})`,
     next:"channel chalu karo ya tareekh aage badhao"});
   if(["READY","APPROVED"].includes(p.status)&&p.rights==="red")
    out.push({score:90,text:`Rights red par ${STAGE_HI[p.status]}: “${p.title}” — ye post nahi hogi`,
@@ -3807,8 +4403,26 @@ function ansQuota(){
 }
 
 /* --- Backup yaad --- */
+/* Cycle119: mgmtLastBackup laundering band — stored "2099-01-01..."
+   par age negative hokar "Backup taza hai, fikar nahi" jhooth bolta
+   tha, aaj ki tareekh+junk bhi fresh ginata tha, "x" par "null din
+   pehle" dikhta tha. Writer (export, ekmatra) hamesha
+   new Date().toISOString() likhta hai; wahi exact shape + asal
+   calendar date (round-trip) + bhavishya nahi (24 ghante clock-skew
+   chhoot — ghadi aage karke backup liya, phir sahi ki, toh asal
+   backup jhootha invalid na ho; Mercury audit APPROVE-WITH-TWEAKS
+   1857 token) chalega, baaki null = record nahi, chetaavni dikhegi. */
+function loadLastBackup(){
+ try{ const v=localStorage.getItem("mgmtLastBackup");
+  if(typeof v!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v)) return null;
+  const ms=Date.parse(v);
+  if(!Number.isFinite(ms)||new Date(ms).toISOString()!==v) return null;
+  if(ms>Date.now()+24*60*60*1000) return null;
+  return v; }catch{}
+ return null;
+}
 function backupState(){
- let last=null; try{ last=localStorage.getItem("mgmtLastBackup"); }catch{}
+ const last=loadLastBackup();
  const age=last?_ageDays(String(last).slice(0,10)):null;
  let bytes=0; try{ bytes=(localStorage.getItem("mgmtAppV1")||"").length; }catch{}
  return {last,age,bytes};
@@ -3871,9 +4485,26 @@ function applyFillDays(assignments){
    `\nPost nahi hua hai, sirf schedule laga hai. Wapas lena ho toh “schedule wapas lo” bolo.`
   :`Kuch nahi laga — woh reel ab pipeline mein us haal mein nahi hai. “Khaali din” bolkar naya plan banao.`;
 }
+/* Cycle117: schedule-undo laundering band — stored changes bina jaanch
+   laut-te the: prevDate object/array seedha post.scheduleDate/Time mein
+   ghus jata tha (save ke saath db mein), null entry par doScheduleUndo
+   crash hokar record hamesha atka rehta tha, aur junk entry bhi confirm
+   ginati mein judti thi. Writer (applyFillDays, ekmatra) hamesha
+   {when,changes:[{id,date,prevDate,prevTime}]} string shape likhta hai;
+   wahi chalega, malformed entry gir jayegi (blank nahi — asal purani
+   tareekh andaze se mitana nahi). Mercury audit APPROVE (2938 token). */
 function loadScheduleUndo(){
  try{ const u=JSON.parse(localStorage.getItem("mgmtScheduleUndo"));
-  if(u&&Array.isArray(u.changes)&&u.changes.length) return u; }catch{}
+  if(!u||typeof u!=="object"||Array.isArray(u)||!Array.isArray(u.changes)) return null;
+  const kept=u.changes.filter(a=>a&&typeof a==="object"&&!Array.isArray(a)
+   &&typeof a.id==="string"&&a.id
+   &&typeof a.date==="string"&&a.date&&_cleanScheduleDate(a.date)===a.date
+   &&(a.prevDate===undefined||a.prevDate===""||_cleanScheduleDate(a.prevDate)===a.prevDate)
+   &&(a.prevTime===undefined||a.prevTime===""||_cleanScheduleTime(a.prevTime)===a.prevTime));
+  if(!kept.length) return null;
+  return {when:typeof u.when==="string"?u.when:"",
+   changes:kept.map(a=>({id:a.id,date:a.date,prevDate:a.prevDate||"",prevTime:a.prevTime||""}))};
+ }catch{}
  return null;
 }
 function doScheduleUndo(){
@@ -4029,7 +4660,7 @@ function botAnswer(raw){
  if(has("kahan hai","kidhar hai","kahan gayi","kahan gaya","status kya","kis stage")){
   const words=t.split(/\s+/).filter(w=>w.length>3&&!["kahan","kidhar","wali","wala","reel","video","post","status","stage"].includes(w));
   const hit=db.posts.map(x=>({x,n:words.filter(w=>normText(x.title).includes(w)).length})).filter(o=>o.n>=1).sort((a,b)=>b.n-a.n)[0];
-  if(hit) return remember("search",`"${hit.x.title}" — ${CHANNELS[hit.x.channel].name}, abhi ${STAGE_HI[hit.x.status]} stage mein hai${hit.x.scheduleDate?`, schedule ${hit.x.scheduleDate} ${hit.x.scheduleTime||""}`:", schedule abhi nahi laga"}. Rights: ${hit.x.rights}.`);
+  if(hit) return remember("search",`"${hit.x.title}" — ${(CHANNELS[hit.x.channel]||{}).name||"channel tay nahi"}, abhi ${STAGE_HI[hit.x.status]} stage mein hai${hit.x.scheduleDate?`, schedule ${hit.x.scheduleDate} ${hit.x.scheduleTime||""}`:", schedule abhi nahi laga"}. Rights: ${hit.x.rights}.`);
   if(has("reel","video","post")) return remember("search","Is naam ka koi post pipeline mein nahi mila. Title ke sahi shabd bolo, main dhoondh dunga.");
  }
  /* Khaas topic pehle — "gaana kab dalega"gaana hai, agla-post nahi */

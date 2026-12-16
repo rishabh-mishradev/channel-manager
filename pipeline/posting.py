@@ -1960,5 +1960,102 @@ def wiring_status(state=None):
     return {"secrets_present": secrets_present, "posting_allowed": allowed, "gate_note": why}
 
 
+
+def ig_post_photo(channel, image_url, caption, opener=None, today=None,
+                  state=None, sleep=time.sleep, poll_interval=10,
+                  poll_timeout=600):
+    """IG photo post (Cycle58, 16 Dec): ig_post_reel wala hi safety
+    pattern — gate band = dry-run, network zero; token gate khulne
+    ke baad hi. Container: image_url + caption (REELS nahi)."""
+    _check_channel(channel)
+    if opener is not None and not callable(opener):
+        return {"error": "opener must be callable"}
+    if caption is None:
+        caption = ""
+    if not isinstance(caption, str):
+        return {"error": "caption must be a string"}
+    _merr, _clean = _metadata_gate("instagram", channel, caption)
+    if _merr:
+        return _merr
+    caption = _clean.get("caption") or caption
+    if not isinstance(image_url, str) or not image_url.strip():
+        return {"error": "image_url must be a non-empty string"}
+    poll_err = _ig_validate_poll(poll_interval, poll_timeout)
+    if poll_err:
+        return {"error": poll_err}
+    if not callable(sleep):
+        return {"error": "sleep must be callable"}
+    uid = IG_USER_ID.get(channel)
+    if not isinstance(uid, str) or not uid.strip():
+        return {"error": "IG user id missing for channel"}
+    container = {"image_url": image_url, "caption": caption}
+    _pb = _pending_block(channel, "instagram")
+    if _pb:
+        _pb.update(ig_user_id=uid, container_payload=container)
+        return _pb
+    url_check = _ig_validate_url(image_url)
+    allowed, why = posting_gate(today=today, state=state)
+    if not allowed:
+        return {"dry_run": True, "platform": "instagram",
+                "channel": channel, "ig_user_id": uid,
+                "container_payload": container,
+                "publish_payload": {"creation_id": "<container_id>"},
+                "url_ok": url_check["ok"],
+                "url_problems": url_check["problems"],
+                "plan": "photo container -> status_code FINISHED intezaar "
+                        "-> media_publish",
+                "note": why}
+    if not url_check["ok"]:
+        return {"error": "image_url Meta ke kaam ka nahi: "
+                         + "; ".join(url_check["problems"])}
+    token = os.environ.get(f"IG_TOKEN_{channel.upper()}", "")
+    if not token or not token.strip():
+        return {"error": f"IG_TOKEN_{channel.upper()} nahi — GitHub Secrets jaancho"}
+    call = opener if opener is not None else _request
+    try:
+        c = call(f"{GRAPH}/{uid}/media", data={**container, "access_token": token})
+    except Exception:
+        return {"error": "IG container creation request failed"}
+    if not isinstance(c, dict):
+        return {"error": "IG container creation returned malformed response"}
+    container_id = c.get("id")
+    if not isinstance(container_id, str) or not container_id.strip():
+        return {"error": "IG container creation returned invalid id"}
+    ok, wajah = _ig_wait_finished(container_id, token, call, sleep,
+                                  poll_interval, poll_timeout)
+    if not ok:
+        return {"error": wajah, "container_id": container_id}
+    pub = _ig_publish(uid, container_id, token, call)
+    if "error" in pub:
+        return pub
+    return {"dry_run": False, "platform": "instagram", "channel": channel,
+            "container_id": container_id, "media_id": pub["media_id"]}
+
+
+def post_approved_item(item, opener=None, today=None, state=None):
+    """Kind dispatcher (Cycle58): photo_post -> ig_post_photo.
+    Reel/video abhi routed nahi (purana caller guess nahi karenge).
+    Kabhi raise nahi — hamesha dict."""
+    if not isinstance(item, dict):
+        return {"error": "malformed_item: item dict chahiye"}
+    kind = item.get("kind")
+    if not isinstance(kind, str) or not kind:
+        return {"error": "malformed_item: kind missing"}
+    if kind == "photo_post":
+        channel = item.get("channel")
+        if channel not in CHANNELS:
+            return {"error": "malformed_item: channel galat"}
+        media_url = item.get("media_url")
+        if not isinstance(media_url, str) or not media_url.startswith("https://"):
+            return {"error": "invalid_media_url: https media_url chahiye"}
+        caption = item.get("caption") or item.get("title") or ""
+        if not isinstance(caption, str):
+            return {"error": "malformed_item: caption string chahiye"}
+        return ig_post_photo(channel, media_url, caption,
+                             opener=opener, today=today, state=state)
+    if kind in ("reel", "video"):
+        return {"error": f"not_routed: kind '{kind}' abhi dispatcher mein nahi"}
+    return {"error": f"unknown_kind: '{kind}'"}
+
 if __name__ == "__main__":
     print(json.dumps(wiring_status(), ensure_ascii=False, indent=2))

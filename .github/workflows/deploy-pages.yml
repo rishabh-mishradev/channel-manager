@@ -154,7 +154,7 @@ jobs:
             if [ "$ok" != "1" ]; then echo "::error::Live $f deploy copy se nahi mila"; exit 1; fi
           done
           expected_html=$(sha256sum "deploy/index.html" | awk '{print $1}')
-          code_html=$(curl -s --max-time 30 -o /tmp/live_html -w "%{http_code}" "https://channel-manager-rishabh.pages.dev/?cb=$GITHUB_SHA") || code_html=000
+          code_html=$(curl -s --max-time 30 -o /tmp/live_html -w "%{http_code}" "https://channel-manager-rishabh.pages.dev/index.html?cb=$GITHUB_SHA") || code_html=000
           if [ "$code_html" = "200" ]; then
             live_html=$(sha256sum /tmp/live_html | awk '{print $1}')
             if [ "$live_html" = "$expected_html" ]; then
@@ -167,7 +167,7 @@ jobs:
           fi
           csp_ok=0
           for attempt in 1 2 3 4 5 6; do
-            if curl -sI --max-time 30 "https://channel-manager-rishabh.pages.dev/?cb=$GITHUB_SHA" -o /tmp/live_headers; then
+            if curl -sI --max-time 30 "https://channel-manager-rishabh.pages.dev/index.html?cb=$GITHUB_SHA" -o /tmp/live_headers; then
               if grep -qi '^content-security-policy:' /tmp/live_headers && grep -qi '^x-content-type-options:[[:space:]]*nosniff' /tmp/live_headers; then
                 echo "Live CSP + nosniff headers mil gaye (_headers lagu hai)"
                 csp_ok=1

@@ -1,0 +1,431 @@
+# Mercury Defect-4 gate draft — nightly_pack.py (15 Dec 2026, 07:50 IST jaanch)
+
+Poori file replacement draft. Asal pipeline mein apply abhi NAHI hua.
+Probe: Muse ke 38 case asal copy par PASS (happy 3-channel/usage/history, topics/today/use_llm strict, malformed history/hook_history/analytics sanitize, hook_scores finite, hook/generate blocked isolation, section isolation, secret scrub, history symlink/atomic save).
+Mercury chook: pehla draft TOPICS define karna bhool gaya (NameError) — corrected micro-round ne USAGE_NAMES/caps hi bigaad diye, reject; Muse ki 1 safai (TOPICS line jodi) ke baad 38/38 PASS. Kul 12,586 token (11,412 + 1,174).
+Agla gap: dynamic_prompt_engine/hook_rotation.
+
+```python
+"""Nightly pack — GitHub Actions cron output, app Settings se import.
+
+Key sirf GitHub Secrets mein (GROQ_API_KEY/GEMINI_API_KEY aadi); browser
+mein key kabhi nahi. Pack mein trend + teenon channel ke dynamic prompt
++ analytics haalat + asal API ginati. App ise import karke pipeline
+idea banati hai. Render bhaari kaam yahan nahi (2,000 minute/mahina limit).
+
+Dedupe + hook rotation (14 Dec fix): pehle topic bhi pakka tha, seed bhi
+topic+channel se pakka, hook history kabhi pass hi nahi hoti thi aur
+prompt_history.json CI runner par persist nahi hoti (repo mein commit
+wapas nahi jata) — matlab har raat wahi prompt, wahi hook. Ab:
+- history/hook_history bahar se aati hai (nightly_run Supabase state se
+  deta hai; wahi asal jagah hai jo raat-dar-raat bachi rehti hai),
+- har channel ka hook hook_rotation se history ke saath chuna jata hai
+  aur prompt ke andar jata hai (hash bhi badalta hai),
+- seed mein tareekh hai, aur repeat hash par engine seed badal kar
+  naya combo dhoondhta hai (dynamic_prompt_engine.generate),
+- pack apni updated promptHistory/hookHistory saath le jata hai taaki
+  merge use state mein likh sake. Bina Supabase ke ye history sirf
+  pack artifact mein rahegi — agle CI run ko woh nahi milegi, ye
+  seema pack ke historyNote mein saaf likhti hai.
+"""
+import datetime
+import json
+import math
+import os
+import tempfile
+
+from analytics_api import pull_all, winner_flop
+from comment_dm_engine import nightly_reply_drafts
+from dynamic_prompt_engine import generate
+from hook_rotation import next_hook
+from official_trends import collect
+from checklist_ops import ops_report
+
+USAGE_NAMES = {"groq": "Groq", "gemini": "Gemini", "nvidia-nemotron": "NVIDIA"}
+HISTORY_CAP = 500
+HOOK_HISTORY_CAP = 60
+TOPICS = {"snap": "shayari intezaar", "ramtech": "cafe QR ordering demo", "editing": "wedding before after"}
+
+_KNOWN_CHANNELS = {"snap", "ramtech", "editing"}
+_GENERIC_ERR = "operation failed"
+
+
+def _valid_hash(s):
+    if not isinstance(s, str) or not (1 <= len(s) <= 128):
+        return False
+    return not any(ord(c) < 32 or ord(c) == 127 for c in s)
+
+
+def _sanitize_hash_list(items, cap):
+    if items is None or not isinstance(items, (list, tuple)):
+        return []
+    out = []
+    seen = set()
+    for item in items:
+        if _valid_hash(item) and item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out[-cap:]
+
+
+def _history_hashes():
+    """90-din anti-repeat: prompt_history.json (repo mein, sirf hash)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompt_history.json")
+    try:
+        if os.path.islink(path):
+            return []
+        if os.path.getsize(path) > 1_000_000:
+            return []
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            return []
+        return _sanitize_hash_list(data.get("hashes"), HISTORY_CAP)
+    except Exception:
+        return []
+
+
+def _save_history(hashes):
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompt_history.json")
+    clean = _sanitize_hash_list(hashes, HISTORY_CAP)
+    try:
+        if os.path.islink(path):
+            return
+        directory = os.path.dirname(path) or "."
+        fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=".prompt_history.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump({"hashes": clean}, f, ensure_ascii=False)
+            os.replace(tmp_path, path)
+        except Exception:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
+    except Exception:
+        pass
+
+
+def _hook_scores(rows):
+    """Analytics rows mein hook_id ho tabhi winner-hook wazan milega."""
+    if rows is None or not isinstance(rows, (list, tuple)):
+        return None
+    scores = {}
+
+    def _num(val):
+        if isinstance(val, bool):
+            return 0.0
+        if isinstance(val, (int, float)):
+            try:
+                num = float(val)
+            except Exception:
+                return 0.0
+            if not math.isfinite(num) or num < 0:
+                return 0.0
+            return min(num, 1e12)
+        return 0.0
+
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        hid = r.get("hook_id")
+        if not _valid_hash(hid):
+            continue
+        views = _num(r.get("views"))
+        shares = _num(r.get("shares"))
+        saves = _num(r.get("saves"))
+        scores[hid] = scores.get(hid, 0) + views + 20 * shares + 20 * saves
+    return scores or None
+
+
+def _sensitive_values():
+    vals = []
+    for name, value in os.environ.items():
+        upper = name.upper()
+        if any(seg in upper for seg in ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")):
+            if isinstance(value, str) and len(value) >= 8:
+                vals.append(value)
+    return vals
+
+
+def _scrub(obj, sensitive, depth=0):
+    if depth > 12:
+        return "[redacted]"
+    if obj is None:
+        return None
+    if isinstance(obj, float):
+        if not math.isfinite(obj):
+            return None
+        return obj
+    if isinstance(obj, (bool, int)):
+        return obj
+    if isinstance(obj, str):
+        text = obj[:50000]
+        for secret in sensitive:
+            if secret in text:
+                text = text.replace(secret, "[redacted]")
+        return text
+    if isinstance(obj, list):
+        result = []
+        for item in obj[:5000]:
+            result.append(_scrub(item, sensitive, depth + 1))
+        return result
+    if isinstance(obj, dict):
+        result = {}
+        count = 0
+        for key, value in obj.items():
+            if count >= 1000:
+                break
+            count += 1
+            if isinstance(key, str):
+                safe_key = key
+                for secret in sensitive:
+                    if secret in safe_key:
+                        safe_key = safe_key.replace(secret, "[redacted]")
+            else:
+                safe_key = _scrub(key, sensitive, depth + 1)
+            result[safe_key] = _scrub(value, sensitive, depth + 1)
+        return result
+    # fallback non-JSON -> scrubbed string
+    text = str(obj)[:50000]
+    for secret in sensitive:
+        if secret in text:
+            text = text.replace(secret, "[redacted]")
+    return text
+
+
+def build_pack(history=None, hook_history=None, topics=None, today=None,
+               analytics=None, use_llm=True, history_source=None, posts=None):
+    """history: pichhle prompt hash (purana->naya). hook_history:
+    {channel: [hook_id...]}. Dono nightly_run state se deta hai;
+    na milein toh repo-file fallback (local) / khaali hook history."""
+    # --- validate topics ---
+    if topics is None or topics == {}:
+        topics = TOPICS.copy()
+    elif not isinstance(topics, dict):
+        raise ValueError(_GENERIC_ERR)
+    else:
+        for ch in topics:
+            if ch not in _KNOWN_CHANNELS:
+                raise ValueError(_GENERIC_ERR)
+            t = topics[ch]
+            if not isinstance(t, str) or not t.strip() or len(t) > 200:
+                raise ValueError(_GENERIC_ERR)
+            if any(ord(c) < 32 or ord(c) == 127 for c in t):
+                raise ValueError(_GENERIC_ERR)
+
+    # --- validate today ---
+    if today is None:
+        today = datetime.date.today().isoformat()
+    elif isinstance(today, datetime.date) and not isinstance(today, datetime.datetime):
+        today = today.isoformat()
+    elif isinstance(today, str):
+        try:
+            parsed = datetime.date.fromisoformat(today)
+        except ValueError:
+            raise ValueError(_GENERIC_ERR)
+        if parsed.isoformat() != today:
+            raise ValueError(_GENERIC_ERR)
+    else:
+        raise ValueError(_GENERIC_ERR)
+
+    # --- validate use_llm ---
+    if not isinstance(use_llm, bool):
+        raise ValueError(_GENERIC_ERR)
+
+    # --- history ---
+    provided_history = history is not None
+    if history is None:
+        history = _history_hashes()
+    elif isinstance(history, (list, tuple)):
+        history = _sanitize_hash_list(history, HISTORY_CAP)
+    else:
+        history = []
+
+    # --- hook_history ---
+    provided_hook_history = hook_history is not None
+    if hook_history is None or not isinstance(hook_history, dict):
+        hook_history = {}
+    hook_clean = {}
+    for ch in topics:
+        val = hook_history.get(ch)
+        if isinstance(val, (list, tuple)):
+            hook_clean[ch] = _sanitize_hash_list(val, HOOK_HISTORY_CAP)
+        else:
+            hook_clean[ch] = []
+
+    # --- analytics ---
+    if analytics is None:
+        try:
+            analytics = pull_all(days=14, posts=posts if isinstance(posts, (list, tuple)) else None)
+        except Exception:
+            analytics = {"error": _GENERIC_ERR}
+        if not isinstance(analytics, dict):
+            analytics = {"error": _GENERIC_ERR}
+
+    rows = []
+    if isinstance(analytics, dict):
+        if isinstance(analytics.get("rows"), list):
+            rows = analytics["rows"]
+        elif isinstance(analytics.get("youtube_videos"), dict) and isinstance(analytics["youtube_videos"].get("rows"), list):
+            rows = analytics["youtube_videos"]["rows"]
+    score_rows = [r for r in rows if isinstance(r, dict)][:5000]
+    scores = _hook_scores(score_rows)
+
+    from_state = provided_history or provided_hook_history
+
+    now_utc = datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+    prompts = []
+    hooks = {}
+    usage = {}
+
+    for channel, topic in topics.items():
+        blocked = False
+        hook = {}
+
+        try:
+            candidate = next_hook(channel, topic, history=hook_clean[channel],
+                                  analytics=scores, seed=f"{today}:{channel}")
+        except Exception:
+            candidate = None
+
+        if not isinstance(candidate, dict):
+            blocked = True
+        else:
+            hook_id = candidate.get("hook_id")
+            if not _valid_hash(hook_id):
+                blocked = True
+            elif "channel" in candidate and candidate.get("channel") != channel:
+                blocked = True
+            else:
+                hook = candidate
+
+        if blocked:
+            prompts.append({"channel": channel, "topic": topic, "status": "blocked",
+                            "error": _GENERIC_ERR, "hook": {}})
+            hooks[channel] = {}
+            continue
+
+        hooks[channel] = hook
+
+        try:
+            result = generate(channel, topic, analytics=rows, history=history,
+                              seed=f"{today}:{channel}:{topic}", hook=hook,
+                              use_llm=use_llm)
+        except Exception:
+            result = None
+
+        if not isinstance(result, dict):
+            prompts.append({"channel": channel, "topic": topic, "status": "blocked",
+                            "error": _GENERIC_ERR, "hook": hook})
+            continue
+
+        result["hook"] = hook
+        prompts.append(result)
+
+        h = result.get("hash")
+        repeat = result.get("repeat_90d")
+        if _valid_hash(h) and repeat is not True:
+            history.append(h)
+            hook_clean[channel].append(hook["hook_id"])
+
+        src = result.get("source")
+        if isinstance(src, str) and src in USAGE_NAMES:
+            name = USAGE_NAMES[src]
+            if name not in usage:
+                usage[name] = {"calls": 0, "last": now_utc}
+            usage[name]["calls"] += 1
+            usage[name]["last"] = now_utc
+
+    history = list(dict.fromkeys(history))[-HISTORY_CAP:]
+    hook_clean = {ch: h[-HOOK_HISTORY_CAP:] for ch, h in hook_clean.items()}
+
+    if not from_state:
+        _save_history(history)
+
+    trends = []
+    trends_error = None
+    try:
+        t = collect()
+        if not isinstance(t, list):
+            trends_error = _GENERIC_ERR
+            trends = []
+        else:
+            trends = t
+    except Exception:
+        trends_error = _GENERIC_ERR
+        trends = []
+
+    reply_drafts = []
+    reply_status = {"ok": False, "error": _GENERIC_ERR}
+    try:
+        result = nightly_reply_drafts()
+        if isinstance(result, tuple) and len(result) == 2 and isinstance(result[0], list) and isinstance(result[1], dict):
+            reply_drafts, reply_status = result
+    except Exception:
+        pass
+
+    try:
+        wf = winner_flop(rows)
+        if not isinstance(wf, dict):
+            wf = {"enough_data": False, "rows": len(rows), "note": _GENERIC_ERR}
+    except Exception:
+        wf = {"enough_data": False, "rows": len(rows), "note": _GENERIC_ERR}
+
+    try:
+        ops = ops_report(topics, analytics_rows=rows, hooks=hooks)
+        if not isinstance(ops, dict):
+            ops = {"plans": [], "error": _GENERIC_ERR}
+    except Exception:
+        ops = {"plans": [], "error": _GENERIC_ERR}
+
+    try:
+        from posting import wiring_status
+        post_status = wiring_status()
+        if not isinstance(post_status, dict):
+            post_status = {"error": _GENERIC_ERR}
+    except Exception:
+        post_status = {"error": _GENERIC_ERR}
+
+    if history_source not in ("supabase-state", "repo-file-local"):
+        history_source = "supabase-state" if from_state else "repo-file-local"
+
+    if from_state:
+        history_note = ("history Supabase state se aayi aur wahi wapas likhi "
+                        "jayegi — dedupe/hook rotation raat-dar-raat chalega")
+    else:
+        history_note = ("Supabase state nahi mila — history sirf is pack/"
+                        "repo-file mein hai, agla CI run use nahi dekhega; "
+                        "dedupe tabhi pakka hoga jab SUPABASE secrets lagein")
+
+    pack = {
+        "built": now_utc,
+        "trends": trends,
+        "prompts": prompts,
+        "replyDrafts": reply_drafts,
+        "replyStatus": reply_status,
+        "analytics": analytics,
+        "winnerFlop": wf,
+        "usage": usage,
+        "checklistOps": ops,
+        "posting": post_status,
+        "promptHistory": history,
+        "hookHistory": hook_clean,
+        "historySource": history_source,
+        "historyNote": history_note,
+        "note": "key GitHub Secrets mein hai; ye pack bina key ke hai",
+    }
+
+    if trends_error:
+        pack["trendsError"] = trends_error
+    if "error" in analytics:
+        pack["analyticsError"] = _GENERIC_ERR
+
+    return _scrub(pack, _sensitive_values())
+
+
+if __name__ == "__main__":
+    print(json.dumps(build_pack(), ensure_ascii=False, indent=2))
+```

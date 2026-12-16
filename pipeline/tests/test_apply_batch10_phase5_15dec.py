@@ -85,7 +85,10 @@ class Batch10(unittest.TestCase):
         root=os.path.join(os.path.dirname(__file__),"..","..")
         app=open(os.path.join(root,"app.js"),encoding="utf-8").read()
         self.assertIn("17 Dec 2026 IST se pehle band",app)
-        self.assertNotIn("16 Dec",app)
+        # Purana taala-text 16 Dec tha; ab comment mein 16 Dec tareekh
+        # aati hai, isliye sirf taale wala purana jumla band hai.
+        self.assertNotIn("16 Dec 2026 IST se pehle band",app)
+        self.assertNotIn("posting 16 Dec",app)
         self.assertIn("WaitingForVocalReview",app)
         self.assertIn("songPackageHTML",app)
 

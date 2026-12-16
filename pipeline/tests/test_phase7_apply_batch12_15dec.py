@@ -158,11 +158,15 @@ def bad_persist(state):
 plans = gj.posting_plans(st6, today=datetime.datetime(2026, 12, 17, 19, 30),
                          poster={"yt": yt, "ig": ig, "download": dl},
                          persist=bad_persist)
-check("persist fail poster zero + attempting barkarar",
+# Cycle69 faisla: attempting-persist fail par ledger "failed" revert
+# (poster zero, duplicate risk nahi; attempting bacha toh post hamesha atka)
+check("persist fail poster zero + ledger failed revert",
       calls == {"yt": 0, "ig": 0}
       and plans[0]["youtube"]["status"] == "blocked"
-      and any(e["status"] == "attempting"
-              for e in st6["postingLedger"]))
+      and any(e["status"] == "failed"
+              for e in st6["postingLedger"])
+      and not any(e["status"] == "attempting"
+                  for e in st6["postingLedger"]))
 
 # 9 dry-run pehle jaisa: taale band poster zero, ledger attempting nahi
 os.environ["POSTING_ENABLED"] = "false"

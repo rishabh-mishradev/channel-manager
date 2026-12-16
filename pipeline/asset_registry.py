@@ -672,3 +672,262 @@ def sync_state_remote(state, env=None, opener=None):
             err = r.get("error") or r.get("status") or "unknown"
             out["errors"].append(_cap_text(str(err)))
     return out
+
+
+# ------------------------------------------------- rights evidence journal
+# Batch28 (15 Dec Mercury draft, asal code se sudhra): registry mein
+# rights sirf free-form label tha ('own-generated'/'green'/'yellow'),
+# exact asset se bandha verifiable evidence trail kahin nahi tha.
+# Draft ki invented cheezein yahan NAHI: koi public.rights_journal
+# DB table nahi (schema.sql mein hai hi nahi, DDL banana invent
+# hota), koi .rights.json file path nahi (storage root codebase
+# mein kahin tay nahi), insert_remote par wiring nahi (woh DB sync
+# hai, wahan rokne se state/DB alag ho jayenge). Asal pattern wahi
+# hai jo registry khud istemal karta hai: state dict ke andar
+# append-only list (state["rightsJournal"]), hash-chain ke saath.
+# Sidecar yahan sirf dict shape validate hota hai — jahan se bhi
+# aaye, exact sha se bandha hona lazmi; sidecar ka apna status
+# daava kabhi VERIFIED nahi banata, status sirf journal replay se.
+# Gate dheela nahi: 'green'/'own-generated' label ko VERIFIED
+# maan-na reject hai; VERIFIED sirf explicit REVIEW event se.
+# register()/approval/posting par wiring abhi NAHI — owner REVIEW
+# dene wala producer/UI codebase mein hai hi nahi, bina uske
+# wiring ya toh sab rok degi ya label ko sach maan legi (dono
+# galat). rights_gate() taiyaar hai, wiring owner faisle par.
+RIGHTS_STATUSES = ("PENDING_OWNER_REVIEW", "VERIFIED", "REJECTED")
+RIGHTS_EVENTS = ("CLAIM", "REVIEW", "REJECT")
+_RIGHTS_SIDECAR_KEYS = frozenset({
+    "schema_version", "asset_sha256", "channel", "status",
+    "rights_claim", "evidence", "journal_ref",
+    "created_at_ist", "updated_at_ist"})
+
+
+def _rights_sha_hex(sha):
+    """Registry wala 'sha256-<hex>' ya bare hex -> lower bare hex."""
+    if isinstance(sha, str) and _hex_ok(sha.strip()):
+        return sha.strip().lower()
+    norm = _normalize_sha(sha)
+    return norm[7:] if norm else None
+
+
+def _rights_text_ok(value, required=True):
+    if not isinstance(value, str):
+        return False
+    if required and not value.strip():
+        return False
+    if len(value) > _MAX_META_VAL or _contains_secret(value):
+        return False
+    return True
+
+
+def rights_sidecar_ok(sidecar, sha, channel=None):
+    """Sidecar dict exact asset se bandha hai ya nahi. Fail-closed.
+
+    True ka matlab sirf shape/binding sahi hai — rights VERIFIED
+    hona journal se tay hota hai, sidecar ke status daave se nahi."""
+    hexpart = _rights_sha_hex(sha)
+    if hexpart is None or not isinstance(sidecar, dict):
+        return False
+    if set(sidecar) - _RIGHTS_SIDECAR_KEYS:
+        return False
+    if sidecar.get("schema_version") != 1 \
+            or isinstance(sidecar.get("schema_version"), bool):
+        return False
+    claimed = sidecar.get("asset_sha256")
+    if not isinstance(claimed, str) or not _hex_ok(claimed) \
+            or claimed.lower() != hexpart:
+        return False
+    if sidecar.get("channel") not in CHANNELS:
+        return False
+    if channel is not None and sidecar.get("channel") != channel:
+        return False
+    if sidecar.get("status") not in RIGHTS_STATUSES:
+        return False
+    claim = sidecar.get("rights_claim")
+    if not isinstance(claim, dict) \
+            or set(claim) != {"holder", "license", "provenance"}:
+        return False
+    if not all(_rights_text_ok(claim[k])
+               for k in ("holder", "license", "provenance")):
+        return False
+    evidence = sidecar.get("evidence")
+    if not isinstance(evidence, list) or not 1 <= len(evidence) <= 50:
+        return False
+    for item in evidence:
+        if not isinstance(item, dict) \
+                or set(item) - {"type", "sha256", "note"}:
+            return False
+        if item.get("type") not in ("document", "url_ref"):
+            return False
+        if not _hex_ok(item.get("sha256")):
+            return False
+        if "note" in item and not _rights_text_ok(item["note"],
+                                                  required=False):
+            return False
+    for opt in ("journal_ref", "created_at_ist", "updated_at_ist"):
+        if opt in sidecar and not _rights_text_ok(sidecar[opt],
+                                                  required=False):
+            return False
+    return True
+
+
+def _journal_entry_hash(entry):
+    canon = {k: entry.get(k) for k in
+             ("journal_id", "sha", "channel", "event_type",
+              "payload", "prev_journal_hash", "created_at_ist")}
+    return hashlib.sha256(json.dumps(
+        canon, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def _rights_journal(state):
+    """(entries, error): poori chain verify karke. Tamper/malformed
+    kahin bhi ho toh error — aadhi chain par status nahi banta."""
+    if not isinstance(state, dict):
+        return None, "state dict nahi hai"
+    journal = state.get("rightsJournal")
+    if journal is None and "rightsJournal" not in state:
+        return [], None
+    if not isinstance(journal, list):
+        return None, "rightsJournal list nahi hai"
+    prev = ""
+    for i, entry in enumerate(journal):
+        if not isinstance(entry, dict):
+            return None, f"journal entry {i} dict nahi hai"
+        if entry.get("journal_id") != i + 1 \
+                or isinstance(entry.get("journal_id"), bool):
+            return None, f"journal entry {i} id kram galat hai"
+        if _rights_sha_hex(entry.get("sha")) is None \
+                or entry.get("channel") not in CHANNELS \
+                or entry.get("event_type") not in RIGHTS_EVENTS \
+                or not isinstance(entry.get("payload"), dict) \
+                or not isinstance(entry.get("created_at_ist"), str):
+            return None, f"journal entry {i} malformed hai"
+        if entry.get("prev_journal_hash") != prev:
+            return None, f"journal entry {i} prev hash mismatch (tamper?)"
+        if entry.get("journal_hash") != _journal_entry_hash(entry):
+            return None, f"journal entry {i} hash mismatch (tamper?)"
+        prev = entry["journal_hash"]
+    return journal, None
+
+
+def rights_journal_append(state, sha, channel, event_type, payload):
+    """Append-only event jodo. -> {ok, status/wajah, entry?, warning?}
+
+    CLAIM: holder+license lazmi. REVIEW: outcome sirf VERIFIED
+    (reject ke liye REJECT event). REJECT: reason lazmi. Secret/PII
+    payload mein kabhi nahi. Purani entry kabhi badli nahi jaati."""
+    hexpart = _rights_sha_hex(sha)
+    if hexpart is None:
+        return {"ok": False, "status": "blocked",
+                "wajah": "asset SHA-256 galat — rights journal band"}
+    if channel not in CHANNELS:
+        return {"ok": False, "status": "blocked",
+                "wajah": f"channel galat: {_cap_text(channel)}"}
+    if event_type not in RIGHTS_EVENTS:
+        return {"ok": False, "status": "blocked",
+                "wajah": f"rights event galat: {_cap_text(event_type)}"}
+    if not isinstance(payload, dict) or not payload \
+            or len(payload) > 20:
+        return {"ok": False, "status": "blocked",
+                "wajah": "rights payload dict (1-20 key) chahiye"}
+    for k, v in payload.items():
+        if not isinstance(k, str) or not k.strip() \
+                or not _rights_text_ok(v):
+            return {"ok": False, "status": "blocked",
+                    "wajah": "rights payload mein galat/secret value hai"}
+    if event_type == "CLAIM" and not (
+            _rights_text_ok(payload.get("holder"))
+            and _rights_text_ok(payload.get("license"))):
+        return {"ok": False, "status": "blocked",
+                "wajah": "CLAIM mein holder+license lazmi hai"}
+    if event_type == "REVIEW" and payload.get("outcome") != "VERIFIED":
+        return {"ok": False, "status": "blocked",
+                "wajah": "REVIEW outcome sirf VERIFIED; reject ke "
+                         "liye REJECT event"}
+    if event_type == "REJECT" and not _rights_text_ok(
+            payload.get("reason")):
+        return {"ok": False, "status": "blocked",
+                "wajah": "REJECT mein reason lazmi hai"}
+    journal, err = _rights_journal(state)
+    if err:
+        return {"ok": False, "status": "blocked",
+                "wajah": f"rights journal malformed: {err}"}
+    warning = ""
+    if event_type == "CLAIM":
+        for e in journal:
+            if e["sha"] == "sha256-" + hexpart \
+                    and e["channel"] == channel \
+                    and e["event_type"] == "CLAIM" \
+                    and e["payload"].get("holder") != payload["holder"]:
+                warning = ("conflicting holder claim — status "
+                           "PENDING_OWNER_REVIEW hi rahega")
+    entry = {"journal_id": len(journal) + 1,
+             "sha": "sha256-" + hexpart,
+             "channel": channel,
+             "event_type": event_type,
+             "payload": dict(payload),
+             "prev_journal_hash": journal[-1]["journal_hash"]
+             if journal else "",
+             "created_at_ist": datetime.datetime.now(IST).isoformat()}
+    entry["journal_hash"] = _journal_entry_hash(entry)
+    if "rightsJournal" not in state:
+        state["rightsJournal"] = journal
+    state["rightsJournal"].append(entry)
+    out = {"ok": True, "status": "appended", "entry": entry}
+    if warning:
+        out["warning"] = warning
+    return out
+
+
+def rights_status(state, sha, channel):
+    """Journal replay se status. -> {ok, status, wajah}
+
+    Entry na ho / aakhri CLAIM = PENDING_OWNER_REVIEW (label ya
+    sidecar daava kabhi VERIFIED nahi banata). Aakhri REVIEW
+    (VERIFIED) = VERIFIED, aakhri REJECT = REJECTED. Malformed
+    journal par ok=False aur status PENDING hi — fail-closed."""
+    hexpart = _rights_sha_hex(sha)
+    if hexpart is None or channel not in CHANNELS:
+        return {"ok": False, "status": "PENDING_OWNER_REVIEW",
+                "wajah": "sha/channel galat — rights verified nahi"}
+    journal, err = _rights_journal(state)
+    if err:
+        return {"ok": False, "status": "PENDING_OWNER_REVIEW",
+                "wajah": f"rights journal malformed: {err}"}
+    mine = [e for e in journal
+            if e["sha"] == "sha256-" + hexpart
+            and e["channel"] == channel]
+    if not mine:
+        return {"ok": True, "status": "PENDING_OWNER_REVIEW",
+                "wajah": "rights evidence journal mein koi entry nahi"}
+    last = mine[-1]
+    if last["event_type"] == "REVIEW" \
+            and last["payload"].get("outcome") == "VERIFIED":
+        return {"ok": True, "status": "VERIFIED",
+                "wajah": "owner REVIEW event journal mein hai"}
+    if last["event_type"] == "REJECT":
+        return {"ok": True, "status": "REJECTED",
+                "wajah": "aakhri rights event REJECT hai"}
+    return {"ok": True, "status": "PENDING_OWNER_REVIEW",
+            "wajah": "sirf CLAIM hai — owner review baaki hai"}
+
+
+def rights_gate(state, sha, channel, sidecar=None):
+    """Ok sirf jab journal se VERIFIED ho (aur sidecar diya ho toh
+    woh bhi exact-asset bandha aur journal status se mel khata ho).
+    Sidecar akela 'VERIFIED' likh de toh bhi band — daava saboot
+    nahi hai."""
+    st = rights_status(state, sha, channel)
+    if not st["ok"] or st["status"] != "VERIFIED":
+        return {"ok": False, "status": st["status"],
+                "wajah": st["wajah"]}
+    if sidecar is not None:
+        if not rights_sidecar_ok(sidecar, sha, channel=channel):
+            return {"ok": False, "status": st["status"],
+                    "wajah": "rights sidecar exact asset se bandha "
+                             "nahi / malformed hai"}
+        if sidecar.get("status") != "VERIFIED":
+            return {"ok": False, "status": st["status"],
+                    "wajah": "sidecar status journal se mel nahi khata"}
+    return {"ok": True, "status": "VERIFIED",
+            "wajah": "rights journal REVIEW se verified hai"}

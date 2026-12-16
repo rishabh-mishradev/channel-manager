@@ -108,6 +108,14 @@ except ImportError:  # alag cwd/package se import ho toh pipeline dir jodo
 
 CHANNEL_NAMES = {"snap": "SnapBakchod", "ramtech": "RamTech Labs",
                  "editing": "FrameWala"}
+
+
+def _known_channel(ch):
+    """Cycle132: pack/state se aaya channel dict/list ho toh
+    `ch in CHANNEL_NAMES` unhashable crash karta tha aur poora
+    merge_pack gir jata tha. Sirf asal string channel hi jaana-
+    pehchana; baaki sab unknown jaisa (post/hook nahi, crash nahi)."""
+    return isinstance(ch, str) and ch in CHANNEL_NAMES
 LEGACY_STATE_ID = "rishabh"   # purani row; app migration ke liye padhta hai
 STATE_ID = LEGACY_STATE_ID    # purana naam, bahar ke code ke liye
 JOB_CONTAINERS = ("generation_jobs", "posts")  # canonical pehle
@@ -312,8 +320,28 @@ def _safe_json_string(value, max_len=200000):
 
 
 def _now_iso(now=None):
-    if now:
-        return now
+    # Cycle131: malformed now (int/list/dict/bool/garbage string/
+    # datetime object) pehle verbatim state mein likh jata tha —
+    # finished_at/generated_at/updatedAt kharab, datetime par JSON
+    # serialisation crash, merge_pack ka [:10] int par crash.
+    # Sirf asal ISO string (simulated clock) ya datetime chalega.
+    if isinstance(now, datetime.datetime):
+        dt = now if now.tzinfo is not None else now.replace(
+            tzinfo=datetime.timezone.utc)
+        return dt.astimezone(datetime.timezone.utc).isoformat(
+            timespec="seconds").replace("+00:00", "Z")
+    if isinstance(now, str) and now.strip():
+        parsed = _parse_ts(now)
+        if parsed is not None:
+            text = now.strip()
+            if "T" not in text and " " not in text:
+                # date-only: aadhi raat UTC ISO banao, "2026-12-16Z"
+                # jaisa invalid roop state mein na jaye
+                return parsed.isoformat(timespec="seconds").replace(
+                    "+00:00", "Z")
+            if not re.search(r"(Z|[+-]\d{2}:?\d{2})$", text):
+                text += "Z"   # naive string = UTC (Mercury tweak)
+            return text
     return datetime.datetime.now(datetime.timezone.utc).isoformat(
         timespec="seconds").replace("+00:00", "Z")
 
@@ -347,6 +375,16 @@ def _cas_now_iso(after=None):
     return now.isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
+def _usage_last(*values):
+    # Cycle127: usage "last" str() laundering band — list/int/bool
+    # literal ("['2026-...']"/"999999999"/"True") asal ISO date ko
+    # lexicographic max mein hara kar store ho jata tha. Sirf asal
+    # non-empty string hi last ban sakta hai.
+    cands = [v.strip() for v in values
+             if isinstance(v, str) and v.strip()]
+    return max(cands) if cands else ""
+
+
 def _merge_usage(base, local, fresh):
     """usage calls delta merge: fresh + (local - base), last max.
     calls kabhi negative nahi; bool/garbage calls 0 mana jata hai."""
@@ -371,16 +409,26 @@ def _merge_usage(base, local, fresh):
             - _int_calls(base_info.get("calls"))
         cur = result.get(name) if isinstance(result.get(name), dict) else {}
         calls = max(0, _int_calls(cur.get("calls")) + delta)
-        last = max(str(cur.get("last") or ""), str(info.get("last") or ""))
-        result[name] = {**cur, "calls": calls, "last": last or cur.get("last")}
+        last = _usage_last(cur.get("last"), info.get("last"))
+        result[name] = {**cur, "calls": calls, "last": last}
     return result
+
+
+def _valid_id_item(item):
+    # Cycle123: id str() laundering band — 123/"123", True/"True"
+    # takrate the, local item dab jata tha (JS mein ["p1"] asal p1
+    # mein merge hota tha). Asal id hamesha non-empty string.
+    # Malformed id = no-id item: bacha rahe, na merge na dabaye;
+    # delete sirf asal string id par. _is_id_list gate waisa hi.
+    return (isinstance(item, dict)
+            and isinstance(item.get("id"), str) and item["id"] != "")
 
 
 def _id_index(items):
     out = {}
     for item in items or []:
-        if isinstance(item, dict) and item.get("id") is not None:
-            out[str(item["id"])] = item
+        if _valid_id_item(item):
+            out[item["id"]] = item
     return out
 
 
@@ -394,10 +442,10 @@ def _merge_id_list(base, local, fresh, notes, key):
     fresh_by = _id_index(fresh)
     result = []
     for item in fresh or []:
-        if not isinstance(item, dict) or item.get("id") is None:
+        if not _valid_id_item(item):
             result.append(copy.deepcopy(item))
             continue
-        iid = str(item["id"])
+        iid = item["id"]
         if iid not in local_by:
             if iid in base_by and item == base_by[iid]:
                 continue  # local ne hataya, fresh ne chhua nahi
@@ -421,11 +469,11 @@ def _merge_id_list(base, local, fresh, notes, key):
                 notes.append(f"{key}[{iid}].{field} takkar: fresh rakha")
         result.append(merged)
     for item in local or []:
-        if not isinstance(item, dict) or item.get("id") is None:
+        if not _valid_id_item(item):
             if item not in (base or []):
                 result.append(copy.deepcopy(item))
             continue
-        iid = str(item["id"])
+        iid = item["id"]
         if iid in fresh_by:
             continue
         if iid in base_by and item == base_by[iid]:
@@ -462,9 +510,13 @@ def merge_posting_ledger(*lists):
             if not isinstance(e, dict):
                 continue
             pid, plat, st = e.get("post_id"), e.get("platform"), e.get("status")
+            # Cycle133: status list/dict (unhashable) ho toh
+            # `st in _LEDGER_RANK` TypeError deta tha aur poora
+            # CAS rebase gir jata tha. Malformed status = entry skip,
+            # bilkul malformed post_id jaisa.
             if not isinstance(pid, str) or not pid.strip() \
                     or plat not in ("youtube", "instagram") \
-                    or st not in _LEDGER_RANK:
+                    or not isinstance(st, str) or st not in _LEDGER_RANK:
                 continue
             entry = copy.deepcopy(e)
             entry["post_id"] = pid.strip()
@@ -517,6 +569,46 @@ def _rebase_state(base, local, fresh, notes):
     # batch15: mediaFingerprints (photo/video/audio novelty registry)
     # union-merge — koi entry CAS takkar mein khoye nahi, warna repeat
     # content dobara pass ho jayega. Malformed = conflict fail-closed.
+    # Phase B: effectCooldownLedger union-merge — CAS takkar mein
+    # koi entry khoye nahi, warna band effect dobara chal jayega.
+    if any("effectCooldownLedger" in src for src in (base, local, fresh)):
+        _union, _seen = [], set()
+        for src in (fresh, local, base):
+            _reg = src.get("effectCooldownLedger")
+            if _reg is None:
+                continue
+            # Cycle134: seq/at malformed (str/dict/list/bool/negative)
+            # dict-check pass karke sort mein raw TypeError deta tha,
+            # designed fail-closed ki jagah crash. Writer hamesha
+            # seq int>=1, at int epoch likhta hai; seq None purana
+            # _validate_ledger bhi maanta hai.
+            def _seq_at_ok(e):
+                if not isinstance(e, dict):
+                    return False
+                seq, at = e.get("seq"), e.get("at")
+                if seq is not None and (isinstance(seq, bool)
+                                        or not isinstance(seq, int)
+                                        or seq < 0):
+                    return False
+                if at is not None and (isinstance(at, bool)
+                                       or not isinstance(at, (int, float))
+                                       or at != at
+                                       or at in (float("inf"),
+                                                 float("-inf"))):
+                    return False
+                return True
+            if not isinstance(_reg, list) or not all(
+                    _seq_at_ok(e) for e in _reg):
+                raise SupabaseConflictError(
+                    "effectCooldownLedger malformed — merge fail-closed")
+            for _e in _reg:
+                _k = json.dumps(_e, sort_keys=True, ensure_ascii=False,
+                                default=str)
+                if _k not in _seen:
+                    _seen.add(_k)
+                    _union.append(copy.deepcopy(_e))
+        _union.sort(key=lambda e: (e.get("seq") or 0, e.get("at") or 0))
+        result["effectCooldownLedger"] = _union[-1000:]
     if any("mediaFingerprints" in src for src in (base, local, fresh)):
         _union, _seen = [], set()
         for src in (fresh, local, base):
@@ -534,10 +626,32 @@ def _rebase_state(base, local, fresh, notes):
                     _seen.add(_k)
                     _union.append(copy.deepcopy(_e))
         result["mediaFingerprints"] = _union
+    # Cycle52 apply (16 Dec): photoPostSeenHashes union-merge —
+    # CAS takkar mein hash khoya toh wahi photo dobara novelty pass
+    # karegi. Malformed (list nahi / 64-hex lowercase nahi) =
+    # fail-closed conflict, chup-chaap saaf nahi.
+    if any("photoPostSeenHashes" in src for src in (base, local, fresh)):
+        _union, _seen = [], set()
+        for src in (fresh, local, base):
+            _reg = src.get("photoPostSeenHashes")
+            if _reg is None and "photoPostSeenHashes" not in src:
+                continue
+            if not isinstance(_reg, list) or not all(
+                    isinstance(h, str)
+                    and re.fullmatch(r"[0-9a-f]{64}", h)
+                    for h in _reg):
+                raise SupabaseConflictError(
+                    "photoPostSeenHashes malformed — merge fail-closed")
+            for _h in _reg:
+                if _h not in _seen:
+                    _seen.add(_h)
+                    _union.append(_h)
+        result["photoPostSeenHashes"] = _union[-1000:]
     for key in set(base) | set(local) | set(fresh):
         if key in _novelty_keys and key in result:
             continue
-        if key == "mediaFingerprints":
+        if key in ("mediaFingerprints", "effectCooldownLedger",
+                   "photoPostSeenHashes"):
             continue  # upar union-merge ho chuka
         if key in ("postingLedger", "publishLedger"):
             continue  # neeche union-merge; publishLedger store nahi hai
@@ -1170,9 +1284,11 @@ def _norm_format_text(text):
 
 
 def _banned_terms(channel):
-    rule = _CHANNEL_FORMAT_RULES.get(channel) or {}
+    rule = _CHANNEL_FORMAT_RULES.get(channel) or {} \
+        if isinstance(channel, str) else {}
     terms = {_norm_format_text(b) for b in rule.get("banned") or []}
-    terms.update(_FORMAT_EXTRA_BANNED.get(channel, ()))
+    if isinstance(channel, str):
+        terms.update(_FORMAT_EXTRA_BANNED.get(channel, ()))
     terms.update(_REAL_PHOTO_EXTRA)
     # Lamba/specific pehle: wajah mein "stock photo" aaye, sirf
     # "stock" nahi; "fake ai demo" aaye, "ai demo" nahi.
@@ -1222,7 +1338,7 @@ def format_violation(channel, prompt):
     JS formatViolation ka mirror, par manahi-jaanch clause-wise hai
     taaki "painting BAN hai, cartoon style reel" mein painting ki
     manahi cartoon ko na bachaye."""
-    if channel not in CHANNEL_NAMES or not isinstance(prompt, dict):
+    if not _known_channel(channel) or not isinstance(prompt, dict):
         return ""
     hay = "\n".join(str(prompt.get(f) or "") for f in _FORMAT_FIELDS)
     cleaned = _strip_manahi(hay)
@@ -1350,7 +1466,7 @@ def merge_pack_into_state(state, pack, now=None):
     prompts, format_blocked = [], []
     for pr in prompts_all:
         ch = pr.get("channel")
-        wajah = format_violation(ch, pr) if ch in CHANNEL_NAMES else ""
+        wajah = format_violation(ch, pr) if _known_channel(ch) else ""
         if wajah:
             format_blocked.append({
                 "channel": ch,
@@ -1371,7 +1487,10 @@ def merge_pack_into_state(state, pack, now=None):
     hashes = [h for h in pack_hist if isinstance(h, str) and h] \
         if isinstance(pack_hist, list) else list(old_hashes)
     for pr in prompts:
-        if pr.get("hash") and not pr.get("repeat_90d") \
+        # Cycle126: malformed hash (list) history mein jaakar
+        # dict.fromkeys par crash karta tha; sirf asal string.
+        if isinstance(pr.get("hash"), str) and pr["hash"] \
+                and not pr.get("repeat_90d") \
                 and pr["hash"] not in hashes:
             hashes.append(pr["hash"])
     hashes = list(dict.fromkeys(hashes))[-500:]
@@ -1383,7 +1502,8 @@ def merge_pack_into_state(state, pack, now=None):
         hooks = {ch: list(v) for ch, v in old_hooks.items()}
     for pr in prompts:
         ch, hid = pr.get("channel"), pr.get("hook_id")
-        if ch in CHANNEL_NAMES and hid and not pr.get("repeat_90d"):
+        if _known_channel(ch) and isinstance(hid, str) and hid \
+                and not pr.get("repeat_90d"):
             lst = hooks.setdefault(ch, [])
             if not lst or lst[-1] != hid:
                 lst.append(hid)
@@ -1424,53 +1544,74 @@ def merge_pack_into_state(state, pack, now=None):
             if not isinstance(u, dict):
                 continue
             cur = usage.get(name) if isinstance(usage.get(name), dict) else {}
-            try:
-                calls = int(cur.get("calls") or 0) + int(u.get("calls") or 0)
-            except (ValueError, TypeError):
-                calls = int(cur.get("calls") or 0)
+            def _calls(v):
+                # Cycle127: bool calls 0 ( _merge_usage jaisa hi);
+                # True pehle 1 gin liya jata tha.
+                if isinstance(v, bool):
+                    return 0
+                try:
+                    return int(v or 0)
+                except (ValueError, TypeError, OverflowError):
+                    return 0
+            calls = max(0, _calls(cur.get("calls")) + _calls(u.get("calls")))
             cur = {"calls": calls,
-                   "last": max(str(cur.get("last") or ""),
-                               str(u.get("last") or ""))}
+                   "last": _usage_last(cur.get("last"), u.get("last"))}
             usage[name] = cur
     st["usage"] = usage
 
     posts = st.get("posts") if isinstance(st.get("posts"), list) else []
-    titles = {str(p.get("title") or "") for p in posts
-              if isinstance(p, dict)}
-    post_ids = {str(p.get("id") or "") for p in posts
-                if isinstance(p, dict)}
+    # Cycle126: post title/id + prompt text str() laundering band —
+    # existing title=["Hook | SnapBakchod"] literal bankar asal post
+    # ko rok/rename karta tha, id=123/True "123"/"True" banta tha;
+    # hook_line=["viral"] dikhne wala title "['viral'] | ..." ban
+    # jata tha, script/caption/media bhi waisa hi. Pehchan aur
+    # dikhne wala text sirf asal string se; malformed fallback par
+    # agla asal string field, warna default.
+    def _str_field(obj, names, cap, default=""):
+        for _n in names:
+            _v = obj.get(_n)
+            if isinstance(_v, str) and _v.strip():
+                return _safe_json_string(_v, cap)
+        return default
+    titles = {p["title"] for p in posts
+              if isinstance(p, dict)
+              and isinstance(p.get("title"), str) and p["title"]}
+    post_ids = {p["id"] for p in posts
+                if isinstance(p, dict)
+                and isinstance(p.get("id"), str) and p["id"]}
     today = _now_iso(now)[:10]
     added = 0
     for pr in prompts:
         ch = pr.get("channel")
-        if ch not in CHANNEL_NAMES:
+        if not _known_channel(ch):
             continue
         # Title hook line se (har raat naya), dedupe prompt hash se.
         # Pehle title topic|channel pakka tha — pehli raat ke baad
         # IDEA post kabhi judta hi nahi tha, chahe prompt naya ho.
         # Hook/hash na ho (purana pack) toh purana title-dedupe hi.
-        headline = _safe_json_string(
-            pr.get("hook_line") or pr.get("title")
-            or pr.get("topic") or "Nightly idea", 300)
+        headline = _str_field(
+            pr, ("hook_line", "title", "topic"), 300, "Nightly idea")
         title = f"{headline} | {CHANNEL_NAMES[ch]}"
-        post_id = _nightly_post_id(
-            ch, pr["hash"] if pr.get("hash") else title)
+        pr_hash = pr.get("hash") if isinstance(pr.get("hash"), str) \
+            and pr["hash"] else ""
+        post_id = _nightly_post_id(ch, pr_hash if pr_hash else title)
         if post_id in post_ids:
             continue
-        if not pr.get("hash") and title in titles:
+        if not pr_hash and title in titles:
             continue
         if title in titles:      # wahi hook line phir aayi (naya cycle)
             title = f"{headline} ({today}) | {CHANNEL_NAMES[ch]}"
         titles.add(title)
         post_ids.add(post_id)
-        note = _safe_json_string(pr.get("analytics_note") or "", 500)
-        if pr.get("hook_id"):
-            note = (f"Hook: {_safe_json_string(pr['hook_id'], 100)}"
+        note = _str_field(pr, ("analytics_note",), 500)
+        hook_id = _str_field(pr, ("hook_id",), 100)
+        if hook_id:
+            note = (f"Hook: {hook_id}"
                     + (f" — {note}" if note else ""))
-        script_val = _safe_json_string(pr.get("script") or pr.get("prompt") or "", 50000)
-        desc_val = _safe_json_string(pr.get("description") or "", 5000)
-        cap_val = _safe_json_string(pr.get("caption") or "", 2000)
-        src_val = _safe_json_string(pr.get("source") or "local", 100)
+        script_val = _str_field(pr, ("script", "prompt"), 50000)
+        desc_val = _str_field(pr, ("description",), 5000)
+        cap_val = _str_field(pr, ("caption",), 2000)
+        src_val = _str_field(pr, ("source",), 100, "local")
         posts.append({
             "id": post_id, "channel": ch,
             "platform": "", "title": title,
@@ -1483,28 +1624,35 @@ def merge_pack_into_state(state, pack, now=None):
             "views": 0, "likes": 0, "comments": 0, "shares": 0,
             "saves": 0, "retention": 0, "flops": 0,
             "analysisNote": note,
-            "media_url": _safe_json_string(pr.get("media_url") or "", 2000),
-            "thumbnail_url": _safe_json_string(pr.get("thumbnail_url") or "", 2000),
+            "media_url": _str_field(pr, ("media_url",), 2000),
+            "thumbnail_url": _str_field(pr, ("thumbnail_url",), 2000),
             "created": today, "format": "short"})
         added += 1
     st["posts"] = posts
 
     trends = st.get("trends") if isinstance(st.get("trends"), list) else []
-    seen_topics = {str(t.get("topic") or "").strip().lower()
-                   for t in trends if isinstance(t, dict)}
+    # Cycle125: trend topic str() laundering band — pack topic
+    # ["viral"] literal "['viral']", 123 "123", True "True" bankar
+    # store ho jata tha; malformed existing topic asal string topic
+    # ko rok deta tha. Pehchan sirf asal string se.
+    seen_topics = {t["topic"].strip().lower() for t in trends
+                   if isinstance(t, dict)
+                   and isinstance(t.get("topic"), str)}
     trends_added = 0
     pack_trends = pack.get("trends")
     if isinstance(pack_trends, list):
         for t in pack_trends:
             if not isinstance(t, dict) or t.get("error"):
                 continue
-            topic = str(t.get("topic") or "").strip()
+            if not isinstance(t.get("topic"), str):
+                continue
+            topic = t["topic"].strip()
             if not topic or topic.lower() in seen_topics:
                 continue
             if len(topic) > 500:
                 topic = topic[:500]
             seen_topics.add(topic.lower())
-            ch = t.get("channel") if t.get("channel") in CHANNEL_NAMES else "snap"
+            ch = t.get("channel") if _known_channel(t.get("channel")) else "snap"
             trends.append({
                 "id": _nightly_post_id(ch, "trend|" + topic), "channel": ch,
                 "topic": topic, "source": _safe_json_string(t.get("source") or "nightly", 100),
@@ -1525,25 +1673,39 @@ def merge_pack_into_state(state, pack, now=None):
             pass
     # nightlyReplyDrafts asal Reply queue mein (dedupe id/dedup_key/ledger)
     replies = st.get("replies") if isinstance(st.get("replies"), list) else []
-    seen_r = {str(r.get("dedup_key") or r.get("id") or "")
-              for r in replies if isinstance(r, dict)}
-    sent_keys = {str(x.get("dedup_key") or "")
+    # Cycle124: reply dedupe str() laundering band — dedup_key=["k1"]
+    # asal "['k1']" draft ko, ledger 123 asal "123" ko, True "True" ko
+    # rok deta tha; malformed draft id/dedup_key/channel raw store ho
+    # jata tha. Pehchan sirf non-empty string; bina string pehchan
+    # wala draft skip (dedupe pakka nahi, repeat ka khatra).
+    def _id_str(v):
+        return v if isinstance(v, str) and v else ""
+    seen_r = {k for r in replies if isinstance(r, dict)
+              for k in [_id_str(r.get("dedup_key")) or _id_str(r.get("id"))]
+              if k}
+    sent_keys = {_id_str(x.get("dedup_key"))
                  for x in st.get("replyLedger") or []
                  if isinstance(x, dict) and x.get("status") in ("sent", "attempting")}
+    sent_keys.discard("")
     for d in drafts:
-        key = str(d.get("dedup_key") or d.get("id") or "")
+        if not isinstance(d, dict):
+            continue
+        key = _id_str(d.get("dedup_key")) or _id_str(d.get("id"))
         if not key or key in seen_r or key in sent_keys:
             continue
         seen_r.add(key)
-        replies.append({"id": d.get("id"), "comment_id": d.get("comment_id") or d.get("id"),
-                        "channel": d.get("channel"), "platform": d.get("platform", "instagram"),
+        replies.append({"id": _id_str(d.get("id")),
+                        "comment_id": _id_str(d.get("comment_id")) or _id_str(d.get("id")),
+                        "channel": d.get("channel") if isinstance(d.get("channel"), str)
+                        and d.get("channel") in CHANNEL_NAMES else "",
+                        "platform": d.get("platform", "instagram"),
                         "author": _safe_json_string(d.get("author", ""), 500),
                         "text": _safe_json_string(d.get("text", ""), 2000),
                         "draft": _safe_json_string(d.get("draft") or "", 5000),
                         "kind": _safe_json_string(d.get("kind", ""), 100),
                         "action": _safe_json_string(d.get("action", ""), 100),
                         "needs_approval": True,
-                        "dedup_key": d.get("dedup_key", ""), "status": "PENDING",
+                        "dedup_key": key, "status": "PENDING",
                         "created": today})
     st["replies"] = replies
     if pack.get("winnerFlop") is not None:
@@ -1567,6 +1729,15 @@ def merge_pack_into_state(state, pack, now=None):
 
 # ---------------- generation jobs: uthana + nateeja likhna ----------------
 
+def _job_id(v):
+    # Cycle128: job/post id unhashable crash band — id=["a"]/{"x":1}
+    # par normalize/find_queued/apply TypeError dete the, bina-id
+    # dusra job None-dedupe se gayab, 1/True takra kar dab jata tha.
+    # Cycle123 niyam: asal id sirf non-empty string; malformed =
+    # no-id item — state mein bacha rahe, na dedupe na merge.
+    return v if isinstance(v, str) and v else ""
+
+
 def normalize_generation_jobs(state):
     """Canonical naam generation_jobs (app ka db.generation_jobs wahi).
     Purana generationQueue usi mein mil jata hai, id dedupe ke saath,
@@ -1581,9 +1752,11 @@ def normalize_generation_jobs(state):
         for item in items:
             if not isinstance(item, dict):
                 continue
-            if item.get("id") in seen:
+            iid = _job_id(item.get("id"))
+            if iid and iid in seen:
                 continue
-            seen.add(item.get("id"))
+            if iid:
+                seen.add(iid)
             # App job mein status aur generation_status dono rakhta hai;
             # purana job sirf status wala ho toh wahi haal ban jaye.
             if not item.get("generation_status") and item.get("status"):
@@ -1732,9 +1905,16 @@ def _free_provider_ready(job, env=None):
 def resume_waiting(state, job_id, env=None):
     """WAITING job explicit resume — ek hi baar. Dobara resume
     (already queued/done) duplicate nahi banayega, no-op."""
+    # Cycle129: resume bacha hua id-raasta tha — state=None/list par
+    # crash, id=["a"] resume hokar queued orphan (find_queued use
+    # kabhi uthayega nahi, ok True jhooth), id=1 par job_id=True se
+    # galat job resume. Malformed id = resume nahi, kuch nahi chhuo.
+    if not isinstance(state, dict) or not _job_id(job_id):
+        return {"ok": False, "resumed": False,
+                "wajah": "job id asal string nahi — resume band"}
     normalize_generation_jobs(state)
     for job in state.get("generation_jobs") or []:
-        if isinstance(job, dict) and job.get("id") == job_id:
+        if isinstance(job, dict) and _job_id(job.get("id")) == job_id:
             if str(job.get("generation_status") or "").upper() in (
                     "WAITING_FOR_FREE_GPU", "WAITING_FOR_FREE_QUOTA"):
                 if not _free_provider_ready(job, env):
@@ -1758,8 +1938,8 @@ def find_queued_jobs(state):
     if not isinstance(state, dict):
         return out
     normalize_generation_jobs(state)
-    posts = {p.get("id"): p for p in state.get("posts") or []
-             if isinstance(p, dict)}
+    posts = {_job_id(p.get("id")): p for p in state.get("posts") or []
+             if isinstance(p, dict) and _job_id(p.get("id"))}
     queued_post_ids, seen_ids, seen_post_ids = set(), set(), set()
     for job in state["generation_jobs"]:
         if job.get("generation_status") == "running":
@@ -1788,16 +1968,24 @@ def find_queued_jobs(state):
         # uthakar quota jalana band.
         if job.get("generation_status") != "queued":
             continue
-        if job.get("id") in seen_ids:
+        jid = _job_id(job.get("id"))
+        if not jid:
+            # Bina asal id wala job kaam ke roop mein nahi uthega:
+            # result apply_job_result se wapas lag hi nahi sakta,
+            # har nightly dobara chal kar quota jalega (Cycle124
+            # fail-closed line). Item state mein bacha rehta hai.
             continue
-        if job.get("post_id") and job.get("post_id") in seen_post_ids:
+        if jid in seen_ids:
+            continue
+        pid = _job_id(job.get("post_id"))
+        if pid and pid in seen_post_ids:
             continue  # ek post ka dusra queued job = duplicate, band
-        seen_ids.add(job.get("id"))
-        if job.get("post_id"):
-            seen_post_ids.add(job.get("post_id"))
-        post = posts.get(job.get("post_id"))
+        seen_ids.add(jid)
+        if pid:
+            seen_post_ids.add(pid)
+        post = posts.get(pid) if pid else None
         if post is not None:
-            queued_post_ids.add(post.get("id"))
+            queued_post_ids.add(_job_id(post.get("id")))
             for field in ("title", "script", "description", "caption",
                           "channel", "generation_kind", "lyrics", "lines",
                           "topic", "hook_line", "hook_id",
@@ -1813,9 +2001,12 @@ def find_queued_jobs(state):
         # WAITING_* post bhi auto-requeue nahi hoga (upar wala niyam).
         if post.get("generation_status") != "queued":
             continue
-        if post.get("id") in queued_post_ids or post.get("id") in seen_ids:
+        pid = _job_id(post.get("id"))
+        if not pid:
+            continue  # bina asal id wala post kaam nahi banega (upar)
+        if pid in queued_post_ids or pid in seen_ids:
             continue                    # iska job pehle hi uth chuka hai
-        seen_ids.add(post.get("id"))
+        seen_ids.add(pid)
         out.append({"container": "posts", "item": post})
     return out
 
@@ -1831,8 +2022,31 @@ def apply_job_result(state, job_id, result, now=None):
     st = state
     if not isinstance(st, dict) or not isinstance(result, dict):
         return 0
+    if not _job_id(job_id):
+        return 0  # malformed job_id: kuch nahi chhuo, crash nahi
     normalize_generation_jobs(st)
-    status = result.get("generation_status") or "blocked"
+    # Cycle131: status=["done"]/123 verbatim store hokar job hamesha
+    # atka/invisible rehta tha (na queued, na done, lifecycle
+    # "['done']"), "DONE" par finished_at/READY kabhi nahi banta
+    # tha. Malformed = blocked (missing wala purana default),
+    # jaane-pehchane status canonical case mein, ajnabi string
+    # ("hold"/"not_queued") aage ki compat ke liye waisi hi.
+    _raw_status = result.get("generation_status")
+    if not isinstance(_raw_status, str) or not _raw_status.strip():
+        status = "blocked"
+    else:
+        _s = _raw_status.strip()
+        if _s.upper() in ("WAITING_FOR_FREE_QUOTA",
+                          "WAITING_FOR_FREE_GPU",
+                          "WAITING_FOR_LYRICS",
+                          "WAITING_FOR_VOCAL_REVIEW",
+                          "WAITING_FOR_LYRIC_ALIGNMENT", "QA_FAILED"):
+            status = _s.upper()
+        elif _s.lower() in ("queued", "running", "rendered",
+                            "uploaded", "done", "blocked"):
+            status = _s.lower()
+        else:
+            status = _s
     note_bits = [_safe_json_string(status, 100)]
     if result.get("route"):
         note_bits.append(f"route: {_safe_json_string(result['route'], 200)}")
@@ -1850,17 +2064,18 @@ def apply_job_result(state, job_id, result, now=None):
     for job in st.get("generation_jobs") or []:
         if not isinstance(job, dict):
             continue
-        if job.get("id") == job_id and job.get("post_id"):
-            target_ids.add(job["post_id"])
-        if job.get("post_id") == job_id:
-            target_ids.add(job.get("id"))
+        if _job_id(job.get("id")) == job_id and _job_id(job.get("post_id")):
+            target_ids.add(_job_id(job.get("post_id")))
+        if _job_id(job.get("post_id")) == job_id and _job_id(job.get("id")):
+            target_ids.add(_job_id(job.get("id")))
     touched = 0
     for container in JOB_CONTAINERS:
         items = st.get(container)
         if not isinstance(items, list):
             continue
         for item in items:
-            if not isinstance(item, dict) or item.get("id") not in target_ids:
+            if not isinstance(item, dict) \
+                    or _job_id(item.get("id")) not in target_ids:
                 continue
             item["generation_status"] = status
             if result.get("started_at"):
@@ -1915,12 +2130,21 @@ def apply_job_result(state, job_id, result, now=None):
                     result["song_wait_status"], 100)
             if isinstance(result.get("lyrics_record"), dict):
                 _lr = result["lyrics_record"]
+                # Cycle135: lines=123/True/1.5 (malformed runner JSON)
+                # `for r in ... or []` mein TypeError deta tha, woh bhi
+                # item mutate hone ke baad — result adhoora, retry par
+                # dobara render/quota. Sirf asal list chalegi; malformed
+                # par khaali lines, lyrics_id/title aur baaki result
+                # fail-soft lagega (metadata par done nahi atkega).
+                _lr_lines = _lr.get("lines")
                 item["lyrics_record"] = {
                     "lyrics_id": _lr.get("lyrics_id"),
                     "title": _lr.get("title"),
                     "lines": [{"display_text": r.get("display_text"),
                                "singing_text": r.get("singing_text")}
-                              for r in _lr.get("lines") or []
+                              for r in (_lr_lines
+                                        if isinstance(_lr_lines, list)
+                                        else [])
                               if isinstance(r, dict)]}
             for _rf in ("vocal_report", "alignment", "audio_report"):
                 if isinstance(result.get(_rf), dict):
@@ -1942,8 +2166,15 @@ def apply_job_result(state, job_id, result, now=None):
                 item["media_sha256"] = _safe_json_string(
                     result["media_sha256"], 200)
                 item["asset_sha256"] = item["media_sha256"]
-            if isinstance(result.get("media_bytes"), int):
-                item["media_bytes"] = result["media_bytes"]
+            # Cycle136: media_bytes=True/False/-5 (malformed runner
+            # JSON) isinstance(int) pass karke purani sahi value
+            # overwrite kar deta tha. Writer hamesha getsize()>=0 ya
+            # 0 likhta hai; sirf asal int>=0 (bool nahi) chalega,
+            # malformed par purani value fail-soft bachegi.
+            _mb = result.get("media_bytes")
+            if isinstance(_mb, int) and not isinstance(_mb, bool) \
+                    and _mb >= 0:
+                item["media_bytes"] = _mb
             if result.get("remote_verified") is True:
                 item["remote_verified"] = True
             if isinstance(result.get("approval_pending"), dict):
@@ -1974,7 +2205,8 @@ def apply_job_result(state, job_id, result, now=None):
                         and (result.get("video_url")
                              or result.get("audio_url")
                              or (result.get("media_url")
-                                 and _kind in ("reel", "song", "template", ""))) \
+                                 and _kind in ("reel", "song", "template", "",
+                                               "photo_post"))) \
                         and item.get("status") in ("IDEA", "SCRIPT",
                                                    "MAKING", ""):
                     item["status"] = "READY"
@@ -1993,6 +2225,24 @@ def apply_job_result(state, job_id, result, now=None):
             for job in st.get("generation_jobs") or []:
                 if isinstance(job, dict) and job.get("id") in target_ids:
                     job["generation_lifecycle"] = "ready"
+    # Cycle52 apply (16 Dec): photo-post novelty hash persisted
+    # store mein jodo — sirf done par, sirf 64-hex lowercase string
+    # par. Key absent ho toh nayi list; list ho toh dedupe+cap1000
+    # append; present-par-malformed (None/string/dict) ho toh haath
+    # NAHI (malformed-skip, upar se nayi list bana kar saboot nahi
+    # mitana). Non-string novelty_hash par crash nahi, ignore.
+    _novelty = result.get("novelty_hash")
+    if status == "done" and isinstance(_novelty, str) and re.fullmatch(
+            r"[0-9a-f]{64}", _novelty):
+        if "photoPostSeenHashes" not in st:
+            st["photoPostSeenHashes"] = [_novelty]
+        elif isinstance(st["photoPostSeenHashes"], list):
+            _cur = [h for h in st["photoPostSeenHashes"]
+                    if isinstance(h, str)
+                    and re.fullmatch(r"[0-9a-f]{64}", h)]
+            if _novelty not in _cur:
+                _cur.append(_novelty)
+            st["photoPostSeenHashes"] = _cur[-1000:]
     st["updatedAt"] = _now_iso(now)
     return touched
 
@@ -2006,9 +2256,22 @@ def renew_signed_urls(state, signer, now=None, within_hours=48):
     if not callable(signer) or not isinstance(state, dict):
         return {"renewed": 0, "failed": [], "skipped_no_path": 0}
     import datetime as _dt
-    now = now or _dt.datetime.now(_dt.timezone.utc)
-    if now.tzinfo is None:
+    import math as _math
+    # Cycle130: malformed now/within_hours crash karte the (now="..."
+    # AttributeError, within_hours="48"/None TypeError, True=1 ghanta,
+    # bada negative expired URL ka renew chup-chaap band). Galat type
+    # par default, range clamp — renew kabhi crash se na ruke.
+    if not isinstance(now, _dt.datetime):
+        now = _dt.datetime.now(_dt.timezone.utc)
+    elif now.tzinfo is None:
         now = now.replace(tzinfo=_dt.timezone.utc)
+    else:
+        now = now.astimezone(_dt.timezone.utc)
+    if (isinstance(within_hours, bool)
+            or not isinstance(within_hours, (int, float))
+            or not _math.isfinite(within_hours)):
+        within_hours = 48
+    within_hours = min(max(within_hours, 0), 24 * 30)
     horizon = now + _dt.timedelta(hours=within_hours)
     renewed, failed, skipped = 0, [], 0
     cache = {}
@@ -2016,8 +2279,13 @@ def renew_signed_urls(state, signer, now=None, within_hours=48):
         for item in state.get(container) or []:
             if not isinstance(item, dict):
                 continue
-            bucket = str(item.get("media_bucket") or "")
-            path = str(item.get("media_path") or "")
+            # Cycle130: bucket/path list/dict str() se launder hokar
+            # signer ko "['b']"/"['a.mp4']" jata tha aur galat path ka
+            # signed URL asal URL par likh jata tha. Sirf asal string.
+            bucket = item.get("media_bucket")
+            path = item.get("media_path")
+            bucket = bucket if isinstance(bucket, str) else ""
+            path = path if isinstance(path, str) else ""
             if not (_safe_path_component(bucket) and "/" not in bucket) or not _safe_path_component(path):
                 if item.get("media_url"):
                     skipped += 1

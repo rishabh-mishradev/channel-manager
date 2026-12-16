@@ -438,6 +438,32 @@ _SEED_DISPLAY = {
     ("ramtech", "reels"): ("RamTech Labs", "reels"),
 }
 
+# Generation-first (16 Dec): seed ke saath asal rotating topic bhi jaye,
+# taaki runner placeholder script render na kare — topic se dynamic
+# engine asal script banaye. Hafte+slot se topic ghumta hai, repeat nahi.
+_SEED_TOPICS = {
+    ("snap", "shayari"): (
+        "intezaar aur adhoori mohabbat", "baarish mein purani yaad",
+        "dooriyan aur khamoshi", "pehli mulaqat ki kasak",
+        "bichhadne ke baad ki raat", "umeed jo tooti nahi"),
+    ("snap", "comedy"): (
+        "exam se pehle wali raat", "hostel ka khana aur dost",
+        "online class mein neend", "ghar par rishtedaar ka sawal",
+        "phone battery aur charger ki ladai", "group project ka bojh"),
+    ("snap", "song_master"): ("Rishabh ke asal lyrics wala gaana",),
+    ("editing", "reels"): (
+        "portrait photo colour grade before after",
+        "night photo low light edit before after",
+        "monsoon photo black and white edit",
+        "architecture photo perspective correction",
+        "macro photo detail enhancement edit",
+        "street photo cinematic grade before after"),
+    ("ramtech", "reels"): (
+        "cafe QR ordering demo", "billing POS demo",
+        "chhote business ki website demo", "customer follow-up CRM demo",
+        "clinic appointment demo", "guest house booking demo"),
+}
+
 
 def _seed_script_title(channel, kind, week_key, slot):
     """Seed ke liye (script, title) placeholder — asal content NAHI.
@@ -505,9 +531,13 @@ def _generate_job(channel, kind, week_key, date_str, slot):
         raise ValueError(f"Unknown job kind: {channel}/{kind}")
 
     script, title = _seed_script_title(channel, kind, week_key, slot)
+    _topics = _SEED_TOPICS.get((channel, kind)) or ("",)
+    _week_no = int(week_key[-2:]) if week_key[-2:].isdigit() else 0
+    topic = _topics[(_week_no + slot) % len(_topics)]
     return {
         "id": base_id,
         "title": title,
+        "topic": topic,
         "script": script,
         "seed_placeholder": True,
         "channel": channel,

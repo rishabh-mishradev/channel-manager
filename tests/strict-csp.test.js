@@ -53,7 +53,7 @@ t("ACTION_HANDLERS keys == data-action dono taraf (25)", () => {
   assert(block, "map missing");
   const keys = [...block[1].matchAll(/^  (\w+):/gm)].map(m => m[1]);
   const used = [...new Set([...app.matchAll(/data-action="([^"]+)"/g)].map(m => m[1]))];
-  assert.strictEqual((app.match(/data-action="/g) || []).length, 29, "29 button");
+  assert.strictEqual((app.match(/data-action="/g) || []).length, 30, "30 button");
   assert.strictEqual(keys.length, 25, "keys " + keys.length);
   assert.deepStrictEqual([...keys].sort(), [...used].sort());
   assert(app.includes("Object.prototype.hasOwnProperty.call(ACTION_HANDLERS, action)"),

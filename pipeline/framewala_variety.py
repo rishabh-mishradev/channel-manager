@@ -381,7 +381,7 @@ def _pick_line_variant(style_name, parsed_history, seed):
     return candidates[idx]
 
 
-def pick_next(history=None, seed=""):
+def pick_next(history=None, seed="", effect_ledger=None):
     _check_str(seed, "seed", 200, allow_empty=True)
     parsed_history = _validate_history(history)
 
@@ -427,6 +427,28 @@ def pick_next(history=None, seed=""):
     try:
         import effect_recipe
         recipe = effect_recipe.pick_recipe(history, category=pick["style"], seed=seed)
+        # Phase B: 50-cooldown ledger — pichhli 50 entry wala recipe
+        # effect dobara nahi, jab tak koi aur effect khula hai.
+        # Combo last-60 cooldown pick_recipe pehle hi sambhalta hai;
+        # yahan seed badal-badal kar wahi jaanch dobara chalti hai.
+        if effect_ledger:
+            try:
+                import effect_registry
+            except ImportError:
+                from pipeline import effect_registry
+            _blocked = set(effect_registry.blocked_effect_ids(
+                {"effectCooldownLedger": list(effect_ledger)}))
+            _available = [e for e in effect_recipe.AXES["effect"]
+                          if e not in _blocked]
+            if _available and recipe["effect"] in _blocked:
+                for _try in range(200):
+                    _cand = effect_recipe.pick_recipe(
+                        history, category=pick["style"],
+                        seed=f"{seed}|effect-cooldown|{_try}")
+                    if _cand["effect"] in _available:
+                        recipe = _cand
+                        break
+            pick["effect_cooldown_ok"] = recipe["effect"] not in _blocked
         pick.update({k: recipe[k] for k in (
             "effect", "transition", "thumbnail", "song_mood", "hook", "pacing")})
         # Asal caller history dict roop mein sirf recipe store karta hai

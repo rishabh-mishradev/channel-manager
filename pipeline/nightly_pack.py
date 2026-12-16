@@ -383,7 +383,8 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
     notes = {}
 
     # --- validate topics ---
-    if topics is None or topics == {}:
+    _topics_default = topics is None or topics == {}
+    if _topics_default:
         topics = TOPICS.copy()
     elif not isinstance(topics, dict):
         raise ValueError(_GENERIC_ERR)
@@ -483,6 +484,41 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
 
     now_utc = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
+    # Generation-first (16 Dec): trending PEHLE, prompt baad mein.
+    # Pehle collect() prompts ke baad chalta tha — trending sirf pack
+    # mein padta tha, script hamesha fixed TOPICS se banta tha.
+    # Ab default topic ki jagah usi niche ki sabse zyada dekhi gayi
+    # trending video ka title topic banta hai (copy nahi — dynamic
+    # engine us par apna script banata hai, dedupe history ke saath).
+    # Explicit topics diye hon toh wahi rahenge (test/owner override).
+    trends = []
+    trends_error = None
+    try:
+        t = collect()
+        if not isinstance(t, list):
+            trends_error = _GENERIC_ERR
+            trends = []
+        else:
+            trends = t
+    except Exception:
+        trends_error = _GENERIC_ERR
+        trends = []
+    if _topics_default:
+        for ch in topics:
+            cands = [r for r in trends if isinstance(r, dict)
+                     and r.get("niche_channel") == ch
+                     and not r.get("error")
+                     and isinstance(r.get("topic"), str)
+                     and _valid_topic(r["topic"].strip()[:200])]
+            if cands:
+                cands.sort(key=lambda r: r.get("views")
+                           if isinstance(r.get("views"), (int, float))
+                           and not isinstance(r.get("views"), bool)
+                           else -1, reverse=True)
+                topics[ch] = cands[0]["topic"].strip()[:200]
+                notes[f"trendTopic_{ch}"] = (
+                    "trending title se topic (niche query, views kram)")
+
     prompts = []
     hooks = {}
     usage = {}
@@ -562,19 +598,8 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
     if not from_state:
         _save_history(history)
 
-    trends = []
-    trends_error = None
-    try:
-        t = collect()
-        if not isinstance(t, list):
-            trends_error = _GENERIC_ERR
-            trends = []
-        else:
-            trends = t
-    except Exception:
-        trends_error = _GENERIC_ERR
-        trends = []
-
+    # trends upar prompt se pehle collect ho chuke hain (ek hi API
+    # chakkar, dobara quota nahi jalega).
     trends = _cap_list(trends, _MAX_TRENDS, "trendsCapped", notes)
 
     reply_drafts = []

@@ -667,13 +667,28 @@ def collect(queries=("hindi shayari reel", "cafe qr ordering", "wedding editing 
                     "error": "queries must be str or list/tuple/set"})
         qlist = []
 
+    # Generation-first (16 Dec): har niche query apne channel se judi
+    # hai — row par niche_channel tag lagega taaki nightly pack
+    # trending title ko usi channel ke topic/script mein badal sake.
+    _niche_by_query = {
+        "hindi shayari reel": "snap",
+        "cafe qr ordering": "ramtech",
+        "wedding editing reel": "editing",
+    }
     for q in qlist:
         if not isinstance(q, str) or not q.strip():
             out.append({"source": "youtube-data-api",
                         "error": "query not a non-empty string"})
             continue
         try:
-            out += youtube_search(q)
+            rows = youtube_search(q)
+            niche = _niche_by_query.get(_normalize_query(q))
+            if niche:
+                for row in rows:
+                    if isinstance(row, dict) and not row.get("error"):
+                        row["niche_channel"] = niche
+                        row["niche_query"] = q
+            out += rows
         except Exception as e:
             out.append({"source": "youtube-data-api", "error": _sanitize_error(e)})
 

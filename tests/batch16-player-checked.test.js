@@ -83,7 +83,7 @@ check("play ke baad approve = player_checked strict true", () => {
   assert.ok(t.mediaPlayerHTML(p).includes('data-player-post="p2"'));
   const play = (docHandlers.play || [])[0];
   assert.ok(play, "play handler juda hai");
-  play({ target: { getAttribute: k => k === "data-player-post" ? "p2" : null } });
+  play({ target: { currentSrc: "https://x.test/a.mp4", getAttribute: k => k === "data-player-post" ? "p2" : k === "src" ? "https://x.test/a.mp4" : null } });
   assert.strictEqual(t.markApproved(p), true);
   assert.strictEqual(p.player_checked, true);
   assert.strictEqual(p.approval_records["snap:youtube"].player_checked, true);
@@ -109,7 +109,7 @@ check("migrate player_checked strict + counters barkarar", () => {
       crash_requeue_count: 3, retry_count: 2 }] });
   assert.strictEqual(db.posts[0].player_checked, false, "truthy 1 nahi chalega");
   assert.strictEqual(db.posts[0].crash_requeue_count, 2);
-  assert.strictEqual(db.posts[0].retry_count, "abc", "corrupt counter fail-closed barkarar");
+  assert.strictEqual(db.posts[0].retry_count, 3, "corrupt counter fail-closed 3 (Cycle105)");
   assert.strictEqual(db.generation_jobs[0].crash_requeue_count, 3);
 });
 

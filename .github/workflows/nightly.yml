@@ -130,6 +130,14 @@ jobs:
           # Har nightly prompt ka thumbnail: Snap FLUX bg + Pillow
           # text, RamTech/FrameWala brand-rang (AI bg wahan BAN).
           THUMBNAIL_NIGHTLY: "true"
+          # Generation-first (16 Dec): weekly quota asal mein seed ho —
+          # Snap 3 shayari+4 comedy+1 song_master, FrameWala 6,
+          # RamTech 6 (weekly_queue._WEEKLY_TARGETS). Flag bina ye
+          # sirf kagaz tha, nightly kabhi seed hi nahi karta tha.
+          WEEKLY_QUEUE_ENABLED: "true"
+          # Trending/research briefs bhi asal chalein (metadata;
+          # publishing permission hamesha False).
+          RESEARCH_LOOP_ENABLED: "1"
           GENERATION_JOBS_LIMIT: "7"  # manifest: Snap3+FrameWala2+RamTech2
           # Haath se Run workflow = asal MP4 saboot: queue khaali ho
           # toh ek test-reel job seed hoga (din mein ek). Schedule

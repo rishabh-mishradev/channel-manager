@@ -65,14 +65,14 @@ const SHA = c => "sha256-" + c.repeat(64);
 check("SEV-1 schedule date/time jaanch + postLine esc", () => {
   const { t } = loadApp();
   assert.strictEqual(t._cleanScheduleDate("2026-12-17"), "2026-12-17");
-  assert.strictEqual(t._cleanScheduleDate("2026-02-31"), "", "rollover tareekh reject");
-  assert.strictEqual(t._cleanScheduleDate("<img src=x>"), "");
+  assert.strictEqual(t._cleanScheduleDate("2026-02-31"), "\ufeff\0malformed-schedule-date", "rollover tareekh sentinel fail-closed");
+  assert.strictEqual(t._cleanScheduleDate("<img src=x>"), "\ufeff\0malformed-schedule-date");
   assert.strictEqual(t._cleanScheduleTime("23:59"), "23:59");
-  assert.strictEqual(t._cleanScheduleTime("24:00"), "");
+  assert.strictEqual(t._cleanScheduleTime("24:00"), "\ufeff\0malformed-schedule-time");
   const db = t.migrate({ posts: [{ id: "p1", channel: "snap", title: "X", status: "READY",
     scheduleDate: "<img src=x onerror=alert(1)>", scheduleTime: "25:99" }] });
-  assert.strictEqual(db.posts[0].scheduleDate, "");
-  assert.strictEqual(db.posts[0].scheduleTime, "");
+  assert.strictEqual(db.posts[0].scheduleDate, "\ufeff\0malformed-schedule-date");
+  assert.strictEqual(db.posts[0].scheduleTime, "\ufeff\0malformed-schedule-time");
   const line = t.postLine({ title: "X", channel: "snap", platform: "", status: "READY",
     scheduleDate: "<b>kal</b>", scheduleTime: "<i>9</i>" });
   assert.ok(line.includes("&lt;b&gt;") && !line.includes("<b>kal"), line);
@@ -144,7 +144,7 @@ check("LOW-12 Final OK 17 Dec 2026 IST guard, OFF hamesha", () => {
   t.togglePostingFinalOk();
   assert.strictEqual(t.getDb().postingFinalOk, false, "OFF hamesha allowed");
   const src = fs.readFileSync(path.join(__dirname, "..", "app.js"), "utf8");
-  assert.ok(src.includes('timeZone:"Asia/Kolkata"') && !src.includes("16 Dec"), "IST guard pin, purana 16 Dec text nahi");
+  assert.ok(src.includes('timeZone:"Asia/Kolkata"') && !src.includes("16 Dec 2026 IST se pehle band"), "IST guard pin, purana 16 Dec text nahi");
 });
 
 /* MED-10 */

@@ -7,6 +7,7 @@ FrameWala = variety styles (2D/lyric/pencil/portrait/wedding/
 haldi/grade/VN/before-after), har reel unique. Fake demo BAN.
 """
 import hashlib
+import io
 import math
 import os
 import re
@@ -17,7 +18,7 @@ import types
 import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from real_photo_rules import banned_style_in
+from real_photo_rules import banned_style_in, validate_real_photo_image
 
 _REAL_BAN = ["painting", "painterly", "anime", "cartoon",
              "illustration", "cgi", "digital_art", "stock_photo"]
@@ -26,12 +27,14 @@ FORMAT_RULES = {
                          "shayari", "song", "ken_burns", "real_photo",
                          "animation_2d", "two_character", "typography",
                          "shayari_photo", "song_video",
-                         "situation", "student_life", "long_video"],
+                         "situation", "student_life", "long_video",
+                         "photo_post"],
              "banned": _REAL_BAN},
     "ramtech": {"allowed": ["screen_record", "ui_demo", "dashboard", "face",
                             "motion_graphics", "motion_graphics_explainer",
                             "broll_real", "real_broll", "live_demo",
-                            "mockup_clip", "mini_mockup", "long_video"],
+                            "mockup_clip", "mini_mockup", "long_video",
+                            "photo_post"],
                 "banned": _REAL_BAN + ["ai_visual", "generic_slideshow"]},
     # FrameWala: sirf before-after bandish khatm (Rishabh brief) —
     # variety styles allowed, fake demo ab bhi BAN.
@@ -39,7 +42,8 @@ FORMAT_RULES = {
                             "flash_cut", "raw_edited", "animation_2d",
                             "lyric_typography", "pencil_art", "portrait_edit",
                             "wedding_cinematic", "haldi_edit", "color_grade",
-                            "vn_template", "long_video"],
+                            "vn_template", "party_edit", "long_video",
+                            "photo_post"],
                 "banned": ["fake_ai_demo", "ai_visual"]},
 }
 
@@ -328,3 +332,273 @@ def ramtech_demo_reel(screenshots, out_mp4, seconds_each=3):
            "-map", "[out]", "-c:v", "libx264", "-crf", "18",
            "-movflags", "+faststart", out_mp4]
     return _render_video(cmd, out_mp4)
+
+
+# ----------------------------------------------------------------------
+# Photo post renderer (Instagram 4:5, 1080x1350) — Batch28.
+# Mercury draft ka sachha gap: EXPECTED_DIMENSIONS["poster"]/
+# ["instagram_preview"] (1080,1350) tha par use consume karne wala
+# renderer nahi tha. Draft ke invented hisse NAHI liye:
+#  - channel naam asal hain: snap/ramtech/editing (snapbakchod nahi,
+#    _FROZEN_RULES/posting.CHANNELS/media_novelty.CHANNELS yahi hain)
+#  - banned_style_in(photo_path) galat tha: woh text/prompt jaanch hai
+#    (real_photo_rules.banned_style_in(text)); filename style nahi.
+#    Yahan source_prompt par wahi jaanch + snap par asal image bytes
+#    par validate_real_photo_image (flat cartoon/solid gate).
+#  - placeholder khaali JPEG / NotImplementedError nahi: Pillow asal
+#    hai (requirements-render.txt pillow==10.2.0, thumbnail_engine/
+#    reel_factory yahi istemal karte hain), asal render hota hai.
+#  - posting_enabled param nahi: caller True dekar env taale
+#    (POSTING_ENABLED/POSTING_NOT_BEFORE) bypass kar sakta tha.
+#    Renderer kabhi post nahi karta, hamesha dry_run=True; posting
+#    sirf posting.py ke taalon se.
+#  - caption chup-chaap truncate nahi: 3 line mein na aaye toh reject.
+#  - novelty in-memory global set nahi (restart par bhool jata):
+#    caller apne persisted hashes seen_hashes mein de; perceptual
+#    repeat gate media_novelty ka hai, ye sirf exact-bytes jaanch hai.
+# ----------------------------------------------------------------------
+
+PHOTO_POST_DIMENSIONS = (1080, 1350)
+_PHOTO_POST_SAFE_TOP = 80
+_PHOTO_POST_SAFE_BOTTOM = 120
+_PHOTO_POST_MARGIN_X = 80
+_PHOTO_POST_CAPTION_MAX_LINES = 3
+_PHOTO_POST_FONT_SIZES = (54, 48, 42, 36, 32, 28)
+_PHOTO_POST_CONTRAST_MIN = 4.5
+_PHOTO_POST_SCRIM_ALPHA = 0.45
+_PHOTO_POST_MAX_PIXELS = 50_000_000
+_PHOTO_POST_FORMATS = {"JPEG", "PNG", "WEBP"}
+_PHOTO_POST_CAPTION_MAX_CHARS = 500
+# thumbnail_engine.FONT_CANDIDATES wale hi asal raste.
+_PHOTO_POST_FONTS = {
+    "latin": ("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+              "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+              r"C:\Windows\Fonts\arialbd.ttf"),
+    "devanagari": (
+        "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        r"C:\Windows\Fonts\Nirmala.ttc"),
+}
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _photo_post_rejected(reason):
+    return {"status": "rejected", "reason": reason, "output_path": None,
+            "dimensions": PHOTO_POST_DIMENSIONS, "contrast_ratio": None,
+            "novelty_hash": None, "caption_lines": [], "dry_run": True}
+
+
+def _caption_font(caption, size):
+    from PIL import ImageFont
+    script = ("devanagari"
+              if any("\u0900" <= c <= "\u097f" for c in caption)
+              else "latin")
+    for path in _PHOTO_POST_FONTS[script]:
+        if os.path.exists(path):
+            try:
+                return ImageFont.truetype(path, size)
+            except Exception:
+                continue
+    return None
+
+
+def _wrap_caption(draw, caption, max_width):
+    """Font metrics se wrap; (lines, font, size) ya None agar
+    sabse chhote font par bhi 3 line mein na aaye (truncate kabhi
+    nahi — aadha caption chup-chaap gayab karna gate dheela hai)."""
+    words = caption.split()
+    for size in _PHOTO_POST_FONT_SIZES:
+        font = _caption_font(caption, size)
+        if font is None:
+            return None
+        lines, cur = [], ""
+        fits = True
+        for word in words:
+            if draw.textlength(word, font=font) > max_width:
+                fits = False
+                break
+            trial = f"{cur} {word}".strip()
+            if draw.textlength(trial, font=font) <= max_width:
+                cur = trial
+            else:
+                lines.append(cur)
+                cur = word
+        if not fits:
+            continue
+        if cur:
+            lines.append(cur)
+        if len(lines) <= _PHOTO_POST_CAPTION_MAX_LINES:
+            return lines, font, size
+    return None
+
+
+def _white_text_contrast(img, box):
+    """Safed text vs caption-box ke peeche ka hissa. Averages dhokha
+    dete hain (aadha safed aadha kaala average mein pass), isliye
+    90th-percentile luminance — chamkeele hisse par bhi text padha
+    jaye tabhi pass. WCAG ratio safed (L=1) ke saath."""
+    region = img.crop(box).convert("RGB")
+    region.thumbnail((180, 180))
+    lums = []
+    for r, g, b in region.getdata():
+        def _lin(v):
+            v = v / 255.0
+            return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+        lums.append(0.2126 * _lin(r) + 0.7152 * _lin(g) + 0.0722 * _lin(b))
+    if not lums:
+        return 0.0
+    lums.sort()
+    p90 = lums[min(len(lums) - 1, int(0.90 * len(lums)))]
+    return round(1.05 / (p90 + 0.05), 2)
+
+
+def render_photo_post(photo_path, caption, channel, output_dir,
+                      source_prompt=None, seen_hashes=None):
+    """Asal photo -> 1080x1350 JPEG photo post (sirf file, post nahi).
+
+    Fail-closed gates: channel/format niyam, media path (symlink/
+    50MB), decode+format+pixel cap, animated reject, snap par
+    real-photo image gate, caption safe-zone (80 upar / 120 neeche /
+    80 kinare) ke andar max 3 line, contrast >=4.5 (ek 45% kaala
+    scrim, phir bhi kam toh reject), exact-bytes novelty
+    (seen_hashes + output_dir mein wahi file pehle se ho toh reject).
+    EXIF output mein nahi jata (nayi RGB image se encode hota hai).
+    Hamesha dry_run=True — posting is function ka kaam hi nahi.
+    """
+    try:
+        check_format(channel, "photo_post")
+    except (ValueError, TypeError) as exc:
+        return _photo_post_rejected(str(exc))
+    if not isinstance(caption, str):
+        return _photo_post_rejected("caption string hona chahiye")
+    caption = caption.strip()
+    if len(caption) > _PHOTO_POST_CAPTION_MAX_CHARS:
+        return _photo_post_rejected("caption bahut lamba hai")
+    if any(unicodedata.category(c).startswith("C")
+           and c not in ("\u200c", "\u200d") for c in caption):
+        return _photo_post_rejected("caption mein control/bidi akshar hai")
+    if source_prompt is not None:
+        if not isinstance(source_prompt, str):
+            return _photo_post_rejected("source_prompt string hona chahiye")
+        banned = banned_style_in(source_prompt)
+        if banned:
+            return _photo_post_rejected(f"banned style: {banned}")
+    seen = set()
+    if seen_hashes is not None:
+        if isinstance(seen_hashes, (str, bytes)) or not hasattr(
+                seen_hashes, "__iter__"):
+            return _photo_post_rejected("seen_hashes galat hai")
+        for h in seen_hashes:
+            if not isinstance(h, str) or not _HEX64.match(h):
+                return _photo_post_rejected("seen_hashes galat hai")
+            seen.add(h)
+    if not isinstance(output_dir, str) or not output_dir.strip():
+        return _photo_post_rejected("output_dir galat hai")
+    if os.path.islink(output_dir) or not os.path.isdir(output_dir):
+        return _photo_post_rejected("output_dir maujood folder nahi hai")
+    try:
+        _validate_media_path(photo_path, "photo")
+    except ValueError as exc:
+        return _photo_post_rejected(str(exc))
+
+    try:
+        with open(photo_path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return _photo_post_rejected("photo padhi nahi gayi")
+    if channel == "snap":
+        # Snap = har photo ekdum real-life (painting/anime/cartoon BAN).
+        gate = validate_real_photo_image(data, prompt=source_prompt)
+        if not gate.get("is_real_photo"):
+            return _photo_post_rejected(
+                f"real-photo gate: {gate.get('reason')}")
+
+    try:
+        from PIL import Image, ImageDraw, ImageOps
+    except Exception:
+        return _photo_post_rejected("Pillow nahi mila — render band")
+    try:
+        with Image.open(io.BytesIO(data)) as src:
+            if src.format not in _PHOTO_POST_FORMATS:
+                return _photo_post_rejected(
+                    f"photo format {src.format} nahi chalega")
+            if getattr(src, "n_frames", 1) > 1:
+                return _photo_post_rejected("animated image nahi chalegi")
+            if src.width <= 0 or src.height <= 0 or \
+                    src.width * src.height > _PHOTO_POST_MAX_PIXELS:
+                return _photo_post_rejected("photo size seema se bahar hai")
+            src.load()
+            img = ImageOps.fit(ImageOps.exif_transpose(src).convert("RGB"),
+                               PHOTO_POST_DIMENSIONS, Image.LANCZOS)
+    except Exception:
+        return _photo_post_rejected("photo decode fail — corrupt ho sakti hai")
+
+    lines, contrast = [], None
+    if caption:
+        draw = ImageDraw.Draw(img)
+        max_width = PHOTO_POST_DIMENSIONS[0] - 2 * _PHOTO_POST_MARGIN_X
+        wrapped = _wrap_caption(draw, caption, max_width)
+        if wrapped is None:
+            return _photo_post_rejected(
+                "caption 3 line mein nahi aaya ya font nahi mila")
+        lines, font, size = wrapped
+        line_h = int(size * 1.25)
+        pad = 24
+        box_h = line_h * len(lines) + 2 * pad
+        box_y1 = PHOTO_POST_DIMENSIONS[1] - _PHOTO_POST_SAFE_BOTTOM
+        box_y0 = box_y1 - box_h
+        if box_y0 < _PHOTO_POST_SAFE_TOP:
+            return _photo_post_rejected("caption safe zone se bahar hai")
+        box = (_PHOTO_POST_MARGIN_X - pad, box_y0,
+               PHOTO_POST_DIMENSIONS[0] - _PHOTO_POST_MARGIN_X + pad, box_y1)
+        contrast = _white_text_contrast(img, box)
+        if contrast < _PHOTO_POST_CONTRAST_MIN:
+            scrim = Image.new("RGB", (box[2] - box[0], box[3] - box[1]),
+                              (0, 0, 0))
+            img.paste(Image.blend(img.crop(box), scrim,
+                                  _PHOTO_POST_SCRIM_ALPHA),
+                      (box[0], box[1]))
+            contrast = _white_text_contrast(img, box)
+            if contrast < _PHOTO_POST_CONTRAST_MIN:
+                return _photo_post_rejected(
+                    f"contrast scrim ke baad bhi kam hai: {contrast}")
+        draw = ImageDraw.Draw(img)
+        y = box_y0 + pad
+        for line in lines:
+            w = draw.textlength(line, font=font)
+            draw.text(((PHOTO_POST_DIMENSIONS[0] - w) / 2, y), line,
+                      font=font, fill=(255, 255, 255),
+                      stroke_width=2, stroke_fill=(0, 0, 0))
+            y += line_h
+
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=92)
+    rendered = buf.getvalue()
+    novelty_hash = hashlib.sha256(rendered).hexdigest()
+    if novelty_hash in seen:
+        return _photo_post_rejected("duplicate photo post (novelty gate)")
+    out_path = os.path.join(output_dir,
+                            f"photo_post_{novelty_hash[:16]}.jpg")
+    if os.path.islink(out_path) or os.path.exists(out_path):
+        return _photo_post_rejected(
+            "duplicate photo post (output pehle se maujood hai)")
+    try:
+        fd, tmp_path = tempfile.mkstemp(dir=output_dir,
+                                        prefix=".photo_post_",
+                                        suffix=".jpg")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(rendered)
+            os.replace(tmp_path, out_path)
+        except BaseException:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
+    except OSError:
+        return _photo_post_rejected("output file nahi bani")
+    return {"status": "ok", "reason": None, "output_path": out_path,
+            "dimensions": PHOTO_POST_DIMENSIONS,
+            "contrast_ratio": contrast, "novelty_hash": novelty_hash,
+            "caption_lines": lines, "dry_run": True}

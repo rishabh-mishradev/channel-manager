@@ -628,6 +628,28 @@ def run(env=None, pack=None, client=None, runners=None,
     except Exception as e:  # noqa: BLE001
         summary["weekly_queue_applied"] = 0
         summary["weekly_queue_error"] = type(e).__name__
+    # Phase D/E (16 Dec): channel production plan + performance
+    # learning. Flag PHASE_DF_ENABLED exact "true" bina band, state
+    # untouched. Plan IDEA star par hai, seekh IDEA_ONLY — posting
+    # permission kabhi nahi, pehle upsert mein persist hoga.
+    try:
+        if env is not None and env.get("PHASE_DF_ENABLED") == "true":
+            import phase_df as _pdf
+            _added = _pdf.apply_production_plan(state)
+            _learn = _pdf.apply_performance_learning(state)
+            summary["phase_df"] = {
+                "enabled": True, "production_added": _added,
+                "learning_claims": {
+                    ch: _learn["channels"][ch]["claim_allowed"]
+                    for ch in _pdf.CHANNELS},
+                "publishing_permission": False}
+        else:
+            summary["phase_df"] = {"enabled": False,
+                                   "publishing_permission": False}
+    except Exception as e:  # noqa: BLE001
+        summary["phase_df"] = {"enabled": False,
+                               "error": type(e).__name__,
+                               "publishing_permission": False}
     # batch15 monthly long planner: weekly ke baad, generation/posting se
     # pehle, pehle upsert mein persist. Flag LONG_VIDEO_PLANNER_ENABLED
     # exact "true" bina band (module khud jaanchta hai); publishing

@@ -267,7 +267,7 @@ check("6 migrate: backend media/generation/posted field udte nahi", () => {
     video_url: "https://x.test/v.mp4", generation_status: "queued", requested_at: "2026-12-14T00:00:00Z",
     approved_at: "2026-12-14T01:00:00Z", posted_url: "https://youtube.com/shorts/a", impressions: 10 }],
     generation_jobs: [{ id: "j1", status: "queued" }] });
-  assert.strictEqual(db.posts[0].status, "APPROVED");
+  assert.strictEqual(db.posts[0].status, "IDEA", "lowercase approved strict nahi chalta, IDEA fail-closed");
   assert.strictEqual(db.posts[0].video_url, "https://x.test/v.mp4");
   assert.strictEqual(db.posts[0].generation_status, "queued");
   assert.strictEqual(db.posts[0].posted_url, "https://youtube.com/shorts/a");

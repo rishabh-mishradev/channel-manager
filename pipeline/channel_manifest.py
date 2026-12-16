@@ -34,6 +34,21 @@ MANIFEST = {
                     "distribution": "per_platform_separate"},
     },
     "novelty_cooldown": 60,
+    # Phase A-C (16 Dec 2026): effect registry + 50-cooldown ledger.
+    # Asal suchi pipeline/effect_registry.py se banti hai; yahan sirf
+    # version/window/ledger-key ka sach hai taaki UI/manifest sync rahe.
+    "effect_registry": {"version": 1, "cooldown_window": 50,
+                        "ledger_key": "effectCooldownLedger",
+                        "source": "pipeline/effect_registry.py"},
+    # Phase D-F (16 Dec 2026): channel production + performance
+    # learning + 10 sample/channel proof. Asal code
+    # pipeline/phase_df.py; flag PHASE_DF_ENABLED exact "true"
+    # bina nightly mein band. Sample saboot plan-star ka hai,
+    # asal media saboot nahi.
+    "phase_df": {"version": 1, "flag": "PHASE_DF_ENABLED",
+                 "samples_per_channel": 10,
+                 "learning_key": "performanceLearning",
+                 "source": "pipeline/phase_df.py"},
     "quota": {  # free routes; khatm = wait, paid kabhi nahi
         "song": ["kaggle", "hf_zerogpu"],
         "image": ["cloudflare_flux", "zhipu"],
@@ -248,6 +263,25 @@ def load_manifest():
     return json.loads(json.dumps(MANIFEST, default=str))
 
 
+def effect_registry_snapshot(state=None):
+    """Phase C sync: registry + ledger haal, effect_registry se.
+    Module na mile toh fail-closed khaali snapshot (nakli suchi nahi)."""
+    try:
+        try:
+            import effect_registry
+        except ImportError:
+            from pipeline import effect_registry
+        return effect_registry.sync_snapshot(state)
+    except Exception:
+        return {"version": 1, "cooldown_window": 50,
+                "ledger_key": "effectCooldownLedger", "effects": [],
+                "ledger": {"window": 50, "total_recorded": 0,
+                           "recent_effect_ids": [],
+                           "blocked_effect_ids": [],
+                           "available_recipe_effect_ids": [],
+                           "available_style_effect_ids": []}}
+
+
 def posting_allowed(today=None, env=None, state=None):
     """Final OK requires state.postingFinalOk is True (strict bool) or
     env POSTING_ENABLED exactly 'true' (case/space tolerant). Hard
@@ -312,11 +346,109 @@ _APPROVAL_FIELDS = ("title", "script", "caption", "description",
                     "channel", "platform", "scheduleDate", "scheduleTime",
                     "asset_id", "metadata_sha256",
                     "rights", "source", "musicSource", "thumbnail_url",
-                    "thumbnail_sha256", "audio_sha256", "format")
+                    "thumbnail_sha256", "audio_sha256", "format",
+                    # Cycle79 (16 Dec): kind badal kar photo_post ko
+                    # reel banana approval se nahi pakda jata tha.
+                    "generation_kind", "kind",
+                    # Cycle80 (16 Dec): _resolve_yt_privacy teeno
+                    # fallback field padhta hai — private approve
+                    # karke public karna approval se nahi pakda
+                    # jata tha.
+                    "youtube_privacy", "privacy", "visibility",
+                    # Cycle81 (16 Dec): thumbnail_path poster ko
+                    # jata hai par fingerprint mein nahi tha —
+                    # approve hua thumbnail badal sakta tha.
+                    "thumbnail_path")
 
 
 def _re_fullmatch_hex(s):
     return len(s) == 64 and all(c in "0123456789abcdef" for c in s)
+
+
+
+# Cycle88 (16 Dec): JS Number::toString canonical — pehle python
+# json.dumps 1.0->"1.0", 1e16->"1e+16", 1e-05 jaisa likhta tha jabki
+# app.js JSON.stringify 1.0->"1", 1e16 fixed, 0.00001 deta hai; isse
+# title=1.0 vs 1 python mein alag / JS mein ek fingerprint, aur string
+# "1.0" python mein fail-closed / JS mein hash hoti thi. Ab dono python
+# twin JS-canonical encoder use karte hain; normal all-string post ka
+# fingerprint bilkul barkarar. Unsafe int (|v|>2^53-1) _approval_
+# field_safe mein fail-closed (Mercury Cycle88 shart) — float-round
+# karne se 9007199254740993=...992 collision banta.
+_JS_MAX_SAFE_INT = 2 ** 53 - 1
+
+
+def _js_number_str(x):
+    """ECMA Number::toString (JSON.stringify number wala roop)."""
+    if x == 0:
+        return "0"
+    sign = "-" if x < 0 else ""
+    s = repr(abs(float(x)))
+    if "e" in s or "E" in s:
+        mant, _, exp = s.replace("E", "e").partition("e")
+        exp = int(exp)
+        digits = mant.replace(".", "").lstrip("0")
+        n = exp + 1  # decimal point digits ke shuru se kitna aage
+    else:
+        int_part, _, frac_part = s.partition(".")
+        if int_part.strip("0"):
+            digits = (int_part + frac_part).lstrip("0")
+            n = len(int_part.lstrip("0"))
+        else:
+            zeros = len(frac_part) - len(frac_part.lstrip("0"))
+            digits = frac_part.lstrip("0")
+            n = -zeros
+    digits = digits.rstrip("0") or "0"
+    k = len(digits)
+    if k <= n <= 21:
+        return sign + digits + "0" * (n - k)
+    if 0 < n <= 21:
+        return sign + digits[:n] + "." + digits[n:]
+    if -6 < n <= 0:
+        return sign + "0." + "0" * (-n) + digits
+    mant = digits if k == 1 else digits[0] + "." + digits[1:]
+    e = n - 1
+    return sign + mant + "e" + ("+" if e >= 0 else "-") + str(abs(e))
+
+
+def _js_quote(s):
+    out = json.dumps(s, ensure_ascii=False)
+    # JS JSON.stringify lone surrogate ko \udXXX escape karta hai
+    return "".join(
+        ("\\u%04x" % ord(c)) if 0xD800 <= ord(c) <= 0xDFFF else c
+        for c in out)
+
+
+def _js_canonical(v):
+    """Canonical JSON, app.js _approvalCanon twin. Non-finite float /
+    non-JSON type par ValueError (caller fail-closed / not-ambiguous
+    tay karta hai). Dict key JS sort (UTF-16 code unit) order mein."""
+    if v is None:
+        return "null"
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int):
+        if abs(v) <= _JS_MAX_SAFE_INT:
+            return str(v)
+        return _js_number_str(float(v))  # JS JSON.parse rounding twin
+    if isinstance(v, float):
+        if v != v or v in (float("inf"), float("-inf")):
+            raise ValueError("non-finite")
+        return _js_number_str(v)
+    if isinstance(v, str):
+        return _js_quote(v)
+    if isinstance(v, (list, tuple)):
+        return "[" + ",".join(_js_canonical(i) for i in v) + "]"
+    if isinstance(v, Mapping):
+        keys = sorted(v.keys(),
+                      key=lambda k: k.encode("utf-16-be", "surrogatepass"))
+        return "{" + ",".join(
+            _js_quote(k) + ":" + _js_canonical(v[k]) for k in keys) + "}"
+    raise ValueError("non-JSON type")
+
+
+def _reject_json_constant(name):
+    raise ValueError(name)
 
 
 def _canonical_value_str(v):
@@ -327,8 +459,7 @@ def _canonical_value_str(v):
     if isinstance(v, str):
         return v
     try:
-        return json.dumps(v, sort_keys=True, separators=(",", ":"),
-                          ensure_ascii=False, default=str)
+        return _js_canonical(v)
     except Exception:
         return str(type(v).__name__)
 
@@ -338,6 +469,29 @@ def _media_sha_hex(post, media_bytes=None):
     Otherwise read post.asset_sha256 or post.media_sha256: must be
     lowercase hex sha256- prefixed (or bare 64 hex). Returns '' on any
     garbage."""
+    if isinstance(post, dict):
+        # Cycle82 (16 Dec): asset_sha256 aur media_sha256 dono maujood
+        # hon toh barabar+valid hona zaroori — alag/invalid jodi par
+        # fail-closed "". Pehle asset jeet-ta tha: media_sha256 tamper
+        # fingerprint mein dikhta hi nahi tha, aur asset garbage +
+        # media valid par approval_core fingerprint bana deta tha jabki
+        # yahan "" aata tha (twin inconsistency).
+        _pair = []  # dict-guard neeche raw se pehle bhi hai
+        for _k in ("asset_sha256", "media_sha256"):
+            _v = post.get(_k)
+            if _v is None or _v == "":
+                continue
+            if isinstance(_v, bool) or not isinstance(_v, str):
+                return ""
+            # Cycle84 (16 Dec): embedded \r\n strip band — approval_core/app.js twin, andar whitespace fail-closed.
+            _n = _v.strip().lower()
+            if _n.startswith("sha256-"):
+                _n = _n[7:].strip()
+            if not _re_fullmatch_hex(_n):
+                return ""
+            _pair.append(_n)
+        if len(_pair) == 2 and _pair[0] != _pair[1]:
+            return ""
     if media_bytes is not None:
         if not isinstance(media_bytes, (bytes, bytearray, memoryview)):
             return ""
@@ -351,11 +505,11 @@ def _media_sha_hex(post, media_bytes=None):
     raw = post.get("asset_sha256") or post.get("media_sha256") or ""
     if isinstance(raw, bool) or not isinstance(raw, str):
         return ""
-    s = raw.strip().replace("\r", "").replace("\n", "")
+    # Cycle84 (16 Dec): approval_core twin — pehle lowercase (uppercase
+    # SHA256- prefix bhi valid), embedded whitespace fail-closed.
+    s = raw.strip().lower()
     if s.startswith("sha256-"):
-        s = s[7:].strip().lower()
-    else:
-        s = s.lower()
+        s = s[7:].strip()
     if len(s) > 64:
         return ""
     if _re_fullmatch_hex(s):
@@ -370,31 +524,45 @@ def _ambiguous_field_str(v):
     if "\x00" in v:
         return True
     try:
-        parsed = json.loads(v)
+        # Cycle88: "Infinity"/"NaN" JSON.parse reject karta hai —
+        # python json.loads default mein maan leta tha, isliye woh
+        # string python mein fail-closed / JS mein hash hoti thi.
+        parsed = json.loads(v, parse_constant=_reject_json_constant)
     except Exception:
         return False
     if isinstance(parsed, str):
         return False
     try:
-        return json.dumps(parsed, sort_keys=True,
-                          separators=(",", ":"),
-                          ensure_ascii=False) == v
+        return _js_canonical(parsed) == v
     except Exception:
-        return True
+        # 1e400 jaisa overflow: JS canon null-sentinel, string se
+        # takrata nahi — hash hoga, fail-closed nahi (app.js twin).
+        return False
 
 
 def _approval_field_safe(v, _depth=0):
-    """Recursively check if value contains surrogates or non-str keys.
-    Returns True if safe, False otherwise. Depth cap: circular/
-    bahut gehra nested value fail-closed (RecursionError nahi)."""
+    """Cycle86 (16 Dec): fingerprint field sirf JSON-allowlist type
+    (str/None/bool/int/finite-float/list/tuple/str-key Mapping),
+    depth<=32, lone surrogate nahi. Baaki sab (non-str dict key,
+    set/frozenset, bytes, complex, NaN/Inf, circular/deep) fail-
+    closed — pehle approval_core in par hash bana deta tha jabki
+    channel_manifest "" deta tha, aur set/frozenset repr order
+    nondeterministic tha. Dono python twin bilkul ek jaisa."""
     if _depth > 32:
         return False
+    if v is None or isinstance(v, bool):
+        return True
     if isinstance(v, str):
         try:
             v.encode("utf-8")
             return True
         except UnicodeEncodeError:
             return False
+    if isinstance(v, int):
+        # Cycle88: unsafe int JS mein exact nahi — fail-closed
+        return abs(v) <= _JS_MAX_SAFE_INT
+    if isinstance(v, float):
+        return v == v and v not in (float("inf"), float("-inf"))
     if isinstance(v, Mapping):
         for k, val in v.items():
             if not isinstance(k, str) or not _approval_field_safe(k):
@@ -402,9 +570,9 @@ def _approval_field_safe(v, _depth=0):
             if not _approval_field_safe(val, _depth + 1):
                 return False
         return True
-    if isinstance(v, (list, tuple, set)):
+    if isinstance(v, (list, tuple)):
         return all(_approval_field_safe(item, _depth + 1) for item in v)
-    return True
+    return False
 
 
 def approval_sha(post, media_bytes=None):
@@ -441,17 +609,23 @@ def approval_sha(post, media_bytes=None):
     ds = post.get("destinations")
     if ds is None:
         ds = []
-    if isinstance(ds, (set, tuple, list)):
+    if isinstance(ds, (set, frozenset, tuple, list)):
         # Non-str destination str() se string se takra sakta hai
         # (123 vs "123") aur NUL wala bhi — fail-closed.
         if any(not isinstance(d, str) or "\x00" in d for d in ds):
             return ""
+        # Cycle85 (16 Dec): frozenset bhi canonical sort (approval_core twin)
+        ds = sorted(ds) if isinstance(ds, (set, frozenset, tuple)) else list(ds)
+        # Cycle86: safe-check normalized list par — set destinations
+        # (Cycle85) band na hon, surrogate destination fail-closed.
         if not _approval_field_safe(ds):
             return ""
-        ds = sorted(ds) if isinstance(ds, (set, tuple)) else list(ds)
     else:
         return ""
-    h.update(json.dumps(ds, sort_keys=True, separators=(",", ":")).encode("utf-8", "replace"))
+    # Cycle85: ensure_ascii=False — app.js JSON.stringify/approval_core
+    # twin; non-ASCII destination par escaped hash alag banta tha.
+    h.update(json.dumps(ds, sort_keys=True, separators=(",", ":"),
+                        ensure_ascii=False).encode("utf-8", "replace"))
     h.update(b"\0")
     h.update(media_hex.encode("ascii"))
     return "sha256-" + h.hexdigest()

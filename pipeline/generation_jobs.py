@@ -54,6 +54,8 @@ _KIND_ALIASES = {
     "caption": "template", "word_caption": "template",
     "hook_card": "template", "ken_burns": "template",
     "remotion": "template",
+    # Cycle53 apply (16 Dec): photo post asal runner se
+    "photo_post": "photo_post", "photo-post": "photo_post",
 }
 _CHANNEL_KIND = {"snap": "shayari", "ramtech": "ramtech",
                  "editing": "editing"}
@@ -667,6 +669,80 @@ def _run_image(item, out_dir, env):
 
 
 
+# ---------------- photo_post: asal photo + caption render ----------------
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _run_photo_post(item, out_dir, env):
+    """Cycle53 apply (Mercury draft + Muse 6 sudhaar, 16 Dec).
+
+    Validation mehngi image generation se PEHLE: channel, caption
+    (sirf caption -> title; lambi script/topic caption kabhi nahi),
+    seen_hashes malformed par fail-closed (sirf absent par []).
+    Image/render fail par asal wajah barkarar, generic nahi.
+    Render dry_run hi hai — posting yahan kabhi nahi."""
+    channel = item.get("channel")
+    if channel not in supabase_sync.CHANNEL_NAMES:
+        return _blocked(f"photo_post channel galat/khaali: {channel!r}")
+    caption = None
+    for field in ("caption", "title"):
+        val = item.get(field)
+        if val is None:
+            continue
+        if not isinstance(val, str):
+            return _blocked(f"photo_post {field} string hona chahiye")
+        if val.strip():
+            caption = _strip_control(val).strip()
+            break
+    if not caption:
+        return _blocked("photo_post caption missing — caption ya title do "
+                        "(script/topic caption nahi banti)")
+    if len(caption) > 500:
+        return _blocked("photo_post caption bahut lamba hai (>500)")
+    if "_photo_post_seen_hashes" in item:
+        seen = item.get("_photo_post_seen_hashes")
+        if not isinstance(seen, list) or any(
+                not isinstance(h, str) or not _HEX64_RE.match(h)
+                for h in seen):
+            return _blocked("photo_post seen_hashes malformed — "
+                            "fail-closed, duplicate jaanch bina render band")
+    else:
+        seen = []
+    prompt = (item.get("image_prompt") or item.get("prompt")
+              or item.get("topic") or item.get("title") or "")
+    if not isinstance(prompt, str) or not prompt.strip():
+        return _blocked("photo_post image prompt khaali hai")
+
+    img = _run_image(item, out_dir, env)
+    if not isinstance(img, dict) or img.get("generation_status") != "done":
+        wajah = (img.get("generation_error") if isinstance(img, dict)
+                 else None) or "image nahi bani"
+        return _blocked(f"photo_post image fail: {wajah}")
+    photo_path = img.get("file")
+    if not isinstance(photo_path, str) or not photo_path:
+        return _blocked("photo_post image done par file missing")
+
+    import channel_formats
+    rendered = channel_formats.render_photo_post(
+        photo_path=photo_path, caption=caption, channel=channel,
+        output_dir=out_dir, source_prompt=prompt, seen_hashes=list(seen))
+    if not isinstance(rendered, dict) or rendered.get("status") != "ok":
+        wajah = (rendered.get("reason") if isinstance(rendered, dict)
+                 else None) or "render reject"
+        return _blocked(f"photo_post render fail: {wajah}")
+    out_path = rendered.get("output_path")
+    novelty = rendered.get("novelty_hash")
+    if not isinstance(novelty, str) or not _HEX64_RE.match(novelty):
+        return _blocked("photo_post novelty_hash galat/missing — done band")
+    if not isinstance(out_path, str) or not out_path:
+        return _blocked("photo_post output_path missing — done band")
+    return _done(out_path, os.path.basename(out_path),
+                 {"novelty_hash": novelty, "route": "photo_post",
+                  "dry_run": True,
+                  "dimensions": rendered.get("dimensions"),
+                  "contrast_ratio": rendered.get("contrast_ratio")})
+
+
 # ---------------- thumbnail: FLUX bg + Pillow text ----------------
 
 def _flux_bg(prompt, out_dir, env, seed=42):
@@ -870,7 +946,7 @@ def _run_thumbnail(item, out_dir, env):
         sz = var.get('safe_zone')
         if not isinstance(sz, dict) or sz.get('ok') is not True:
             return _blocked(f"{v}: safe_zone bad")
-        clean.append({'variant': v, 'artifact': os.path.basename(p), 'bytes': b, 'contrast': c, '_path': p})
+        clean.append({'variant': v, 'artifact': os.path.basename(p), 'bytes': b, 'contrast': c, '_path': p, '_sha': _sha.hexdigest()})
     
     if bg_path and 'C' not in seen:
         return _blocked("bg used but no variant C")
@@ -879,7 +955,10 @@ def _run_thumbnail(item, out_dir, env):
     main_entry = next(x for x in clean if x['variant'] == main)
     main_full_path = main_entry['_path']
     main_artifact = main_entry['artifact']
-    public_variants = [{'variant': x['variant'], 'artifact': x['artifact'], 'bytes': x['bytes'], 'contrast': x['contrast']} for x in clean]
+    # batch28: har variant ka path+sha256 result mein — novelty gate
+    # sirf main nahi, A/B/C sab check+register karega, warna unselected
+    # variant kal main bankar repeat gate se nikal jayega.
+    public_variants = [{'variant': x['variant'], 'artifact': x['artifact'], 'bytes': x['bytes'], 'contrast': x['contrast'], 'path': x['_path'], 'sha256': x['_sha']} for x in clean]
     route = f"{bg_route}+thumbnail-engine" if bg_route else "pillow-thumbnail-engine (FLUX nahi chala)"
     note = f"thumbnail {main} variant, kul {len(clean)} A/B/C artifact mein"
     if bg_note:
@@ -1064,6 +1143,18 @@ def _run_reel(item, out_dir, env):
     # blocked-path: retry par purana snap_plan seed (sirf snap)
     if channel == "snap" and isinstance(item.get("snap_plan"), dict):
         job["snap_plan"] = dict(item["snap_plan"])
+
+    # Generation-first (16 Dec): weekly seed ka placeholder script
+    # ("SEED PENDING ...") kabhi render nahi hoga. Lines khaali karo
+    # taaki script_lines topic se asal script banaye (dynamic engine);
+    # topic seed ke saath aata hai (weekly_queue._SEED_TOPICS).
+    if kind != "song" and (item.get("seed_placeholder") is True or
+                           any(ln.startswith("SEED PENDING")
+                               for ln in lines)):
+        lines = []
+        job["lines"] = None
+        if not job["topic"] or job["topic"].startswith("[Seed]"):
+            job["topic"] = str(item.get("topic") or "").strip()
 
     # WP4: RamTech gate direct _run_reel par bhi (sirf queue par nahi)
     if channel == "ramtech":
@@ -1512,7 +1603,8 @@ def _run_template(item, out_dir, env):
 
 _DEFAULT_RUNNERS = {"song": _run_song, "image": _run_image,
                     "thumbnail": _run_thumbnail,
-                    "reel": _run_reel, "template": _run_template}
+                    "reel": _run_reel, "template": _run_template,
+                    "photo_post": _run_photo_post}
 
 
 def run_job(item, out_dir, env=None, runners=None, uploader=None):
@@ -1625,7 +1717,7 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
             if not isinstance(_probe, dict) or _probe.get("ok") is not True:
                 _gate_problems = list(
                     (_probe or {}).get("problems") or ["audio probe fail"])
-        elif kind in ("thumbnail", "image"):
+        elif kind in ("thumbnail", "image", "photo_post"):
             with open(fpath, "rb") as _fh:
                 _head = _fh.read(16)
             if not (_head.startswith(b"\x89PNG\r\n\x1a\n")
@@ -1859,6 +1951,38 @@ def _media_audio_novelty_gate(state, result, channel, job_id, kind, env=None):
     audio_file = result.get("audio_file")
     if isinstance(audio_file, str) and audio_file and audio_file != final:
         targets.append((audio_file, "song_master", "audio"))
+    # batch28 (thumbnail-variant novelty): thumbnail job ke SAARE
+    # A/B/C variant check+register honge, sirf main nahi. Variant
+    # list maujood par khaali/malformed = fail-closed. List hi na ho
+    # toh single-file thumbnail hai — unselected variant hai hi
+    # nahi, main ka check+register barkarar (runner contract).
+    _variant_sha = {}
+    if kind == "thumbnail" and "thumbnail_variants" in result:
+        _vars = result.get("thumbnail_variants")
+        if not isinstance(_vars, list) or not _vars:
+            return {"ok": False, "status": "blocked",
+                    "wajah": "thumbnail variants list nahi mili — "
+                             "variant novelty jaanch band"}
+        _seen_var = set()
+        for _v in _vars:
+            if not isinstance(_v, dict) \
+                    or _v.get("variant") not in ("A", "B", "C") \
+                    or _v.get("variant") in _seen_var \
+                    or not isinstance(_v.get("path"), str) \
+                    or not _v["path"] \
+                    or not isinstance(_v.get("sha256"), str) \
+                    or len(_v["sha256"]) != 64 \
+                    or any(ch not in "0123456789abcdef"
+                           for ch in _v["sha256"]):
+                return {"ok": False, "status": "blocked",
+                        "wajah": "thumbnail variant entry malformed hai"}
+            _seen_var.add(_v["variant"])
+            _variant_sha[_v["path"]] = _v["sha256"]
+            if _v["path"] != final:
+                targets.append((_v["path"], "thumbnail", "image"))
+        if isinstance(final, str) and final not in _variant_sha:
+            return {"ok": False, "status": "blocked",
+                    "wajah": "main thumbnail variants list mein nahi hai"}
     if not targets:
         return {"ok": False, "status": "blocked",
                 "wajah": "media novelty: jaanchne layak media file nahi mili"}
@@ -1882,6 +2006,12 @@ def _media_audio_novelty_gate(state, result, channel, job_id, kind, env=None):
                 return {"ok": False, "status": "blocked",
                         "wajah": "media novelty: " + str(
                             (fp or {}).get("wajah") or "fingerprint fail")}
+            if path in _variant_sha \
+                    and fp.get("sha256") != _variant_sha[path]:
+                state["mediaFingerprints"] = snapshot
+                return {"ok": False, "status": "blocked",
+                        "wajah": "thumbnail variant sha256 file se "
+                                 "nahi milta"}
             res = _mn.check_and_register(state, fp, str(job_id), channel,
                                          role, env=env)
         if not (isinstance(res, dict) and res.get("ok") is True):
@@ -2344,11 +2474,21 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             job_dir = os.path.join(out_dir, safe)
 
             run_item = dict(item)
+            # Cycle53: photo_post seen_hashes state se item-copy mein;
+            # malformed jaisa hai waisa jayega — runner fail-closed
+            # karega, yahan chup-chaap [] nahi banta.
+            if "photoPostSeenHashes" in state:
+                _pp_seen = state.get("photoPostSeenHashes")
+                run_item["_photo_post_seen_hashes"] = (
+                    list(_pp_seen) if isinstance(_pp_seen, list)
+                    else _pp_seen)
             run_item["_prompt_history"] = prompt_history
             _vh = state.get("framewalaHistory")
             if not isinstance(_vh, list):
                 _vh = []
             run_item["variety_history"] = list(_vh)
+            _el = state.get("effectCooldownLedger")
+            run_item["effect_ledger"] = list(_el) if isinstance(_el, list) else []
             _sh = state.get("snapHistory")
             if not isinstance(_sh, list):
                 _sh = []
@@ -2451,6 +2591,16 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                         "recipe") and st == "done":
                     import effect_recipe
                     effect_recipe.append_history(state, variety["recipe"])
+                    # Phase B: 50-cooldown ledger mein effect darj
+                    try:
+                        import effect_registry as _er
+                    except ImportError:
+                        from pipeline import effect_registry as _er
+                    _er.record_effect_use(
+                        state, variety["recipe"]["effect"],
+                        style=variety.get("style"),
+                        combo_key=variety["recipe"].get("combo_key"),
+                        job_id=cid)
                     _posts = state.get("posts") or []
                     if not isinstance(_posts, list):
                         _posts = []
@@ -3043,9 +3193,23 @@ def _save_publish_result(state, post, platform, result):
 def _already_posted(state, post, platform):
     if not isinstance(state, dict) or not isinstance(post, dict):
         return None
-    led = _ledger_entry(state, post.get("id"), platform)
-    if led and led.get("status") in ("posted", "attempting"):
-        return led
+    # Cycle67 apply (16 Dec): saari matching entries scan karo, sirf
+    # pehli nahi — purani duplicate entries mein stale attempting/
+    # posted pehli failed ke peeche chhup sakta tha aur duplicate
+    # post ka darwaza khulta tha. Posted sabse mazboot, phir
+    # attempting (crash/persist_blocked duplicate-rok barkarar).
+    _attempting_led = None
+    for led in _ledger(state):
+        if not isinstance(led, dict) \
+                or led.get("post_id") != post.get("id") \
+                or led.get("platform") != platform:
+            continue
+        if led.get("status") == "posted":
+            return led
+        if led.get("status") == "attempting" and _attempting_led is None:
+            _attempting_led = led
+    if _attempting_led is not None:
+        return _attempting_led
     urls = post.get("posted_urls") or {}
     if isinstance(urls, dict) and isinstance(urls.get(platform), str) \
             and urls[platform].strip():
@@ -3071,7 +3235,26 @@ def _call_poster(fn, *a, state=None, **k):
             del k["thumbnail_path"]
     except (TypeError, ValueError):
         k["state"] = state
-    return fn(*a, **k)
+    res = fn(*a, **k)
+    # Cycle74 apply (16 Dec): publish_blocked/recheck_blocked/
+    # pre_poster_blocked internal poster-zero counting marker hain,
+    # poster result nahi. Poster khud woh marker lautaye toh
+    # counting all-marker branch overall "blocked" bol deti thi —
+    # success+marker par post POSTED/ledger posted hote hue bhi
+    # blocked, blocked+marker par poster chalte hue bhi
+    # poster-zero ka jhooth. Poster return se sirf ye teen marker
+    # copy par hatao; baaki key (url/media_id/error/status,
+    # already-*/persist_blocked Cycle73 ke liye) waisi hi.
+    # Genuine internal marker pipeline khud lagati hai, poster
+    # call se nahi aata, isliye woh barkarar. _call_poster hi
+    # ekmatra poster-call raasta hai (5 site), isliye yahi jagah.
+    if isinstance(res, dict) and any(
+            m in res for m in ("publish_blocked", "recheck_blocked",
+                               "pre_poster_blocked")):
+        res = {kk: vv for kk, vv in res.items() if kk not in (
+            "publish_blocked", "recheck_blocked",
+            "pre_poster_blocked")}
+    return res
 
 def _yt_tags_from_caption(caption):
     """Caption ke #hashtag -> YouTube tags bina '#' ke (tags mein #
@@ -3157,6 +3340,19 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
         if not isinstance(post, dict) or post.get("status") != "APPROVED":
             continue
         _pid = post.get("id")
+        # Cycle75 apply (16 Dec): id list/dict (malformed state) ho
+        # toh _pid in _seen_ids TypeError unhashable se poora
+        # posting_plans crash ho jata tha — baaki saare valid
+        # APPROVED post bhi us run mein bina plan reh jate the.
+        # Asal id string hai (local_files key str), isliye non-str/
+        # khaali id fail-closed blocked + continue; valid id strip
+        # NAHI (ledger/local_files matching asal value se hai),
+        # sirf khaali-jaancha strip se.
+        if not isinstance(_pid, str) or not _pid.strip():
+            plans.append({"id": _pid, "channel": post.get("channel"),
+                          "status": "blocked",
+                          "error": "post id galat/khaali — post band"})
+            continue
         if _pid in _seen_ids:
             plans.append({"id": _pid, "channel": post.get("channel"),
                           "status": "blocked",
@@ -3183,6 +3379,18 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
             continue
         if _sched_d > today:
             continue
+        # Cycle76 apply (16 Dec): channel list/dict (malformed
+        # state) ho toh CHANNEL_NAMES dict-membership TypeError
+        # unhashable se poora posting_plans crash ho jata tha —
+        # baaki valid APPROVED post bhi bina plan reh jate the.
+        # Non-str channel fail-closed blocked + continue; unknown
+        # string channel ka purana silent skip barkarar. Future
+        # post pehle hi skip, isliye visibility semantics waisi hi.
+        if not isinstance(channel, str):
+            plans.append({"id": _pid, "channel": channel,
+                          "status": "blocked",
+                          "error": "channel galat — post band"})
+            continue
         if channel not in supabase_sync.CHANNEL_NAMES:
             continue
         import channel_manifest as _cm3
@@ -3205,6 +3413,46 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
                           "error": "SHA-256 approval fingerprint nahi "
                                    "(missing/FNV band) — dobara "
                                    "approval chahiye"})
+            continue
+        # Cycle78 apply (16 Dec): generation_kind list/dict
+        # (malformed state, jaise ["photo_post"]) ho toh _is_photo
+        # str(...) se False ho jata tha — photo_post YouTube par bhi
+        # post ho jata tha, jabki photo sirf Instagram ke liye hai.
+        # generation_kind/kind dono maujood hon aur alag hon toh bhi
+        # pehchan pakki nahi. Dono mein se jo maujood hai woh str
+        # ho aur normalized barabar ho, warna fail-closed blocked;
+        # absent/khaali aur sirf-ek-str barkarar. Media download/
+        # poster se pehle hai, side-effect nahi. Residual: str
+        # photo_post->reel badlav fingerprint mein kind na hone se
+        # nahi pakda jata — teeno fingerprint formula wala jad-fix
+        # alag cycle mein baaki (doc Cycle78).
+        _kinds = [post.get("generation_kind"), post.get("kind")]
+        _kinds = [_k for _k in _kinds if _k is not None and _k != ""]
+        if any(not isinstance(_k, str) for _k in _kinds) or len(
+                {_k.strip().lower() for _k in _kinds
+                 if _k.strip()}) > 1:
+            plans.append({"id": _pid, "channel": channel,
+                          "status": "blocked",
+                          "error": "generation_kind/kind galat ya "
+                                   "alag-alag — post band"})
+            continue
+        # Cycle77 apply (16 Dec): postingLedger list na ho (corrupt
+        # state) toh _ledger use chup-chaap [] se badal deta tha aur
+        # publish_ledger_view khaali — duplicate rok gayab, pehle
+        # post hua content dobara post ho sakta tha. Ledger maujood
+        # par galat (non-list/None, ya list mein non-dict entry)
+        # = fail-closed blocked; ledger absent (nayi state) barkarar.
+        # Future/not-due post yahan tak aata hi nahi, isliye unki
+        # visibility semantics nahi badalti; media download/poster
+        # se pehle hai, isliye koi side-effect nahi.
+        if "postingLedger" in state and (
+                not isinstance(state["postingLedger"], list)
+                or any(not isinstance(_e, dict)
+                       for _e in state["postingLedger"])):
+            plans.append({"id": _pid, "channel": channel,
+                          "status": "blocked",
+                          "error": "postingLedger galat — duplicate "
+                                   "rok ke liye post band"})
             continue
         allowed, why = posting.posting_gate(today=today, state=state)
         path = local_files.get(_pid)
@@ -3244,6 +3492,19 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
         entry = {"id": _pid, "channel": channel,
                  "title": str(post.get("title") or ""),
                  "posting_allowed": allowed, "gate_note": why}
+        # Cycle59 apply (16 Dec): photo_post pehchan — kind field pakka
+        # nahi, generation_kind pehle. Photo sirf IG jayega, YT nahi.
+        _is_photo = str(post.get("generation_kind")
+                        or post.get("kind") or "").strip().lower() \
+            == "photo_post"
+        # Cycle60 apply (16 Dec): photo ke liye youtube by-design
+        # not-applicable hai — publish_decision/attempting-ledger/
+        # failure-count se bahar, warna IG success par bhi status
+        # hamesha "partial" + youtube ledger failed banta tha.
+        # entry["youtube"] blocked wajah dry-run/posted dono mein
+        # dikhegi (neeche YT branch se). Reel/song untouched.
+        _effective_plats = [p for p in plats
+                            if not (_is_photo and p == "youtube")]
         if allowed and not path and not media_url.startswith("https://"):
             entry.update(status="blocked",
                          error="taale khule hain par media file/URL "
@@ -3251,7 +3512,7 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
             plans.append(entry)
             continue
         if allowed:
-            for _plat in plats:
+            for _plat in _effective_plats:
                 _prev = _already_posted(state, post, _plat)
                 if _prev:
                     entry[_plat] = {
@@ -3270,7 +3531,7 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
                     _now, datetime.time(23, 59), tzinfo=_ac.IST)
             else:
                 _now_dt = datetime.datetime.now(_ac.IST)
-            for _plat in plats:
+            for _plat in _effective_plats:
                 if _plat in entry:
                     continue
                 try:
@@ -3282,30 +3543,76 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
                             "wajah": "publish_decision fail-closed"}
                 if not _dec.get("allowed"):
                     entry[_plat] = {
-                        "status": "blocked",
+                        "status": "blocked", "publish_blocked": True,
                         "error": "publish_decision: "
                                  + str(_dec.get("wajah"))}
             _attempting = []
-            for _plat in plats:
+            for _plat in _effective_plats:
                 if _plat not in entry:
-                    _led = {"post_id": _pid, "platform": _plat,
-                            "status": "attempting",
-                            "attempted_at": datetime.datetime.now(
-                                datetime.timezone.utc).isoformat()}
-                    _ledger(state).append(_led)
+                    # Cycle67 apply (16 Dec): purani failed/blocked
+                    # entry reuse karo, nayi append mat karo. Nayi
+                    # attempting entry final loop/_save (pehli entry
+                    # dekhte hain) se kabhi resolve nahi hoti thi —
+                    # stale attempting publish_ledger_view rank se
+                    # genuine fail ke baad retry hamesha ke liye
+                    # "duplicate attempting" par atka deta tha.
+                    # Yahan tak pahuncha platform posted/attempting
+                    # nahi hai (_already_posted entry bana chuka
+                    # hota), isliye reuse surakshit hai.
+                    _led = _ledger_entry(state, _pid, _plat)
+                    if _led is None:
+                        _led = {"post_id": _pid, "platform": _plat}
+                        _ledger(state).append(_led)
+                    _led.update(
+                        status="attempting",
+                        attempted_at=datetime.datetime.now(
+                            datetime.timezone.utc).isoformat())
+                    _led.pop("error", None)
                     _attempting.append(_plat)
+            _attempting_persisted = False
             if _attempting and callable(persist):
                 try:
                     persist(state)
+                    _attempting_persisted = True
                 except Exception as _pe:
                     # Attempting persist nahi hua toh poster zero —
                     # warna crash par duplicate post ka darwaza khulta.
+                    # Cycle69 apply (16 Dec): ledger "attempting"
+                    # in-memory chhodna galat tha — final persist ya
+                    # caller (nightly_run) ka final upsert safal hote
+                    # hi attempting save ho jata tha aur agli har run
+                    # already-attempting par hamesha atki rehti thi,
+                    # jabki poster kabhi chala hi nahi. Poster zero
+                    # hai isliye "failed" revert surakshit hai
+                    # (duplicate risk nahi; persist aadha likh kar
+                    # fail hua ho toh baad wala upsert failed se
+                    # overwrite karega). Attempting-persist safal +
+                    # poster chala ho toh duplicate-rok barkarar.
                     for _plat in _attempting:
+                        _led = _ledger_entry(state, _pid, _plat)
+                        if _led and _led.get("status") == "attempting":
+                            _led["status"] = "failed"
+                            _led["error"] = "attempting persist fail"
                         entry[_plat] = {
                             "status": "blocked", "persist_blocked": True,
                             "error": "attempting persist fail ("
                                      + _redact(_pe)
                                      + ") — poster nahi chala"}
+
+        # Cycle73 apply (16 Dec): already-*/persist_blocked internal
+        # duplicate-rok marker hain, poster result nahi. Poster khud
+        # woh marker lautaye toh final loop continue karke nakli
+        # already-posted ko success/POSTED gin leta tha, ledger
+        # attempting atka; already-attempting/persist_blocked par
+        # retry hamesha band. Poster se pehle bani internal entry
+        # wale platform yaad rakho — final loop sirf unhi ko
+        # continue karega, poster ka marker blocked+failed hoga.
+        _pre_internal_plats = {
+            _p for _p in _effective_plats
+            if isinstance(entry.get(_p), dict)
+            and (entry[_p].get("persist_blocked")
+                 or str(entry[_p].get("status", ""))
+                 .startswith("already-"))}
 
         def _recheck(_plat):
             if not allowed:
@@ -3317,7 +3624,11 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
                 _b = None
             _r = _cm3.approval_valid(post, _b)
             if not _r["ok"]:
+                # Cycle65 apply (16 Dec): recheck_blocked marker —
+                # poster zero chala, sirf gate roka; bina marker
+                # overall "attempted" jhooth banta tha.
                 entry[_plat] = {"status": "blocked",
+                                "recheck_blocked": True,
                                 "error": "per-delivery approval "
                                          "fail: " + _r["wajah"]}
                 return False
@@ -3333,7 +3644,8 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
             return bool(res.get("url") or res.get("video_id") or res.get("media_id"))
 
         yt_path, yt_tmp = path, _dl_tmp
-        if allowed and "youtube" in plats and "youtube" not in entry \
+        if allowed and not _is_photo and "youtube" in plats \
+                and "youtube" not in entry \
                 and not path and media_url.startswith("https://"):
             try:
                 dl = poster.get("download") or _download_media
@@ -3345,16 +3657,22 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
                     "bytes": os.path.getsize(yt_path)}
             except Exception as e:
                 entry["youtube"] = {"status": "blocked",
+                                    "pre_poster_blocked": True,
                                     "error": "media download fail: "
                                              + _redact(e)}
         if "youtube" in entry or "youtube" not in plats:
             pass
+        elif _is_photo:
+            entry["youtube"] = {"status": "blocked",
+                                "error": "photo_post YouTube par nahi "
+                                         "jata — sirf Instagram photo"}
         elif not _recheck("youtube"):
             pass
         else:
             yt = poster.get("yt") or posting.yt_upload
             if not callable(yt):
                 entry["youtube"] = {"status": "blocked",
+                                    "pre_poster_blocked": True,
                                     "error": "yt poster callable nahi"}
             else:
                 try:
@@ -3393,10 +3711,36 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
             pass
         elif not _recheck("instagram"):
             pass
+        elif _is_photo:
+            # Cycle59: photo -> ig_post_photo (gate band = dry-run,
+            # network zero; publish_decision/ledger/_recheck upar
+            # wahi suraksha se guzra hai).
+            ig = poster.get("ig_photo") or posting.ig_post_photo
+            if not callable(ig):
+                entry["instagram"] = {"status": "blocked",
+                                      "pre_poster_blocked": True,
+                                      "error": "ig_photo poster "
+                                               "callable nahi"}
+            elif allowed and not media_url.startswith("https://"):
+                entry["instagram"] = {
+                    "status": "blocked", "pre_poster_blocked": True,
+                    "error": "photo_post ko public https image_url "
+                             "chahiye — media_url https nahi, "
+                             "post nahi hua"}
+            else:
+                try:
+                    entry["instagram"] = _call_poster(
+                        ig, channel,
+                        media_url or "https://example.invalid/photo.jpg",
+                        caption, today=today, state=state)
+                except Exception as e:
+                    entry["instagram"] = {"status": "blocked",
+                                          "error": _redact(e)}
         elif allowed and ig_route == "resumable" and path:
             ig = poster.get("ig_resumable") or posting.ig_post_reel_resumable
             if not callable(ig):
                 entry["instagram"] = {"status": "blocked",
+                                      "pre_poster_blocked": True,
                                       "error": "ig_resumable poster callable nahi"}
             else:
                 try:
@@ -3428,7 +3772,7 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
                             "khatm, link khud udega"}
             except Exception as e:
                 entry["instagram"] = {
-                    "status": "blocked",
+                    "status": "blocked", "pre_poster_blocked": True,
                     "error": "temp host (Litterbox) fail: "
                              + _redact(e) + " — IG post "
                              "nahi hua, YT par asar nahi"}
@@ -3437,6 +3781,7 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
                 ig = poster.get("ig") or posting.ig_post_reel
                 if not callable(ig):
                     entry["instagram"] = {"status": "blocked",
+                                          "pre_poster_blocked": True,
                                           "error": "ig poster callable nahi"}
                 else:
                     try:
@@ -3449,6 +3794,7 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
         elif allowed and "instagram" in plats and \
                 not media_url.startswith("https://") and not path:
             entry["instagram"] = {"status": "blocked",
+                                  "pre_poster_blocked": True,
                                   "error": "Instagram ko public https "
                                            "video_url ya local file "
                                            "(temp host ke liye) chahiye — "
@@ -3457,6 +3803,7 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
             ig = poster.get("ig") or posting.ig_post_reel
             if not callable(ig):
                 entry["instagram"] = {"status": "blocked",
+                                      "pre_poster_blocked": True,
                                       "error": "ig poster callable nahi"}
             else:
                 try:
@@ -3467,10 +3814,42 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
                     entry["instagram"] = {"status": "blocked",
                                           "error": _redact(e)}
         if allowed:
-            for platform in plats:
+            for platform in _effective_plats:
                 res = entry.get(platform)
+                if isinstance(res, dict) and (
+                        res.get("persist_blocked")
+                        or str(res.get("status", ""))
+                        .startswith("already-")) \
+                        and platform not in _pre_internal_plats:
+                    # Cycle73: poster ne internal marker lautaya —
+                    # asal publish saboot nahi. Blocked (marker
+                    # bina, taaki counting attempted/partial sach
+                    # bole) + ledger attempting->failed, agli run
+                    # retry. Genuine pre-poster marker neeche
+                    # continue hoga, duplicate-rok barkarar.
+                    entry[platform] = {
+                        "status": "blocked",
+                        "error": "poster ne internal marker "
+                                 "(already-*/persist_blocked) "
+                                 "lautaya — publish saboot nahi"}
+                    _led = _ledger_entry(state, _pid, platform)
+                    if _led and _led.get("status") == "attempting":
+                        _led["status"] = "failed"
+                        _led["error"] = "poster internal marker"
+                    continue
                 if isinstance(res, dict) and res.get("persist_blocked"):
                     continue  # attempting barkarar, duplicate rok
+                if isinstance(res, dict) and str(
+                        res.get("status", "")).startswith("already-"):
+                    # Cycle61 apply (16 Dec): already-posted/
+                    # already-attempting duplicate-rok entry hai,
+                    # poster result nahi. Final loop use overwrite
+                    # karke blocked + ledger attempting->failed kar
+                    # deta tha — crash ke baad publish ho chuka post
+                    # dobara post ho sakta tha. Entry + ledger dono
+                    # untouched; already-posted count mein success
+                    # (_is_success), already-attempting success nahi.
+                    continue
                 if isinstance(res, dict):
                     if _is_success(res) and not str(res.get("status", "")).startswith("already-"):
                         if not _save_publish_result(state, post, platform, res):
@@ -3495,26 +3874,125 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
                         if _led and _led.get("status") == "attempting":
                             _led["status"] = "failed"
                             _led["error"] = _redact(res.get("error") or "invalid result")[:200]
-                elif res is not None:
+                else:
+                    # Cycle71 apply (16 Dec): poster None lautaye toh
+                    # pehle koi branch nahi chalti thi (dict nahi,
+                    # elif res is not None bhi nahi) — ledger
+                    # attempting atka, agli har run already-attempting
+                    # rok, poster zero, post kabhi POSTED nahi.
+                    # Non-dict/exception/error par failed+retry pehle
+                    # se hai; None bhi wahi policy (nayi duplicate
+                    # risk nahi, missing branch poori hui).
+                    _reason = "poster return None" if res is None \
+                        else "poster return non-dict"
                     _led = _ledger_entry(state, _pid, platform)
                     if _led and _led.get("status") == "attempting":
                         _led["status"] = "failed"
-                        _led["error"] = "poster return non-dict"
+                        _led["error"] = _reason
                     entry[platform] = {"status": "blocked",
-                                       "error": "poster return non-dict"}
+                                       "error": _reason}
+            # Cycle70 apply (16 Dec): _save_publish_result pehle
+            # platform success par hi post POSTED kar deta tha —
+            # dusra platform fail ho toh entry partial par post
+            # POSTED, agli run sirf APPROVED dekhti hai, failed
+            # platform kabhi retry nahi hota tha. Saare effective
+            # platform success (posted/already-posted) na hon toh
+            # post APPROVED hi rahe; succeeded platform already-
+            # posted duplicate-rok se dobara nahi chalega, failed
+            # retry hoga. already-attempting success nahi gina —
+            # uska duplicate-rok ledger mein hai, post status se
+            # nahi, isliye APPROVED rehne se rok nahi khulti.
+            if _effective_plats and not all(
+                    _is_success(entry.get(p)) for p in _effective_plats):
+                if post.get("status") == "POSTED":
+                    post["status"] = "APPROVED"
+            elif _effective_plats:
+                # Cycle72 apply (16 Dec): saare effective platform
+                # already-posted hon toh entry "posted", poster zero
+                # (duplicate rok sahi) — par post APPROVED atka
+                # rehta tha, kyunki POSTED sirf _save_publish_result
+                # (genuine poster success) karta hai aur already-*
+                # final loop mein continue hota hai. Har run re-plan,
+                # post queue se kabhi bahar nahi. Saare success par
+                # POSTED pakka karo; nakli-url wala _save-reject
+                # entry blocked ho chuki hoti hai, isliye woh yahan
+                # success gin hi nahi sakta. already-attempting
+                # success nahi — woh upar wali branch mein APPROVED
+                # rakhta hai, duplicate-rok barkarar.
+                post["status"] = "POSTED"
+                if not post.get("posted_url"):
+                    for _p in _effective_plats:
+                        _u = (entry.get(_p) or {}).get("posted_url") \
+                            or (entry.get(_p) or {}).get("url")
+                        if isinstance(_u, str) and _u.strip():
+                            post["posted_url"] = _u.strip()
+                            break
             if callable(persist):
                 try:
                     persist(state)
                 except Exception as _pe:
-                    entry["persist_error"] = _redact(_pe)
+                    # Cycle68 apply (16 Dec): final persist ek baar
+                    # retry (upsert idempotent, poster dobara nahi
+                    # chalta). Phir bhi fail + attempting bana tha
+                    # toh ledger resolution (posted/failed) save
+                    # nahi hua — persisted state attempting par
+                    # atka rahega, isliye saaf "posted"/"attempted"
+                    # jhooth hai; neeche status par
+                    # _persist_failed suffix lagega. Attempting
+                    # duplicate-rok barkarar hai, poster dobara
+                    # chalane ka sanket bilkul nahi.
+                    try:
+                        persist(state)
+                    except Exception as _pe2:
+                        entry["persist_error"] = _redact(_pe2)
+                        # Sirf tab jab attempting persist safal hua
+                        # tha — attempting-persist hi fail ho toh
+                        # persisted state mein attempting hai hi
+                        # nahi, poster zero, status blocked sach hai
+                        # (Cycle63).
+                        if _attempting_persisted:
+                            entry["final_persist_failed"] = True
             if yt_tmp:
                 try:
                     os.unlink(yt_tmp)
                 except OSError:
                     pass
-        _platform_results = [entry.get(p) for p in plats]
+        _platform_results = [entry.get(p) for p in _effective_plats]
         if not allowed:
             entry["status"] = "dry-run"
+        elif not _effective_plats:
+            # Cycle62 apply (16 Dec): photo_post destinations sirf
+            # ["youtube"] -> effective khaali, koi poster chala hi
+            # nahi. Counting block 0/0 par "attempted" jhooth bolta
+            # tha; asal haal blocked hai (youtube entry blocked).
+            entry["status"] = "blocked"
+        elif all(isinstance(entry.get(p), dict)
+                 and (entry[p].get("persist_blocked")
+                      or entry[p].get("publish_blocked")
+                      or entry[p].get("recheck_blocked")
+                      or entry[p].get("pre_poster_blocked"))
+                 for p in _effective_plats):
+            # Cycle63 apply (16 Dec): attempting-persist fail par
+            # har platform persist_blocked, poster ZERO chala
+            # (duplicate-rok). Counting use failed gin kar overall
+            # "attempted" jhooth bolta tha; asal haal blocked hai.
+            # Mixed (already-posted + persist_blocked) purana
+            # partial/posted counting hi rakhta hai.
+            # Cycle64 apply (16 Dec): publish_decision har platform
+            # rok de toh bhi poster ZERO, ledger khaali, phir bhi
+            # "attempted" banta tha. publish_blocked marker se wahi
+            # blocked; mixed already-posted+publish_blocked partial
+            # barkarar, genuine poster fail attempted barkarar.
+            # Cycle65 apply (16 Dec): per-delivery _recheck fail
+            # (approval ke baad file badli) par bhi poster ZERO,
+            # recheck_blocked marker se wahi blocked; genuine
+            # poster raise/blocked attempted hi rahega.
+            # Cycle66 apply (16 Dec): pre-poster blocked (photo
+            # https url nahi / temp host fail / poster callable
+            # nahi / download fail) par bhi poster ZERO chala;
+            # pre_poster_blocked marker se wahi blocked. Genuine
+            # poster raise/blocked-return attempted barkarar.
+            entry["status"] = "blocked"
         else:
             _n_posted = 0
             _n_failed = 0
@@ -3529,5 +4007,10 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
                 entry["status"] = "partial"
             else:
                 entry["status"] = "attempted"
+        if entry.get("final_persist_failed"):
+            # Cycle68: asal haal status mein dikhe, saaf posted/
+            # attempted/blocked nahi (ledger resolution save nahi).
+            entry["status"] = str(entry.get("status")) \
+                + "_persist_failed"
         plans.append(entry)
     return plans
