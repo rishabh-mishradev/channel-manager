@@ -272,10 +272,9 @@ def _valid_thumbnail_url(url):
     return True
 
 
-TEST_REEL_LINES = ["Mohabbat ka khy kasur tha jalim",
-                   "Galtiya toh humse hui thi",
-                   "Tune hi bana diya ishq ko qaatil",
-                   "Warna saanson mein bas tu hi thi bas tu hi thi"]
+# Purani di hui shayari istemal ho chuki hai — test-reel seed mein
+# dobara NAHI chalegi (16 Dec 13:11). Topic din-wise ghumta hai,
+# seen-ledger weekly_queue.used_topic_keys mein hai.
 
 
 SONG_LYRICS = ["Abhi shok ke liye likhta hu",
@@ -417,16 +416,39 @@ def ensure_reel_job(state, env, force=False):
             # same-id duplicate seed kabhi nahi (batch22).
             return {"seeded": False,
                     "wajah": "aaj ki test reel pehle se hai"}
-    _kind = {"snap": "shayari", "editing": "editing",
-             "ramtech": "ramtech"}[_ch]
-    _lines = TEST_REEL_LINES if _ch == "snap" else None
+    # Din-wise + seen topic (16 Dec 13:11): test-reel alag saaf
+    # rahega (source workflow_dispatch test), par snap par wahi
+    # purani di hui shayari har baar nahi chalegi. Aaj ke cadence
+    # kind (shayari/comedy) ka naya, seen-se-bacha topic jayega;
+    # asal script dynamic engine topic se banayega.
+    _today_dt = datetime.datetime.now(IST)
+    _weekday = _today_dt.weekday()
+    _iso = _today_dt.isocalendar()
+    _week_key = f"{_iso[0]}-W{_iso[1]:02d}"
+    if _ch == "snap":
+        _snap_kind = "shayari" if _weekday in (0, 2, 4) else "comedy"
+        _kind = "shayari" if _snap_kind == "shayari" else "bakchodi"
+        try:
+            _topic = weekly_queue.pick_seed_topic(
+                "snap", _snap_kind, _week_key, _weekday,
+                weekly_queue.used_topic_keys(state))
+        except Exception:
+            _topic = "student life ki chhoti khushi"
+    elif _ch == "editing":
+        _kind = "editing"
+        _topic = "before after editing demo"
+    else:
+        _kind = "ramtech"
+        _topic = "software demo"
     post = {"id": job_id, "channel": _ch, "platform": "",
             "destinations": ["youtube", "instagram"],
             "title": "Test reel — asal MP4 saboot",
-            "topic": ("before after editing demo" if _ch == "editing"
-                      else "software demo" if _ch == "ramtech" else ""),
-            "script": "\n".join(_lines) if _lines else "",
-            "lines": _lines, "description": "", "caption": "",
+            "topic": _topic,
+            "script": ("SEED PENDING — asal script topic se "
+                       "banegi; purani di hui shayari dobara nahi"),
+            "seed_placeholder": True,
+            "scheduled_weekday": _weekday,
+            "lines": None, "description": "", "caption": "",
             "source": "workflow_dispatch test", "rights": "yellow",
             "status": "MAKING", "generation_status": "queued",
             "generation_kind": "reel", "reel_kind": _kind,
@@ -436,6 +458,10 @@ def ensure_reel_job(state, env, force=False):
         posts = []
     state["posts"] = [post] + [p for p in posts
                       if not (isinstance(p, dict) and p.get("id") == job_id)]
+    try:
+        weekly_queue.record_used_topics(state, [post], _today_dt)
+    except Exception:
+        pass
     return {"seeded": True, "id": job_id}
 
 

@@ -119,12 +119,12 @@ def main():
     # --- weekly seed: rights NOT_VERIFIED, ledger pending, duplicate nahi ---
     st = {"posts": []}
     seeded = rp.weekly_seed(st, datetime.date(2026, 12, 14))
-    assert len(seeded) == 12
+    assert len(seeded) == 2  # din-wise seed
     assert rp.weekly_seed(st, datetime.date(2026, 12, 14)) == []
     assert all(p["generation_status"] == "hold" and p["concept_only"] for p in st["posts"])
     assert all(p["rights"] == "NOT_VERIFIED" for p in st["posts"])
     assert all(p["ledger_ok"] == "pending" for p in st["posts"])
-    assert len({p["topic"] for p in st["posts"]}) == 6
+    assert len({p["topic"] for p in st["posts"]}) == 1
 
     # --- approval fingerprint ---
     p = {"title": "x", "script": "s", "media_url": "https://m/v.mp4"}

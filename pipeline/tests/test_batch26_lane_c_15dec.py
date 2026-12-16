@@ -34,7 +34,7 @@ def plan(now=NOW):
 class WeeklySeedContentTests(unittest.TestCase):
     def test_every_seed_has_nonempty_script_and_title(self):
         jobs = plan()
-        self.assertEqual(len(jobs), 20)
+        self.assertEqual(len(jobs), 3)  # din-wise: Mangalvaar ke 3
         for job in jobs:
             self.assertTrue(job["title"].strip(), job["id"])
             self.assertTrue(job["script"].strip(), job["id"])
@@ -45,7 +45,9 @@ class WeeklySeedContentTests(unittest.TestCase):
             self.assertTrue(job["title"].startswith("[Seed] "), job)
             self.assertTrue(job["script"].startswith("SEED PENDING"), job)
             self.assertIn("placeholder", job["script"], job)
-        song = [j for j in plan() if j["kind"] == "song_master"]
+        sat = datetime.datetime(2026, 12, 19, 10, 0,
+                                tzinfo=datetime.timezone.utc)
+        song = [j for j in plan(sat) if j["kind"] == "song_master"]
         self.assertEqual(len(song), 1)
         self.assertEqual(song[0]["generation_status"], "WAITING_FOR_LYRICS")
         self.assertIn("placeholder lyrics nahi hai", song[0]["script"])
@@ -54,7 +56,7 @@ class WeeklySeedContentTests(unittest.TestCase):
 
     def test_framewala_final_display_name(self):
         editing = [j for j in plan() if j["channel"] == "editing"]
-        self.assertEqual(len(editing), 6)
+        self.assertEqual(len(editing), 1)
         for job in editing:
             self.assertIn("FrameWala", job["title"])
             self.assertIn("FrameWala", job["script"])
@@ -72,7 +74,7 @@ class WeeklySeedContentTests(unittest.TestCase):
     def test_deterministic_and_idempotent_apply(self):
         self.assertEqual(plan(), plan())
         state = {"posts": [], "generation_jobs": []}
-        self.assertEqual(w.apply_weekly_plan(state, ENV, NOW), 20)
+        self.assertEqual(w.apply_weekly_plan(state, ENV, NOW), 3)
         snapshot = [dict(p) for p in state["posts"]]
         self.assertEqual(w.apply_weekly_plan(state, ENV, NOW), 0)
         self.assertEqual(state["posts"], snapshot)

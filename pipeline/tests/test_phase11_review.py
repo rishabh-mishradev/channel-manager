@@ -17,16 +17,16 @@ def test_posting_override_band():
 
 def test_manifest_counts_ek_sach():
     assert cm.weekly_counts() == cm.MANIFEST["weekly"] == \
-        {"short_masters": 19, "long_song": 1}
+        {"short_masters": 18, "long_song": 1}
     q = cm.nightly_quota({})
-    assert q["per_channel"] == {"snap":3,"editing":2,"ramtech":2}
-    assert q["total"] == 7
+    assert q["per_channel"] == {"snap":1,"editing":1,"ramtech":1}
+    assert q["total"] == 3
     import snap_engine
-    assert snap_engine.WEEKLY_REELS == 8 and snap_engine.WEEKLY_LONG == 1
-    assert snap_engine.nightly_limits({})["total"] == 7
+    assert snap_engine.WEEKLY_REELS == 7 and snap_engine.WEEKLY_LONG == 1
+    assert snap_engine.nightly_limits({})["total"] == 3
     yml = open(os.path.join(os.path.dirname(__file__),"..","..",
         ".github","workflows","nightly.yml")).read()
-    assert 'GENERATION_JOBS_LIMIT: "7"' in yml
+    assert 'GENERATION_JOBS_LIMIT: "3"' in yml
 
 def test_novelty_fail_closed():
     st = {}

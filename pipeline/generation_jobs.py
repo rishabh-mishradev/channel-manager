@@ -1305,9 +1305,22 @@ def _run_reel(item, out_dir, env):
         if isinstance(t_sha, str) and isinstance(l_sha, str) and t_sha == l_sha:
             reasons.append("sha256 same")
 
+        # Visual review producer fail ki wajah yahan bhi (song_video
+        # gate reasons meta mein hain par pehle generation_error
+        # tak aati hi nahi thi — sirf 'status not preview-ready').
+        _vr_err = job.get("visual_review_error")
+        if isinstance(_vr_err, str) and _vr_err.strip():
+            reasons.append("visual review producer fail: "
+                           + _vr_err.strip()[:400])
+        _mq = meta.get("quality")
+        if isinstance(_mq, dict) and isinstance(
+                _mq.get("reasons"), list):
+            reasons.extend(str(x) for x in _mq["reasons"] if x)
         if reasons:
             reason = _safe_join(reasons, fallback="gaana video gate fail")
             out = _blocked("gaana video gate fail: " + reason)
+            out["visual_review_error"] = str(_vr_err or "")[:400]
+            out["visual_reviews"] = job.get("visual_reviews") or []
             if isinstance(teaser, dict):
                 tf = teaser.get("file")
                 if isinstance(tf, str) and tf:
@@ -1461,6 +1474,14 @@ def _run_reel(item, out_dir, env):
             reasons.append(str(meta.get("status") or "quality gate fail"))
         reason = _safe_join(reasons, fallback="quality gate fail")
         out = _blocked("reel bani par quality gate par ruki: " + reason)
+        # Visual review ki saaf wajah summary/state tak (16 Dec):
+        # blocked par upload jaan-bujh kar nahi hota (media_url
+        # khaali = Approval band), par wajah kabhi generic nahi.
+        out["visual_review_error"] = str(
+            meta.get("visual_review_error")
+            or job.get("visual_review_error") or "")[:400]
+        out["visual_reviews"] = meta.get("visual_reviews") or []
+        out["quality"] = q if isinstance(q, dict) else None
         f = meta.get("file")
         if isinstance(f, str) and f:
             out["file"] = f
@@ -1492,6 +1513,8 @@ def _run_reel(item, out_dir, env):
                  {"route": meta.get("background_source") or "",
                   "duration_sec": meta.get("duration_sec"),
                   "probe": probe, "variety": job.get("variety"),
+                  "quality": meta.get("quality"),
+                  "visual_reviews": meta.get("visual_reviews") or [],
                   "photo_manifest": meta.get("photo_manifest")
                   or job.get("photo_manifest") or [],
                   "component_fingerprints":

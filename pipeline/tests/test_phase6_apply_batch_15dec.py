@@ -1,5 +1,5 @@
 """Apply batch 11 Phase6 gate — offline, network/posting zero."""
-import copy, os, sys, tempfile, unittest
+import copy, datetime, os, sys, tempfile, unittest
 from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import generation_jobs as gj
@@ -33,25 +33,35 @@ class Batch11(unittest.TestCase):
             self.assertEqual(wq.apply_weekly_plan(st, env), 0, v)
             self.assertEqual(st, {"posts": []}, v)
 
-    def test_empty_plan_exactly_20_idempotent(self):
+    def test_din_wise_seed_hafta_hisaab(self):
+        # Din-wise (16 Dec 13:15): ek din mein sirf aaj ke slot,
+        # poora hafta roz apply karne par 19 job.
         env = {"WEEKLY_QUEUE_ENABLED": "true"}
-        plan = wq.compute_weekly_plan({}, env)
-        self.assertEqual(len(plan), 20)
+        mon = datetime.datetime(2026, 12, 14, 4, 0,
+                                tzinfo=datetime.timezone.utc)
+        plan = wq.compute_weekly_plan({}, env, mon)
+        self.assertEqual(len(plan), 3)
+        st = {"posts": [], "generation_jobs": []}
+        for day in range(14, 21):
+            now = datetime.datetime(2026, 12, day, 4, 0,
+                                    tzinfo=datetime.timezone.utc)
+            wq.apply_weekly_plan(st, env, now)
+        self.assertEqual(len(st["posts"]), 19)
         from collections import Counter
-        c = Counter((j["channel"], j["kind"]) for j in plan)
+        c = Counter((j["channel"], j["kind"]) for j in st["posts"])
         self.assertEqual(c[("snap", "shayari")], 3)
-        self.assertEqual(c[("snap", "comedy")], 4)
+        self.assertEqual(c[("snap", "comedy")], 3)
         self.assertEqual(c[("snap", "song_master")], 1)
         self.assertEqual(c[("editing", "reels")], 6)
         self.assertEqual(c[("ramtech", "reels")], 6)
-        song = [j for j in plan if j["kind"] == "song_master"][0]
+        song = [j for j in st["posts"] if j["kind"] == "song_master"][0]
         self.assertEqual(song["generation_status"], "WAITING_FOR_LYRICS")
         self.assertEqual(song["derivatives"],
                          ["song_teaser_ig", "song_long_yt"])
-        st = {"posts": [], "generation_jobs": []}
-        self.assertEqual(wq.apply_weekly_plan(st, env), 20)
-        self.assertEqual(wq.apply_weekly_plan(st, env), 0)
-        self.assertEqual(len(st["posts"]), 20)
+        st2 = {"posts": [], "generation_jobs": []}
+        self.assertEqual(wq.apply_weekly_plan(st2, env, mon), 3)
+        self.assertEqual(wq.apply_weekly_plan(st2, env, mon), 0)
+        self.assertEqual(len(st2["posts"]), 3)
 
     def test_waiting_skip_guard_runner_zero(self):
         item = {"id": "snap-song_master-x-0", "channel": "snap",
@@ -150,14 +160,22 @@ class Batch11(unittest.TestCase):
             self.assertEqual(out["weekly_queue_applied"], 0)
             self.assertNotIn("phase6_report", out)
             c2 = Client()
+            # Asal render test mein nahi: fake runner, seed hisaab
+            # hi jaanchna hai (din-wise job ab gate paar karke
+            # render tak jaata hai, test ghanton atkega).
+            fake = {"reel": lambda item, out_dir, env: {
+                "generation_status": "blocked",
+                "generation_error": "test fake runner"}}
             out2 = nr.run(env={"WEEKLY_QUEUE_ENABLED": "true",
                                "NIGHTLY_REPORT_ENABLED": "true"},
-                          pack={"posts": []}, client=c2, runners={},
+                          pack={"posts": []}, client=c2, runners=fake,
                           out_dir=d, summary_path=os.path.join(d, "s2.json"))
-            self.assertEqual(out2["weekly_queue_applied"], 20)
+            # Din-wise: aaj ke slot hi (Ravivaar 1, baaki din 3)
+            self.assertIn(out2["weekly_queue_applied"], (1, 3))
             self.assertIn("phase6_report", out2)
             # pehle upsert mein hi seeded posts persist hue
-            self.assertEqual(len(c2.upserts[0]["posts"]), 20)
+            self.assertEqual(len(c2.upserts[0]["posts"]),
+                             out2["weekly_queue_applied"])
             # WAITING song runner tak nahi gaya
             song_rows = [j for j in out2["generation_jobs"]
                          if "song_master" in str(j.get("id"))]

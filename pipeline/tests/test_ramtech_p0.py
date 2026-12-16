@@ -35,10 +35,10 @@ def main():
     assert rp.ledger_check(st, topic="naya")["ok"]
     # weekly 6 seed, duplicate nahi, sab HOLD concept
     st={"posts":[]}; seeded=rp.weekly_seed(st, datetime.date(2026,12,14))
-    assert len(seeded)==12  # 6 topic x 2 platform alag (15 Dec faisla)
+    assert len(seeded)==2  # din-wise: aaj ka topic x 2 platform (16 Dec)
     assert rp.weekly_seed(st, datetime.date(2026,12,14))==[]  # duplicate seed nahi
     assert all(p["generation_status"]=="hold" and p["concept_only"] for p in st["posts"])
-    assert len({p["topic"] for p in st["posts"]})==6
+    assert len({p["topic"] for p in st["posts"]})==1
     # approval fingerprint
     p={"title":"x","script":"s","media_url":"https://m/v.mp4"}
     p["approval_fingerprint"]=rp.approval_fingerprint(p, b"video-bytes")

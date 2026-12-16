@@ -40,7 +40,13 @@ _VALID_ASCII = frozenset(
 # Kaggle kernel status strings (documented in Kaggle API docs)
 _KNOWN_STATUSES = frozenset({
     "complete", "completed", "error", "cancelled", "canceled",
-    "queued", "running", "pending", "unknown",
+    "queued", "running", "pending", "waiting", "unknown",
+})
+# Non-terminal: GPU/session ka intezaar ya asal run — poll jaari rakho,
+# har poll log mein dikhe (16 Dec: chup-chaap 45 min poll + step kill
+# par log mein kuch nahi tha, asal haal masked tha).
+_NON_TERMINAL_STATUSES = frozenset({
+    "queued", "running", "pending", "waiting", "unknown",
 })
 
 
@@ -375,17 +381,32 @@ def push_kernel(env, job, opener=None):
     return out
 
 
-def kernel_status(env, opener=None):
+def kernel_status_detail(env, opener=None):
+    """Status + asal detail (failureMessage/message). Pehle detail
+    phenk di jaati thi — notebook error par sirf 'Kaggle run error'
+    dikhta tha, asal wajah masked. Detail redacted + capped hai."""
     if not configured(env):
         raise RuntimeError("KAGGLE credentials set nahi hain")
     path = f"/kernels/status/{env['KAGGLE_USERNAME']}/{KERNEL_SLUG}"
     out = _call(env, "GET", path, opener=opener)
+    if not isinstance(out, dict):
+        raise RuntimeError("Kaggle status response dict nahi hai")
     status = str(out.get("status") or "").strip().lower()
     if not status:
         raise RuntimeError("Kaggle status response khaali hai")
     if status not in _KNOWN_STATUSES:
         raise RuntimeError(f"unknown Kaggle status: {_cap_text(status)}")
-    return status
+    detail = ""
+    for key in ("failureMessage", "failure_message", "message", "error"):
+        val = out.get(key)
+        if isinstance(val, str) and val.strip():
+            detail = _redact(_cap_text(val.strip(), 500), env)
+            break
+    return {"status": status, "detail": detail}
+
+
+def kernel_status(env, opener=None):
+    return kernel_status_detail(env, opener=opener)["status"]
 
 
 def download_output(env, opener=None):
@@ -817,32 +838,75 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
                          "number hone chahiye"}
     # Hard caps
     max_seconds = min(max_seconds, MAX_POLL_SECONDS)
+    # Caller (nightly step) apna poll budget env se bandh sakta hai —
+    # step timeout se bada poll matlab step beech mein kill, output
+    # download hi nahi, log khaali (16 Dec rukawat). Galat value
+    # chup-chaap ignore nahi, saaf error.
+    if isinstance(env, collections.abc.Mapping):
+        raw_cap = env.get("KAGGLE_POLL_MAX_SECONDS")
+        if raw_cap is not None and str(raw_cap).strip() != "":
+            try:
+                cap = float(raw_cap)
+            except (TypeError, ValueError):
+                cap = None
+            if cap is None or not _positive_finite(cap):
+                return {"status": "error",
+                        "error": "KAGGLE_POLL_MAX_SECONDS positive "
+                                 "number hona chahiye, mila: "
+                                 f"{_cap_text(str(raw_cap), 60)!r}"}
+            max_seconds = min(max_seconds, cap)
     poll_seconds = min(poll_seconds, max_seconds)
     if not callable(sleep):
         return {"status": "error",
                 "error": "sleep callable nahi hai"}
 
+    job_id = _cap_text(str(job.get("id") or "ace-song"), 80)
     try:
         push_kernel(env, job, opener=opener)
+        print(f"[kaggle] job={job_id} notebook push ho gaya — "
+              f"poll har {poll_seconds:.0f}s, budget {max_seconds:.0f}s",
+              flush=True)
         waited = 0
+        last_status, last_detail = "", ""
         while True:
-            status = kernel_status(env, opener=opener)
+            info = kernel_status_detail(env, opener=opener)
+            status, detail = info["status"], info["detail"]
+            last_status, last_detail = status, detail
+            # Har poll log mein: waiting/queued/running asal haal
+            # dikhe, session atka hai ya chal raha hai saaf pata chale.
+            line = (f"[kaggle] job={job_id} status={status} "
+                    f"waited={waited:.0f}s/{max_seconds:.0f}s")
+            if detail:
+                line += f" detail={detail}"
+            print(line, flush=True)
             if status in ("complete", "completed"):
                 break
             if status in ("error", "cancelled", "canceled"):
-                return {"status": "error",
-                        "error": f"Kaggle run {_cap_text(status)}"}
-            if status not in ("queued", "running", "pending", "unknown"):
+                wajah = f"Kaggle run {_cap_text(status)}"
+                if detail:
+                    wajah += f": {detail}"
+                return {"status": "error", "error": wajah,
+                        "kaggle_status": status}
+            if status not in _NON_TERMINAL_STATUSES:
                 return {"status": "error",
                         "error": f"unknown Kaggle status: {_cap_text(status)}"}
             if waited >= max_seconds:
-                return {"status": "error",
-                        "error": f"Kaggle max_seconds={max_seconds} seema paar — "
-                                 "session auto-band, quota surakshit"}
+                wajah = (f"Kaggle poll budget max_seconds="
+                         f"{max_seconds:.0f} khatm, "
+                         f"aakhri status={last_status} — session Kaggle "
+                         "par ab bhi chal sakta hai par output is run "
+                         "mein download nahi hoga; KAGGLE_POLL_MAX_SECONDS "
+                         "/ step timeout badhao ya notebook error dekho")
+                if last_detail:
+                    wajah += f" | detail={last_detail}"
+                return {"status": "error", "error": wajah,
+                        "kaggle_status": last_status}
             # Cap sleep to not exceed max_seconds
             sleep_amount = min(poll_seconds, max_seconds - waited)
             sleep(sleep_amount)
             waited += sleep_amount
+        print(f"[kaggle] job={job_id} complete — output download "
+              f"({waited:.0f}s poll ke baad)", flush=True)
         return extract_audio(download_output(env, opener=opener),
                              out_dir, job_id=job.get("id"))
     except Exception as e:

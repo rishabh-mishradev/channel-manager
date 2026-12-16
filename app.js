@@ -2218,6 +2218,49 @@ function casRebase(base,local,fresh,notes){
 function casNextToken(prev){ const p=Date.parse(prev||"");
  const ms=Math.max(Date.now(),Number.isNaN(p)?0:p+1);
  return new Date(ms).toISOString(); }
+/* Sync 400 ki jad (16 Dec 2026): Postgres jsonb \u0000 aur akela
+   (lone) surrogate dono reject karta hai — PostgREST 400 deta hai aur
+   har sync wahi atakta hai, queue backend tak jaati hi nahi. Dono
+   asal data mein ghus sakte hain: (1) malformed-field sentinel
+   ("\ufeff\0malformed-...") migrate se db mein baith jata hai aur
+   khud ko har boot par dobara bana leta hai; (2) emoji wala title/
+   script slice() se kat-te waqt surrogate jodi toot jati hai.
+   Ilaaj sirf wire par hai: bhejne se pehle \0 aur akela surrogate
+   U+FFFD se badlo, sahi emoji jodi jaisi hai waisi. Local db ka
+   sentinel barkarar rehta hai (approval fail-closed waisa hi), aur
+   cloud copy ka � wala malformed field bhi asal approval se kabhi
+   nahi milega — pull par migrate use phir sentinel bana dega. */
+const _cleanSyncStr=s=>{ let out="";
+ for(let i=0;i<s.length;i++){ const c=s.charCodeAt(i);
+  if(c===0){ out+="\ufffd"; continue; }
+  if(c>=0xD800&&c<=0xDBFF){ const n=s.charCodeAt(i+1);
+   if(n>=0xDC00&&n<=0xDFFF){ out+=s[i]+s[i+1]; i++; }
+   else out+="\ufffd";
+   continue; }
+  if(c>=0xDC00&&c<=0xDFFF){ out+="\ufffd"; continue; }
+  out+=s[i]; }
+ return out; };
+function sanitizeSyncPayload(v){
+ if(typeof v==="string")return _cleanSyncStr(v);
+ if(Array.isArray(v))return v.map(sanitizeSyncPayload);
+ if(v&&typeof v==="object"){ const out={};
+  for(const [k,val] of Object.entries(v)) out[_cleanSyncStr(k)]=sanitizeSyncPayload(val);
+  return out; }
+ return v; }
+/* 400/4xx par server ka asal jawab chhupao mat — PostgREST body
+   ({code,message,details,hint}) toast + sync-state + console mein
+   dikhe, warna jad kabhi dikhti hi nahi. Body na mile toh "". */
+async function syncErrorDetail(res){
+ try{ if(!res||typeof res.text!=="function")return "";
+  const raw=await res.text(); if(!raw)return "";
+  let msg=raw;
+  try{ const j=JSON.parse(raw);
+   msg=[j.code,j.message,j.details,j.hint].filter(x=>typeof x==="string"&&x).join(" — ")||raw;
+  }catch{}
+  msg=String(msg).replace(/\s+/g," ").trim().slice(0,240);
+  if(msg)console.error("[sync] server "+res.status+": "+msg);
+  return msg;
+ }catch{ return ""; } }
 /* Cycle120: mgmtSyncBaseline/mgmtSyncBase raw parse hote the —
    data=[] (array bhi object hai) baseValid=true de deta tha, cloud
    adopt ruk kar khaali base se rebase hota, cloud edits dab jate;
@@ -2276,12 +2319,14 @@ async function syncOnce(){
  try{
  const rowId=cloudRowId();
  const got=await restFetch(base+"?id=eq."+encodeURIComponent(rowId)+"&select=data,updated_at",{});
- if(!got.ok){ setSyncState(false,"sync fail "+got.status);
-  toast(got.status===401
+ if(!got.ok){ const detail=await syncErrorDetail(got);
+  setSyncState(false,"sync fail "+got.status+(detail?" — "+detail:""));
+  toast((got.status===401
    ?"Sync fail (401) — login expire ho gaya hai, Settings mein dobara Cloud login karo. Data device par surakshit hai, kuch nahi uda"
    :got.status===403
    ?"Sync server ne roka (403) — login theek hai, permission jaancho. Data device par surakshit hai, kuch nahi uda"
-   :"Sync fail ("+got.status+") — server taraf dikkat hai, thodi der mein dobara try karo. Data device par surakshit hai, kuch nahi uda"); return; }
+   :"Sync fail ("+got.status+") — server taraf dikkat hai, thodi der mein dobara try karo. Data device par surakshit hai, kuch nahi uda")
+   +(detail?" Server bola: "+detail:"")); return; }
  let rows=await got.json().catch(()=>null);
  if(gen!==sessionGen) return;
  if(!Array.isArray(rows)){ setSyncState(false,"sync fail — server jawab kharab");
@@ -2362,19 +2407,22 @@ async function syncOnce(){
     rukti hai, andha overwrite kabhi nahi. */
  let token=userRow?userRow.updated_at:null, exists=!!userRow;
  let baseData=cloudData&&!fromLegacy?cloudData:(baseValid?baseSnap.data:null);
- let retries=0,failStatus=0,conflict=false,pushedToken=null,malformed=false;
+ let retries=0,failStatus=0,failDetail="",conflict=false,pushedToken=null,malformed=false;
  while(true){
   pushedToken=casNextToken(token);
+  /* Wire payload sanitize har koshish par — rebase ke baad fresh
+     cloud data se bhi \0/akela surrogate wapas aa sakta hai. */
+  const wireData=sanitizeSyncPayload(pushData);
   const res=exists
    ?await restFetch(base+"?id=eq."+encodeURIComponent(rowId)+
      "&updated_at=eq."+encodeURIComponent(token),
      {method:"PATCH",headers:{Prefer:"return=representation"},
-      body:JSON.stringify({data:pushData,updated_at:pushedToken})})
+      body:JSON.stringify({data:wireData,updated_at:pushedToken})})
    :await restFetch(base,{method:"POST",
      headers:{Prefer:"resolution=ignore-duplicates,return=representation"},
-     body:JSON.stringify({id:rowId,data:pushData,updated_at:pushedToken})});
+     body:JSON.stringify({id:rowId,data:wireData,updated_at:pushedToken})});
   if(gen!==sessionGen) return; /* logout ke baad baseline/toast wapas nahi */
-  if(!res.ok){ failStatus=res.status; break; }
+  if(!res.ok){ failStatus=res.status; failDetail=await syncErrorDetail(res); break; }
   const wrote=await res.json().catch(()=>null);
   if(gen!==sessionGen) return;
   if(!Array.isArray(wrote)){ malformed=true; break; }
@@ -2384,7 +2432,7 @@ async function syncOnce(){
   const again=await restFetch(base+"?id=eq."+encodeURIComponent(rowId)+
    "&select=data,updated_at",{});
   if(gen!==sessionGen) return;
-  if(!again.ok){ failStatus=again.status; break; }
+  if(!again.ok){ failStatus=again.status; failDetail=await syncErrorDetail(again); break; }
   const freshRows=await again.json().catch(()=>null);
   if(gen!==sessionGen) return;
   if(!Array.isArray(freshRows)){ malformed=true; break; }
@@ -2399,8 +2447,9 @@ async function syncOnce(){
  }
  if(gen!==sessionGen) return;
  if(failStatus||conflict||malformed){
-  setSyncState(false,conflict?"sync takraav":malformed?"sync fail — server jawab kharab":"sync fail "+failStatus);
-  toast(conflict
+  setSyncState(false,conflict?"sync takraav":malformed?"sync fail — server jawab kharab"
+   :"sync fail "+failStatus+(failDetail?" — "+failDetail:""));
+  toast((conflict
    ?"Sync takraav — cloud par koi aur likh raha hai, likhai rok di gayi taaki kuch kuchla na jaye. Data device par surakshit hai, thodi der mein Sync dobara dabao"
    :malformed
    ?"Sync fail — server ka jawab samajh nahi aaya, likhai roki gayi. Data device par surakshit hai, kuch nahi uda"
@@ -2408,7 +2457,8 @@ async function syncOnce(){
    ?"Sync fail (401) — login expire ho gaya hai, Settings mein dobara Cloud login karo. Data device par surakshit hai, kuch nahi uda"
    :failStatus===403
    ?"Sync server ne roka (403) — login theek hai, permission jaancho. Data device par surakshit hai, kuch nahi uda"
-   :"Sync fail ("+failStatus+") — server taraf dikkat hai, thodi der mein dobara try karo. Data device par surakshit hai, kuch nahi uda");
+   :"Sync fail ("+failStatus+") — server taraf dikkat hai, thodi der mein dobara try karo. Data device par surakshit hai, kuch nahi uda")
+   +(failDetail?" Server bola: "+failDetail:""));
   return; }
  /* Safal CAS. Sync ke beech user ne kuch badla ho toh uska kaam
     mat dabao — baseline aise rakho ki agla sync use push kare. */
@@ -3407,13 +3457,24 @@ function secretGuard(raw){
  if(!hit) return null;
  return `RUKO — ye key/password jaisa lag raha hai. Maine ise na queue mein lagaya, na AI ko bheja, na yahan dohra raha hoon.\n\nKey chat ya app mein kabhi mat daalo — woh GitHub Secrets/backend mein rehti hai. Agar ye asal key hai toh use provider par jaakar delete/revoke karke nayi banao, kyunki chat mein aa gayi hai.`;
 }
-/* Bina haan post nahi — Chotu khud post/upload/reply nahi bhejta. */
-function postGuard(t){
- /* Sawal ("post kab karna hai") aadesh nahi hai */
- if(/\b(kab|kaise)\b/.test(t)&&!/\b(abhi|turant)\b/.test(t)) return null;
- if(!/\b(post|upload|publish)\b[^.]*\b(kardo|kar do|karo|karna hai|karna|daal do|daalo|bhej do|kar de|karde)\b/.test(t)
- &&!/\b(reel|video)\b[^.]*\b(daal do|post karo|post kardo|upload karo|upload kardo)\b/.test(t)
- &&!/reply bhej do|comment ka jawab bhej/.test(t)) return null;
+/* Bina haan post nahi — Chotu khud post/upload/reply nahi bhejta.
+   16 Dec sudhaar: pehle [^.]* wala pattern "upload karna hai toh
+   title mein kya karo" jaise mushkil sawal ko bhi aadesh samajh kar
+   yahi generic jawab de deta tha — sawal backend worker tak jaata
+   hi nahi tha. Ab guard sirf asal aadesh par: verb post/upload ke
+   paas ho, aur sawal/salah wali baat (kya/kyun/kaise/kab/kitna/
+   chahiye/behtar/strategy... ya "?") guard se bahar — woh aage
+   local jawab ya backend AI ko jayegi. "Kya tum reel post kar
+   doge" jaisi seedhi maang phir bhi guard mein hai. */
+function postGuard(t,raw){
+ const aadesh=/\b(post|upload|publish)\b(\s+[^\s]+){0,3}?\s+(kardo|kar do|karo|karna hai|daal do|daalo|bhej do|kar de|karde|kar doge|kar do ge)\b/.test(t)
+  ||/\b(reel|video)\b(\s+[^\s]+){0,4}?\s+(daal do|post karo|post kardo|post kar do|upload karo|upload kardo|upload kar do)\b/.test(t)
+  ||/reply bhej do|comment ka jawab bhej/.test(t);
+ if(!aadesh) return null;
+ const seedhiMaang=/\bkya (tum|aap)\b/.test(t)||/\b(abhi|turant)\b[^.]*\b(post|upload|publish|reel|video)\b/.test(t)&&!/(\?|\b(kya|kyun|kaise|kab|kaun|kaunsi|kis|kitna|kitne|kitni|chahiye|behtar)\b)/.test(t);
+ const sawal=(typeof raw==="string"&&raw.includes("?"))
+  ||/\b(kya|kyun|kaise|kab|kaun|kaunsi|kaunsa|kis|kaisa|kaisi|kitna|kitne|kitni|kahan|chahiye|behtar|strategy|suggest|samjhao|batao|salah|retention|growth|algorithm|views|ctr|title|thumbnail|caption|hashtag|description|seo|timing)\b/.test(t);
+ if(sawal&&!seedhiMaang) return null;
  const ready=stagePosts("READY");
  return `Main khud post/upload nahi karta — ye tumhari haan se hoga, pakka niyam hai.\n`+
  (ready.length?`Approval ke liye ready hai: ${ready.map(p=>p.title).join(", ")}. Approval tab mein haan karo, phir post ka rasta khulega.`
@@ -4605,7 +4666,11 @@ function botAnswer(raw){
  /* Bina haan post nahi, poora data delete nahi — seedha rok, queue bhi nahi */
  const destr=destructiveGuard(t);
  if(destr) return remember("suraksha",destr);
- const postg=postGuard(t);
+ /* Sawal wala post/upload zikr guard mein nahi fansta (postGuard
+    ke andar sawal-chhoot hai) — mushkil sawal aage
+    isComplexAIQuestion se backend AI ko jayega, generic guard
+    jawab nahi milega. */
+ const postg=postGuard(t,raw);
  if(postg) return remember("suraksha",postg);
  if(has("approval ek ek","ek ek karke approval","approval chalao","approval niptao","ek ek karke chalao"))
  return remember("approval-walk",startApprovalWalk());

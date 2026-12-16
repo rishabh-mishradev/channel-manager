@@ -44,7 +44,7 @@ def test_seed_only_on_dispatch_and_once():
     assert r["seeded"] is True
     post = state["posts"][0]
     assert post["generation_status"] == "queued"
-    assert post["lines"] == nightly_run.TEST_REEL_LINES
+    assert post["lines"] is None and post["topic"].strip()  # purani shayari repeat nahi (16 Dec)
     r2 = nightly_run.ensure_reel_job(state, {"ENSURE_REEL_JOB": "true"})
     # Batch22: queued same-id dobara seed/overwrite nahi, ek hi post
     assert r2["seeded"] is False

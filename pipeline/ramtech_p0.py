@@ -294,7 +294,10 @@ WEEKLY_TOPICS = (
 )
 
 def weekly_seed(state, today=None):
-    """Hafte ke 6 RamTech topic, har platform alag seed (12) — duplicate nahi.
+    """Sirf AAJ ke weekday ka RamTech topic, har platform alag seed
+    (2) — duplicate nahi. Din-wise (Rishabh 16 Dec 13:11): pehle
+    hafte ke 6 topic x 2 platform = 12 post ek saath seed ho jate
+    the. RamTech Som-Shani roz 1, Ravivaar chhutti (koi seed nahi).
     Rishabh 16 Dec 11:45: occupation/service/problem rotation, visual
     saaf "concept demo" label ke saath; generation seed weekly_queue
     hai, ye idea-pool hai isliye status IDEA rehta hai. Wapas id list."""
@@ -320,8 +323,11 @@ def weekly_seed(state, today=None):
         rotation = _wq.RAMTECH_ROTATION
     except Exception:
         rotation = ()
+    weekday = today.weekday()  # 0=Somvaar ... 6=Ravivaar (chhutti)
+    if weekday >= len(WEEKLY_TOPICS):
+        return []
     seeded = []
-    for i, (slug, topic, cta) in enumerate(WEEKLY_TOPICS, 1):
+    for i, (slug, topic, cta) in [(weekday + 1, WEEKLY_TOPICS[weekday])]:
         occ = svc = prob = ""
         if rotation:
             occ, svc, prob = rotation[
@@ -345,7 +351,8 @@ def weekly_seed(state, today=None):
                 "generation_kind": "reel", "reel_kind": "ramtech",
                 "concept_only": True, "visual_source": "concept_demo",
                 "concept_label": "concept demo",
-                "source": "weekly-6-per-platform seed (concept demo label)",
+                "scheduled_weekday": weekday,
+                "source": "din-wise weekly seed (concept demo label)",
                 "ledger_ok": "pending", "requested_at": today.isoformat()})
             seeded.append(jid)
     return seeded

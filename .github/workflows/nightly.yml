@@ -27,9 +27,27 @@
 # - nightly-pack if-no-files-found=error (schedule bina pack green nahi).
 # - MP4 ffprobe saboot ab har run par (schedule par bhi).
 # - Lazmi secret preflight (SUPABASE_URL/SERVICE_ROLE missing = fail).
-# - Step-level timeout budget (main 25m, ACE 18m, probe 5m, job 60m).
+# - Step-level timeout budget (main 70m, ACE gate 65m, probe 5m,
+#   job 155m — hisaab neeche ACE budget comment mein).
 # - numpy pin preflight (requirements-render.txt).
-# - ACE step continue-on-error hataya + error/route scrub.
+# - ACE step continue-on-error hataya.
+#
+# ACE RUKAWAT FIX (16 Dec 2026): ACE step "ace status: waiting" exit 1,
+# MP3 kabhi nahi bana. Jad teen thi: (1) ACE step rf.current_lyrics()
+# bina ACE_LYRICS ke bulata tha = khaali lyrics = WAITING_FOR_LYRICS
+# ("waiting") — generation shuru hi nahi hoti thi; (2) ACE_ENABLED
+# kahin set nahi tha — HF official/fallback dono dry-run, network hi
+# nahi; ACE step mein Kaggle secret bhi nahi the — primary route band;
+# (3) print sirf status karta tha, generation_error/attempts phenk
+# diye jaate the — asal wajah masked. Upar se timeout hisaab ulta tha:
+# Kaggle poll default 2700s (45m) > main step 25m / ACE step 18m —
+# queued song job poll ke beech step kill, output download hi nahi.
+# Fix: lyrics dispatch input se (main step seed+queue chalata hai),
+# ACE_ENABLED=true, Kaggle secret ACE step mein bhi, poll/HF/fallback
+# budget env se bandha (2400+420+3x180=3360s=56m <= step), aur ACE
+# step ab saboot gate hai — song job ki asal wajah scrub karke print
+# karta hai (secret value kabhi nahi), dobara generation sirf tab jab
+# main step ne song try hi nahi kiya aur lyrics diye gaye hon.
 name: nightly-channel-loop
 on:
   schedule:
@@ -41,6 +59,10 @@ on:
         type: choice
         default: snap
         options: [snap, editing, ramtech]
+      lyrics:
+        description: "Gaane ke lyrics (har line | se alag; khaali = app mein queued song job ke lyrics)"
+        required: false
+        default: ""
 permissions:
   contents: read
 concurrency:
@@ -49,7 +71,10 @@ concurrency:
 jobs:
   trends-and-prompts:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Cap hai, kharcha asal runtime ka: deps 8 + main 70 + probe 5 +
+    # ACE gate 65 + artifacts ~2 = 150, isliye 155. Schedule par ACE
+    # gate skip hai; lamba run sirf song-queued raat hoga.
+    timeout-minutes: 155
     steps:
       - uses: actions/checkout@v5
         with:
@@ -117,16 +142,30 @@ jobs:
           PYEOF
 
       - name: Nightly chakkar (pack + queued job + Supabase sync)
-        timeout-minutes: 25
+        # Song budget hisaab: Kaggle poll 2400s + HF official 420s +
+        # fallback 3 Space x 180s = 3360s = 56m; baaki queued jobs
+        # ke liye jagah mila kar 70m. Pehle 25m tha — Kaggle poll
+        # (default 2700s) beech mein kill ho jaata tha, MP3 download
+        # hi nahi hota tha.
+        timeout-minutes: 70
         env:
           POSTING_ENABLED: "false"
           POSTING_NOT_BEFORE: "2026-12-17"
-          # Song job asal raasta: official Space, fail par fallback
-          # Spaces; quota khatm par fallback band (code mein gate).
-          # Ek raat ek gaana — ZeroGPU quota ~5 min/roz.
+          # Song job asal raasta: Kaggle pehle, HF official backup,
+          # phir fallback Spaces; quota khatm par fallback band
+          # (code mein gate). Ek raat ek gaana.
+          # ACE_ENABLED bina HF dono route dry-run the (network hi
+          # nahi) — 16 Dec jad, ab pakka true.
+          ACE_ENABLED: "true"
           ACE_ROUTE: "auto"
           ACE_SONGS_PER_NIGHT: "1"
-          ACE_TIMEOUT: "1200"
+          # Dispatch lyrics: weekly song seed + _run_song dono yahi
+          # padhte hain. Schedule par khaali — queued job ke apne
+          # lyrics chalenge, purana gaana dobara nahi gaya jayega.
+          ACE_LYRICS: ${{ inputs.lyrics }}
+          ACE_TIMEOUT: "420"
+          ACE_FALLBACK_TIMEOUT: "180"
+          KAGGLE_POLL_MAX_SECONDS: "2400"
           # Har nightly prompt ka thumbnail: Snap FLUX bg + Pillow
           # text, RamTech/FrameWala brand-rang (AI bg wahan BAN).
           THUMBNAIL_NIGHTLY: "true"
@@ -138,7 +177,7 @@ jobs:
           # Trending/research briefs bhi asal chalein (metadata;
           # publishing permission hamesha False).
           RESEARCH_LOOP_ENABLED: "1"
-          GENERATION_JOBS_LIMIT: "7"  # manifest: Snap3+FrameWala2+RamTech2
+          GENERATION_JOBS_LIMIT: "3"  # roz kul 3: Snap1+FrameWala1+RamTech1
           # Haath se Run workflow = asal MP4 saboot: queue khaali ho
           # toh ek test-reel job seed hoga (din mein ek). Schedule
           # par band — roz quota nahi jalega.
@@ -250,54 +289,167 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      # ACE-Step gaya gaana — token yahi hai (GitHub Secret), local nahi.
-      # Anonymous route 14 Dec fail hua (Space error null). Ek attempt.
-      # Hardening 15 Dec: continue-on-error hataya — fail ho toh run
-      # FAIL (silent skip nahi). Print mein error/route scrub — sirf
-      # status dikhta hai.
+      # ACE-Step saboot gate (16 Dec 2026 fix): asal generation
+      # main nightly step karta hai (queued song job, Kaggle pehle
+      # HF backup, ACE_ENABLED=true). Ye step summary se song job
+      # ki asal haal/wajah scrub karke print karta hai — pehle ye
+      # khaali lyrics se dobara generation try karke sirf
+      # "ace status: waiting" print karta tha, wajah masked thi
+      # aur MP3 banta hi nahi tha. Dobara generation sirf tab jab
+      # main step ne song try hi nahi kiya aur dispatch lyrics
+      # diye gaye hon (dugna quota band). Fail par run FAIL.
       - name: ACE-Step song (SnapBakchod lyrics)
-        # Sirf haath se Run workflow par — roz schedule par wahi gaana
-        # dobara bana kar HF quota jalana band (14 Dec sudhaar).
+        # Sirf haath se Run workflow par — roz schedule par wahi
+        # gaana dobara bana kar quota jalana band (14 Dec sudhaar).
         if: always() && github.event_name == 'workflow_dispatch'
-        timeout-minutes: 18
+        # Fallback generation worst: Kaggle 2400 + HF 420 +
+        # fallback 3x180 = 3360s = 56m, QA mila kar 65m.
+        timeout-minutes: 65
         env:
-          ACE_TIMEOUT: "1200"
+          ACE_ENABLED: "true"
+          ACE_LYRICS: ${{ inputs.lyrics }}
+          ACE_TIMEOUT: "420"
+          ACE_FALLBACK_TIMEOUT: "180"
+          KAGGLE_POLL_MAX_SECONDS: "2400"
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
         run: |
           python - <<'PY'
-          import json, os, sys
+          import glob, json, os, re, shutil, sys
+
+          # Asal wajah dikhao, secret kabhi nahi: env secret values +
+          # token-jaisi patterns redact, phir print. Pehle sirf status
+          # print hota tha — "ace status: waiting" ke peeche ki wajah
+          # (WAITING_FOR_LYRICS) log mein kahin nahi thi.
+          SECRET_KEYS = ("HF_TOKEN", "KAGGLE_KEY", "KAGGLE_USERNAME")
+          _PATTERNS = [
+              (re.compile(r"hf_[A-Za-z0-9]+"), "[REDACTED_HF]"),
+              (re.compile(r"ghp_[A-Za-z0-9]+"), "[REDACTED_GHP]"),
+              (re.compile(r"gsk_[A-Za-z0-9]+"), "[REDACTED_GSK]"),
+              (re.compile(r"AIza[0-9A-Za-z_-]+"), "[REDACTED_AIZA]"),
+              (re.compile(r"(?i)(api[_-]?key|token|password|secret)"
+                          r"\s*[:=]\s*[\"']?[A-Za-z0-9_\-]+"),
+               r"\1=[REDACTED]"),
+              (re.compile(r"(?i)Bearer\s+\S+"), "Bearer [REDACTED]"),
+          ]
+
+          def scrub(text):
+              text = "" if text is None else str(text)
+              for k in SECRET_KEYS:
+                  v = os.environ.get(k, "")
+                  if v:
+                      text = text.replace(v, "[REDACTED]")
+              for pat, repl in _PATTERNS:
+                  text = pat.sub(repl, text)
+              return text[:1200]
+
           try:
               summ = json.load(open("nightly-summary.json"))
-          except Exception:
+          except Exception as e:
               summ = {}
-          # Run #10 jad: blocked song job par bhi ACE step skip ho
-          # gaya, gaana bana hi nahi. Skip sirf tab jab gaana asal
-          # mein ban gaya ho ya quota khatm ho (dobara try bekaar).
-          ran = [j for j in summ.get("generation_jobs") or []
-                 if (j.get("kind") == "song"
-                     or str(j.get("route") or "").startswith("ace-"))
-                 and (j.get("generation_status") == "done"
-                      or "quota" in str(j.get("error") or "").lower())]
-          if ran:
-              # Scrub: sirf safe fields — raw error/route kabhi nahi
-              print("ACE skip: gaana ban gaya / quota khatm "
-                    f"({ran[0].get('id')}, "
-                    f"{ran[0].get('generation_status')})")
+              print("::warning::nightly-summary.json nahi padha gaya: "
+                    + scrub(type(e).__name__))
+          jobs = [j for j in summ.get("generation_jobs") or []
+                  if isinstance(j, dict)]
+          # Song job summary mein kind song/song_reel/reel(song) kuch bhi
+          # ho sakta hai — route/wait/id se bhi pehchano.
+          songs = [j for j in jobs
+                   if j.get("kind") in ("song", "song_master", "song_reel")
+                   or str(j.get("route") or "").startswith("ace-")
+                   or bool(j.get("song_wait_status"))
+                   or str(j.get("id") or "").startswith("snap-song-")]
+          for j in songs:
+              print("song job:", scrub(j.get("id")),
+                    "| status:", scrub(j.get("generation_status")),
+                    "| wait:", scrub(j.get("song_wait_status") or "-"),
+                    "| route:", scrub(j.get("route") or "-"),
+                    "| artifact:", scrub(j.get("artifact") or "-"),
+                    flush=True)
+              wajah = j.get("error") or j.get("note") or ""
+              if wajah:
+                  print("  wajah:", scrub(wajah), flush=True)
+          done = [j for j in songs
+                  if j.get("generation_status") == "done"]
+          if done:
+              # ace-out mein copy taaki ace-song artifact mein asal
+              # MP3/WAV mile (main step output/generation mein rakhta hai).
+              os.makedirs("ace-out", exist_ok=True)
+              copied = []
+              for j in done:
+                  art = os.path.basename(str(j.get("artifact") or ""))
+                  if art.lower().endswith(
+                          (".mp3", ".wav", ".flac", ".ogg", ".m4a")):
+                      for src in glob.glob(
+                              os.path.join("output", "generation", "**", art),
+                              recursive=True):
+                          if os.path.isfile(src) \
+                                  and os.path.getsize(src) > 0:
+                              shutil.copyfile(
+                                  src, os.path.join("ace-out", art))
+                              copied.append(art)
+                              break
+              print("ace status: done | ace-out copy:",
+                    copied or "nahi mili (generation-media artifact dekho)")
               raise SystemExit(0)
-          sys.path.insert(0, "pipeline")
-          # Official Space band ho toh fallback bhi — auto route,
-          # sirf ace_submit (official) nahi.
-          import generation_jobs as gj
-          import reel_factory as rf
-          env = dict(os.environ, ACE_ROUTE="auto")
-          job = gj._run_song(
-              {"id": "ace-nightly", "lyrics": rf.current_lyrics()},
-              "ace-out", env)
-          # Scrub: status hi print, raw error/route nahi
-          status = job["generation_status"]
-          print("ace status:", status)
-          if status != "done":
-              raise SystemExit(1)
+          quota = [j for j in songs
+                   if "quota" in str(j.get("error") or "").lower()]
+          if quota:
+              print("::warning::ACE quota khatm — gaana is run mein nahi "
+                    "ban sakta, asal wajah upar song job ki line mein hai. "
+                    "Quota reset par agla run chalega.")
+              raise SystemExit(0)
+          lyrics = (os.environ.get("ACE_LYRICS") or "").strip()
+          if lyrics and not songs:
+              # Main step ne song try hi nahi kiya (seed/queue nahi) par
+              # lyrics diye gaye hain — asal generation yahi chalao, poora
+              # env ke saath (Kaggle pehle, HF backup). Song job summary
+              # mein ho toh dobara nahi: dugna Kaggle/HF quota band.
+              print("Summary mein song job nahi, par dispatch lyrics "
+                    "mile — ACE generation yahi chal raha hai "
+                    "(Kaggle pehle, HF backup).", flush=True)
+              sys.path.insert(0, "pipeline")
+              import generation_jobs as gj
+              import reel_factory as rf
+              lines = rf.current_lyrics(env=os.environ)
+              env = dict(os.environ, ACE_ROUTE="auto",
+                         ACE_ENABLED="true")
+              job = gj._run_song(
+                  {"id": "ace-nightly", "lyrics": lines},
+                  "ace-out", env)
+              print("ace status:", scrub(job.get("generation_status")),
+                    "| wait:", scrub(job.get("song_wait_status") or "-"),
+                    "| route:", scrub(job.get("route") or "-"),
+                    "| file:", scrub(os.path.basename(
+                        str(job.get("file") or "")) or "-"), flush=True)
+              for a in job.get("attempts") or []:
+                  print("  attempt:", scrub(a), flush=True)
+              wajah = job.get("generation_error") or ""
+              if wajah:
+                  print("  wajah:", scrub(wajah), flush=True)
+              if job.get("generation_status") != "done":
+                  print("::error::ACE gaana nahi bana — asal wajah "
+                        "upar hai")
+                  raise SystemExit(1)
+              raise SystemExit(0)
+          seed = summ.get("song_reel_seed")
+          if isinstance(seed, dict) and seed:
+              print("song seed:",
+                    scrub(json.dumps(seed, ensure_ascii=False)))
+          if songs:
+              print("::error::Song job queued tha par gaana nahi bana — "
+                    "asal wajah upar song job ki line mein hai "
+                    "(status/wait/wajah). Dobara generation yahan nahi "
+                    "chalaya gaya (dugna Kaggle/HF quota band); wajah "
+                    "theek karke agla run chalao.")
+          else:
+              print("::error::Is run mein song job queued/seed hi nahi "
+                    "hua aur dispatch lyrics bhi nahi diye — MP3 banne "
+                    "ka raasta: (1) Run workflow par lyrics input do, ya "
+                    "(2) app mein lyrics ke saath song job queue karo "
+                    "(main nightly step Kaggle pehle, HF backup "
+                    "chalata hai).")
+          raise SystemExit(1)
           PY
 
       - uses: actions/upload-artifact@v6

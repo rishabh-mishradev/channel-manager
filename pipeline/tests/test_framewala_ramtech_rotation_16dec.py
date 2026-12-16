@@ -11,13 +11,21 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+import datetime
+
 import weekly_queue
 import ramtech_p0
 
 
 def _plan():
-    return weekly_queue.compute_weekly_plan(
-        {"posts": []}, {"WEEKLY_QUEUE_ENABLED": "true"})
+    # Din-wise seed: poora hafta roz apply karke jodo
+    state = {}
+    for day in range(14, 21):
+        now = datetime.datetime(2026, 12, day, 4, 0,
+                                tzinfo=datetime.timezone.utc)
+        weekly_queue.apply_weekly_plan(
+            state, {"WEEKLY_QUEUE_ENABLED": "true"}, now)
+    return state["posts"]
 
 
 class TestFrameWalaRotation(unittest.TestCase):

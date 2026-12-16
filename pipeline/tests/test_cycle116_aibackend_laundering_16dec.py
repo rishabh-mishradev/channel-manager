@@ -31,20 +31,20 @@ CASES = [
     ("normal localhost http chalega",
      json.dumps({"url": "http://localhost:8787/hook"}),
      {"url": "http://localhost:8787/hook"}, True),
-    ("khaali url = band (writer ka disconnect)",
-     json.dumps({"url": ""}), {"url": ""}, False),
+    ("khaali url = apna Chotu default (optout alag)",
+     json.dumps({"url": ""}), {"url": "https://channel-manager-chotu.rishabhmishwork.workers.dev"}, True),
     ("array url laundering band",
      json.dumps({"url": ["https://evil.example/hook"]}),
-     {"url": ""}, False),
+     {"url": "https://channel-manager-chotu.rishabhmishwork.workers.dev"}, True),
     ("nested array url band",
-     json.dumps({"url": [["https://evil.example"]]}), {"url": ""}, False),
+     json.dumps({"url": [["https://evil.example"]]}), {"url": "https://channel-manager-chotu.rishabhmishwork.workers.dev"}, True),
     ("object/number/bool/null url band",
      json.dumps({"url": {"href": "https://evil.example"}}),
-     {"url": ""}, False),
-    ("number url band", json.dumps({"url": 123}), {"url": ""}, False),
-    ("bool url band", json.dumps({"url": True}), {"url": ""}, False),
+     {"url": "https://channel-manager-chotu.rishabhmishwork.workers.dev"}, True),
+    ("number url band", json.dumps({"url": 123}), {"url": "https://channel-manager-chotu.rishabhmishwork.workers.dev"}, True),
+    ("bool url band", json.dumps({"url": True}), {"url": "https://channel-manager-chotu.rishabhmishwork.workers.dev"}, True),
     ("whitespace-only url khaali",
-     json.dumps({"url": "   "}), {"url": ""}, False),
+     json.dumps({"url": "   "}), {"url": "https://channel-manager-chotu.rishabhmishwork.workers.dev"}, True),
     ("aage-peeche space trim (writer bhi trim karta hai)",
      json.dumps({"url": "  https://api.example.com  "}),
      {"url": "https://api.example.com"}, True),
@@ -57,7 +57,7 @@ CASES = [
     ("top-level array bahar", '["https://evil.example"]', {"url": ""}, False),
     ("top-level string bahar", '"https://evil.example"', {"url": ""}, False),
     ("top-level number/null bahar", "123", {"url": ""}, False),
-    ("kharab JSON bahar", "{nahi", {"url": ""}, False),
+    ("kharab JSON bahar", "{nahi", {"url": "https://channel-manager-chotu.rishabhmishwork.workers.dev"}, True),
     ("kuch stored nahi = apna Chotu worker default (16 Dec live-proof)",
      None, {"url": "https://channel-manager-chotu.rishabhmishwork.workers.dev"}, True),
 ]
@@ -67,7 +67,7 @@ for label, rel in [("app.js", "app.js"), ("deploy/app.js", "deploy/app.js")]:
     chk(f"{label} purana raw aiBackendCfg gaya",
         'return JSON.parse(localStorage.getItem("mgmtAIBackend"))||{}'
         not in src)
-    m = re.search(r"const CHOTU_BACKEND_DEFAULT=.*?const aiBackendCfg=\(\)=>\{.*?\}catch\{ return \{url:\"\"\}; \} \};",
+    m = re.search(r"const CHOTU_BACKEND_DEFAULT=.*?const aiBackendCfg=\(\)=>\{.*?\}catch\{ return \{url:CHOTU_BACKEND_DEFAULT\}; \} \};",
                   src, re.S)
     v = re.search(r"function validBackendUrl\(u\)\{.*?\n\}", src, re.S)
     chk(f"{label} aiBackendCfg+validBackendUrl mile", bool(m and v))

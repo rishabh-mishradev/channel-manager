@@ -55,6 +55,42 @@ HISTORY_CAP = 500
 HOOK_HISTORY_CAP = 60
 TOPICS = {"snap": "shayari intezaar", "ramtech": "cafe QR ordering demo", "editing": "wedding before after"}
 
+
+def _rotating_default_topics(today_date, state=None):
+    """Default topic roz ghumein, fixed na rahein (16 Dec 13:11).
+
+    Pehle snap ka topic har raat "shayari intezaar" pakka tha —
+    wahi vishay, wahi shayari baar-baar. Ab din ke cadence kind
+    (shayari/comedy) ke pool se topic chuna jata hai aur state ke
+    istemal ho chuke topic (posts/jobs + usedSeedTopics ledger)
+    seen maane jate hain. Explicit topics diye hon toh ye nahi
+    chalta (owner/test override barkarar)."""
+    try:
+        import weekly_queue as _wq
+        used = _wq.used_topic_keys(state) \
+            if isinstance(state, dict) else set()
+        iso = today_date.isocalendar()
+        week_key = f"{iso[0]}-W{iso[1]:02d}"
+        weekday = today_date.weekday()
+        # Cadence 13:15: Som/Budh/Shukra shayari, Mangal/Guru/
+        # Ravivaar comedy, Shanivaar song long din (short nahi).
+        snap_kind = ("shayari" if weekday in (0, 2, 4)
+                     else "song_master" if weekday == 5 else "comedy")
+        topics = {
+            "snap": _wq.pick_seed_topic(
+                "snap", snap_kind, week_key, weekday, used),
+            "ramtech": _wq.pick_seed_topic(
+                "ramtech", "reels", week_key, weekday, used),
+            "editing": _wq.pick_seed_topic(
+                "editing", "reels", week_key, weekday, used),
+        }
+        for topic in topics.values():
+            if not _valid_topic(topic):
+                return TOPICS.copy()
+        return topics
+    except Exception:
+        return TOPICS.copy()
+
 _KNOWN_CHANNELS = {"snap", "ramtech", "editing"}
 _GENERIC_ERR = "operation failed"
 
@@ -422,6 +458,10 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
     if today_date < datetime.date(2000, 1, 1):
         raise ValueError(_GENERIC_ERR)
 
+    if _topics_default:
+        # Fixed default ki jagah din-wise ghumta, seen-se-bacha topic.
+        topics = _rotating_default_topics(today_date, state)
+
     # --- validate use_llm ---
     if not isinstance(use_llm, bool):
         raise ValueError(_GENERIC_ERR)
@@ -504,12 +544,22 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
         trends_error = _GENERIC_ERR
         trends = []
     if _topics_default:
+        # Seen topic trending se bhi dobara nahi aayega (16 Dec):
+        # istemal ho chuka vishay chhod kar agla candidate.
+        try:
+            import weekly_queue as _wq_seen
+            _used_keys = _wq_seen.used_topic_keys(state) \
+                if isinstance(state, dict) else set()
+        except Exception:
+            _used_keys = set()
         for ch in topics:
             cands = [r for r in trends if isinstance(r, dict)
                      and r.get("niche_channel") == ch
                      and not r.get("error")
                      and isinstance(r.get("topic"), str)
-                     and _valid_topic(r["topic"].strip()[:200])]
+                     and _valid_topic(r["topic"].strip()[:200])
+                     and " ".join(r["topic"].strip().lower().split())
+                     not in _used_keys]
             if cands:
                 cands.sort(key=lambda r: r.get("views")
                            if isinstance(r.get("views"), (int, float))
@@ -708,6 +758,8 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
             "COMPETITOR_CHANNEL_IDS env set nahi — watchlist band, "
             "koi quota nahi jala"),
         "prompts": prompts,
+        "usedTopics": [dict(channel=ch, topic=topics[ch])
+                       for ch in sorted(topics)],
         "replyDrafts": reply_drafts,
         "replyStatus": reply_status,
         "analytics": analytics,

@@ -17,8 +17,24 @@ Contract (Bulk 2 + Bulk 3 + hardening):
     kind + week_key + slot se deterministic aur repeat-free hain;
     "editing" ka display naam final FrameWala hai. Purane (pehle se
     maujood) posts backfill/overwrite NAHI hote.
-  - Deterministic job ids. compute_weekly_plan / apply_weekly_plan are pure;
-    apply_weekly_plan is idempotent (no duplicate ids).
+  - DIN-WISE SEED (Rishabh, 16 Dec 13:11 IST): compute/apply sirf AAJ
+    (IST weekday) ke cadence slot seed karte hain — hafta bhar ke 20
+    ek saath kabhi nahi. Cadence (Rishabh, 16 Dec 13:15 IST):
+    Som-Shukra roz kul 3 (RamTech + FrameWala + Snap short);
+    Shanivaar kul 4 (RamTech + FrameWala + Snap song long YouTube
+    + usi song se Snap Instagram short; Snap YouTube short NAHI);
+    Ravivaar sirf Snap short (RamTech/FrameWala chhutti, hafte
+    mein 6-6 pure). apply purane whole-week seed ke
+    doosre-din wale queued job park (waiting) kar deta hai aur unke
+    din par wapas queued karta hai, taaki backlog ek raat mein 7 MP4
+    na banaye. Manual/test-reel job (seed_placeholder nahi) untouched.
+  - SEEN TOPIC (16 Dec): shayari/comedy topic state ke maujood
+    posts/jobs ke topic + state["usedSeedTopics"] ledger se takra kar
+    chuna jata hai — istemal ho chuka vishay dobara seed nahi hota;
+    apply naye topic ledger mein likhta hai (state Supabase mein
+    persist hota hai). Di hui purani shayari seed mein kabhi nahi.
+  - Deterministic job ids. compute_weekly_plan pure hai;
+    apply_weekly_plan idempotent (no duplicate ids).
   - Malformed state []/0 -> empty plan. No I/O, no network.
   - Hardening:
       * Items without a valid id (non-empty str without whitespace/control/bidi,
@@ -52,23 +68,26 @@ from collections.abc import Mapping
 FLAG_NAME = "WEEKLY_QUEUE_ENABLED"
 
 # Internal canonical targets (immutable by convention, never exposed)
-# Cadence sudhaar (Rishabh, 16 Dec 11:38 IST): RamTech/FrameWala
-# total hafte mein 6 video — har din ek, ek din chhutti (Sunday rest).
-# SnapBakchod har din ek short (7/week: 3 shayari + 4 comedy) aur
-# hafte mein ek din (Sunday) short ke saath song long video bhi.
+# Cadence (Rishabh, 16 Dec 13:15 IST, purana 11:38 wala sudhra):
+# Som-Shukra roz kul 3 (RamTech + FrameWala + Snap short);
+# Shanivaar kul 4 (RamTech + FrameWala + Snap song long YouTube +
+# usi song se Snap Instagram short derivative; Snap YouTube short
+# us din NAHI); Ravivaar sirf Snap short (RamTech/FrameWala
+# chhutti). Hafte mein: Snap short 6 (3 shayari + 3 comedy) +
+# song long 1 (+IG short derivative), FrameWala 6, RamTech 6.
 _WEEKLY_TARGETS = {
-    "snap": {"shayari": 3, "comedy": 4, "song_master": 1},
+    "snap": {"shayari": 3, "comedy": 3, "song_master": 1},
     "editing": {"reels": 6},
     "ramtech": {"reels": 6},
 }
 
 # Din-wise cadence: weekday 0=Somvaar ... 6=Ravivaar. Slot kram se
-# din milta hai; 6-wale channel Ravivaar rest, Snap ka song Ravivaar
-# wale short ke saath extra long hai (short ki jagah nahi).
+# din milta hai. Shanivaar (5) song din hai, Snap short nahi;
+# Ravivaar (6) sirf Snap comedy short, baaki chhutti.
 _CADENCE_DAYS = {
     ("snap", "shayari"): (0, 2, 4),
-    ("snap", "comedy"): (1, 3, 5, 6),
-    ("snap", "song_master"): (6,),
+    ("snap", "comedy"): (1, 3, 6),
+    ("snap", "song_master"): (5,),
     ("editing", "reels"): (0, 1, 2, 3, 4, 5),
     ("ramtech", "reels"): (0, 1, 2, 3, 4, 5),
 }
@@ -447,6 +466,41 @@ def _collect_existing(state, ist_now):
     return buckets
 
 
+def _collect_existing_ids(state, ist_now):
+    """_collect_existing wale niyam se ginne gaye item ke id —
+    aaj ka slot pehle se seed hai ya nahi, ye id se pakka ho
+    (sirf ginti se pichhle din chootne par refill ban jata tha)."""
+    ids = set()
+    if not isinstance(state, Mapping):
+        return ids
+    current_week = _iso_week_key(ist_now)
+    today_str = ist_now.strftime("%Y-%m-%d")
+    for list_name in _SUFFIX_LIST_NAMES:
+        lst = state.get(list_name)
+        if not isinstance(lst, list):
+            continue
+        for item in lst:
+            if not isinstance(item, Mapping):
+                continue
+            item_id = _safe_get(item, "id")
+            if not _is_valid_id(item_id):
+                continue
+            if isinstance(item_id, str):
+                item_id = item_id.strip()
+            if not _status_allowed(_get_effective_status(item)):
+                continue
+            date_str, valid = _parse_requested_at(
+                _safe_get(item, "requested_at"))
+            if not valid or date_str > today_str:
+                continue
+            if _week_key_from_date_str(date_str) != current_week:
+                continue
+            if _classify_item(item) is None:
+                continue
+            ids.add(item_id)
+    return ids
+
+
 # Display naam (brand_bible/channel_manifest se verified, 15 Dec):
 # "editing" internal key hai, final display naam FrameWala hai.
 _SEED_DISPLAY = {
@@ -460,15 +514,38 @@ _SEED_DISPLAY = {
 # Generation-first (16 Dec): seed ke saath asal rotating topic bhi jaye,
 # taaki runner placeholder script render na kare — topic se dynamic
 # engine asal script banaye. Hafte+slot se topic ghumta hai, repeat nahi.
+# Shayari/comedy vishay bade pool se ghumte hain aur seen-ledger se
+# takra kar chune jate hain — di hui purani shayari ("Mohabbat ka
+# khy kasur tha jalim...") is pool mein NAHI hai, woh istemal ho
+# chuki hai, dobara seed nahi hogi.
+GIVEN_SHAYARI_FIRST_LINE = "Mohabbat ka khy kasur tha jalim"
 _SEED_TOPICS = {
     ("snap", "shayari"): (
         "intezaar aur adhoori mohabbat", "baarish mein purani yaad",
         "dooriyan aur khamoshi", "pehli mulaqat ki kasak",
-        "bichhadne ke baad ki raat", "umeed jo tooti nahi"),
+        "bichhadne ke baad ki raat", "umeed jo tooti nahi",
+        "purani chat padh kar muskurana", "station par aakhri alvida",
+        "chaand dekh kar uski yaad", "bina kahe sab keh dena",
+        "khidki se aati hawa aur uska naam", "adhura khat jo bheja nahi",
+        "mohalle ki gali aur pehla ishq", "raat bhar jaagti aankhein",
+        "waqt ke saath badalte log", "maa ki dua aur door sheher",
+        "khud se kiya waada", "tooti hui umeed par phir bharosa",
+        "purani tasveer mein chhupa kal", "sannata jo bolta hai",
+        "aankhon mein chhupa dard", "laut aane ki aas"),
     ("snap", "comedy"): (
         "exam se pehle wali raat", "hostel ka khana aur dost",
         "online class mein neend", "ghar par rishtedaar ka sawal",
-        "phone battery aur charger ki ladai", "group project ka bojh"),
+        "phone battery aur charger ki ladai", "group project ka bojh",
+        "subah alarm aur paanch minute aur", "mess ki daal aur shikayat",
+        "dost ka udhaar aur gayab hona", "attendance ke liye bhaagdaud",
+        "mummy ka phone aur khana khaya sawal",
+        "bus mein seat ki jung", "wifi band aur ghar mein hungama",
+        "shaadi mein khana aur photo ki line",
+        "cricket match aur padhai ka bahana",
+        "nayi shirt aur dost ki taang khinchai",
+        "auto wale se kiraya molbhaav", "bijli gayi aur mohalla jaag gaya",
+        "result wale din ka darr", "dost ki bike aur petrol ka hisaab",
+        "online order aur galat size", "ghar ki safai mein purani cheezein"),
     ("snap", "song_master"): ("Rishabh ke asal lyrics wala gaana",),
     ("editing", "reels"): (
         "portrait photo colour grade before after",
@@ -580,6 +657,67 @@ def _rotation_index(week_key, slot, total):
     return ((year * 53 + week) * 6 + slot) % total
 
 
+def _topic_key(text):
+    """Topic ka tulna-roop: chhota, zyada space hata kar."""
+    if not isinstance(text, str):
+        return ""
+    return " ".join(text.strip().lower().split())
+
+
+def used_topic_keys(state):
+    """State mein istemal ho chuke topic ke key — maujood posts/jobs
+    ke topic + usedSeedTopics ledger (apply wahi likhta hai, state
+    Supabase mein persist hota hai). Di hui purani shayari ki pehli
+    line bhi seen hai, woh kabhi seed topic/script nahi banegi."""
+    keys = {_topic_key(GIVEN_SHAYARI_FIRST_LINE)}
+    if not isinstance(state, Mapping):
+        return keys
+    for list_name in _SUFFIX_LIST_NAMES:
+        lst = _safe_get(state, list_name)
+        if not isinstance(lst, list):
+            continue
+        for item in lst:
+            if isinstance(item, Mapping):
+                key = _topic_key(_safe_get(item, "topic"))
+                if key:
+                    keys.add(key)
+    ledger = _safe_get(state, "usedSeedTopics")
+    if isinstance(ledger, list):
+        for entry in ledger:
+            if isinstance(entry, Mapping):
+                key = _topic_key(_safe_get(entry, "topic"))
+            else:
+                key = _topic_key(entry)
+            if key:
+                keys.add(key)
+    return keys
+
+
+def pick_seed_topic(channel, kind, week_key, slot, used_keys=None):
+    """Pool se pehla topic jo seen nahi hai; shuruaat hafta+slot se
+    ghumti hai taaki kram har hafte wahi na rahe. Pool khatm ho toh
+    ghumta topic hi milega (pool bada hai, ledger cap ke andar ye
+    haal der se aayega)."""
+    topics = _SEED_TOPICS.get((channel, kind)) or ("",)
+    start = _rotation_index(week_key, slot, len(topics)) \
+        if len(topics) > 1 else 0
+    # Snap pool bada hai: hafta*slot ghumav se aage badho, warna
+    # har hafte wahi pehle topic seen-check se guzrenge (theek hai,
+    # par kram predictable hoga).
+    if (channel, kind) in (("snap", "shayari"), ("snap", "comedy")):
+        try:
+            week = int(week_key[-2:])
+        except (TypeError, ValueError):
+            week = 0
+        start = (week * 3 + slot) % len(topics)
+    used = used_keys or set()
+    for step in range(len(topics)):
+        topic = topics[(start + step) % len(topics)]
+        if _topic_key(topic) not in used:
+            return topic
+    return topics[start]
+
+
 def _seed_script_title(channel, kind, week_key, slot):
     """Seed ke liye (script, title) placeholder — asal content NAHI.
 
@@ -614,7 +752,8 @@ def _seed_script_title(channel, kind, week_key, slot):
     return script, title
 
 
-def _generate_job(channel, kind, week_key, date_str, slot):
+def _generate_job(channel, kind, week_key, date_str, slot,
+                  weekday=None, topic=None):
     """
     Create a job dict in real (bulk3) shape.
     Includes legacy 'kind' field and 'status' for compatibility.
@@ -646,9 +785,8 @@ def _generate_job(channel, kind, week_key, date_str, slot):
         raise ValueError(f"Unknown job kind: {channel}/{kind}")
 
     script, title = _seed_script_title(channel, kind, week_key, slot)
-    _topics = _SEED_TOPICS.get((channel, kind)) or ("",)
-    _week_no = int(week_key[-2:]) if week_key[-2:].isdigit() else 0
-    topic = _topics[(_week_no + slot) % len(_topics)]
+    if topic is None:
+        topic = pick_seed_topic(channel, kind, week_key, slot)
     extra = {}
     if (channel, kind) == ("editing", "reels"):
         fmt_id, fmt_label, fmt_topic = FRAMEWALA_FORMATS[
@@ -667,13 +805,16 @@ def _generate_job(channel, kind, week_key, date_str, slot):
                  "concept_label": "concept demo",
                  "concept_only": True}
     _days = _CADENCE_DAYS.get((channel, kind), (0,))
-    _weekday = _days[slot % len(_days)]
+    _weekday = weekday if isinstance(weekday, int) \
+        and not isinstance(weekday, bool) and 0 <= weekday <= 6 \
+        else _days[slot % len(_days)]
     return {
         "scheduled_weekday": _weekday,
         "scheduled_day": _DAY_NAMES[_weekday],
         "id": base_id,
         "title": title,
         "topic": topic,
+        "used_topic_key": _topic_key(topic),
         "script": script,
         "seed_placeholder": True,
         "channel": channel,
@@ -685,6 +826,12 @@ def _generate_job(channel, kind, week_key, date_str, slot):
         "status": job_status,                    # legacy compatibility
         "generation_status": job_status,
         "derivatives": derivatives,
+        # Shanivaar song din kul 4 video: ye ek master job se
+        # YouTube long + Instagram short, saath RamTech/FrameWala
+        # short. Snap YouTube short us din nahi banta.
+        **({"outputs": ["song_long_yt", "song_teaser_ig"],
+            "destinations": ["youtube", "instagram"]}
+           if kind == "song_master" else {}),
         **extra,
     }
 
@@ -727,29 +874,142 @@ def compute_weekly_plan(state, env=None, now=None):
         date_str = ist_now.strftime("%Y-%m-%d")
 
         existing = _collect_existing(state, ist_now)
+        existing_ids = _collect_existing_ids(state, ist_now)
         reserved_ids = _collect_all_ids(state)
+        used_keys = used_topic_keys(state)
 
+        # DIN FILTER (16 Dec 13:11): sirf aaj ke IST weekday ka
+        # cadence slot. Pehle poora hafta (20 job) ek saath queued
+        # ho jata tha aur generation seema (snap3+editing2+ramtech2)
+        # ek raat mein 7 MP4 bana deti thi, RamTech kataar mein
+        # sabse peeche reh kar kabhi banta hi nahi tha.
+        today_weekday = ist_now.weekday()
         plan = []
         plan_ids = set()
         for channel, kinds in _WEEKLY_TARGETS.items():
             for kind, target in kinds.items():
+                days = _CADENCE_DAYS.get((channel, kind), ())
+                if today_weekday not in days:
+                    continue  # aaj is bucket ki chhutti / din nahi
+                slot = days.index(today_weekday)
                 existing_count = existing.get((channel, kind), 0)
-                needed = target - existing_count
-                if needed <= 0:
-                    continue
-                slot = 0
-                generated = 0
-                while generated < needed:
+                if existing_count > slot:
+                    continue  # aaj ka kaam pehle se hai (roz 1)
+                candidate_id = f"{channel}-{kind}-{week_key}-{slot}"
+                if candidate_id in existing_ids:
+                    continue  # aaj ka slot pehle se seed hai
+                if candidate_id in reserved_ids \
+                        or candidate_id in plan_ids:
+                    # Refill pehle se ginna gaya hai toh dobara nahi.
+                    _prefix = f"{channel}-{kind}-{week_key}-"
+                    if any(isinstance(i, str)
+                           and i.startswith(_prefix)
+                           and i[len(_prefix):].isdigit()
+                           and int(i[len(_prefix):]) >= target
+                           for i in existing_ids):
+                        continue
+                    # Aaj ka slot blocked/failed ya manual id se
+                    # takraya hai: refill slot target ke baad se,
+                    # par scheduled din aaj hi rahega.
+                    refill = target
+                    while (f"{channel}-{kind}-{week_key}-{refill}"
+                           in reserved_ids
+                           or f"{channel}-{kind}-{week_key}-{refill}"
+                           in plan_ids):
+                        refill += 1
+                    slot = refill
                     candidate_id = f"{channel}-{kind}-{week_key}-{slot}"
-                    if candidate_id not in reserved_ids and candidate_id not in plan_ids:
-                        plan.append(_generate_job(channel, kind, week_key,
-                                                  date_str, slot))
-                        plan_ids.add(candidate_id)
-                        generated += 1
-                    slot += 1
+                topic = pick_seed_topic(channel, kind, week_key,
+                                        slot, used_keys)
+                job = _generate_job(channel, kind, week_key, date_str,
+                                    slot, weekday=today_weekday,
+                                    topic=topic)
+                plan.append(job)
+                plan_ids.add(candidate_id)
+                used_keys.add(_topic_key(job["topic"]))
         return plan
     except Exception:
         return []
+
+
+def _park_offday_seed_jobs(state, ist_now):
+    """Purane whole-week seed ka backlog din-wise karo.
+
+    Weekly seed job (seed_placeholder) jo aaj ke weekday ka nahi hai
+    aur queued hai -> waiting park (generation use uthayega nahi).
+    Park kiya job apne din (usi hafte) par wapas queued. Manual /
+    test-reel job (seed_placeholder nahi) aur WAITING_FOR_LYRICS
+    song untouched. Parked purane hafte ka job waiting hi rahega —
+    stale kaam dobara generate nahi hoga."""
+    today_weekday = ist_now.weekday()
+    week_key = _iso_week_key(ist_now)
+    for list_name in _SUFFIX_LIST_NAMES:
+        lst = state.get(list_name)
+        if not isinstance(lst, list):
+            continue
+        for item in lst:
+            if not isinstance(item, dict):
+                continue
+            if item.get("seed_placeholder") is not True:
+                continue
+            weekday = item.get("scheduled_weekday")
+            if isinstance(weekday, bool) \
+                    or not isinstance(weekday, int) \
+                    or not 0 <= weekday <= 6:
+                continue
+            status = item.get("generation_status")
+            if status == "queued" and weekday != today_weekday:
+                item["generation_status"] = "waiting"
+                item["status"] = "waiting"
+                item["deferred_seed"] = True
+                item["deferred_reason"] = (
+                    f"din-wise seed: ye {_DAY_NAMES[weekday]} ka kaam "
+                    "hai, aaj nahi chalega")
+            elif status == "waiting" \
+                    and item.get("deferred_seed") is True \
+                    and weekday == today_weekday \
+                    and item.get("week_key") == week_key:
+                item["generation_status"] = "queued"
+                item["status"] = "queued"
+                item["deferred_seed"] = False
+                item.pop("deferred_reason", None)
+
+
+def _record_used_topics(state, jobs, ist_now):
+    """Naye seed topic state ledger mein — Supabase state ke saath
+    persist hoga, agle din seen-check wahi padhega."""
+    if not jobs:
+        return
+    ledger = state.get("usedSeedTopics")
+    if not isinstance(ledger, list):
+        ledger = []
+        try:
+            state["usedSeedTopics"] = ledger
+        except Exception:
+            return
+    known = set()
+    for entry in ledger:
+        if isinstance(entry, Mapping):
+            known.add(_topic_key(_safe_get(entry, "topic")))
+        else:
+            known.add(_topic_key(entry))
+    for job in jobs:
+        key = _topic_key(job.get("topic"))
+        if key and key not in known:
+            ledger.append({
+                "topic": job.get("topic"),
+                "channel": job.get("channel"),
+                "kind": job.get("kind"),
+                "week_key": job.get("week_key"),
+                "scheduled_day": job.get("scheduled_day"),
+                "seeded_at": ist_now.strftime("%Y-%m-%d"),
+            })
+            known.add(key)
+    del ledger[:-500]
+
+
+# Test-reel/manual seed bhi wahi ledger istemal kare.
+record_used_topics = _record_used_topics
 
 
 def apply_weekly_plan(state, env=None, now=None):
@@ -766,13 +1026,27 @@ def apply_weekly_plan(state, env=None, now=None):
         if not isinstance(state, Mapping):
             return 0
 
-        plan = compute_weekly_plan(state, env, now)
-        if not plan:
+        # Flag/now pehle jaancho: flag band ho toh state bilkul
+        # untouched (park bhi nahi).
+        _env = os.environ if env is None else env
+        if not isinstance(_env, Mapping) \
+                or _env.get(FLAG_NAME, "") != "true":
+            return 0
+        ist_now = _ist_now(now)
+        if ist_now is None:
             return 0
 
         # Check if 'posts' exists and is not a list -> do not mutate
         posts = state.get("posts")  # direct access – exceptions propagate
         if posts is not None and not isinstance(posts, list):
+            return 0
+
+        # Backlog din-wise park/re-queue plan khaali ho tab bhi —
+        # purane 20 queued seed aaj ke 3 ke alawa nahi chalenge.
+        _park_offday_seed_jobs(state, ist_now)
+
+        plan = compute_weekly_plan(state, env, now)
+        if not plan:
             return 0
 
         existing_ids = set()
@@ -801,11 +1075,14 @@ def apply_weekly_plan(state, env=None, now=None):
                 return 0
 
         added = 0
+        added_jobs = []
         for job in plan:
             if job["id"] not in existing_ids:
                 posts.append(job)
                 existing_ids.add(job["id"])
                 added += 1
+                added_jobs.append(job)
+        _record_used_topics(state, added_jobs, ist_now)
         return added
     except Exception:
         return 0

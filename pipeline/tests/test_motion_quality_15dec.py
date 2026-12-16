@@ -67,10 +67,12 @@ class TestReelMotionVf(unittest.TestCase):
     def test_transitions_by_kind_no_fadeblack(self):
         self.assertEqual(rf._transition_for("song", 1), "dissolve")
         self.assertEqual(rf._transition_for("shayari", 2), "dissolve")
-        self.assertEqual(rf._transition_for("bakchodi", 1), "smoothleft")
-        self.assertEqual(rf._transition_for("bakchodi", 2), "smoothright")
-        self.assertEqual(rf._transition_for("ramtech", 1), "smoothleft")
-        self.assertEqual(rf._transition_for("editing", 2), "smoothright")
+        # 16 Dec shikayat: slide transition se caption bhi sarakta
+        # tha (font hilta dikhta tha) — ab sab dissolve.
+        self.assertEqual(rf._transition_for("bakchodi", 1), "dissolve")
+        self.assertEqual(rf._transition_for("bakchodi", 2), "dissolve")
+        self.assertEqual(rf._transition_for("ramtech", 1), "dissolve")
+        self.assertEqual(rf._transition_for("editing", 2), "dissolve")
         with self.assertRaises(ValueError):
             rf._transition_for("unknown", 1)
         with self.assertRaises(ValueError):

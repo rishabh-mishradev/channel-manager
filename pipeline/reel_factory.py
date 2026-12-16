@@ -672,6 +672,105 @@ def ace_submit(payload, out_dir, env=None):
     return job
 
 
+# 17 FrameWala format (weekly_queue.FRAMEWALA_FORMATS) — har format
+# ki apni lines, apna render template (neeche _framewala_template).
+# Sirf naam ka farak nahi: lines, pixel edit aur composition teeno
+# format ke hisaab se badalte hain (Rishabh 16 Dec 13:22 shikayat:
+# "har baar sirf before/after reel").
+FRAMEWALA_FORMAT_LINES = {
+    "portrait_grade": ["Portrait mein naya glow",
+                       "Skin tone aur rang, dono perfect",
+                       "Grade se chehra khil gaya",
+                       "Apni photo bhejo, reel banao"],
+    "bicycle_crop": ["Crop galat, photo kamzor",
+                     "Frame tight karo, subject hero",
+                     "Sahi crop, poora farak",
+                     "Apni photo bhejo, reel banao"],
+    "architecture_perspective": ["Building tedhi dikh rahi hai",
+                                 "Perspective seedha karo",
+                                 "Linein seedhi, photo pro",
+                                 "Apni photo bhejo, reel banao"],
+    "night_market_low_light": ["Andhere mein photo kho gayi",
+                               "Roshni uthao, rang jagao",
+                               "Night market phir chamka",
+                               "Apni photo bhejo, reel banao"],
+    "monsoon_bw": ["Baarish ke rang, ek taraf",
+                   "Black and white ka jaadu",
+                   "Monsoon ab film jaisa",
+                   "Apni photo bhejo, reel banao"],
+    "sprinter_panning": ["Daudta khiladi, background ruka",
+                         "Panning se speed dikhti hai",
+                         "Subject saaf, hawa tez",
+                         "Apni photo bhejo, reel banao"],
+    "macro_marigold": ["Genda phool, paas se dekho",
+                       "Har pankhudi saaf dikhi",
+                       "Macro detail ka kamaal",
+                       "Apni photo bhejo, reel banao"],
+    "narmada_panorama": ["Nadi ka kinara, chauda frame",
+                         "Panorama mein poora nazara",
+                         "Ek frame, lambi kahani",
+                         "Apni photo bhejo, reel banao"],
+    "thali_white_balance": ["Thali peeli pad gayi hai",
+                            "White balance theek karo",
+                            "Khaana ab asal rang mein",
+                            "Apni photo bhejo, reel banao"],
+    "bhopal_hdr": ["Aasmaan safed, zameen kaali",
+                   "HDR se dono sambhle",
+                   "Har hissa saaf dikha",
+                   "Apni photo bhejo, reel banao"],
+    "bee_falls_nd": ["Jharna ruk-ruk ke beh raha",
+                     "ND filter, lamba exposure",
+                     "Paani resham jaisa hua",
+                     "Apni photo bhejo, reel banao"],
+    "hanle_milky_way": ["Hanle ka aasmaan, taare bhare",
+                        "Milky Way saaf nikli",
+                        "Andhera bhi bolta hai",
+                        "Apni photo bhejo, reel banao"],
+    "potter_flash": ["Kumhaar andhere mein khoya",
+                     "Side flash se roshni aayi",
+                     "Mitti ke haath chamke",
+                     "Apni photo bhejo, reel banao"],
+    "cpl_glass_bangles": ["Choodiyon par chamak zyada",
+                          "CPL ghumao, reflection gaya",
+                          "Kaanch ke rang saaf hue",
+                          "Apni photo bhejo, reel banao"],
+    "aperture_old_delhi": ["Purani Dilli ki gali",
+                           "Aperture khula, peeche dhundla",
+                           "Subject alag khada dikha",
+                           "Apni photo bhejo, reel banao"],
+    "kite_silhouette": ["Patang aasmaan mein chhoti",
+                        "Silhouette se aakar bada",
+                        "Kaala aakar, rangin aasmaan",
+                        "Apni photo bhejo, reel banao"],
+    "ai_before_after": ["Ye thi raw photo",
+                        "Ye hai edited wali",
+                        "Farak sirf ek edit ka",
+                        "Apni photo bhejo, reel banao"],
+}
+
+# Har format ka apna render template-id (composition + overlay).
+# split-wipe sirf ai_before_after ka hai — baaki sab alag.
+FRAMEWALA_TEMPLATES = {
+    "portrait_grade": "grade_sliders",
+    "bicycle_crop": "crop_guides",
+    "architecture_perspective": "straighten_guides",
+    "night_market_low_light": "exposure_lift_meter",
+    "monsoon_bw": "diagonal_bw_split",
+    "sprinter_panning": "panning_speed_lines",
+    "macro_marigold": "magnifier_detail",
+    "narmada_panorama": "panorama_letterbox",
+    "thali_white_balance": "temperature_slider",
+    "bhopal_hdr": "hdr_histogram",
+    "bee_falls_nd": "nd_long_exposure",
+    "hanle_milky_way": "milky_way_contrast",
+    "potter_flash": "flash_burst",
+    "cpl_glass_bangles": "polarizer_dial",
+    "aperture_old_delhi": "bokeh_aperture",
+    "kite_silhouette": "silhouette_horizon",
+    "ai_before_after": "split_wipe",
+}
+
+
 def script_lines(job, history=None, hook=None):
     """history/hook milein toh dynamic engine dedupe + rotation ke
     saath script banata hai (generation queue se aata hai); na milein
@@ -717,6 +816,23 @@ def script_lines(job, history=None, hook=None):
                 raise ValueError("lines must not contain empty strings")
             lines.append(cleaned)
         return lines, "rishabh-ke-shabd"
+    if kind == "editing" and job.get("format") in FRAMEWALA_FORMAT_LINES:
+        # 16 Dec quality shikayat ki jad: weekly_queue ka 17-format
+        # rotation renderer tak aata tha, par yahan framewala_variety
+        # pick topic overwrite kar deta tha — photo kisi aur vishay
+        # ki banti thi aur lines bhi before/after wali aa jati thi,
+        # isliye har reel ek jaisi lagti thi. Format wala job ab
+        # apna topic + apni format-lines rakhega; variety pick sirf
+        # bina-format wale purane editing job ke liye hai.
+        fmt = job["format"]
+        lines = list(FRAMEWALA_FORMAT_LINES[fmt])
+        _cta = ("Apni photo bhejo, reel banao",
+                "Photo bhejo, aisa edit pao",
+                "Try karo, farak khud dekho")
+        _seed = hashlib.sha256(
+            str(job.get("id") or fmt).encode("utf-8")).hexdigest()
+        lines[-1] = _cta[int(_seed[:4], 16) % len(_cta)]
+        return lines, f"framewala-format:{fmt}"
     if kind == "editing":
         # FrameWala variety: har reel unique style/effect/thumbnail/
         # song/reference, history se repeat band (dedupe).
@@ -750,9 +866,15 @@ def script_lines(job, history=None, hook=None):
                 effect_ledger=job.get("effect_ledger"))
             job["variety"] = pick
         return list(pick["lines"]), f"framewala-variety:{pick['style']}"
+    # 16 Dec: fallback mein purani di hui shayari kabhi nahi —
+    # topic par nayi line, warna wahi reel baar-baar banti thi.
+    _topic = str(job.get("topic") or "dil ki baat").strip()
     fall = {
         "song": list(LYRICS),
-        "shayari": list(SHAYARI),
+        "shayari": [f"{_topic} par dil kuch kehna chahta hai",
+                    "Lafz chhote hain, ehsaas gehra hai",
+                    "Jo beet gaya woh sabak ban gaya",
+                    "Aaj phir khud se mulaqat hui hai"],
         "bakchodi": ["Exam kal hai, syllabus aaj khula hai",
                      "Notes dost ke, neend meri gayab hai",
                      "Padhai kam, confidence full hai",
@@ -867,8 +989,52 @@ def _font(kind, size):
     return ImageFont.truetype(SANS, size)
 
 
-def layout_line(line, kind):
-    rows, size = _fit_layout(line, kind)
+# Caption ki pehli row hamesha yahi se shuru hoti hai — 1-row wali
+# line bhi, 2-row wali bhi. Pehle block bottom-anchor tha
+# (y = safe_y1 - line_h*rows), isliye 1-row line neeche aur 2-row
+# line ki pehli row upar padti thi: font upar-neeche hota dikhta
+# tha (Rishabh 16 Dec 13:22). Ab ek seedhi baseline pakki hai.
+CAPTION_Y0 = 1344
+
+
+def caption_size_for(lines, kind):
+    """Poori reel ke liye EK font size — sabse lambi line ke hisaab
+    se sabse bada size jisme har line <=2 row mein fit ho. Pehle har
+    line apna size chun-ti thi (82, phir 64...), font chhota-bada
+    hota dikhta tha."""
+    from PIL import Image, ImageDraw
+    probe = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+    max_w = SAFE["x1"] - SAFE["x0"] - 40
+    clean = [_clean_text(ln, 300).split() for ln in (lines or [])]
+    clean = [w for w in clean if w] or [[""]]
+    for size in range(82, 29, -3):
+        font = _font(kind, size)
+        space = probe.textlength(" ", font=font)
+        ok = True
+        for words in clean:
+            rows, cur_w = 1, 0.0
+            for word in words:
+                ww = probe.textlength(word, font=font)
+                if ww > max_w:
+                    ok = False
+                    break
+                if cur_w and cur_w + space + ww > max_w:
+                    rows += 1
+                    cur_w = ww
+                elif cur_w:
+                    cur_w += space + ww
+                else:
+                    cur_w = ww
+            if not ok or rows > 2:
+                ok = False
+                break
+        if ok:
+            return size
+    return 30
+
+
+def layout_line(line, kind, size=None):
+    rows, size = _fit_layout(line, kind, size=size)
     return rows, size
 
 
@@ -1327,7 +1493,7 @@ def _real_input_images(env_name, *default_dirs):
                 return imgs[:100]
     return []
 
-def _cover_image(path):
+def _cover_image(path, scrim=True):
     from PIL import Image
     if not _safe_image_file(path):
         raise OSError("unsafe image source")
@@ -1341,7 +1507,8 @@ def _cover_image(path):
                       int(img.height * scale) + 1), Image.LANCZOS)
     x = (img.width - W) // 2
     y = (img.height - H) // 2
-    return _scrim(img.crop((x, y, x + W, y + H)))
+    out = img.crop((x, y, x + W, y + H))
+    return _scrim(out) if scrim else out
 
 def _before_after_image(before_path, after_path, idx):
     from PIL import Image, ImageDraw
@@ -1352,100 +1519,448 @@ def _before_after_image(before_path, after_path, idx):
     img.paste(before.crop((0, 0, split, H)), (0, 0))
     d = ImageDraw.Draw(img, "RGBA")
     d.line([(split, 0), (split, H)], fill=(255, 255, 255), width=7)
-    _rr(d, [40, 300, 300, 375], 18, fill=(20, 20, 26, 205))
-    _text(d, (170, 338), "BEFORE", 38, (220, 220, 220), SANS, "mm")
-    _rr(d, [W - 300, 300, W - 40, 375], 18, fill=(255, 122, 26, 235))
-    _text(d, (W - 170, 338), "AFTER", 38, (255, 255, 255), SANS, "mm")
+    _tag_pill(d, 60, 1268, "BEFORE", (20, 20, 26, 205), (220, 220, 220))
+    _tag_pill(d, W - 60, 1268, "AFTER", (255, 122, 26, 235),
+              (255, 255, 255), right=True)
     return img
+
+
+def _tag_pill(d, x, y, text, fill, fg, right=False, size=34):
+    """Chhota label pill; right=True par x dahina kinara hai.
+    Y hamesha caption ke upar (1268) ya channel pill ke neeche
+    (324) — chehre/aankhon wali patti (380-1100) par kabhi nahi,
+    wahi purani galti thi (label aankhon par padta tha)."""
+    from PIL import ImageFont
+    font = ImageFont.truetype(SANS, size)
+    tw = d.textlength(text, font=font)
+    w = int(tw + 44)
+    x0 = x - w if right else x
+    _rr(d, [x0, y, x0 + w, y + 56], 18, fill=fill)
+    _text(d, (x0 + w / 2, y + 28), text, size, fg, SANS, "mm")
+    return w
 
 
 def apply_edit_filter(img, format_id):
     """AI photo par asal Pillow edit filter (Rishabh 16 Dec 11:45).
 
     Har FrameWala format ka apna asal edit hai — naam ka blueprint
-    nahi, pixel asal mein badalte hain. Wapas nayi RGB image.
+    nahi, pixel asal mein badalte hain. 16 Dec 13:22 shikayat ke
+    baad kamzor edit mazboot kiye: farak aankh se saaf dikhna
+    chahiye (bee_falls/bhopal/macro pehle itne halke the ki
+    before/after ek jaisa lagta tha). Wapas nayi RGB image,
+    size wahi.
     """
     from PIL import Image, ImageEnhance, ImageFilter, ImageOps
     im = img.convert("RGB")
     f = str(format_id or "ai_before_after")
     if f == "monsoon_bw":
-        return ImageOps.autocontrast(ImageOps.grayscale(im).convert("RGB"))
+        out = ImageOps.autocontrast(
+            ImageOps.grayscale(im).convert("RGB"), cutoff=1)
+        out = ImageEnhance.Contrast(out).enhance(1.35)
+        return ImageEnhance.Brightness(out).enhance(0.94)
     if f == "kite_silhouette":
-        g = ImageOps.grayscale(im)
-        return ImageEnhance.Contrast(g.convert("RGB")).enhance(1.9)
+        # aakar kaala, aasmaan rangin — silhouette asal mein dikhe
+        out = ImageEnhance.Contrast(im).enhance(2.6)
+        out = ImageEnhance.Brightness(out).enhance(0.62)
+        return ImageEnhance.Color(out).enhance(1.35)
     if f == "night_market_low_light":
-        im = ImageEnhance.Brightness(im).enhance(1.45)
-        im = ImageEnhance.Color(im).enhance(1.35)
-        return ImageEnhance.Sharpness(im).enhance(1.4)
+        # gamma lift: andhere hisse asal mein uthte hain
+        lut = [min(255, int(255 * (v / 255) ** 0.58)) for v in range(256)]
+        out = im.point(lut * 3)
+        out = ImageEnhance.Color(out).enhance(1.45)
+        return ImageEnhance.Sharpness(out).enhance(1.5)
     if f == "hanle_milky_way":
-        im = ImageEnhance.Contrast(im).enhance(1.55)
-        im = ImageEnhance.Brightness(im).enhance(1.12)
-        return ImageEnhance.Color(im).enhance(1.25)
+        # kaala aasmaan aur kaala, taare/roshni aur chamke, neela rang
+        lut = [min(255, int(255 * (v / 255) ** 1.55)) for v in range(256)]
+        out = im.point(lut * 3)
+        r, g, b = out.split()
+        b = b.point(lambda v: min(255, int(v * 1.30)))
+        r = r.point(lambda v: int(v * 0.82))
+        out = Image.merge("RGB", (r, g, b))
+        return ImageEnhance.Color(out).enhance(1.40)
     if f == "thali_white_balance":
-        # garam peela cast kam karo, thanda santulan lao
+        # garam peela cast saaf kam, thanda santulan saaf dikhe
         r, g, b = im.split()
-        r = r.point(lambda v: int(v * 0.88))
-        b = b.point(lambda v: min(255, int(v * 1.18)))
-        return ImageEnhance.Color(Image.merge("RGB", (r, g, b))).enhance(1.2)
+        r = r.point(lambda v: int(v * 0.76))
+        b = b.point(lambda v: min(255, int(v * 1.34)))
+        out = Image.merge("RGB", (r, g, b))
+        out = ImageEnhance.Brightness(out).enhance(1.07)
+        return ImageEnhance.Color(out).enhance(1.35)
     if f == "bhopal_hdr":
-        im = ImageOps.autocontrast(im, cutoff=1)
-        im = ImageEnhance.Color(im).enhance(1.3)
-        return im.filter(ImageFilter.UnsharpMask(radius=2, percent=90))
+        # HDR tone-map: andhera uthe, safed hissa ruke, local contrast
+        lut = [min(255, int(255 * (v / 255) ** 0.72) if v < 180
+               else int(180 + (v - 180) * 0.55)) for v in range(256)]
+        out = im.point(lut * 3)
+        out = out.filter(ImageFilter.UnsharpMask(
+            radius=6, percent=150, threshold=2))
+        return ImageEnhance.Color(out).enhance(1.45)
     if f == "bee_falls_nd":
-        smooth = im.filter(ImageFilter.GaussianBlur(radius=3))
-        return Image.blend(im, smooth, 0.55)
+        # ND long-exposure: khada (vertical) motion blur — paani
+        # resham jaisa beh-ta dikhe, sirf halka blur nahi
+        w, h = im.size
+        streak = im.resize((w, max(8, h // 28)), Image.BILINEAR) \
+            .resize((w, h), Image.BILINEAR)
+        out = Image.blend(im, streak, 0.78)
+        out = ImageEnhance.Color(out).enhance(1.35)
+        return ImageEnhance.Brightness(out).enhance(1.08)
     if f == "sprinter_panning":
-        blur = im.filter(ImageFilter.GaussianBlur(radius=6))
+        # background aada (horizontal) motion blur, beech ka subject
+        # saaf — speed asal mein dikhe
+        w, h = im.size
+        blur = im.resize((max(8, w // 30), h), Image.BILINEAR) \
+            .resize((w, h), Image.BILINEAR)
         mask = Image.new("L", im.size, 0)
         from PIL import ImageDraw as _ID
         _ID.Draw(mask).ellipse(
-            [im.width * 0.22, im.height * 0.18,
-             im.width * 0.78, im.height * 0.82], fill=255)
-        return Image.composite(im, blur, mask.filter(
-            ImageFilter.GaussianBlur(radius=40)))
+            [w * 0.26, h * 0.12, w * 0.74, h * 0.88], fill=255)
+        out = Image.composite(im, blur, mask.filter(
+            ImageFilter.GaussianBlur(radius=30)))
+        return ImageEnhance.Color(out).enhance(1.25)
     if f == "aperture_old_delhi":
-        blur = im.filter(ImageFilter.GaussianBlur(radius=7))
+        # khula aperture: kinare zor se dhundhle, beech saaf
+        blur = im.filter(ImageFilter.GaussianBlur(radius=17))
+        blur = ImageEnhance.Brightness(blur).enhance(1.16)
+        blur = ImageEnhance.Color(blur).enhance(1.35)
         mask = Image.new("L", im.size, 0)
         from PIL import ImageDraw as _ID
         _ID.Draw(mask).ellipse(
-            [im.width * 0.18, im.height * 0.22,
-             im.width * 0.82, im.height * 0.78], fill=255)
+            [im.width * 0.18, im.height * 0.14,
+             im.width * 0.82, im.height * 0.86], fill=255)
         return Image.composite(im, blur, mask.filter(
-            ImageFilter.GaussianBlur(radius=50)))
+            ImageFilter.GaussianBlur(radius=45)))
     if f == "bicycle_crop":
         w, h = im.size
-        crop = im.crop((int(w * 0.12), int(h * 0.08),
-                        int(w * 0.88), int(h * 0.92)))
-        return ImageEnhance.Sharpness(
-            crop.resize((w, h), Image.LANCZOS)).enhance(1.5)
+        crop = im.crop((int(w * 0.18), int(h * 0.14),
+                        int(w * 0.82), int(h * 0.86)))
+        out = crop.resize((w, h), Image.LANCZOS)
+        out = ImageEnhance.Color(out).enhance(1.28)
+        return ImageEnhance.Sharpness(out).enhance(1.6)
     if f == "narmada_panorama":
         w, h = im.size
-        crop = im.crop((0, int(h * 0.22), w, int(h * 0.78)))
-        crop = crop.resize((w, h), Image.LANCZOS)
-        return ImageEnhance.Color(crop).enhance(1.35)
+        crop = im.crop((0, int(h * 0.30), w, int(h * 0.70)))
+        out = crop.resize((w, h), Image.LANCZOS)
+        out = ImageEnhance.Contrast(out).enhance(1.22)
+        return ImageEnhance.Color(out).enhance(1.50)
     if f == "architecture_perspective":
         w, h = im.size
-        # upar ki taraf halka keystone sudhaar (asal transform)
-        im = im.transform(
-            (w, h), Image.PERSPECTIVE,
-            (1, 0.06, -int(w * 0.03), 0, 1, 0, 0, -0.00008),
+        # pehle zoom-crop taaki transform ke baad kaala kinara
+        # (purana kaala trikon) na aaye, phir keystone sudhaar
+        # bade canvas par transform + beech se crop: kaala kinara
+        # frame se bahar rehta hai (purana kaala trikon khatm)
+        bw, bh = int(w * 1.35), int(h * 1.35)
+        big = im.resize((bw, bh), Image.LANCZOS)
+        big = big.transform(
+            (bw, bh), Image.PERSPECTIVE,
+            (1, 0.05, -int(bw * 0.025), 0, 1, 0, 0, -0.00004),
             Image.BICUBIC)
-        return ImageEnhance.Sharpness(im).enhance(1.4)
+        x0, y0 = (bw - w) // 2, (bh - h) // 2
+        out = big.crop((x0, y0, x0 + w, y0 + h))
+        out = ImageEnhance.Contrast(out).enhance(1.18)
+        return ImageEnhance.Sharpness(out).enhance(1.5)
     if f == "macro_marigold":
-        im = im.filter(ImageFilter.UnsharpMask(radius=2, percent=160))
-        return ImageEnhance.Color(im).enhance(1.45)
+        # beech ka hissa bada karke detail — macro asal mein paas aaye
+        w, h = im.size
+        crop = im.crop((int(w * 0.22), int(h * 0.30),
+                        int(w * 0.78), int(h * 0.70)))
+        out = crop.resize((w, h), Image.LANCZOS)
+        out = out.filter(ImageFilter.UnsharpMask(radius=2, percent=190))
+        return ImageEnhance.Color(out).enhance(1.55)
     if f == "cpl_glass_bangles":
-        im = ImageEnhance.Contrast(im).enhance(1.35)
-        return ImageEnhance.Color(im).enhance(1.5)
+        # CPL dehaze: chamak/reflection dabey, rang gehre hon
+        lut = [min(255, int(v * 1.18)) if v < 200
+               else int(200 + (v - 200) * 0.45) for v in range(256)]
+        out = im.point(lut * 3)
+        out = ImageEnhance.Contrast(out).enhance(1.45)
+        return ImageEnhance.Color(out).enhance(1.65)
     if f == "potter_flash":
-        im = ImageEnhance.Brightness(im).enhance(1.22)
-        im = ImageEnhance.Contrast(im).enhance(1.3)
-        return ImageEnhance.Sharpness(im).enhance(1.35)
-    # portrait_grade / ai_before_after / baaki: grade + glow + sharp
-    im = ImageEnhance.Color(im).enhance(1.4)
-    im = ImageEnhance.Contrast(im).enhance(1.22)
-    im = ImageEnhance.Brightness(im).enhance(1.08)
-    return im.filter(ImageFilter.UnsharpMask(radius=2, percent=110))
+        # side flash: ek taraf se roshni, kinare andhere (vignette)
+        import numpy as np
+        a = np.asarray(im).astype(np.float32)
+        yy, xx = np.mgrid[0:im.height, 0:im.width]
+        dist = np.sqrt(((xx - im.width * 0.30) / (im.width * 0.95)) ** 2
+                       + ((yy - im.height * 0.38)
+                          / (im.height * 0.80)) ** 2)
+        gain = np.clip(1.38 - 0.76 * dist, 0.62, 1.38)[:, :, None]
+        out = Image.fromarray(np.clip(a * gain, 0, 255).astype("uint8"))
+        out = ImageEnhance.Contrast(out).enhance(1.30)
+        return ImageEnhance.Sharpness(out).enhance(1.4)
+    # portrait_grade / ai_before_after / baaki: glow + grade + sharp
+    from PIL import ImageChops
+    glow = im.filter(ImageFilter.GaussianBlur(radius=14))
+    out = ImageChops.screen(im, ImageEnhance.Brightness(glow)
+                            .enhance(0.55))
+    out = ImageEnhance.Color(out).enhance(1.50)
+    out = ImageEnhance.Contrast(out).enhance(1.26)
+    r, g, b = out.split()                      # halka garam rang
+    r = r.point(lambda v: min(255, int(v * 1.07)))
+    b = b.point(lambda v: int(v * 0.92))
+    out = Image.merge("RGB", (r, g, b))
+    return out.filter(ImageFilter.UnsharpMask(radius=2, percent=130))
+
+
+
+def _framewala_template(before, after, fmt, idx, total, label):
+    """Har format ka apna render template (16 Dec 13:22 shikayat).
+
+    Pehle 17 format ke liye ek hi composition thi: beech mein
+    split-wipe, upar BEFORE/AFTER, aur format-label aankhon par —
+    isliye rotation hote hue bhi har reel before/after hi lagti
+    thi. Ab composition + overlay format ke hisaab se hai
+    (FRAMEWALA_TEMPLATES); split-wipe sirf ai_before_after ka hai.
+    idx ke saath edit aage badhta hai (before -> after), label
+    channel pill ke neeche (y324) ya caption ke upar (y1268) —
+    chehre wali patti par nahi.
+    """
+    from PIL import Image, ImageDraw, ImageFilter
+    tpl = FRAMEWALA_TEMPLATES.get(fmt, "split_wipe")
+    steps = [0.0, 0.45, 0.8, 1.0]
+    p = steps[idx % 4] if total > 1 else 1.0
+    if idx == total - 1:
+        p = 1.0
+    state = "BEFORE" if p == 0 else ("AFTER" if p == 1 else "EDIT...")
+
+    if tpl == "split_wipe":
+        frac = [0.18, 0.5, 0.82, 1.0][idx % 4] if total > 1 else 1.0
+        if idx == total - 1:
+            frac = 1.0
+        img = _scrim(after.copy())
+        split = int(W * frac)
+        if split < W:
+            img.paste(_scrim(before.copy()).crop((0, 0, split, H)),
+                      (0, 0))
+        d = ImageDraw.Draw(img, "RGBA")
+        if 0 < split < W:
+            d.line([(split, 0), (split, H)], fill=(255, 255, 255),
+                   width=7)
+            cy = H // 2
+            d.ellipse([split - 46, cy - 46, split + 46, cy + 46],
+                      fill=(255, 176, 32), outline=(255, 255, 255),
+                      width=6)
+            _text(d, (split, cy), "<>", 40, (40, 24, 0), SANS, "mm")
+        _tag_pill(d, 60, 1268, "BEFORE", (20, 20, 26, 205),
+                  (220, 220, 220))
+        _tag_pill(d, W - 60, 1268, "AFTER", (255, 122, 26, 235),
+                  (255, 255, 255), right=True)
+    elif tpl == "diagonal_bw_split":
+        # monsoon B&W: tedhi (diagonal) rekha ke ek taraf rang,
+        # dusri taraf black-and-white, rekha aage badhti hai
+        # B&W (after) dahine se badhta hai: p=0 poora rang (before),
+        # p=1 poora B&W. Pehle mask ulta tha — before mein B&W aur
+        # after mein rang dikh raha tha (proof frame mein pakda).
+        img = _scrim(before.copy())
+        mask = Image.new("L", (W, H), 0)
+        md = ImageDraw.Draw(mask)
+        x_top = int(W * (1.05 - 1.45 * p))
+        x_bot = int(W * (1.45 - 1.45 * p))
+        md.polygon([(x_top, 0), (W, 0), (W, H), (x_bot, H)], fill=255)
+        img.paste(_scrim(after.copy()), (0, 0), mask)
+        d = ImageDraw.Draw(img, "RGBA")
+        d.line([(x_top, 0), (x_bot, H)], fill=(255, 255, 255), width=7)
+        _tag_pill(d, 60, 1268, "RANG", (20, 20, 26, 205),
+                  (220, 220, 220))
+        _tag_pill(d, W - 60, 1268, "B&W", (255, 122, 26, 235),
+                  (255, 255, 255), right=True)
+    elif tpl == "crop_guides":
+        # bicycle crop: pehle thirds-grid + crop dabba sikudta hai,
+        # phir cropped photo poori frame mein
+        if p < 0.8:
+            img = _scrim(before.copy())
+            d = ImageDraw.Draw(img, "RGBA")
+            for gx in (W // 3, 2 * W // 3):
+                d.line([(gx, 380), (gx, 1240)], fill=(255, 255, 255, 110),
+                       width=3)
+            for gy in (380 + 287, 380 + 573):
+                d.line([(60, gy), (W - 60, gy)],
+                       fill=(255, 255, 255, 110), width=3)
+            m = int(60 + 170 * p)          # crop dabba andar sikudta
+            d.rectangle([m, 380 + int(m * 0.9), W - m,
+                         1240 - int(m * 0.9)],
+                        outline=(255, 176, 32), width=8)
+            for cx, cy in ((m, 380 + int(m * 0.9)),
+                           (W - m, 1240 - int(m * 0.9))):
+                d.ellipse([cx - 20, cy - 20, cx + 20, cy + 20],
+                          fill=(255, 176, 32), outline=(255, 255, 255),
+                          width=5)
+            _tag_pill(d, W - 60, 1268, "CROP", (255, 122, 26, 235),
+                      (255, 255, 255), right=True)
+        else:
+            img = _scrim(after.copy())
+            d = ImageDraw.Draw(img, "RGBA")
+            _tag_pill(d, W - 60, 1268, "CROP DONE", (255, 122, 26, 235),
+                      (255, 255, 255), right=True)
+    elif tpl == "panorama_letterbox":
+        # narmada panorama: kaali patti upar-neeche band hoti hai,
+        # beech mein chauda panorama, stitch rekhaein halki
+        img = _scrim(Image.blend(before, after, p))
+        d = ImageDraw.Draw(img, "RGBA")
+        bar = int(180 + 260 * p)
+        d.rectangle([0, 0, W, bar], fill=(0, 0, 0, 255))
+        d.rectangle([0, H - bar, W, H], fill=(0, 0, 0, 255))
+        for sx in (W // 3, 2 * W // 3):
+            d.line([(sx, bar), (sx, H - bar)],
+                   fill=(255, 255, 255, int(120 * (1 - p)) + 30), width=3)
+        _tag_pill(d, W - 60, H - bar - 76, "PANORAMA",
+                  (255, 122, 26, 235), (255, 255, 255), right=True)
+    elif tpl == "straighten_guides":
+        # architecture: pehle tedhi laal guide-linein, edit ke baad
+        # seedhi hari linein — sudhaar aankh se dikhe
+        img = _scrim(Image.blend(before, after, p))
+        d = ImageDraw.Draw(img, "RGBA")
+        for gx in (180, 540, 900):
+            lean = int(150 * (1 - p))
+            col = (255, 90, 70, 220) if p < 1 else (90, 230, 140, 220)
+            d.line([(gx + lean, 400), (gx - lean, 1240)], fill=col,
+                   width=6)
+        _tag_pill(d, W - 60, 1268,
+                  "TEDHA" if p < 1 else "SEEDHA",
+                  (255, 122, 26, 235), (255, 255, 255), right=True)
+    elif tpl == "magnifier_detail":
+        # macro: badi photo + gol magnifier mein beech ka detail bada
+        img = _scrim(Image.blend(before, after, max(p, 0.35)))
+        d = ImageDraw.Draw(img, "RGBA")
+        cx, cy, r = W - 300, 980, 215
+        detail = before.crop((int(W * 0.32), int(H * 0.36),
+                              int(W * 0.68), int(H * 0.64))) \
+            .resize((2 * r, 2 * r), Image.LANCZOS)
+        cmask = Image.new("L", (2 * r, 2 * r), 0)
+        ImageDraw.Draw(cmask).ellipse([0, 0, 2 * r, 2 * r], fill=255)
+        img.paste(detail, (cx - r, cy - r), cmask)
+        d = ImageDraw.Draw(img, "RGBA")
+        d.ellipse([cx - r, cy - r, cx + r, cy + r],
+                  outline=(255, 214, 120), width=10)
+        d.line([(cx + int(r * 0.72), cy + int(r * 0.72)),
+                (cx + int(r * 1.25), cy + int(r * 1.25))],
+               fill=(255, 214, 120), width=26)
+        _tag_pill(d, 60, 1268, "MACRO DETAIL", (20, 20, 26, 205),
+                  (255, 214, 120))
+    else:
+        # baaki format: poori frame before->after badalti hai, upar
+        # format ka apna overlay (meter/slider/dial/panel) — har
+        # overlay alag, isliye reel pehchan mein alag lagti hai
+        img = _scrim(Image.blend(before, after, p))
+        d = ImageDraw.Draw(img, "RGBA")
+        if tpl == "grade_sliders":
+            _rr(d, [90, 1050, 990, 1240], 28, fill=(18, 14, 34, 235),
+                outline=(255, 180, 200), width=3)
+            for i, (name, f0, f1, c) in enumerate((
+                    ("Roshni", 0.25, 0.80, (255, 214, 80)),
+                    ("Rang", 0.20, 0.90, (255, 110, 150)),
+                    ("Safai", 0.30, 0.88, (110, 220, 200)))):
+                y = 1096 + i * 52
+                f = f0 + (f1 - f0) * p
+                _text(d, (140, y), name, 32, (240, 235, 255), SANS_R, "lm")
+                _rr(d, [330, y - 10, 880, y + 10], 10, fill=(70, 60, 95))
+                _rr(d, [330, y - 10, 330 + int(550 * f), y + 10], 10,
+                    fill=c)
+                kx = 330 + int(550 * f)
+                d.ellipse([kx - 19, y - 19, kx + 19, y + 19],
+                          fill=(255, 255, 255), outline=c, width=6)
+        elif tpl == "exposure_lift_meter":
+            x0, y0, y1 = W - 130, 520, 1180
+            _rr(d, [x0, y0, x0 + 46, y1], 23, fill=(10, 10, 18, 200))
+            fh = int((y1 - y0 - 16) * (0.15 + 0.85 * p))
+            _rr(d, [x0 + 8, y1 - 8 - fh, x0 + 38, y1 - 8], 15,
+                fill=(255, 214, 80))
+            _tag_pill(d, W - 60, 1268, f"EV +{2 * p:.1f}",
+                      (255, 122, 26, 235), (255, 255, 255), right=True)
+        elif tpl == "temperature_slider":
+            x0, x1, y = 140, W - 140, 1180
+            for i in range(40):            # neela -> safed -> narangi
+                t = i / 39
+                c = (int(90 + 165 * t), int(160 + 60 * t - 90 * t * t),
+                     int(255 - 200 * t))
+                d.rectangle([x0 + i * (x1 - x0) // 40, y - 16,
+                             x0 + (i + 1) * (x1 - x0) // 40, y + 16],
+                            fill=c)
+            kx = int(x0 + (x1 - x0) * (0.82 - 0.34 * p))
+            d.ellipse([kx - 30, y - 30, kx + 30, y + 30],
+                      fill=(255, 255, 255), outline=(20, 20, 26), width=6)
+            _tag_pill(d, 60, 1268, "WHITE BALANCE", (20, 20, 26, 205),
+                      (255, 214, 120))
+        elif tpl in ("hdr_histogram", "milky_way_contrast"):
+            # asal luminance histogram (photo ke apne pixel se)
+            hist = Image.blend(before, after, p).convert("L") \
+                .histogram()
+            bins = [sum(hist[i * 16:(i + 1) * 16]) for i in range(16)]
+            top = max(bins) or 1
+            _rr(d, [90, 1060, 620, 1240], 24, fill=(10, 10, 18, 215))
+            for i, b in enumerate(bins):
+                bh = int(130 * b / top)
+                d.rectangle([120 + i * 30, 1210 - bh, 142 + i * 30, 1210],
+                            fill=(120, 200, 255) if tpl == "hdr_histogram"
+                            else (190, 170, 255))
+            _tag_pill(d, W - 60, 1268,
+                      "HDR" if tpl == "hdr_histogram" else "MILKY WAY",
+                      (255, 122, 26, 235), (255, 255, 255), right=True)
+        elif tpl == "nd_long_exposure":
+            for gx in range(120, W, 120):  # beh-te paani ki rekhaein
+                d.line([(gx, 700), (gx, 1180)],
+                       fill=(190, 230, 255, int(40 + 110 * p)), width=5)
+            _tag_pill(d, W - 60, 1268, "ND 2.0s", (255, 122, 26, 235),
+                      (255, 255, 255), right=True)
+        elif tpl == "flash_burst":
+            cx, cy = 190, 560
+            for k in range(12):
+                import math as _m
+                a = k * _m.pi / 6
+                r1 = 46 + int(90 * p)
+                d.line([(cx + 30 * _m.cos(a), cy + 30 * _m.sin(a)),
+                        (cx + r1 * _m.cos(a), cy + r1 * _m.sin(a))],
+                       fill=(255, 230, 150, 235), width=10)
+            d.ellipse([cx - 34, cy - 34, cx + 34, cy + 34],
+                      fill=(255, 244, 200))
+            _tag_pill(d, W - 60, 1268, "FLASH", (255, 122, 26, 235),
+                      (255, 255, 255), right=True)
+        elif tpl == "polarizer_dial":
+            cx, cy, r = 210, 1090, 105
+            d.ellipse([cx - r, cy - r, cx + r, cy + r],
+                      fill=(10, 10, 18, 205), outline=(255, 214, 120),
+                      width=7)
+            import math as _m
+            a = _m.radians(-70 + 140 * p)
+            d.line([(cx - int(r * 0.8 * _m.cos(a)),
+                     cy - int(r * 0.8 * _m.sin(a))),
+                    (cx + int(r * 0.8 * _m.cos(a)),
+                     cy + int(r * 0.8 * _m.sin(a)))],
+                   fill=(255, 214, 120), width=12)
+            _tag_pill(d, W - 60, 1268, "CPL", (255, 122, 26, 235),
+                      (255, 255, 255), right=True)
+        elif tpl == "bokeh_aperture":
+            import random as _rnd
+            rng = _rnd.Random(7)
+            for _ in range(26):
+                bx = rng.choice([rng.uniform(40, 260),
+                                 rng.uniform(W - 260, W - 40)])
+                by = rng.uniform(480, 1220)
+                br = rng.uniform(26, 74)
+                d.ellipse([bx - br, by - br, bx + br, by + br],
+                          fill=(255, 226, 170, int(30 + 90 * p)),
+                          outline=(255, 240, 210, int(60 + 120 * p)),
+                          width=4)
+            _tag_pill(d, W - 60, 1268, "f/1.8", (255, 122, 26, 235),
+                      (255, 255, 255), right=True)
+        elif tpl == "panning_speed_lines":
+            for i, gy in enumerate(range(560, 1200, 90)):
+                ln = int((140 + (i % 3) * 90) * (0.3 + 0.7 * p))
+                d.line([(40, gy), (40 + ln, gy)],
+                       fill=(255, 255, 255, 200), width=8)
+                d.line([(W - 40 - ln, gy + 40), (W - 40, gy + 40)],
+                       fill=(255, 255, 255, 200), width=8)
+            _tag_pill(d, W - 60, 1268, "PANNING", (255, 122, 26, 235),
+                      (255, 255, 255), right=True)
+        elif tpl == "silhouette_horizon":
+            d.line([(0, 1240), (W, 1240)], fill=(255, 176, 32, 230),
+                   width=6)
+            _tag_pill(d, W - 60, 1268, "SILHOUETTE",
+                      (255, 122, 26, 235), (255, 255, 255), right=True)
+    # format label channel pill ke neeche, state dahine — dono
+    # aankhon wali patti se upar (y324-380)
+    d = ImageDraw.Draw(img, "RGBA")
+    _tag_pill(d, 60, 324, label, (10, 10, 16, 200), (255, 214, 120),
+              size=32)
+    _tag_pill(d, W - 60, 324, state, (255, 122, 26, 235),
+              (255, 255, 255), right=True, size=32)
+    return img
 
 
 def _ai_photo_edit_images(job, n_lines, out_dir):
@@ -1492,29 +2007,16 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
                 f"FrameWala render blocked: AI photo draft route "
                 f"{route} se aayi — sirf Cloudflare/Zhipu photo "
                 f"route chalegi, painting/draft band")
-    before = _cover_image(ai_path)
-    after = _scrim(apply_edit_filter(before, fmt))
-    imgs = []
-    for idx in range(n_lines):
-        frac = [0.2, 0.5, 0.8, 1.0][idx % 4] if n_lines > 1 else 1.0
-        split = int(W * frac)
-        img = after.copy()
-        if split < W:
-            img.paste(before.crop((0, 0, split, H)), (0, 0))
-        d = ImageDraw.Draw(img, "RGBA")
-        if 0 < split < W:
-            d.line([(split, 0), (split, H)], fill=(255, 255, 255), width=7)
-        _rr(d, [40, 300, 300, 375], 18, fill=(20, 20, 26, 205))
-        _text(d, (170, 338), "BEFORE", 38, (220, 220, 220), SANS, "mm")
-        _rr(d, [W - 300, 300, W - 40, 375], 18, fill=(255, 122, 26, 235))
-        _text(d, (W - 170, 338), "AFTER", 38, (255, 255, 255), SANS, "mm")
-        label = str(job.get("format_label") or fmt)
-        _rr(d, [40, 400, 40 + 30 + 22 * len(label), 470], 18,
-            fill=(10, 10, 16, 200))
-        _text(d, (60, 435), label, 34, (255, 214, 120), SANS_R, "lm")
-        imgs.append(img)
+    # Edit asal photo par, scrim uske baad dono par barabar —
+    # pehle scrim-wali photo par edit lagta tha, farak dab jata tha.
+    before = _cover_image(ai_path, scrim=False)
+    after = apply_edit_filter(before, fmt)
+    label = str(job.get("format_label") or fmt)
+    imgs = [_framewala_template(before, after, fmt, idx, n_lines, label)
+            for idx in range(n_lines)]
     return imgs, (f"AI photo via {route} + asal edit filter "
-                  f"({fmt}) before/after")
+                  f"({fmt}/{FRAMEWALA_TEMPLATES.get(fmt, 'split_wipe')}) "
+                  f"before/after")
 
 
 # WP2d/WP2e: snap per-line asal photo lazmi — hero/borrowed/drawn
@@ -2664,6 +3166,16 @@ def _visual_review_gate(bg_images, lines, kind, visual_reviews):
             reasons.append(f"line {i}: face missing/cropped/uncertain")
         if review.get("detail_ok") is not True:
             reasons.append(f"line {i}: visual detail not verified")
+        # Model ki apni wajah (producer route/reason) — fail par
+        # Approval mein dikhe ki image mein asal mein kya tha.
+        _vr_reason = review.get("reason")
+        if isinstance(_vr_reason, str) and _vr_reason.strip() and any(
+                review.get(f) is not True for f in
+                ("subject_match", "photorealistic", "detail_ok")):
+            reasons.append(
+                f"line {i}: visual review wajah "
+                f"({review.get('route') or 'vision'}): "
+                + _scrub_secrets(_vr_reason)[:200])
 
     if isinstance(visual_reviews, list) and len(visual_reviews) != len(bg_images):
         reasons.append("visual review count does not match image count")
@@ -2671,48 +3183,37 @@ def _visual_review_gate(bg_images, lines, kind, visual_reviews):
 
 
 # ------------------------------------------------- visual review producer
-# Batch28 (15 Dec Mercury draft, asal code se sudhra): gate tha par
-# producer kahin nahi tha — job["visual_reviews"] koi bharta hi nahi
-# tha, isliye har snap/editing reel 'exact-image visual review
-# missing' par rukti thi. Producer Gemini vision route hai (wahi
-# GEMINI_API_KEY/model/endpoint jo dynamic_prompt_engine pehle se
-# istemal karta hai; channel-manager ki apni key, Madhav ki nahi).
-# Draft ki galtiyaan yahan nahi: bgs file-path nahi PIL image hain,
-# image_sha256 file-bytes ka nahi photo_review_key (exact RGB pixel)
-# hash hai, aur hash model se kabhi nahi liya jata — yahi code
-# bandhta hai. Fail-closed: key na ho / NO_NET / koi bhi call ya
-# parse fail = None, gate apni wajah se fail hoga; nakli review
-# kabhi nahi banta. Ek image = ek call, retry nahi (quota guard).
+# Batch28 (15 Dec): gate tha par producer kahin nahi tha — job
+# ["visual_reviews"] koi bharta hi nahi tha, isliye har snap/editing
+# reel 'exact-image visual review missing' par rukti thi. Producer
+# Gemini vision route hai (channel-manager ki apni GEMINI_API_KEY,
+# Madhav ki nahi; nightly.yml env mein GEMINI_API_KEY +
+# NVIDIA_API_KEY dono pehle se hain).
+# 16 Dec sudhaar (seed snap reel phir bhi blocked, media_url khaali):
+# jad ye thi ki producer ka har fail chup-chaap None ho jata tha —
+# key nahi / HTTP 429 / parse fail, sab ka ek hi generic gate
+# message 'exact-image visual review missing', asal wajah kahin
+# dikhti hi nahi thi, aur dusra vision route (NVIDIA Nemotron VL)
+# istemal hi nahi hota tha. Ab: Gemini fail -> NVIDIA vision
+# fallback, aur dono fail hon toh saaf wajah job
+# ["visual_review_error"] mein jaati hai jo gate reasons ->
+# generation_error tak pahunchti hai. Gate phir bhi fail-closed:
+# nakli review kabhi nahi banta, wajah sirf sach bolti hai.
+# image_sha256 file-bytes ka nahi photo_review_key (exact RGB
+# pixel) hash hai, aur hash model se kabhi nahi liya jata — yahi
+# code bandhta hai. Ek image = ek call per route, retry nahi
+# (quota guard); jo route ek baar HTTP/auth/quota par mare, baaki
+# lineon par woh route dobara nahi jalaya jata.
 _VISUAL_REVIEW_KINDS = ("song", "shayari", "bakchodi", "editing", "snap")
 _FACE_STATUSES = ("not_present", "uncropped", "cropped", "missing",
                   "uncertain")
 _GEMINI_MODEL_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_NVIDIA_MODEL_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
+_NVIDIA_VISION_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 
 
-def _vision_review_one(img, line, kind, env, opener):
-    """Ek image ka vision review dict ya None (fail-closed).
-
-    Negative verdict (subject_match=False aadi) bhi wapas aata hai
-    taaki gate asal wajah bole; sirf route/parse fail par None."""
-    key = env.get("GEMINI_API_KEY")
-    if not isinstance(key, str) or not key.strip() \
-            or "\n" in key or "\r" in key:
-        return None
-    model = env.get("GEMINI_MODEL") or "gemini-2.5-flash"
-    if not isinstance(model, str) or not _GEMINI_MODEL_RE.match(model.strip()):
-        return None
-    try:
-        review_key = photo_review_key(img)
-        thumb = img.convert("RGB")
-        if thumb.width > 768:
-            thumb = thumb.resize(
-                (768, max(1, round(thumb.height * 768 / thumb.width))))
-        buf = io.BytesIO()
-        thumb.save(buf, format="JPEG", quality=82)
-        img_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-    except Exception:
-        return None
-    prompt = (
+def _vision_prompt(line, kind):
+    return (
         "You are a strict visual reviewer for a short-video background "
         "photo. The intended subject line is: "
         + json.dumps(_scrub_secrets(line)[:500])
@@ -2725,11 +3226,104 @@ def _vision_review_one(img, line, kind, env, opener):
         '"not_present", "uncropped", "cropped", "missing", '
         '"uncertain" — uncropped only if every face is fully inside '
         'the frame), "detail_ok" (true only if the image is sharp '
-        "and detailed, not blank, blurred or a plain gradient). "
+        "and detailed, not blank, blurred or a plain gradient), "
+        '"reason" (one short sentence saying what the image actually '
+        "shows and why it passes or fails). "
         "When unsure, answer false / uncertain.")
+
+
+def _vision_thumb(img):
+    """(exact-pixel review_key, jpeg base64) — review usi image se
+    bandha hai jo gate dekhega, thumbnail sirf model ko jaata hai."""
+    review_key = photo_review_key(img)
+    thumb = img.convert("RGB")
+    if thumb.width > 768:
+        thumb = thumb.resize(
+            (768, max(1, round(thumb.height * 768 / thumb.width))))
+    buf = io.BytesIO()
+    thumb.save(buf, format="JPEG", quality=82)
+    return review_key, base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def _parse_vision_verdict(text):
+    """Model text -> saaf verdict dict ya None. ```json fence aur
+    aas-paas ki bakbak bardasht hai, par field type sakht hain:
+    bool ki jagah 'yes' aaya toh verdict hi reject (fail-closed)."""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```[A-Za-z]*\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    verdict = None
+    try:
+        verdict = json.loads(cleaned)
+    except Exception:
+        start, end = cleaned.find("{"), cleaned.rfind("}")
+        if 0 <= start < end:
+            try:
+                verdict = json.loads(cleaned[start:end + 1])
+            except Exception:
+                verdict = None
+    if not isinstance(verdict, dict):
+        return None
+    for field in ("subject_match", "photorealistic", "detail_ok"):
+        if not isinstance(verdict.get(field), bool):
+            return None
+    if verdict.get("face_status") not in _FACE_STATUSES:
+        return None
+    reason = verdict.get("reason")
+    return {"subject_match": verdict["subject_match"],
+            "photorealistic": verdict["photorealistic"],
+            "face_status": verdict["face_status"],
+            "detail_ok": verdict["detail_ok"],
+            "reason": (_scrub_secrets(reason)[:200]
+                       if isinstance(reason, str) else "")}
+
+
+def _vision_http_wajah(route, exc):
+    """HTTP/network fail ki saaf, secret-free wajah. Provider ka
+    error body chhota scrub karke saath hai taaki 'API key not
+    valid' / quota jaisi asal baat dikhe, key kabhi nahi."""
+    code = getattr(exc, "code", None)
+    if isinstance(code, int):
+        detail = ""
+        try:
+            body = exc.read(2048)
+            if isinstance(body, (bytes, bytearray)):
+                detail = _scrub_secrets(
+                    bytes(body).decode("utf-8", "replace"))[:160]
+        except Exception:
+            detail = ""
+        return f"{route} HTTP {code}" + (f": {detail}" if detail else "")
+    return f"{route} network fail: {type(exc).__name__}"
+
+
+def _vision_call(req, opener):
+    if opener is not None:
+        raw = opener(req, 60)
+    else:
+        raw = _urlopen_capped(req, 60, 1024 * 1024)
+    if isinstance(raw, (bytes, bytearray)):
+        return json.loads(bytes(raw).decode("utf-8"))
+    if isinstance(raw, dict):
+        return raw
+    raise ValueError("vision response bytes/dict nahi")
+
+
+def _gemini_review_one(img_b64, line, kind, env, opener):
+    """(verdict|None, wajah) — wajah khaali sirf safalta par."""
+    key = env.get("GEMINI_API_KEY")
+    if not isinstance(key, str) or not key.strip() \
+            or "\n" in key or "\r" in key:
+        return None, "GEMINI_API_KEY env mein nahi"
+    model = env.get("GEMINI_MODEL") or "gemini-2.5-flash"
+    if not isinstance(model, str) \
+            or not _GEMINI_MODEL_RE.match(model.strip()):
+        return None, "GEMINI_MODEL galat hai"
     body = json.dumps({
         "contents": [{"parts": [
-            {"text": prompt},
+            {"text": _vision_prompt(line, kind)},
             {"inlineData": {"mimeType": "image/jpeg", "data": img_b64}},
         ]}],
         "generationConfig": {"temperature": 0,
@@ -2742,61 +3336,132 @@ def _vision_review_one(img, line, kind, env, opener):
         headers={"Content-Type": "application/json",
                  "x-goog-api-key": key.strip()})
     try:
-        if opener is not None:
-            raw = opener(req, 60)
-        else:
-            raw = _urlopen_capped(req, 60, 1024 * 1024)
-        if isinstance(raw, (bytes, bytearray)):
-            data = json.loads(bytes(raw).decode("utf-8"))
-        elif isinstance(raw, dict):
-            data = raw
-        else:
-            return None
-        cand = data["candidates"][0]
-        parts = cand["content"]["parts"]
+        data = _vision_call(req, opener)
+        parts = data["candidates"][0]["content"]["parts"]
         text = "\n".join(p["text"] for p in parts
                          if isinstance(p, dict)
                          and isinstance(p.get("text"), str))
-        verdict = json.loads(text)
+    except Exception as e:
+        return None, _vision_http_wajah("gemini", e)
+    verdict = _parse_vision_verdict(text)
+    if verdict is None:
+        return None, "gemini verdict parse/validate fail"
+    return verdict, ""
+
+
+def _nvidia_review_one(img_b64, line, kind, env, opener):
+    """NVIDIA Nemotron VL (OpenAI-compatible chat, image_url data
+    URI). Wahi channel-manager NVIDIA_API_KEY jo nightly env mein
+    hai; model NVIDIA_VISION_MODEL se badla ja sakta hai."""
+    key = env.get("NVIDIA_API_KEY")
+    if not isinstance(key, str) or not key.strip() \
+            or "\n" in key or "\r" in key:
+        return None, "NVIDIA_API_KEY env mein nahi"
+    model = env.get("NVIDIA_VISION_MODEL") or _NVIDIA_VISION_MODEL
+    if not isinstance(model, str) \
+            or not _NVIDIA_MODEL_RE.match(model.strip()):
+        return None, "NVIDIA_VISION_MODEL galat hai"
+    body = json.dumps({
+        "model": model.strip(),
+        "messages": [{"role": "user", "content": [
+            {"type": "image_url",
+             "image_url": {"url": "data:image/jpeg;base64," + img_b64}},
+            {"type": "text", "text": _vision_prompt(line, kind)},
+        ]}],
+        "temperature": 0,
+        # VL reasoning model hai — 512 par soch mein hi token khatm
+        # hokar JSON aadha reh sakta hai.
+        "max_tokens": 2048,
+    }).encode()
+    req = urllib.request.Request(
+        "https://integrate.api.nvidia.com/v1/chat/completions",
+        data=body,
+        headers={"Content-Type": "application/json",
+                 "Authorization": "Bearer " + key.strip()})
+    try:
+        data = _vision_call(req, opener)
+        content = data["choices"][0]["message"]["content"]
+        if isinstance(content, list):
+            content = "\n".join(
+                p["text"] for p in content
+                if isinstance(p, dict)
+                and isinstance(p.get("text"), str))
+    except Exception as e:
+        return None, _vision_http_wajah("nvidia", e)
+    verdict = _parse_vision_verdict(content)
+    if verdict is None:
+        return None, "nvidia verdict parse/validate fail"
+    return verdict, ""
+
+
+def _vision_review_one_detailed(img, line, kind, env, opener,
+                                dead_routes=None):
+    """Ek image: Gemini pehle, fail par NVIDIA. (review|None, wajah).
+    Negative verdict bhi review bankar wapas aata hai taaki gate
+    asal wajah bole; sirf route/parse fail par None + wajah."""
+    try:
+        review_key, img_b64 = _vision_thumb(img)
     except Exception:
-        return None
-    if not isinstance(verdict, dict):
-        return None
-    for field in ("subject_match", "photorealistic", "detail_ok"):
-        if not isinstance(verdict.get(field), bool):
-            return None
-    if verdict.get("face_status") not in _FACE_STATUSES:
-        return None
-    return {"image_sha256": review_key,
-            "subject_match": verdict["subject_match"],
-            "photorealistic": verdict["photorealistic"],
-            "face_status": verdict["face_status"],
-            "detail_ok": verdict["detail_ok"]}
+        return None, "image thumbnail/review-key bana nahi"
+    wajahs = []
+    for route, fn in (("gemini", _gemini_review_one),
+                      ("nvidia", _nvidia_review_one)):
+        if dead_routes is not None and route in dead_routes:
+            wajahs.append(f"{route} pehle hi fail (quota/auth) — skip")
+            continue
+        verdict, wajah = fn(img_b64, line, kind, env, opener)
+        if verdict is not None:
+            return {"image_sha256": review_key, "route": route,
+                    **verdict}, ""
+        wajahs.append(wajah)
+        # HTTP/auth/quota par mara route baaki lineon par dobara
+        # nahi jalega; parse fail route ko zinda rakhta hai.
+        if dead_routes is not None and (
+                "HTTP " in wajah or "network fail" in wajah
+                or "env mein nahi" in wajah):
+            dead_routes.add(route)
+    return None, "; ".join(wajahs)
+
+
+def _vision_review_one(img, line, kind, env, opener):
+    """Purana contract: review dict ya None (fail-closed)."""
+    review, _wajah = _vision_review_one_detailed(
+        img, line, kind, env, opener)
+    return review
+
+
+def produce_visual_reviews_detailed(bg_images, lines, kind, env=None,
+                                    opener=None):
+    """(reviews|None, wajah) — wajah khaali sirf safalta par.
+    All-or-nothing barkarar: ek line ka review na bane toh poora
+    set None, par wajah ab saaf hai (kis line, kis route, kyun)."""
+    if kind not in _VISUAL_REVIEW_KINDS:
+        return None, f"kind {kind!r} par visual review nahi chalta"
+    if not isinstance(bg_images, list) or not isinstance(lines, list) \
+            or not bg_images or len(bg_images) != len(lines) \
+            or len(bg_images) > 24:
+        return None, "bg_images/lines count malformed hai"
+    env = _env_dict(env)
+    if env.get("REEL_FACTORY_NO_NET") == "1":
+        return None, "REEL_FACTORY_NO_NET=1 — vision review band hai"
+    reviews = []
+    dead_routes = set()
+    for i, (img, line) in enumerate(zip(bg_images, lines)):
+        if not isinstance(line, str) or not line.strip():
+            return None, f"line {i}: line khaali hai, review nahi banega"
+        review, wajah = _vision_review_one_detailed(
+            img, line, kind, env, opener, dead_routes=dead_routes)
+        if review is None:
+            return None, f"line {i}: {wajah}"
+        reviews.append({"line_id": i, **review})
+    return reviews, ""
 
 
 def produce_visual_reviews(bg_images, lines, kind, env=None, opener=None):
     """Saari imageon ke exact-image review, ya None (all-or-nothing).
-
-    RamTech par gate review maangta hi nahi — wahan None aur caller
-    kuch nahi badalta. Count/kind/line malformed = None."""
-    if kind not in _VISUAL_REVIEW_KINDS:
-        return None
-    if not isinstance(bg_images, list) or not isinstance(lines, list) \
-            or not bg_images or len(bg_images) != len(lines) \
-            or len(bg_images) > 24:
-        return None
-    env = _env_dict(env)
-    if env.get("REEL_FACTORY_NO_NET") == "1":
-        return None
-    reviews = []
-    for i, (img, line) in enumerate(zip(bg_images, lines)):
-        if not isinstance(line, str) or not line.strip():
-            return None
-        review = _vision_review_one(img, line, kind, env, opener)
-        if review is None:
-            return None
-        review = {"line_id": i, **review}
-        reviews.append(review)
+    RamTech par gate review maangta hi nahi — wahan None."""
+    reviews, _wajah = produce_visual_reviews_detailed(
+        bg_images, lines, kind, env=env, opener=opener)
     return reviews
 
 
@@ -2805,18 +3470,21 @@ def ensure_visual_reviews(job, bg_images, lines, env=None, opener=None):
 
     Pehle se diye gaye review (sahi ya galat) kabhi overwrite nahi
     hote — galat review gate par hi fail hoga, chup-chaap sudhaar
-    nahi. Producer fail ho toh job waisa hi rehta hai aur gate
-    'exact-image visual review missing' se fail-closed rahega."""
+    nahi. Producer fail ho toh job["visual_review_error"] mein saaf
+    wajah rehti hai aur gate 'exact-image visual review missing'
+    ke saath woh wajah bhi bolega (fail-closed barkarar)."""
     if not isinstance(job, dict):
         return False
     existing = job.get("visual_reviews")
     if existing is not None and existing != []:
         return False
-    reviews = produce_visual_reviews(
+    reviews, wajah = produce_visual_reviews_detailed(
         bg_images, lines, job.get("kind"), env=env, opener=opener)
     if reviews is None:
+        job["visual_review_error"] = _scrub_secrets(wajah)[:400]
         return False
     job["visual_reviews"] = reviews
+    job.pop("visual_review_error", None)
     return True
 
 
@@ -3120,10 +3788,11 @@ def _transition_for(kind, idx):
     har dusri line par kaala dip deta — reject."""
     if isinstance(idx, bool) or not isinstance(idx, int) or idx < 1:
         raise ValueError("idx positive int ho")
-    if kind in ("song", "shayari"):
+    if kind in ("song", "shayari", "bakchodi", "editing", "ramtech"):
+        # smoothleft/right slide se caption bhi saath sarakta tha —
+        # font hilta dikhta tha (16 Dec shikayat). Dissolve mein
+        # text apni jagah rehta hai, sirf photo badalti hai.
         return "dissolve"
-    if kind in ("bakchodi", "editing", "ramtech"):
-        return "smoothleft" if idx % 2 else "smoothright"
     raise ValueError(f"unknown kind: {kind!r}")
 
 
@@ -3171,7 +3840,8 @@ def _drawtext_chain(job, line, duration, tmp, timings=None):
     if duration <= 0 or duration > 600:
         raise ValueError(f"duration out of range: {duration}")
 
-    rows, size = layout_line(line, job["kind"])
+    rows, size = layout_line(line, job["kind"],
+                             size=job.get("_caption_size"))
     if timings is None:
         timings = word_timings(line, duration)
     flat = [b for row in rows for b in row]
@@ -3460,7 +4130,19 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
             gate = dict(gate)
             gate["ok"] = False
             gate["reasons"] = list(gate.get("reasons") or []) + [_comp_err]
+        # Producer fail ki saaf wajah gate tak (16 Dec): sirf
+        # 'exact-image visual review missing' se jad nahi dikhti thi
+        # — key/HTTP/parse, jo bhi hua, generation_error mein jaye.
+        _vr_err = job.get("visual_review_error")
+        if isinstance(_vr_err, str) and _vr_err.strip():
+            gate = dict(gate)
+            gate["ok"] = False
+            gate["reasons"] = list(gate.get("reasons") or []) + [
+                "visual review producer fail: "
+                + _scrub_secrets(_vr_err)[:400]]
 
+        # Poori reel ek caption size + ek baseline (hilna band).
+        job["_caption_size"] = caption_size_for(lines, job["kind"])
         segments = []
         for i, (line, dur) in enumerate(zip(lines, durations)):
             frame = _overlay_pill(bgs[i].copy(), job, i, len(lines))
@@ -3564,6 +4246,9 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
         return {"file": mp4 if probe_ok else None,
                 "duration_sec": round(total, 2),
                 "background_source": bg_source,
+                "visual_reviews": list(job.get("visual_reviews") or []),
+                "visual_review_error":
+                    job.get("visual_review_error") or "",
                 "photo_manifest": list(job.get("photo_manifest") or []),
                 "component_fingerprints": component_fingerprints,
                 "quality": gate,
@@ -3912,7 +4597,7 @@ def _atomic_write_bytes(path, data):
         pass
 
 
-def _fit_layout(line, kind):
+def _fit_layout(line, kind, size=None):
     from PIL import Image, ImageDraw
 
     probe = ImageDraw.Draw(Image.new("RGB", (10, 10)))
@@ -3935,6 +4620,42 @@ def _fit_layout(line, kind):
     chosen_font = None
     chosen_rows = None
     chosen_size = None
+
+    if size is not None:
+        # Reel-bhar ka ek size (caption_size_for) — is line ke liye
+        # dobara size nahi chunna, warna font phir upar-neeche hoga.
+        size = _strict_int(size, "caption size", 30, 82)
+        font = _font(kind, size)
+        space = probe.textlength(" ", font=font)
+        rows, cur, cur_w = [], [], 0.0
+        for word in words:
+            word_w = probe.textlength(word, font=font)
+            if cur and cur_w + space + word_w > max_w:
+                rows.append((cur, cur_w))
+                cur, cur_w = [word], word_w
+            elif cur:
+                cur.append(word)
+                cur_w += space + word_w
+            else:
+                cur.append(word)
+                cur_w = word_w
+        if cur:
+            rows.append((cur, cur_w))
+        chosen_font, chosen_rows, chosen_size = font, rows, size
+        line_h = int(chosen_size * 1.32)
+        y = CAPTION_Y0
+        out = []
+        for row, row_w in chosen_rows:
+            x = (safe_x0 + safe_x1) / 2 - row_w / 2
+            placed = []
+            for word in row:
+                word_w = probe.textlength(word, font=chosen_font)
+                placed.append({"word": word, "x": round(x), "y": y,
+                               "w": round(word_w), "h": line_h})
+                x += word_w + space
+            out.append(placed)
+            y += line_h
+        return out, chosen_size
 
     for size in range(82, 28, -3):
         font = _font(kind, size)
@@ -3999,7 +4720,7 @@ def _fit_layout(line, kind):
         chosen_rows = rows or [([""], 0.0)]
 
     line_h = int(chosen_size * 1.32)
-    y = safe_y1 - line_h * len(chosen_rows)
+    y = CAPTION_Y0  # bottom-anchor nahi — seedhi baseline (upar dekho)
     out = []
 
     for row, row_w in chosen_rows:

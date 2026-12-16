@@ -16,21 +16,21 @@ MANIFEST = {
     "version": 1,
     "posting": {"enabled_default": False, "not_before": "2026-12-17",
                 "rule": "16 Dec tak band, 16 ke baad final OK par chalu"},
-    "weekly": {"short_masters": 19, "long_song": 1},  # Snap 7 short + FrameWala 6 + RamTech 6; song long extra (16 Dec cadence)
+    "weekly": {"short_masters": 18, "long_song": 1},  # Snap 6 short + FrameWala 6 + RamTech 6 + Shanivaar song long/IG short (16 Dec cadence)
     "channels": {
         "snap": {"name": "SnapBakchod", "handle": "@snapbakchod",
-                 "weekly": {"shayari": 3, "comedy": 4, "song_teaser_ig": 1,
-                            "song_long_yt": 1}, "jobs_per_night": 3},
+                 "weekly": {"shayari": 3, "comedy": 3, "song_teaser_ig": 1,
+                            "song_long_yt": 1}, "jobs_per_night": 1},
         # Faisla 15 Dec 2026: FrameWala final; har channel 6 video/week
         # HAR platform par alag (YouTube 6 + Instagram 6 = 12 post,
         # 6 master). Quota block hata diya gaya hai.
         "editing": {"name": "FrameWala", "handle": "@framewala.editing",
                     "weekly": {"reels": 6, "reels_per_platform": 6},
-                    "jobs_per_night": 2,
+                    "jobs_per_night": 1,
                     "distribution": "per_platform_separate"},
         "ramtech": {"name": "RamTech Labs", "handle": "@ramtechlabs",
                     "weekly": {"reels": 6, "reels_per_platform": 6},
-                    "jobs_per_night": 2,
+                    "jobs_per_night": 1,
                     "distribution": "per_platform_separate"},
     },
     "novelty_cooldown": 60,
@@ -57,9 +57,9 @@ MANIFEST = {
     },
 }
 CHANNELS = tuple(MANIFEST["channels"])
-# Snap: 7 short (3 shayari+4 comedy) + 1 song long; teaser long se
+# Snap: 6 short (3 shayari+3 comedy) + Shanivaar song long; IG short long se
 # nikla derivative hai, alag short master nahi. Baaki 6-6, Sunday rest.
-_FROZEN_WEEKLY = {"snap": {"shayari": 3, "comedy": 4, "song_long_yt": 1}, "editing": {"reels": 6}, "ramtech": {"reels": 6}}
+_FROZEN_WEEKLY = {"snap": {"shayari": 3, "comedy": 3, "song_long_yt": 1}, "editing": {"reels": 6}, "ramtech": {"reels": 6}}
 IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30),
                         "Asia/Kolkata")
 

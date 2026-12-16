@@ -12,8 +12,22 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+import datetime
+
 import weekly_queue
 import generation_jobs
+
+
+def week_plan():
+    """Din-wise seed: poora hafta roz ke plan jod kar (14-20 Dec)."""
+    plan = []
+    state = {}
+    for day in range(14, 21):
+        now = datetime.datetime(2026, 12, day, 4, 0,
+                                tzinfo=datetime.timezone.utc)
+        weekly_queue.apply_weekly_plan(
+            state, {"WEEKLY_QUEUE_ENABLED": "true"}, now)
+    return state["posts"]
 
 
 class TestWeeklySeedTopic(unittest.TestCase):
@@ -23,12 +37,12 @@ class TestWeeklySeedTopic(unittest.TestCase):
         self.assertEqual(weekly_queue._WEEKLY_TARGETS["ramtech"],
                          {"reels": 6})
         self.assertEqual(weekly_queue._WEEKLY_TARGETS["snap"],
-                         {"shayari": 3, "comedy": 4, "song_master": 1})
+                         {"shayari": 3, "comedy": 3, "song_master": 1})
 
     def test_seed_has_real_rotating_topic(self):
-        plan = weekly_queue.compute_weekly_plan(
-            {"posts": []}, {"WEEKLY_QUEUE_ENABLED": "true"})
-        self.assertEqual(len(plan), 20)  # Snap 7 short+1 long, baaki 6+6
+        plan = week_plan()
+        # Snap 6 short + 1 song long, baaki 6+6 = 19 job
+        self.assertEqual(len(plan), 19)
         for job in plan:
             self.assertTrue(job["topic"].strip(), job["id"])
             self.assertNotIn("SEED PENDING", job["topic"])
@@ -38,21 +52,21 @@ class TestWeeklySeedTopic(unittest.TestCase):
 
 
 class TestCadenceDays16Dec(unittest.TestCase):
-    """Rishabh 16 Dec 11:38: 6-wale har din ek + ek din chhutti;
-    Snap har din short, ek din short + song long."""
+    """Rishabh 16 Dec 13:15: Som-Shukra kul 3, Shanivaar kul 4
+    (song long + IG short, Snap YT short nahi), Ravivaar sirf
+    Snap short."""
 
     def test_cadence_days(self):
-        plan = weekly_queue.compute_weekly_plan(
-            {"posts": []}, {"WEEKLY_QUEUE_ENABLED": "true"})
+        plan = week_plan()
         snap_short = [j for j in plan if j["channel"] == "snap"
                       and j["kind"] in ("shayari", "comedy")]
-        self.assertEqual(len(snap_short), 7)
+        self.assertEqual(len(snap_short), 6)
         self.assertEqual(
             sorted(j["scheduled_weekday"] for j in snap_short),
-            [0, 1, 2, 3, 4, 5, 6])  # har din ek short
+            [0, 1, 2, 3, 4, 6])  # Shanivaar short nahi
         song = [j for j in plan if j["kind"] == "song_master"]
         self.assertEqual(len(song), 1)
-        self.assertEqual(song[0]["scheduled_weekday"], 6)  # Ravivaar
+        self.assertEqual(song[0]["scheduled_weekday"], 5)  # Shanivaar
         for ch in ("editing", "ramtech"):
             days = sorted(j["scheduled_weekday"] for j in plan
                           if j["channel"] == ch)

@@ -19,9 +19,11 @@ chk("editing seed", r["seeded"] and st["posts"][0]["channel"] == "editing"
     and r["id"].startswith("test-reel-editing-"))
 st2 = {"posts": []}
 r2 = nr.ensure_reel_job(st2, {"ENSURE_REEL_JOB": "true"})
-chk("snap default legacy", r2["seeded"]
+chk("snap test-reel naya topic, purani shayari nahi", r2["seeded"]
     and st2["posts"][0]["channel"] == "snap"
-    and st2["posts"][0]["lines"] == nr.TEST_REEL_LINES)
+    and st2["posts"][0]["lines"] is None
+    and bool(st2["posts"][0]["topic"].strip())
+    and "Mohabbat ka khy kasur" not in st2["posts"][0]["script"])
 st3 = {"posts": []}
 r3 = nr.ensure_reel_job(st3, {"ENSURE_REEL_JOB": "true",
                               "ENSURE_REEL_CHANNEL": "galat"})

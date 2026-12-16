@@ -68,10 +68,10 @@ check("approval_sha missing == None == [] hash",
 
 # ── Regression 3: nightly_quota ───────────────────────────────────────────
 q = cm.nightly_quota({})
-check("nightly_quota({}) total 7", q["total"] == 7)
-check("nightly_quota({}) per_channel snap 3", q["per_channel"]["snap"] == 3)
-check("nightly_quota({}) per_channel editing 2", q["per_channel"]["editing"] == 2)
-check("nightly_quota({}) per_channel ramtech 2", q["per_channel"]["ramtech"] == 2)
+check("nightly_quota({}) total 3", q["total"] == 3)
+check("nightly_quota({}) per_channel snap 1", q["per_channel"]["snap"] == 1)
+check("nightly_quota({}) per_channel editing 1", q["per_channel"]["editing"] == 1)
+check("nightly_quota({}) per_channel ramtech 1", q["per_channel"]["ramtech"] == 1)
 check("nightly_quota({}) song_cap 1", q["song_cap"] == 1)
 
 q0 = cm.nightly_quota({"SNAP_JOBS_PER_NIGHT": "0",

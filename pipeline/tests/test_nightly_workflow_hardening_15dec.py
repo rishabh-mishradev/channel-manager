@@ -142,7 +142,8 @@ class TestNightlyWorkflowHardening(unittest.TestCase):
     def test_step_timeouts_explicit(self):
         nightly = self._step_by_name("Nightly chakkar")
         self.assertIn("timeout-minutes", nightly)
-        self.assertLessEqual(nightly["timeout-minutes"], 30)
+        # 16 Dec: Kaggle poll 2400s + ACE budget ke liye main step 70m
+        self.assertLessEqual(nightly["timeout-minutes"], 70)
         ace = self._step_by_name("ACE-Step")
         self.assertIn("timeout-minutes", ace)
         probe = self._step_by_name("MP4 saboot")
@@ -155,13 +156,17 @@ class TestNightlyWorkflowHardening(unittest.TestCase):
         self.assertNotIn("continue-on-error", ace)
 
     def test_ace_output_scrubbed(self):
+        # 16 Dec naya contract: asal wajah (error/route) scrub karke
+        # dikhao, secret kabhi nahi. Pehle wajah hi masked thi.
         ace = self._step_by_name("ACE-Step")
         run = ace.get("run", "")
-        self.assertNotIn("generation_error", run)
-        for line in run.splitlines():
-            if line.strip().startswith("print"):
-                self.assertNotIn("error", line)
-                self.assertNotIn("route", line)
+        self.assertIn("def scrub(", run)
+        self.assertIn("[REDACTED]", run)
+        # data wale print scrub se jayein (multi-line samet)
+        self.assertIn('scrub(j.get("id"))', run)
+        self.assertIn("scrub(wajah)", run)
+        self.assertIn("scrub(json.dumps(seed", run)
+        self.assertNotIn('print("ace status:", status)', run)
 
 
 if __name__ == "__main__":

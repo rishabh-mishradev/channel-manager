@@ -8,7 +8,8 @@ import unittest
 import weekly_queue as w
 
 ENV = {"WEEKLY_QUEUE_ENABLED": "true"}
-NOW = datetime.datetime(2026, 12, 15, 10, 0, tzinfo=datetime.timezone.utc)
+# Din-wise seed (16 Dec): Somvaar = shayari+editing+ramtech, kul 3
+NOW = datetime.datetime(2026, 12, 14, 10, 0, tzinfo=datetime.timezone.utc)
 
 
 def shayari_plan(state):
@@ -16,7 +17,7 @@ def shayari_plan(state):
             if j["channel"] == "snap" and j["kind"] == "shayari"]
 
 
-def manual(iid, status="done", when="2026-12-15"):
+def manual(iid, status="done", when="2026-12-14"):
     item = {"channel": "snap", "reel_kind": "shayari",
             "requested_at": when, "generation_status": status,
             "status": status}
@@ -28,11 +29,12 @@ def manual(iid, status="done", when="2026-12-15"):
 class WeeklyQueueRefillTests(unittest.TestCase):
     def seeded(self):
         state = {"posts": [], "generation_jobs": []}
-        self.assertEqual(w.apply_weekly_plan(state, ENV, NOW), 20)
+        self.assertEqual(w.apply_weekly_plan(state, ENV, NOW), 3)
         return state
 
-    def test_seed_20(self):
-        self.assertEqual(len(self.seeded()["posts"]), 20)
+    def test_seed_din_wise_3(self):
+        # Hafta bhar ke 20 ek saath nahi, sirf Somvaar ke 3
+        self.assertEqual(len(self.seeded()["posts"]), 3)
 
     def test_idempotent(self):
         state = self.seeded()
@@ -73,45 +75,39 @@ class WeeklyQueueRefillTests(unittest.TestCase):
     def test_manual_slot0_collision(self):
         state = {"posts": [manual("snap-shayari-2026-W51-0"), manual("m2")],
                  "generation_jobs": []}
-        self.assertEqual([j["id"] for j in shayari_plan(state)],
-                         ["snap-shayari-2026-W51-1"])
-        self.assertEqual(w.apply_weekly_plan(state, ENV, NOW), 18)
-        self.assertEqual(len(state["posts"]), 20)
+        self.assertEqual(shayari_plan(state), [])
+        self.assertEqual(w.apply_weekly_plan(state, ENV, NOW), 2)
 
     def test_manual_count(self):
         state = {"posts": [manual("a"), manual("b")], "generation_jobs": []}
-        self.assertEqual(len(w.compute_weekly_plan(state, ENV, NOW)), 18)
-        self.assertEqual(len(shayari_plan(state)), 1)
+        self.assertEqual(len(w.compute_weekly_plan(state, ENV, NOW)), 2)
+        self.assertEqual(len(shayari_plan(state)), 0)
 
     def test_unhashable_id_no_crash_not_counted(self):
         state = {"posts": [manual(["x"])],
                  "generation_jobs": [{"id": {"a": 1}}]}
-        self.assertEqual(w.apply_weekly_plan(state, ENV, NOW), 20)
+        self.assertEqual(w.apply_weekly_plan(state, ENV, NOW), 3)
 
     def test_int_id_dedupe_and_none_id_ignored(self):
         # Hardened (batch22): bina valid id wala item existing nahi gina
-        # jata — int 7 dedupe = 1 existing, no-id ignored, needed 2.
+        # jata — int 7 dedupe = 1 existing (aaj ka shayari pura).
         state = {"posts": [manual(7), manual(7), manual(Ellipsis)],
                  "generation_jobs": []}
-        self.assertEqual(len(shayari_plan(state)), 2)
+        self.assertEqual(len(shayari_plan(state)), 0)
 
     def test_other_week_id_reserved(self):
         state = {"posts": [manual("snap-shayari-2026-W51-0",
                                    when="2026-12-07")],
                  "generation_jobs": []}
         self.assertEqual([j["id"] for j in shayari_plan(state)],
-                         ["snap-shayari-2026-W51-1",
-                          "snap-shayari-2026-W51-2",
-                          "snap-shayari-2026-W51-3"])
+                         ["snap-shayari-2026-W51-3"])
 
     def test_generation_jobs_blocked_id_reserved(self):
         state = {"posts": [],
                  "generation_jobs": [manual("snap-shayari-2026-W51-0",
                                             status="blocked")]}
         self.assertEqual([j["id"] for j in shayari_plan(state)],
-                         ["snap-shayari-2026-W51-1",
-                          "snap-shayari-2026-W51-2",
-                          "snap-shayari-2026-W51-3"])
+                         ["snap-shayari-2026-W51-3"])
 
     def test_flag_exact_true_only(self):
         for flag in ("True", "TRUE", " true", ""):
@@ -119,7 +115,10 @@ class WeeklyQueueRefillTests(unittest.TestCase):
                 {"posts": []}, {"WEEKLY_QUEUE_ENABLED": flag}, NOW), [])
 
     def test_song_waiting_derivatives(self):
-        song = [j for j in w.compute_weekly_plan({"posts": []}, ENV, NOW)
+        # Song din Shanivaar (19 Dec), Somvaar nahi
+        sat = datetime.datetime(2026, 12, 19, 10, 0,
+                                tzinfo=datetime.timezone.utc)
+        song = [j for j in w.compute_weekly_plan({"posts": []}, ENV, sat)
                 if j["kind"] == "song_master"][0]
         self.assertEqual(song["generation_status"], "WAITING_FOR_LYRICS")
         self.assertEqual(song["derivatives"],
@@ -132,7 +131,7 @@ class WeeklyQueueRefillTests(unittest.TestCase):
 
     def test_plan_ids_unique(self):
         plan = w.compute_weekly_plan({"posts": []}, ENV, NOW)
-        self.assertEqual(len({j["id"] for j in plan}), 20)
+        self.assertEqual(len({j["id"] for j in plan}), 3)
 
     def test_targets_shape(self):
         plan = w.compute_weekly_plan({"posts": []}, ENV, NOW)
@@ -140,11 +139,10 @@ class WeeklyQueueRefillTests(unittest.TestCase):
         for j in plan:
             kinds[(j["channel"], j["kind"])] = \
                 kinds.get((j["channel"], j["kind"]), 0) + 1
-        self.assertEqual(kinds, {("snap", "shayari"): 3,
-                                 ("snap", "comedy"): 4,
-                                 ("snap", "song_master"): 1,
-                                 ("editing", "reels"): 6,
-                                 ("ramtech", "reels"): 6})
+        # Somvaar ka din-wise hisaab, hafta bhar ka nahi
+        self.assertEqual(kinds, {("snap", "shayari"): 1,
+                                 ("editing", "reels"): 1,
+                                 ("ramtech", "reels"): 1})
 
 
 if __name__ == "__main__":

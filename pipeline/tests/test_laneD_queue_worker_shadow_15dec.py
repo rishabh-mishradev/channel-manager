@@ -117,13 +117,14 @@ class SongMasterKindTests(unittest.TestCase):
         state = {"posts": [], "generation_jobs": []}
         added = weekly_queue.apply_weekly_plan(
             state, {"WEEKLY_QUEUE_ENABLED": "true"})
-        self.assertEqual(added, 20)
+        # Din-wise seed: aaj ke slot hi (Ravivaar 1, baaki 3)
+        self.assertIn(added, (1, 3))
         # Seeded posts generation_jobs mein bhi rakho jaise asal state
         # ho sakta hai; day runner har item ko known kind de.
         state["generation_jobs"] = list(state["posts"])
         runner = build_day_runner(state, "2026-12-15")
         items = [x for i in range(7) for x in runner(i, "")]
-        self.assertEqual(len(items), 20)
+        self.assertEqual(len(items), added)
         self.assertTrue(all(x["kind"] == "short" for x in items), items)
         report = run_shadow_plan(state, env={"SHADOW_RUN_ENABLED": "1"},
                                  start_date="2026-12-15")

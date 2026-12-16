@@ -167,11 +167,31 @@ def submit_with_fallback(payload, out_dir, order=None, env=None):
            "status": "dry-run", "attempts": []}
     token = env.get("HF_TOKEN")
     anonymous = env.get("ACE_ANONYMOUS") == "true"
+    # Per-Space timeout alag bandh sakte hain (nightly budget): bina
+    # iske har Space ACE_TIMEOUT tak rukta tha — 3 Space x 1200s =
+    # step timeout se kahin zyada, beech mein kill, wajah masked.
+    # Env na ho toh purana vyavhaar (call_space ACE_TIMEOUT lega).
+    fb_timeout = None
+    raw_fb = env.get("ACE_FALLBACK_TIMEOUT")
+    if raw_fb is not None and str(raw_fb).strip() != "":
+        try:
+            fb_timeout = float(raw_fb)
+            if not (fb_timeout > 0) or fb_timeout != fb_timeout:
+                raise ValueError
+        except (TypeError, ValueError):
+            print("[ace-fallback] ACE_FALLBACK_TIMEOUT galat hai "
+                  f"({str(raw_fb)[:40]!r}) — ACE_TIMEOUT lagega",
+                  flush=True)
+            fb_timeout = None
     if env.get("ACE_ENABLED") == "true" and (token or anonymous):
         job["auth"] = "hf-token" if token else "anonymous"
         for name in (order or FALLBACK_ORDER):
+            print(f"[ace-fallback] {name}: try shuru"
+                  + (f" (timeout {fb_timeout:.0f}s)" if fb_timeout else ""),
+                  flush=True)
             try:
-                returns = call_space(name, payload, token, env=env)
+                returns = call_space(name, payload, token,
+                                     timeout=fb_timeout, env=env)
                 audio = next((a for a in returns
                               if isinstance(a, dict)
                               and (a.get("url") or a.get("path"))), None)
@@ -200,9 +220,14 @@ def submit_with_fallback(payload, out_dir, order=None, env=None):
                            audio_bytes=os.path.getsize(dest))
                 break
             except Exception as e:
+                wajah = f"{type(e).__name__}: {e}"[:900]
+                if token:
+                    wajah = wajah.replace(str(token), "[REDACTED]")
+                print(f"[ace-fallback] {name}: fail — {wajah[:400]}",
+                      flush=True)
                 job["attempts"].append(
                     {"space": name, "status": "error",
-                     "error": f"{type(e).__name__}: {e}"[:900]})
+                     "error": wajah})
                 # Quota khatm ho toh baaki Spaces bhi wahi quota hai —
                 # aur try karke waqt/quota mat jalao.
                 if "quota" in str(e).lower() or "exceeded" in str(e).lower():
