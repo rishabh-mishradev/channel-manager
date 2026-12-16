@@ -75,10 +75,13 @@ with tempfile.TemporaryDirectory() as td:
     chk("non-string caption blocked",
         r["generation_status"] == "blocked", r)
 
-    # title fallback chalta hai
+    # title fallback chalta hai; each render gets its own output folder
+    # so a previous file cannot mask the novelty_hash duplicate check.
     item = {k: v for k, v in base.items() if k != "caption"}
     item["title"] = "Title caption"
-    r = gj._run_photo_post(item, td, {})
+    title_dir = os.path.join(td, "title-fallback")
+    os.makedirs(title_dir)
+    r = gj._run_photo_post(item, title_dir, {})
     chk("title fallback done", r["generation_status"] == "done", r)
     chk("novelty_hash done mein",
         isinstance(r.get("novelty_hash"), str)
@@ -88,11 +91,13 @@ with tempfile.TemporaryDirectory() as td:
 
     # Explicit lyrics_record must override title and appear in rendered QA.
     lyric_lines = ["Aaj teri yaad aayi", "Raat bhar sitare jagmagaye"]
+    lyrics_dir = os.path.join(td, "lyrics-record")
+    os.makedirs(lyrics_dir)
     r_lyrics = gj._run_photo_post(
         {**base, "lyrics_record": {"lines": [
             {"display_text": lyric_lines[0]},
             {"display_text": lyric_lines[1]},
-        ]}}, td, {})
+        ]}}, lyrics_dir, {})
     chk("lyrics_record overlay done",
         r_lyrics["generation_status"] == "done"
         and r_lyrics.get("caption_lines") == lyric_lines, r_lyrics)
@@ -109,21 +114,27 @@ with tempfile.TemporaryDirectory() as td:
         getattr(hindi_font, "path", None))
 
     # Old/list-shaped lyrics_record payload is supported as well.
+    lyrics_list_dir = os.path.join(td, "lyrics-list")
+    os.makedirs(lyrics_list_dir)
     r_list = gj._run_photo_post(
-        {**base, "lyrics_record": lyric_lines}, td, {})
+        {**base, "lyrics_record": lyric_lines}, lyrics_list_dir, {})
     chk("lyrics list overlay done",
         r_list["generation_status"] == "done"
         and r_list.get("caption_lines") == lyric_lines, r_list)
 
     # duplicate: wahi seen_hash dobara -> render reject, asal wajah
+    r2_dir = os.path.join(td, "duplicate-different-caption")
+    os.makedirs(r2_dir)
     r2 = gj._run_photo_post(
         {**base, "_photo_post_seen_hashes": [r["novelty_hash"]]},
-        td, {})
+        r2_dir, {})
     # caption alag hai isliye hash alag ho sakta hai; duplicate tabhi
     # jab render wahi bane — isliye seedha wahi item dobara:
+    r3_dir = os.path.join(td, "duplicate-same-caption")
+    os.makedirs(r3_dir)
     r3 = gj._run_photo_post(
         {**item, "_photo_post_seen_hashes": [r["novelty_hash"]]},
-        td, {})
+        r3_dir, {})
     chk("duplicate seen_hash blocked",
         r3["generation_status"] == "blocked"
         and "duplicate" in r3["generation_error"], r3)
@@ -140,7 +151,9 @@ with tempfile.TemporaryDirectory() as td:
 
     # image fail: asal wajah barkarar
     gj._run_image = fake_image_fail
-    r = gj._run_photo_post(base, td, {})
+    fail_dir = os.path.join(td, "image-failure")
+    os.makedirs(fail_dir)
+    r = gj._run_photo_post(base, fail_dir, {})
     chk("image asal wajah barkarar",
         r["generation_status"] == "blocked"
         and "asal wajah XYZ" in r["generation_error"], r)
