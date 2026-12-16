@@ -101,10 +101,10 @@ link = os.path.join(tmp, "link.jpg")
 os.symlink(photo, link)
 chk("symlink reject", cf.render_photo_post(
     link, "x", "editing", out2)["status"] == "rejected")
-long_cap = " ".join(["shabd"] * 60)  # 500-char gate ke andar, 3 line se zyada
+long_cap = " ".join(["shabd"] * 80)  # 500-char gate ke andar, 4 line se zyada
 rl = cf.render_photo_post(photo, long_cap, "editing", out2)
 chk("lamba caption truncate nahi, reject", rl["status"] == "rejected"
-    and "3 line" in rl["reason"], str(rl))
+    and "4 line" in rl["reason"], str(rl))
 white = os.path.join(tmp, "white.jpg")
 Image.new("RGB", (800, 1000), (255, 255, 255)).save(white)
 rw = cf.render_photo_post(white, "Safed par safed", "editing", out2)
@@ -117,9 +117,9 @@ Image.new("RGB", (800, 1000), (160, 160, 160)).save(grey)
 rg = cf.render_photo_post(grey, "Scrim wala caption", "editing", out2)
 chk("scrim se contrast pass", rg["status"] == "ok"
     and rg["contrast_ratio"] >= 4.5, str(rg))
-chk("khaali caption photo-only ok", cf.render_photo_post(
+chk("khaali caption reject (caption lazmi, nightly22)", cf.render_photo_post(
     textured(os.path.join(tmp, "dusri.jpg"), seed=9), "", "ramtech",
-    out2)["status"] == "ok")
+    out2)["status"] == "rejected")
 rh = cf.render_photo_post(textured(os.path.join(tmp, "teesri.jpg"), seed=11),
                           "मोहब्बत की कहानी", "snap", out2)
 chk("devanagari caption ok", rh["status"] == "ok", str(rh))

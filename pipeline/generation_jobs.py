@@ -999,8 +999,8 @@ def _run_thumbnail(item, out_dir, env):
             return _blocked(f"{v}: font_size chhota/galat")
         ln = var.get('lines')
         n_lines = len(ln) if isinstance(ln, list) else ln
-        if isinstance(n_lines, bool) or not isinstance(n_lines, int) or not (1 <= n_lines <= 3):
-            return _blocked(f"{v}: lines 1-3 nahi hain")
+        if isinstance(n_lines, bool) or not isinstance(n_lines, int) or not (1 <= n_lines <= 4):
+            return _blocked(f"{v}: lines 1-4 nahi hain")
         html_p = var.get('html') or var.get('html_path')
         if not isinstance(html_p, str) or not os.path.isfile(html_p) or os.path.getsize(html_p) == 0:
             return _blocked(f"{v}: html artifact missing")

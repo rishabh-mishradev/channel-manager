@@ -580,26 +580,29 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
     except Exception as e:
         return {"ok": False, "status": "blocked", "verdict": "error",
                 "message": "gate failed"}
+    # Wahi job apna hi purana (legacy) record takraye toh ye retry
+    # hai, duplicate nahi (nightly #22: song seed EXISTS queued/done
+    # tha, legacy signature match par blocked, Groq call hi nahi hua).
+    # Ek hi faisla: self-match par gate ki dono jaanch aur
+    # near-duplicate skip; dusre job ka duplicate ab bhi blocked.
+    _g0 = gate_res if isinstance(gate_res, dict) else {}
+    _matched0 = str(_g0.get("matched_creative_id") or "")
+    _self_match = bool(_matched0 and _matched0 in
+                       (str(job_id), str(master_id or "")))
     if not isinstance(gate_res, dict) or not gate_res.get("ok", False):
-        # Gate blocked verdict par bhi ok=False deta hai — asal wajah
-        # (duplicate/missing primary) log tak jaye, generic nahi.
-        # Wahi job apna hi purana record takraye toh retry aage jaye
-        # (nightly #21: song+photo isi par atke, Groq call hi nahi hua).
-        _g = gate_res if isinstance(gate_res, dict) else {}
-        _matched = str(_g.get("matched_creative_id") or "")
-        if not (_matched and _matched in (str(job_id), str(master_id or ""))):
-            return {"ok": False, "status": _g.get("status", "blocked"),
-                    "verdict": _g.get("verdict", "error"),
-                    "message": _g.get("wajah") or _g.get("reason_detail")
-                    or "gate returned non-ok", "gate": _g}
-    if not gate_res.get("allowed", False):
+        if not _self_match:
+            return {"ok": False, "status": _g0.get("status", "blocked"),
+                    "verdict": _g0.get("verdict", "error"),
+                    "message": _g0.get("wajah") or _g0.get("reason_detail")
+                    or "gate returned non-ok", "gate": _g0}
+    if not _self_match and not gate_res.get("allowed", False):
         if not (master_id and gate_res.get("allowed_as_derivative")):
             return {"ok": False, "status": gate_res.get("status", "blocked"),
                     "verdict": gate_res.get("verdict"), "message": gate_res.get("reasons", []),
                     "gate": gate_res}
 
     # ---------- near-duplicate check ----------
-    nd = near_duplicate_check(cand, state, channel)
+    nd = {"allowed": True} if _self_match else near_duplicate_check(cand, state, channel)
     if not nd.get("allowed", False):
         return {"ok": False, "status": nd.get("verdict", "blocked"),
                 "verdict": nd.get("verdict"), "message": nd.get("reasons", []),

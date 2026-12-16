@@ -413,30 +413,38 @@ def _caption_font(caption, size):
 
 def _wrap_caption(draw, caption, max_width):
     """Font metrics se wrap; (lines, font, size) ya None agar
-    sabse chhote font par bhi 3 line mein na aaye (truncate kabhi
+    sabse chhote font par bhi 4 line mein na aaye (truncate kabhi
     nahi — aadha caption chup-chaap gayab karna gate dheela hai)."""
-    words = caption.split()
+    # Lyrics ki explicit line-break barkarar (4 line gaana photo par
+    # 4 line hi dikhe, wrap mein ghul kar ek paragraph na bane).
+    paras = [para.split() for para in caption.split("\n")]
+    paras = [words for words in paras if words]
+    if not paras:
+        return None
     for size in _PHOTO_POST_FONT_SIZES:
         font = _caption_font(caption, size)
         if font is None:
             return None
-        lines, cur = [], ""
-        fits = True
-        for word in words:
-            if draw.textlength(word, font=font) > max_width:
-                fits = False
+        lines, fits = [], True
+        for words in paras:
+            cur = ""
+            for word in words:
+                if draw.textlength(word, font=font) > max_width:
+                    fits = False
+                    break
+                trial = f"{cur} {word}".strip()
+                if draw.textlength(trial, font=font) <= max_width:
+                    cur = trial
+                else:
+                    lines.append(cur)
+                    cur = word
+            if not fits:
                 break
-            trial = f"{cur} {word}".strip()
-            if draw.textlength(trial, font=font) <= max_width:
-                cur = trial
-            else:
+            if cur:
                 lines.append(cur)
-                cur = word
         if not fits:
             continue
-        if cur:
-            lines.append(cur)
-        if len(lines) <= _PHOTO_POST_CAPTION_MAX_LINES:
+        if 1 <= len(lines) <= _PHOTO_POST_CAPTION_MAX_LINES:
             return lines, font, size
     return None
 
@@ -481,10 +489,14 @@ def render_photo_post(photo_path, caption, channel, output_dir,
     if not isinstance(caption, str):
         return _photo_post_rejected("caption string hona chahiye")
     caption = caption.strip()
+    if not caption:
+        return _photo_post_rejected("caption khaali hai — caption lazmi hai")
     if len(caption) > _PHOTO_POST_CAPTION_MAX_CHARS:
         return _photo_post_rejected("caption bahut lamba hai")
+    # Lyrics ki line-break (\n) control nahi hai — pehle yahi jaanch
+    # 4 line lyrics caption ko rok rahi thi (nightly #22).
     if any(unicodedata.category(c).startswith("C")
-           and c not in ("\u200c", "\u200d") for c in caption):
+           and c not in ("\u200c", "\u200d", "\n") for c in caption):
         return _photo_post_rejected("caption mein control/bidi akshar hai")
     if source_prompt is not None:
         if not isinstance(source_prompt, str):
@@ -549,7 +561,7 @@ def render_photo_post(photo_path, caption, channel, output_dir,
         wrapped = _wrap_caption(draw, caption, max_width)
         if wrapped is None:
             return _photo_post_rejected(
-                "caption 3 line mein nahi aaya ya font nahi mila")
+                "caption 4 line mein nahi aaya ya font nahi mila")
         lines, font, size = wrapped
         line_h = int(size * 1.25)
         pad = 24

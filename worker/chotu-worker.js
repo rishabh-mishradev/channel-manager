@@ -170,6 +170,7 @@ async function verifyOwner(request, env) {
         r = await fetch(origin + "/auth/v1/user", {
           method: "GET",
           headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: auth },
+          redirect: "error",
           signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
         });
         lastErr = null;
