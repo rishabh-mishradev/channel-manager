@@ -447,3 +447,105 @@ def private_reply_payload(ig_user_id, comment_id, text, keyword_seen=True):
             "json": {"recipient": {"comment_id": cmt_id},
                      "message": {"text": msg}},
             "note": "ye private reply hai, comment ke jawab mein hi jayega"}
+
+
+# ---------------------------------------------------------------------------
+# Profile/banner/bio/thumbnail/SEO pack (task 5) — taiyaar raasta,
+# apply Rishabh ke haath se / official API se hi hoga, yahan sirf
+# pack banta hai. Jhootha daava/number/price nahi.
+# ---------------------------------------------------------------------------
+_PROFILE = {
+    "snap": {
+        "name": "SnapBakchod", "handle": "@snapbakchod",
+        "yt_about": ("Hindi shayari, relatable comedy aur apne likhe "
+                     "gaane — student life ki asal baatein, roz ek "
+                     "short. Shayari Som/Budh/Shukra, comedy "
+                     "Mangal/Guru/Ravivaar, Shanivaar gaana."),
+        "ig_bio": ("Shayari | Comedy | Apne gaane\n"
+                   "Student life, dil se\nRoz ek short"),
+        "keywords": ["hindi shayari", "shayari shorts",
+                     "relatable comedy", "student life comedy",
+                     "hindi song", "sad shayari", "hostel life"],
+        "highlights": ["Shayari", "Comedy", "Gaane", "Student Life"],
+        "banner_text": "Shayari • Comedy • Gaane — roz ek short",
+        "thumbnail_rule": ("chehra bada, 3 shabd se zyada text nahi, "
+                           "asal photo, painting/cartoon nahi"),
+    },
+    "ramtech": {
+        "name": "RamTech Labs", "handle": "@ramtechlabs",
+        "yt_about": ("Chhote business ke liye website, QR ordering, "
+                     "billing/POS, booking aur CRM ke asal demo — "
+                     "har din alag pesha, asal problem, saaf hal. "
+                     "Mockup par 'concept demo' label hamesha."),
+        "ig_bio": ("Website | QR Ordering | Billing\n"
+                   "Chhote business ke liye tech demo\n"
+                   "Roz ek asal problem, ek hal"),
+        "keywords": ["small business website", "qr ordering",
+                     "billing software", "cafe qr menu",
+                     "booking system", "crm for small business",
+                     "dukaan software hindi"],
+        "highlights": ["Website", "QR Order", "Billing", "Booking",
+                       "CRM"],
+        "banner_text": "Website • QR Ordering • Billing — asal demo roz",
+        "thumbnail_rule": ("asal screen/demo dikhao, jhootha client/"
+                           "price/result kabhi nahi, mockup par "
+                           "'concept demo' saaf label"),
+    },
+    "editing": {
+        "name": "FrameWala", "handle": "@framewala.editing",
+        "yt_about": ("Photo editing ke asal edit — portrait grade, "
+                     "night photo, colour sudhaar aur before/after. "
+                     "Har din alag format, AI photo par asal edit "
+                     "filter ka kamaal."),
+        "ig_bio": ("Photo Editing | Before/After\n"
+                   "Har din alag edit format\n"
+                   "Asal filter, saaf farak"),
+        "keywords": ["photo editing", "before after edit",
+                     "portrait colour grade", "night photo edit",
+                     "mobile photo editing hindi",
+                     "photo edit tutorial"],
+        "highlights": ["Before/After", "Portrait", "Night",
+                       "Colour"],
+        "banner_text": "Photo Edit • Before/After — har din alag format",
+        "thumbnail_rule": ("before/after aadha-aadha saaf dikhe, "
+                           "chehra na kate, 3 shabd se zyada nahi"),
+    },
+}
+
+
+def profile_pack(channel):
+    """YT+IG profile pack: naam/handle/about/bio (IG 150 akshar
+    seema jaanch ke saath), banner spec, SEO keywords, highlights,
+    thumbnail niyam. Apply nahi karta — publishing_permission
+    False, Rishabh ke OK par hi lagega."""
+    ch = _ensure_channel(channel)
+    prof = dict(_PROFILE[ch])
+    if len(prof["ig_bio"]) > 150:
+        raise ValueError("ig_bio 150 akshar se zyada hai")
+    if len(prof["yt_about"]) > 1000:
+        raise ValueError("yt_about 1000 akshar se zyada hai")
+    return {
+        "channel": ch, "name": prof["name"],
+        "handle": prof["handle"],
+        "youtube": {
+            "about": prof["yt_about"],
+            "channel_keywords": prof["keywords"],
+            "banner": {"size": "2560x1440",
+                       "safe_area": "1235x338 beech mein",
+                       "text": prof["banner_text"]},
+            "profile_photo": "1080x1080, gol crop mein chehra/logo "
+                             "beech mein",
+        },
+        "instagram": {
+            "bio": prof["ig_bio"],
+            "bio_chars": len(prof["ig_bio"]),
+            "highlights": prof["highlights"],
+            "profile_photo": "1080x1080, gol crop safe",
+        },
+        "thumbnail_rule": prof["thumbnail_rule"],
+        "seo_note": ("title mein pehla keyword, description pehli "
+                     "2 line mein hook+keyword, tags 500 akshar "
+                     "budget ke andar (youtube_pack)"),
+        "publishing_permission": False,
+        "apply_note": "pack taiyaar hai, lagana Rishabh ke OK par",
+    }

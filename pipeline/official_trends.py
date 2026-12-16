@@ -80,7 +80,7 @@ VIDEOS_LIST_QUOTA_COST = 1
 PLAYLIST_ITEMS_QUOTA_COST = 1
 YOUTUBE_VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos"
 YOUTUBE_PLAYLIST_ITEMS_URL = "https://www.googleapis.com/youtube/v3/playlistItems"
-MAX_WATCHLIST_CHANNELS = 20
+MAX_WATCHLIST_CHANNELS = 30
 _PLAYLIST_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
 
 
@@ -151,21 +151,42 @@ def _sanitize_error(exc):
 
 
 def _request(url, headers=None):
-    req = urllib.request.Request(url, headers=headers or {})
-    try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-            data = b''
-            while True:
-                chunk = r.read(65536)
-                if not chunk:
-                    break
-                data += chunk
-                if len(data) > MAX_BODY:
-                    raise RuntimeError("response too large")
-            return data
-    except Exception as exc:
-        # Do not chain original exception (may contain URL with key).
-        raise RuntimeError(_sanitize_error(exc)) from None
+    """Ek bounded retry sirf network jhatke / HTTP 503 par.
+    429 (quota/rate) par retry quota aur jalayega — nahi hota.
+    4xx par bhi nahi."""
+    import time as _time
+    import urllib.error as _uerr
+    last_exc = None
+    for attempt in range(2):
+        req = urllib.request.Request(url, headers=headers or {})
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+                data = b''
+                while True:
+                    chunk = r.read(65536)
+                    if not chunk:
+                        break
+                    data += chunk
+                    if len(data) > MAX_BODY:
+                        raise RuntimeError("response too large")
+                return data
+        except _uerr.HTTPError as exc:
+            last_exc = exc
+            if exc.code == 503 and attempt == 0:
+                _time.sleep(1)
+                continue
+            break
+        except (_uerr.URLError, TimeoutError, ConnectionError) as exc:
+            last_exc = exc
+            if attempt == 0:
+                _time.sleep(1)
+                continue
+            break
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+            break
+    # Do not chain original exception (may contain URL with key).
+    raise RuntimeError(_sanitize_error(last_exc)) from None
 
 
 def google_trends_in(limit=15):
@@ -631,7 +652,107 @@ def _normalize_query(q):
     return re.sub(r'\s+', ' ', q.strip()).lower()
 
 
-def collect(queries=("hindi shayari reel", "cafe qr ordering", "wedding editing reel")):
+_ANGLE_BY_CHANNEL = {
+    "snap": "usi bhaav par apni bilkul nayi rachna",
+    "ramtech": "usi problem par apna asal demo angle",
+    "editing": "usi technique par apni nayi photo par edit",
+}
+_HASHTAG_RE = re.compile(r"#[\w\u0900-\u097f]+")
+_EMOJI_RE = re.compile(
+    "[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F]")
+
+
+def derived_topic(title, channel=None):
+    """Competitor/trending title se apna-angle topic — title
+    verbatim copy nahi. Hashtag/emoji/channel-suffix hata kar core
+    bhaav + channel ka improvement angle. Khaali title = khaali."""
+    if not isinstance(title, str) or not title.strip():
+        return ""
+    core = _EMOJI_RE.sub("", _HASHTAG_RE.sub("", title))
+    core = _clean_text(_scrub_secrets(core)).strip(" |-–—")
+    core = re.sub(r"\s+", " ", core)[:140].strip()
+    if not core:
+        return ""
+    angle = _ANGLE_BY_CHANNEL.get(channel or "",
+                                  "usi vishay par apna naya angle")
+    return f"{core} — {angle}"[:200]
+
+
+def views_per_day(row, today=None):
+    """Velocity: views / umar-din. Tarih/views na ho toh None
+    (nakli zero nahi)."""
+    if not isinstance(row, dict):
+        return None
+    views = _parse_count(row.get("views"))
+    pub = row.get("published_at")
+    if views is None or not isinstance(pub, str) or not pub:
+        return None
+    try:
+        pub_d = datetime.date.fromisoformat(pub[:10])
+    except ValueError:
+        return None
+    today_d = today or datetime.date.today()
+    age = max(1, (today_d - pub_d).days)
+    return round(views / age, 1)
+
+
+def rank_trending(rows, channel=None, used_keys=None, today=None,
+                  limit=10):
+    """Trending rows ko topic-candidate kram mein: velocity pehle,
+    near-duplicate (token-jaccard>=0.8) aur used topic bahar,
+    har candidate par derived_topic (copy nahi, improvement)."""
+    used = {str(k).strip().lower() for k in (used_keys or set())}
+    cands = []
+    for row in rows or []:
+        if not isinstance(row, dict) or row.get("error"):
+            continue
+        if channel and row.get("niche_channel") not in (None, channel):
+            continue
+        title = row.get("title") or row.get("topic")
+        if not isinstance(title, str) or not title.strip():
+            continue
+        key = " ".join(title.strip().lower().split())
+        if key in used:
+            continue
+        derived = derived_topic(title, channel
+                                or row.get("niche_channel"))
+        if not derived or " ".join(derived.lower().split()) in used:
+            continue
+        cands.append({
+            "title": title.strip()[:200], "derived_topic": derived,
+            "channel": row.get("niche_channel") or channel,
+            "views": _parse_count(row.get("views")),
+            "likes": _parse_count(row.get("likes")),
+            "views_per_day": views_per_day(row, today),
+            "published_at": row.get("published_at"),
+            "video_id": row.get("video_id"),
+            "channel_id": row.get("channel_id"),
+            "source": row.get("source"),
+            "copy_rule": "title copy nahi, derived angle hi topic"})
+    cands.sort(key=lambda c: (
+        -(c["views_per_day"] if c["views_per_day"] is not None else -1),
+        -(c["views"] or 0)))
+    out, kept_words = [], []
+    for cand in cands:
+        words = set(re.findall(r"[\w\u0900-\u097f]+",
+                               cand["title"].lower()))
+        dup = False
+        for other in kept_words:
+            union = words | other
+            if union and len(words & other) / len(union) >= 0.8:
+                dup = True
+                break
+        if dup:
+            continue
+        kept_words.append(words)
+        out.append(cand)
+        if len(out) >= max(1, limit):
+            break
+    return out
+
+
+def collect(queries=("hindi shayari reel", "cafe qr ordering", "wedding editing reel"),
+            competitor_ids=None):
     out = []
     try:
         out += google_trends_in()
@@ -688,13 +809,25 @@ def collect(queries=("hindi shayari reel", "cafe qr ordering", "wedding editing 
                     if isinstance(row, dict) and not row.get("error"):
                         row["niche_channel"] = niche
                         row["niche_query"] = q
+                        row["derived_topic"] = derived_topic(
+                            row.get("title") or row.get("topic"),
+                            niche)
+                        row["views_per_day"] = views_per_day(row)
             out += rows
         except Exception as e:
             out.append({"source": "youtube-data-api", "error": _sanitize_error(e)})
 
-    # Competitor watchlist (env set ho tabhi): playlistItems.list
-    # 1 unit/channel — in channels ke liye search.list kabhi nahi.
+    # Competitor watchlist: env ids + auto-discovered competitor
+    # ids (state se caller de) — playlistItems.list 1 unit/channel,
+    # search.list kabhi nahi. Cap 30 (3 channel x 10 competitor).
     _watch = competitor_watchlist_ids()
+    for _cid in competitor_ids or []:
+        if isinstance(_cid, str) and uploads_playlist_id(_cid) \
+                and _cid.strip() not in _watch:
+            _watch.append(_cid.strip())
+        if len(_watch) >= 30:
+            break
+    _watch = _watch[:30]
     if _watch:
         try:
             out += competitor_latest(_watch)
@@ -739,7 +872,8 @@ def build_research_digest(trends=None, competitor_videos=None,
     """
     topics, seen = [], set()
     for row in _digest_rows(trends):
-        topic = _digest_text(row.get("topic") or row.get("title"))
+        topic = _digest_text(row.get("derived_topic")
+                             or row.get("topic") or row.get("title"))
         if topic and topic.lower() not in seen:
             seen.add(topic.lower())
             topics.append(topic)

@@ -445,6 +445,11 @@ def _research_segment(research):
     notes = _texts("saved_notes", 3, 120)
     if notes:
         parts.append("Saved notes: " + "; ".join(notes))
+    # Analysis/learning loop: post ke baad ke directives prompt tak.
+    directives = _texts("directives", 4, 160)
+    if directives:
+        parts.append("Seekh (pichhle posts se): "
+                     + "; ".join(directives))
     if not parts:
         return ""
     return (" Research: " + ". ".join(parts) + ".")[:_MAX_RESEARCH_CHARS]

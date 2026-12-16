@@ -105,10 +105,14 @@ def score_candidate(cand, own_subs):
         score += 18.0
     elif 10.0 < ratio <= 100.0:
         score += 12.0
+    # Band ke bahar log-scale sakht penalty: crore-subs channel
+    # views/video ke zor par zero-level list mein top nahi karega,
+    # par band khaali ho toh woh phir bhi candidate bacha rahega
+    # (score zero/negative-filter nahi hai).
     if subs < lo:
-        score -= 10.0
+        score -= 20.0 + 10.0 * math.log10(lo / max(1, subs))
     if subs > hi:
-        score -= 15.0
+        score -= 40.0 + 15.0 * math.log10(subs / hi)
     return round(score, 2)
 
 
@@ -120,16 +124,19 @@ def is_surpassed(comp, own_subs, own_views):
 
 
 def select_competitors(existing, candidates, own_subs, own_views,
-                       now=None, limit=MAX_COMPETITORS):
+                       now=None, limit=MAX_COMPETITORS,
+                       exclude_ids=None):
     """10 competitor chuno: purane jo ab bhi layak hain bachein,
     surpassed/inactive hatein, naye bade juden. Har successful refresh
     mein retained aur naye candidates ko ek score par rank karo, taaki
     channel grow hone par naya level purani full list ko replace kar sake."""
     if now is None:
         now = datetime.datetime.now(datetime.timezone.utc)
+    excluded = {str(x) for x in (exclude_ids or []) if x}
     by_id = {}
     for c in (candidates or []):
-        if isinstance(c, dict) and c.get("channel_id"):
+        if isinstance(c, dict) and c.get("channel_id") \
+                and str(c["channel_id"]) not in excluded:
             by_id[str(c["channel_id"])] = dict(c)
     kept = []
     dropped = []
@@ -137,6 +144,9 @@ def select_competitors(existing, candidates, own_subs, own_views,
         if not isinstance(old, dict) or not old.get("channel_id"):
             continue
         cid = str(old["channel_id"])
+        if cid in excluded:
+            dropped.append({"channel_id": cid, "reason": "self"})
+            continue
         fresh = by_id.get(cid, old)  # nayi ginati mile toh wahi
         merged = {**old, **fresh}
         if is_surpassed(merged, own_subs, own_views):
@@ -154,7 +164,14 @@ def select_competitors(existing, candidates, own_subs, own_views,
         except (TypeError, ValueError):
             pass
         merged["score"] = score_candidate(merged, own_subs)
-        merged["last_seen_at"] = now.isoformat(timespec="seconds")
+        merged["views_per_video"] = round(
+            _num(merged.get("views"))
+            / max(1, _num(merged.get("videos"))), 1)
+        merged["last_checked_at"] = now.isoformat(timespec="seconds")
+        # last_seen sirf tab jab candidate mein asal mein dobara
+        # dikha — warna inactive-drop kabhi fire hi nahi hoga.
+        if cid in by_id:
+            merged["last_seen_at"] = now.isoformat(timespec="seconds")
         kept.append(merged)
     kept_ids = {str(k["channel_id"]) for k in kept}
     fresh_pool = []
@@ -240,6 +257,7 @@ def discover_candidates(channel, env=None, opener=None,
         return _get_json(url, opener, on_attempt=charge_attempt)
 
     channel_ids = []
+    errors = []
     since = (datetime.datetime.now(datetime.timezone.utc)
              - datetime.timedelta(days=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
     for q in qs:
@@ -247,7 +265,14 @@ def discover_candidates(channel, env=None, opener=None,
             "part": "snippet", "type": "video", "q": q,
             "order": "viewCount", "publishedAfter": since,
             "regionCode": "IN", "maxResults": 25, "key": key})
-        data = request_json(f"{SEARCH_URL}?{params}", SEARCH_QUOTA_COST)
+        try:
+            data = request_json(f"{SEARCH_URL}?{params}",
+                                SEARCH_QUOTA_COST)
+        except Exception as exc:  # noqa: BLE001
+            # Ek query fail = dusri query ka data nahi khoyega;
+            # quota phir bhi gina jayega (charge_attempt pehle laga).
+            errors.append(_safe_failure(exc))
+            continue
         for item in data.get("items") or []:
             cid = ((item.get("snippet") or {}).get("channelId") or "")
             if cid and cid not in channel_ids:
@@ -258,7 +283,12 @@ def discover_candidates(channel, env=None, opener=None,
         params = urllib.parse.urlencode({
             "part": "snippet,statistics", "id": ",".join(batch),
             "key": key})
-        data = request_json(f"{CHANNELS_URL}?{params}", CHANNELS_QUOTA_COST)
+        try:
+            data = request_json(f"{CHANNELS_URL}?{params}",
+                                CHANNELS_QUOTA_COST)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(_safe_failure(exc))
+            continue
         for item in data.get("items") or []:
             stats = item.get("statistics") or {}
             if stats.get("hiddenSubscriberCount"):
@@ -273,7 +303,9 @@ def discover_candidates(channel, env=None, opener=None,
                 "views_per_video": round(views / max(1, videos), 1),
                 "platform": "youtube",
             })
-    return candidates, quota, ""
+    # Partial failure: candidates mile toh error note ke saath wapas;
+    # kuch na mila aur error hai toh wahi error (purani list bachegi).
+    return candidates, quota, "; ".join(errors)
 
 
 def own_metrics(state, channel):
@@ -283,36 +315,82 @@ def own_metrics(state, channel):
     return _num(own.get("subscribers")), _num(own.get("views"))
 
 
+def own_channel_id(state, channel):
+    """Apna channel_id state se (self-exclusion ke liye), na mile
+    toh khaali — nakli id kabhi nahi banti."""
+    metrics = (state.get("channel_metrics") or {}).get(channel) or {}
+    for src in (metrics, state.get("channel_ids") or {}):
+        if isinstance(src, dict):
+            v = src.get("channel_id") if src is metrics \
+                else src.get(channel)
+            if isinstance(v, str) and v.strip():
+                return v.strip()
+    return ""
+
+
 def update_competitors(state, env=None, opener=None, now=None):
     """Nightly entry: teeno channel ke 10-10 competitor taaza karo.
     Ek channel fail ho toh baaki chalein, purani list bachi rahe."""
     if not isinstance(state, dict):
         return {"error": "state dict nahi"}
     comp = state.setdefault("competitors", {})
-    summary = {"channels": {}, "quota_units": 0}
+    if not isinstance(comp, dict):
+        comp = {}
+        state["competitors"] = comp
+    status_map = state.setdefault("competitors_status", {})
+    if not isinstance(status_map, dict):
+        status_map = {}
+        state["competitors_status"] = status_map
+    stamp = (now or datetime.datetime.now(
+        datetime.timezone.utc)).isoformat(timespec="seconds")
+    summary = {"channels": {}, "quota_units": 0, "updated_at": stamp}
     for channel in CHANNELS:
         own_subs, own_views = own_metrics(state, channel)
+        band = level_band(own_subs)
+        old_list = comp.get(channel) if isinstance(
+            comp.get(channel), list) else []
         try:
             candidates, quota, err = discover_candidates(
                 channel, env=env, opener=opener)
         except Exception as e:  # noqa: BLE001
             candidates, quota, err = [], 0, _safe_failure(e)
+        if not isinstance(candidates, list):
+            candidates = []
         summary["quota_units"] += quota
-        if err and not candidates:
-            summary["channels"][channel] = {
-                "kept": len(comp.get(channel) or []), "error": err}
+        if not candidates:
+            # Fail YA khaali result: purani list bilkul untouched.
+            # Khaali search par select chalana list shrink kar deta.
+            entry = {
+                "status": "kept_old" if old_list else "empty",
+                "kept": len(old_list), "count": len(old_list),
+                "candidates_found": 0, "added": 0,
+                "quota_units": quota, "own_subs": own_subs,
+                "own_views": own_views, "band": band,
+                "error": err or "koi candidate nahi mila",
+                "updated_at": stamp}
+            summary["channels"][channel] = entry
+            status_map[channel] = dict(entry)
             continue
         result = select_competitors(
-            comp.get(channel) or [], candidates, own_subs, own_views,
-            now=now)
+            old_list, candidates, own_subs, own_views, now=now,
+            exclude_ids=[own_channel_id(state, channel)])
         comp[channel] = result["competitors"]
-        summary["channels"][channel] = {
+        old_ids = {str(c.get("channel_id")) for c in old_list
+                   if isinstance(c, dict)}
+        added = sum(1 for c in result["competitors"]
+                    if str(c.get("channel_id")) not in old_ids)
+        entry = {
+            "status": "partial" if err else "ok",
             "count": len(result["competitors"]),
+            "candidates_found": len(candidates), "added": added,
             "dropped": result["dropped"],
-            "own_subs": own_subs,
-            "band": level_band(own_subs),
-        }
-    state["competitors_updated_at"] = (
-        now or datetime.datetime.now(datetime.timezone.utc)
-    ).isoformat(timespec="seconds")
+            "quota_units": quota, "own_subs": own_subs,
+            "own_views": own_views, "band": band,
+            "error": err, "updated_at": stamp}
+        summary["channels"][channel] = entry
+        status_map[channel] = dict(entry)
+    state["competitors_updated_at"] = stamp
+    # Live saboot: summary state mein persist hota hai (nightly
+    # upsert), taaki app/log mein dikhe refresh asal mein chala.
+    state["competitors_summary"] = summary
     return summary

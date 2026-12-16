@@ -596,7 +596,97 @@ def calibrate_channel_thresholds(snapshots, channel):
                     "views/reach alag"}
 
 
-def dashboard_report(posts, snapshots=None, collect_output=None):
+def competitor_compare(posts, competitors_by_channel):
+    """Channel-wise: apne median views vs competitor median
+    views/video. Chhota sample = gap daava nahi, sirf ginati.
+    IG share/like official API se nahi milte — yahan sirf YT
+    views/subscriber tulna hai, woh seema saaf likhi hai."""
+    rows = [p for p in posts or [] if isinstance(p, dict)]
+    comp = competitors_by_channel \
+        if isinstance(competitors_by_channel, dict) else {}
+    out = {}
+    for channel in CHANNELS:
+        own_views = [_post_metrics(p)["views"] for p in rows
+                     if _clean_label(p.get("channel")) == channel]
+        own_views = [v for v in own_views if v is not None]
+        comp_rows = comp.get(channel) \
+            if isinstance(comp.get(channel), list) else []
+        vpv, subs = [], []
+        for r in comp_rows:
+            if not isinstance(r, dict):
+                continue
+            v = _num(r.get("views_per_video"), "count", [],
+                     "views_per_video")
+            if v is None:
+                views = _num(r.get("views"), "count", [], "views")
+                videos = _num(r.get("videos"), "count", [], "videos")
+                if views is not None and videos:
+                    v = views / videos
+            if v is not None:
+                vpv.append(v)
+            sv = _num(r.get("subscribers"), "count", [],
+                      "subscribers")
+            if sv is not None:
+                subs.append(sv)
+        own_med = statistics.median(own_views) if own_views else None
+        comp_med = statistics.median(vpv) if vpv else None
+        enough = len(own_views) >= MIN_SAMPLE and len(vpv) >= 3
+        gap = None
+        if enough and own_med is not None and comp_med:
+            gap = round(comp_med / max(1.0, own_med), 2)
+        out[channel] = {
+            "own_posts_with_views": len(own_views),
+            "own_median_views": own_med,
+            "competitors": len(comp_rows),
+            "competitor_median_views_per_video": comp_med,
+            "competitor_median_subscribers":
+                statistics.median(subs) if subs else None,
+            "gap_ratio_competitor_over_own": gap,
+            "claim_allowed": bool(enough and gap is not None),
+            "note": ("saboot kam — gap daava nahi"
+                     if not enough else
+                     "gap>1 matlab competitor aage; technique "
+                     "seekho, copy nahi"),
+            "ig_limit": "IG competitor share/like official API "
+                        "se nahi milte"}
+    return out
+
+
+def learning_directives(posts):
+    """Post ke baad seekh -> agle script/topic ke saaf nirdesh.
+    Winner format/hook (saboot ho tab) + weakness fix; kam data
+    par khaali directives, jhootha nirdesh nahi. Ye list dynamic
+    prompt ke research segment mein jaati hai."""
+    rows = [p for p in posts or [] if isinstance(p, dict)]
+    directives = []
+    learning = group_learning(rows)
+    for group_key in ("format", "hook"):
+        best, best_med = None, None
+        for label, entry in learning["groups"][group_key].items():
+            if label == "unknown" or not entry.get("claim_allowed"):
+                continue
+            med = (entry.get("views") or {}).get("median")
+            if med is not None and (best_med is None
+                                    or med > best_med):
+                best, best_med = label, med
+        if best:
+            directives.append(
+                f"winner {group_key} '{best}' ka andaaz rakho "
+                f"(median views {best_med:g}), topic naya rakho")
+    for exp in improvement_experiments(detect_weaknesses(rows)):
+        if exp.get("confidence") == "ok":
+            directives.append(
+                f"experiment: {exp['change']} "
+                f"(sirf {exp['variable']} badlo)")
+    return {"directives": directives[:6],
+            "posts_seen": len(rows),
+            "claim_allowed": bool(directives),
+            "status": "IDEA_ONLY", "publishing_permission": False,
+            "note": "kam data par directive nahi banta"}
+
+
+def dashboard_report(posts, snapshots=None, collect_output=None,
+                     competitors_by_channel=None):
     learning = group_learning(posts)
     weaknesses = detect_weaknesses(posts)
     snaps = [s for s in snapshots or [] if isinstance(s, dict)]
@@ -608,6 +698,9 @@ def dashboard_report(posts, snapshots=None, collect_output=None):
         "weaknesses": weaknesses,
         "experiments": improvement_experiments(weaknesses),
         "competitor_inputs": competitor_inputs(collect_output),
+        "competitor_compare": competitor_compare(
+            posts, competitors_by_channel),
+        "learning_directives": learning_directives(posts),
         "thresholds": {ch: calibrate_channel_thresholds(snaps, ch)
                        for ch in CHANNELS},
         "stale_snapshots": sum(1 for s in snaps if s.get("stale")),

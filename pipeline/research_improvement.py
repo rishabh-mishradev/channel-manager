@@ -276,6 +276,19 @@ def _sanitize_trend_row(row: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], 
     if topic is None or topic == "[SCRUBBED]":
         return None, "missing-topic"
     out: Dict[str, Any] = {"source": src.strip(), "topic": topic}
+    derived = _sanitize_text(row.get("derived_topic"),
+                             max_len=MAX_TOPIC_LEN)
+    if derived:
+        out["derived_topic"] = derived
+    for _k in ("views", "likes"):
+        _v = _to_int(row.get(_k))
+        if _v is not None and _v >= 0:
+            out[_k] = _v
+    _vpd = _to_float(row.get("views_per_day"))
+    if _vpd is not None and _vpd >= 0:
+        out["views_per_day"] = _vpd
+    if row.get("niche_channel") in CHANNELS:
+        out["niche_channel"] = row["niche_channel"]
     ch = row.get("channel")
     if isinstance(ch, str) and ch.strip():
         out["channel"] = _sanitize_text(ch, max_len=100)
@@ -329,6 +342,15 @@ def _sanitize_competitor_row(row: Dict[str, Any]) -> Tuple[Optional[Dict[str, An
     cid = row.get("channel_id") or row.get("channelId")
     if isinstance(cid, str) and cid.strip():
         out["channel_id"] = cid.strip()[:64]
+    # Auto-discovered competitor channel row (competitor_engine):
+    # subscribers/views_per_video rakho, warna compare andha rahega.
+    for _k in ("subscribers", "videos"):
+        _v = _to_int(row.get(_k))
+        if _v is not None and _v >= 0:
+            out[_k] = _v
+    _vpv = _to_float(row.get("views_per_video"))
+    if _vpv is not None and _vpv >= 0:
+        out["views_per_video"] = _vpv
     return out, "ok"
 
 
@@ -795,14 +817,25 @@ def _build_experiments(weaknesses: List[Dict[str, Any]]) -> List[Dict[str, Any]]
 
 
 def _candidate_from_trend(channel: str, trend: Dict[str, Any]) -> Tuple[Dict[str, Any], float]:
-    topic = trend["topic"]
-    rel = _channel_relevance(channel, topic)
+    # Derived own-angle topic pehle — competitor title verbatim
+    # candidate nahi banega (copy+improvement, copy nahi).
+    topic = trend.get("derived_topic") or trend["topic"]
+    rel = _channel_relevance(channel, trend["topic"])
+    if trend.get("niche_channel") == channel:
+        rel = max(rel, 0.6)
     evidence = [{
         "type": "trend",
         "ref": f"{trend['source']}:{topic}",
         "relevance": rel,
     }]
     conf = round(0.5 + 0.4 * rel, 3)
+    vpd = trend.get("views_per_day")
+    if isinstance(vpd, (int, float)) and vpd > 0:
+        # Velocity boost seemit: tez badhta trend upar, par
+        # relevance ko hara nahi sakta.
+        import math as _math
+        conf = round(min(0.95, conf + min(
+            0.1, _math.log10(vpd + 1) / 50.0)), 3)
     cand = {
         "topic": topic,
         "status": STATUS_IDEA_ONLY,
@@ -1003,6 +1036,8 @@ def build_research_brief(
         rel = _channel_relevance(channel, r.get("title", ""))
         if r.get("source") == "rishabh-saved":
             rel = max(rel, 0.5)
+        if r.get("subscribers") is not None:
+            rel = max(rel, 0.6)
         if rel > 0.05:
             r["relevance"] = round(rel, 3)
             filtered_comp.append(r)

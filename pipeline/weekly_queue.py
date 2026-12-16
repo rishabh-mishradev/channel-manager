@@ -713,9 +713,36 @@ def pick_seed_topic(channel, kind, week_key, slot, used_keys=None):
     used = used_keys or set()
     for step in range(len(topics)):
         topic = topics[(start + step) % len(topics)]
-        if _topic_key(topic) not in used:
+        if _topic_key(topic) not in used \
+                and not _is_near_duplicate(topic, used):
             return topic
-    return topics[start]
+    # Pool khatm: chup-chaap repeat NAHI — hafta-ankit naya angle.
+    base = topics[start]
+    variant = f"{base} — naya angle {week_key}"
+    n = 2
+    while _topic_key(variant) in used:
+        variant = f"{base} — naya angle {week_key} #{n}"
+        n += 1
+    return variant
+
+
+def _is_near_duplicate(topic, used_keys):
+    """Token-jaccard >=0.85 = same-type repeat (exact match se aage).
+    Used set bada ho toh bhi nightly ek baar ka kaam hai; sirf
+    lambai-milta-julta hissa compare hota hai."""
+    words = set(_topic_key(topic).split())
+    if len(words) < 3:
+        return False
+    for key in used_keys:
+        other = set(key.split())
+        if len(other) < 3:
+            continue
+        if abs(len(other) - len(words)) > 2:
+            continue
+        union = words | other
+        if union and len(words & other) / len(union) >= 0.85:
+            return True
+    return False
 
 
 def _seed_script_title(channel, kind, week_key, slot):
@@ -753,7 +780,7 @@ def _seed_script_title(channel, kind, week_key, slot):
 
 
 def _generate_job(channel, kind, week_key, date_str, slot,
-                  weekday=None, topic=None):
+                  weekday=None, topic=None, used_keys=None):
     """
     Create a job dict in real (bulk3) shape.
     Includes legacy 'kind' field and 'status' for compatibility.
@@ -788,17 +815,36 @@ def _generate_job(channel, kind, week_key, date_str, slot,
     if topic is None:
         topic = pick_seed_topic(channel, kind, week_key, slot)
     extra = {}
+    _used = used_keys or set()
     if (channel, kind) == ("editing", "reels"):
-        fmt_id, fmt_label, fmt_topic = FRAMEWALA_FORMATS[
-            _rotation_index(week_key, slot, len(FRAMEWALA_FORMATS))]
+        # Rotation aage badhao jab tak topic ledger mein na ho —
+        # pehle har ~3 hafte exact topic repeat hota tha.
+        _start = _rotation_index(week_key, slot, len(FRAMEWALA_FORMATS))
+        fmt_id = fmt_label = fmt_topic = None
+        for _step in range(len(FRAMEWALA_FORMATS)):
+            fmt_id, fmt_label, fmt_topic = FRAMEWALA_FORMATS[
+                (_start + _step) % len(FRAMEWALA_FORMATS)]
+            if _topic_key(fmt_topic) not in _used:
+                break
+        else:
+            fmt_topic = f"{fmt_topic} — naya angle {week_key}"
         topic = fmt_topic
         extra = {"format": fmt_id, "format_label": fmt_label,
                  "visual_source": "ai_photo_edit_filter"}
     elif (channel, kind) == ("ramtech", "reels"):
-        occupation, service, problem = RAMTECH_ROTATION[
-            _rotation_index(week_key, slot, len(RAMTECH_ROTATION))]
+        _start = _rotation_index(week_key, slot, len(RAMTECH_ROTATION))
+        occupation = service = problem = None
+        for _step in range(len(RAMTECH_ROTATION)):
+            occupation, service, problem = RAMTECH_ROTATION[
+                (_start + _step) % len(RAMTECH_ROTATION)]
+            _cand = (f"{occupation} ke liye {service} — "
+                     f"problem: {problem}")
+            if _topic_key(_cand) not in _used:
+                break
         topic = (f"{occupation} ke liye {service} — "
                  f"problem: {problem}")
+        if _topic_key(topic) in _used:
+            topic = f"{topic} — naya angle {week_key}"
         extra = {"occupation": occupation, "service": service,
                  "problem": problem,
                  "visual_source": "concept_demo",
@@ -923,7 +969,7 @@ def compute_weekly_plan(state, env=None, now=None):
                                         slot, used_keys)
                 job = _generate_job(channel, kind, week_key, date_str,
                                     slot, weekday=today_weekday,
-                                    topic=topic)
+                                    topic=topic, used_keys=used_keys)
                 plan.append(job)
                 plan_ids.add(candidate_id)
                 used_keys.add(_topic_key(job["topic"]))
@@ -1005,11 +1051,62 @@ def _record_used_topics(state, jobs, ist_now):
                 "seeded_at": ist_now.strftime("%Y-%m-%d"),
             })
             known.add(key)
-    del ledger[:-500]
+    # 10-saal no-repeat: cap 500 (~25 hafte) bahut kam tha.
+    # 6000 cap + purani entries compact (sirf topic/channel) taaki
+    # state JSON phule nahi; seen-check ko sirf topic chahiye.
+    if len(ledger) > 6000:
+        del ledger[:-6000]
+    for entry in ledger[:-500]:
+        if isinstance(entry, dict) and len(entry) > 2:
+            keep = {k: entry[k] for k in ("topic", "channel")
+                    if k in entry}
+            entry.clear()
+            entry.update(keep)
 
 
 # Test-reel/manual seed bhi wahi ledger istemal kare.
 record_used_topics = _record_used_topics
+
+
+def cadence_summary(state, env=None, now=None):
+    """Aaj + is hafte ka cadence hisaab (saboot/log ke liye).
+    FINAL cadence: Som-Shukra roz 3, Shanivaar 4 (song long +
+    IG short derivative), Ravivaar sirf Snap comedy short.
+    Kuch seed nahi karta, sirf ginati deta hai."""
+    ist_now = _ist_now(now)
+    if ist_now is None or not isinstance(state, Mapping):
+        return {"status": "invalid_input"}
+    _env = os.environ if env is None else env
+    flag_on = isinstance(_env, Mapping) \
+        and _env.get(FLAG_NAME, "") == "true"
+    weekday = ist_now.weekday()
+    today_slots = []
+    for (channel, kind), days in sorted(_CADENCE_DAYS.items()):
+        if weekday in days:
+            today_slots.append(f"{channel}/{kind}")
+    existing = _collect_existing(state, ist_now)
+    week = {}
+    for (channel, kind), days in sorted(_CADENCE_DAYS.items()):
+        week[f"{channel}/{kind}"] = {
+            "target": len(days),
+            "existing": existing.get((channel, kind), 0),
+            "days": [_DAY_NAMES[d] for d in days]}
+    total_today = len(today_slots) + (1 if weekday == 5 else 0)
+    return {
+        "status": "ok" if flag_on else "flag_off",
+        "flag": FLAG_NAME, "flag_on": flag_on,
+        "date_ist": ist_now.strftime("%Y-%m-%d"),
+        "weekday": _DAY_NAMES[weekday],
+        "week_key": _iso_week_key(ist_now),
+        "today_slots": today_slots,
+        "today_total_videos": total_today,
+        "today_note": ("Shanivaar: song long + usi se IG short, "
+                       "Snap YT short nahi" if weekday == 5 else
+                       "Ravivaar: sirf Snap comedy short"
+                       if weekday == 6 else "roz kul 3 video"),
+        "week": week,
+        "used_topics_ledger": len(used_topic_keys(state)),
+    }
 
 
 def apply_weekly_plan(state, env=None, now=None):
@@ -1044,6 +1141,11 @@ def apply_weekly_plan(state, env=None, now=None):
         # Backlog din-wise park/re-queue plan khaali ho tab bhi —
         # purane 20 queued seed aaj ke 3 ke alawa nahi chalenge.
         _park_offday_seed_jobs(state, ist_now)
+        try:
+            state["weeklyQueueSummary"] = cadence_summary(
+                state, env, now)
+        except Exception:
+            pass
 
         plan = compute_weekly_plan(state, env, now)
         if not plan:
