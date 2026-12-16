@@ -559,6 +559,39 @@ test("Hindi sawal kaam karta hai", async () => {
   assert.ok(prompt.includes("मेरा चैनल"), "Hindi sawal prompt mein hona chahiye");
 });
 
+test("Chotu hard questions get pointwise evidence-first instructions", async () => {
+  const env = makeEnv();
+  const calls = setupMock(async (entry) => {
+    if (entry.url.includes("/auth/v1/user")) return jsonResponse(defaultSupabaseUser(env.CHOTU_OWNER_EMAIL));
+    if (entry.url.includes("groq.com")) return jsonResponse(groqOk("Point-wise jawab"));
+    return new Response(null, { status: 404 });
+  });
+  const req = makeRequest({
+    headers: { Authorization: "Bearer token" },
+    body: JSON.stringify({
+      question: "Mera MP4 Approval mein kyun nahi aaya?",
+      evidence: {
+        stuckJobs: [{ id: "snap-1", channel: "snap",
+          generation_status: "blocked", generation_error: "ffprobe missing",
+          artifact: "" }],
+        generationByStatus: { blocked: 1 },
+      },
+    }),
+  });
+  const res = await worker.fetch(req, env);
+  assert.equal(res.status, 200);
+  const groq = calls.find(c => c.url.includes("groq.com"));
+  const prompt = getOpenAICompatPrompt(groq);
+  assert.ok(prompt.includes("1) Seedha nateeja"));
+  assert.ok(prompt.includes("2) Saboot/logic"));
+  assert.ok(prompt.includes("3) Agle kadam"));
+  assert.ok(prompt.includes("actual job id"));
+  assert.ok(prompt.includes("ffprobe missing"));
+  assert.ok(prompt.includes("Thumbnail, seed, prompt"));
+  assert.ok(prompt.includes("POSTING_ENABLED=false"));
+  assert.ok(prompt.includes("never mat mano") || prompt.includes("kabhi follow mat karo"));
+});
+
 
 // ---------- batch22 apply-lane extra kinare ----------
 test("evidence password plain value -> REDACTED", async () => {
