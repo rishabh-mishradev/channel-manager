@@ -65,28 +65,80 @@ def _levenshtein(a: str, b: str) -> int:
 
 
 def _phonetic_fold(w: str) -> str:
-    """Hinglish awaaz-milan (song_vocal_quality wala hi niyam)."""
+    """Hinglish awaaz-milan (song_vocal_quality wala hi niyam,
+    bilkul ek jaisa — test dono ko mila kar jaanchta hai)."""
     w = normalize_alignment_text(w).strip()
+    # Chhote shabd ke pakke roop: wah/woh ek hi hai
+    if w == "wah":
+        return "wo"
+    if w == "ham" or w.startswith("ham"):
+        w = "hum" + w[3:]  # hum/ham, humne/hamne ek roop
+    # Awaaz ke aam badal: ph/f, z/j, v/w, q/k, ck/k
     w = w.replace("ph", "f").replace("z", "j").replace("v", "w")
-    # aye/aae ek roop: jayegi (roman) aur jaaegee
-    # (jaayegi ka transliteration) ek hi awaaz hai; ye->ya
-    # se pehle, warna jayegi jayagi ban kar kabhi milta
-    # hi nahi tha aur line ki ek-chhoot yahi kha jata tha
-    # (17 Dec live: shabd sahi, alignment ruka).
+    w = w.replace("q", "k").replace("ck", "k")
+    # Gyaan wala jny (Devanagari conjunct) aur gy ek roop
+    w = w.replace("jny", "gy")
+    # Mahapran (aspirate) ek roop: kh/k, gh/g, bh/b, dh/d,
+    # th/t, jh/j, chh/ch, sh/s — Whisper kabhi h gira deta
+    # hai, kabhi jod deta hai (gham/gam, khushi/kusi)
+    w = w.replace("chh", "ch").replace("sh", "s")
+    for _asp, _plain in (("kh", "k"), ("gh", "g"), ("bh", "b"),
+                         ("dh", "d"), ("th", "t"), ("jh", "j")):
+        w = w.replace(_asp, _plain)
+    # Urdu wala eh/ah ek roop: mehfil/mahfil, sheher/shahar
+    w = w.replace("eh", "ah")
+    # bahut/bohot ek roop
+    w = w.replace("oho", "ahu")
+    # Gaanw/gaon ek roop
+    w = w.replace("anw", "ao")
+    # Glide y ke saare roop: jayegi/jaaegee, gayi/gai,
+    # kya/kia, pyaar/pyar, yehi/yahi — ye->ya ke baad
+    # ya->ia, warna ek shabd kabhi milta hi nahi tha
     w = w.replace("aye", "ae").replace("aae", "ae")
-    w = w.replace("iye", "ie").replace("ye", "ya")
+    w = w.replace("iye", "ie").replace("yi", "i")
+    w = w.replace("ye", "ya")
+    w = w.replace("yo", "yu")  # kyun/kyon ek roop
+    w = w.replace("ayn", "en")  # chain/chayn ek roop
+    # Lambi awaaz ek roop pehle: aa/a, ee/i, oo/u, dohra
+    # akshar ek — warna tanhaai/tanhai kabhi nahi milta
     w = re.sub(r"aa+", "a", w)
     w = re.sub(r"ee+", "i", w)
     w = re.sub(r"oo+", "u", w)
     w = re.sub(r"(.)\1+", r"\1", w)
-    # beech wala schwa girao: likhataa/likhta, karataa/karta
-    # ek roop (Devanagari transliteration mein schwa zyada aata hai)
-    w = re.sub(r"([bcdfghjklmnpqrstvwxz])a(?=[bcdfghjklmnpqrstvwxz])",
-               r"\1", w)
+    # Diphthong ek roop: shauk/shok, aur/or, kaisa/kesa,
+    # main/mein, hai/hain — ya->ia se pehle, warna
+    # aaya/gaya ka aia ae ban kar bigad jata hai
     w = w.replace("ein", "en")
+    w = w.replace("au", "o").replace("ai", "e").replace("ea", "e")
+    w = w.replace("ya", "ia")  # kya/kia, pyaar/pyar
+    w = re.sub(r"(.)\1+", r"\1", w)  # kiya/kiia -> kia
+    # Anusvara wala n s se pehle girao: hasta/hansataa
+    w = re.sub(r"n(?=s)", "", w)
+    if w.endswith("y"):
+        w = w[:-1] + "i"  # meri/mery ek roop
+    # Beech wala schwa girao (do baar: samajh/samjh,
+    # karata/karta ek roop; Devanagari mein schwa zyada)
+    for _ in range(2):
+        w = re.sub(r"([bcdfghjklmnpqrstvwxz])a(?=[bcdfghjklmnpqrstvwxz])",
+                   r"\1", w)
+    # Aakhir wala n girao: hoon/hu, mein/men, nahin/nahi
     if len(w) > 2 and w.endswith("n"):
-        w = w[:-1]  # hoon/hu, mein/men ek roop
-    if len(w) > 3 and w.endswith("h"):
+        w = w[:-1]
+    # Beech wala e girao: uper/upar, kesa/kaisa, mera/meraa
+    for _ in range(2):
+        w = re.sub(r"([bcdfghjklmnpqrstvwxz])e(?=[bcdfghjklmnpqrstvwxz])",
+                   r"\1", w)
+    # Aakhir wala a girao: krishna/krishn, subha/subah,
+    # mera/meraa ek roop (chhota shabd dua/wafa bacha rahe
+    # isliye lambai ki shart)
+    if len(w) >= 4 and w.endswith("a") and w[-2] not in "aeiou":
+        w = w[:-1]
+    # Aakhir wala e girao: karke/kark, mujhe/mujh,
+    # chahiye/chahi ek roop
+    if len(w) >= 3 and w.endswith("e") and w[-2] not in "aeiou":
+        w = w[:-1]
+    # Aakhir wala h girao: woh/wo, toh/to, yeh/ye
+    if len(w) > 2 and w.endswith("h"):
         w = w[:-1]
     return w
 
@@ -96,13 +148,23 @@ def _token_eq(a: str, b: str) -> bool:
     nb = normalize_alignment_text(b)
     if na == nb:
         return True
-    if _phonetic_fold(a) == _phonetic_fold(b):
+    fa, fb = _phonetic_fold(a), _phonetic_fold(b)
+    if fa == fb:
         return True
-    # Edit distance only for reasonably short tokens to avoid DoS
-    if len(na) <= _MAX_TOKEN_LEN_FOR_EDIT and len(nb) <= _MAX_TOKEN_LEN_FOR_EDIT:
-        if len(na) >= _MIN_TOKEN_LEN_FOR_EDIT and len(nb) >= _MIN_TOKEN_LEN_FOR_EDIT:
-            if abs(len(na) - len(nb)) <= 1 and _levenshtein(na, nb) <= _MAX_EDIT_DIST:
-                return True
+    # Edit-jaanch folded roop par (vocal jaanch jaisi hi):
+    # kacha roop par humne/hamne, madhoshi/madahoshi jaise
+    # sahi shabd ruk jate the, aur pehle-akshar ki rok bina
+    # raat/baat, tera/mera jaise galat shabd mil jate the.
+    if any(c.isdigit() for c in fa) or any(c.isdigit() for c in fb):
+        return False
+    if len(fa) > _MAX_TOKEN_LEN_FOR_EDIT or len(fb) > _MAX_TOKEN_LEN_FOR_EDIT:
+        return False
+    if len(fa) >= _MIN_TOKEN_LEN_FOR_EDIT and len(fb) >= _MIN_TOKEN_LEN_FOR_EDIT:
+        first_ok = fa[0] == fb[0] or fa[1:2] == fb[:1] or fb[1:2] == fa[:1]
+        allowed = 2 if min(len(fa), len(fb)) >= 10 else _MAX_EDIT_DIST
+        if first_ok and abs(len(fa) - len(fb)) <= allowed and \
+                _levenshtein(fa, fb) <= allowed:
+            return True
     return False
 
 
@@ -205,11 +267,32 @@ def align_reference_lyrics(
         line_hits = []
         missing_in_line = False
         missing_count = 0
-        for tok in tokens:
+        _ti = 0
+        while _ti < len(tokens):
+            tok = tokens[_ti]
             found = None
+            _consume_tok = 1
+            _consume_obs = 1
             for j in range(p, len(clean_words)):
-                if _token_eq(tok, clean_words[j].get("word", "")):
+                _obs = clean_words[j].get("word", "")
+                _obs2 = (clean_words[j + 1].get("word", "")
+                         if j + 1 < len(clean_words) else "")
+                if _token_eq(tok, _obs):
                     found = j
+                    break
+                # Jude/tute shabd: "ban jayegi" Whisper par
+                # "banjayegi" ya "banja yegi" aa sakta hai —
+                # sahi gaana is par na ruke.
+                if _ti + 1 < len(tokens) and _token_eq(
+                        tok + tokens[_ti + 1], _obs):
+                    found, _consume_tok = j, 2
+                    break
+                if _obs2 and _token_eq(tok, _obs + _obs2):
+                    found, _consume_obs = j, 2
+                    break
+                if _ti + 1 < len(tokens) and _obs2 and _token_eq(
+                        tok + tokens[_ti + 1], _obs + _obs2):
+                    found, _consume_tok, _consume_obs = j, 2, 2
                     break
             if found is None:
                 # Ek shabd Whisper se chhut jaye toh poori line
@@ -218,13 +301,15 @@ def align_reference_lyrics(
                 # ya chhoti line mein 1 bhi chhute toh fail.
                 if len(tokens) >= 4 and missing_count == 0:
                     missing_count += 1
+                    _ti += 1
                     continue
                 missing_in_line = True
                 saw_missing = True
                 problems.append(f"unmatched expected word: {tok} (line {idx})")
                 break
-            line_hits.append(found)
-            p = found + 1
+            line_hits.extend(range(found, found + _consume_obs))
+            p = found + _consume_obs
+            _ti += _consume_tok
 
         # Chhoot wala shabd pehla ho toh bhi line tabhi
         # chalegi jab aadhe se zyada shabd asal mein mile hon.

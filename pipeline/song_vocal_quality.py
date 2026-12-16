@@ -279,31 +279,84 @@ def _normalize_word(w: str) -> str:
 
 
 def _phonetic_fold(w: str) -> str:
-    """Hinglish awaaz-milan: Whisper roman transcript ki aam
-    spelling-badal (jarurat/zaroorat, bayaan/bayan, yehi/yahi,
-    shok/shock) ek roop mein. Sirf milan ke liye, asal shabd
-    kabhi nahi badalta."""
+    """Hinglish awaaz-milan: Whisper transcript ki har aam
+    spelling-badal ek roop mein — aaj jayegi, kal koi aur
+    shabd, isliye niyam poora hai, ek-shabd wala fix nahi
+    (17 Dec Rishabh aadesh). Sirf milan ke liye, asal shabd
+    kabhi nahi badalta. song_lyric_alignment wala fold bhi
+    bilkul yahi hai, test dono ko mila kar jaanchta hai."""
     w = _normalize_word(w)
+    # Chhote shabd ke pakke roop: wah/woh ek hi hai
+    if w == "wah":
+        return "wo"
+    if w == "ham" or w.startswith("ham"):
+        w = "hum" + w[3:]  # hum/ham, humne/hamne ek roop
+    # Awaaz ke aam badal: ph/f, z/j, v/w, q/k, ck/k
     w = w.replace("ph", "f").replace("z", "j").replace("v", "w")
-    # aye/aae ek roop: jayegi (roman) aur jaaegee
-    # (jaayegi ka transliteration) ek hi awaaz hai; ye->ya
-    # se pehle, warna jayegi jayagi ban kar kabhi milta
-    # hi nahi tha aur line ki ek-chhoot yahi kha jata tha
-    # (17 Dec live: shabd sahi, alignment ruka).
+    w = w.replace("q", "k").replace("ck", "k")
+    # Gyaan wala jny (Devanagari conjunct) aur gy ek roop
+    w = w.replace("jny", "gy")
+    # Mahapran (aspirate) ek roop: kh/k, gh/g, bh/b, dh/d,
+    # th/t, jh/j, chh/ch, sh/s — Whisper kabhi h gira deta
+    # hai, kabhi jod deta hai (gham/gam, khushi/kusi)
+    w = w.replace("chh", "ch").replace("sh", "s")
+    for _asp, _plain in (("kh", "k"), ("gh", "g"), ("bh", "b"),
+                         ("dh", "d"), ("th", "t"), ("jh", "j")):
+        w = w.replace(_asp, _plain)
+    # Urdu wala eh/ah ek roop: mehfil/mahfil, sheher/shahar
+    w = w.replace("eh", "ah")
+    # bahut/bohot ek roop
+    w = w.replace("oho", "ahu")
+    # Gaanw/gaon ek roop
+    w = w.replace("anw", "ao")
+    # Glide y ke saare roop: jayegi/jaaegee, gayi/gai,
+    # kya/kia, pyaar/pyar, yehi/yahi — ye->ya ke baad
+    # ya->ia, warna ek shabd kabhi milta hi nahi tha
     w = w.replace("aye", "ae").replace("aae", "ae")
-    w = w.replace("iye", "ie").replace("ye", "ya")
+    w = w.replace("iye", "ie").replace("yi", "i")
+    w = w.replace("ye", "ya")
+    w = w.replace("yo", "yu")  # kyun/kyon ek roop
+    w = w.replace("ayn", "en")  # chain/chayn ek roop
+    # Lambi awaaz ek roop pehle: aa/a, ee/i, oo/u, dohra
+    # akshar ek — warna tanhaai/tanhai kabhi nahi milta
     w = re.sub(r"aa+", "a", w)
     w = re.sub(r"ee+", "i", w)
     w = re.sub(r"oo+", "u", w)
     w = re.sub(r"(.)\1+", r"\1", w)
-    # beech wala schwa girao: likhataa/likhta, karataa/karta
-    # ek roop (Devanagari transliteration mein schwa zyada aata hai)
-    w = re.sub(r"([bcdfghjklmnpqrstvwxz])a(?=[bcdfghjklmnpqrstvwxz])",
-               r"\1", w)
+    # Diphthong ek roop: shauk/shok, aur/or, kaisa/kesa,
+    # main/mein, hai/hain — ya->ia se pehle, warna
+    # aaya/gaya ka aia ae ban kar bigad jata hai
     w = w.replace("ein", "en")
+    w = w.replace("au", "o").replace("ai", "e").replace("ea", "e")
+    w = w.replace("ya", "ia")  # kya/kia, pyaar/pyar
+    w = re.sub(r"(.)\1+", r"\1", w)  # kiya/kiia -> kia
+    # Anusvara wala n s se pehle girao: hasta/hansataa
+    w = re.sub(r"n(?=s)", "", w)
+    if w.endswith("y"):
+        w = w[:-1] + "i"  # meri/mery ek roop
+    # Beech wala schwa girao (do baar: samajh/samjh,
+    # karata/karta ek roop; Devanagari mein schwa zyada)
+    for _ in range(2):
+        w = re.sub(r"([bcdfghjklmnpqrstvwxz])a(?=[bcdfghjklmnpqrstvwxz])",
+                   r"\1", w)
+    # Aakhir wala n girao: hoon/hu, mein/men, nahin/nahi
     if len(w) > 2 and w.endswith("n"):
-        w = w[:-1]  # hoon/hu, mein/men ek roop  # double letter -> ek
-    if len(w) > 3 and w.endswith("h"):
+        w = w[:-1]
+    # Beech wala e girao: uper/upar, kesa/kaisa, mera/meraa
+    for _ in range(2):
+        w = re.sub(r"([bcdfghjklmnpqrstvwxz])e(?=[bcdfghjklmnpqrstvwxz])",
+                   r"\1", w)
+    # Aakhir wala a girao: krishna/krishn, subha/subah,
+    # mera/meraa ek roop (chhota shabd dua/wafa bacha rahe
+    # isliye lambai ki shart)
+    if len(w) >= 4 and w.endswith("a") and w[-2] not in "aeiou":
+        w = w[:-1]
+    # Aakhir wala e girao: karke/kark, mujhe/mujh,
+    # chahiye/chahi ek roop
+    if len(w) >= 3 and w.endswith("e") and w[-2] not in "aeiou":
+        w = w[:-1]
+    # Aakhir wala h girao: woh/wo, toh/to, yeh/ye
+    if len(w) > 2 and w.endswith("h"):
         w = w[:-1]
     return w
 
@@ -369,17 +422,60 @@ def _lyric_match(expected_lines: List[str], words: List[Dict[str, Any]]) -> Dict
     # wala shabd bhi ginna hai — gaya hua Hinglish Whisper par
     # spelling badal kar aata hai, sahi gaana fail ho jata tha.
     _n, _m = len(expected_words), len(observed_words)
+    # Jude/tute shabd bhi milen: Whisper "ban jayegi" ko
+    # "banjayegi" ya "banja yegi" likh sakta hai — sahi
+    # gaana is par na ruke.
+    def _merge_match(_i, _j):
+        return _i + 1 < _n and _token_match(
+            expected_words[_i] + expected_words[_i + 1],
+            observed_words[_j])
+
+    def _pair_match(_i, _j):
+        return _i + 1 < _n and _j + 1 < _m and _token_match(
+            expected_words[_i] + expected_words[_i + 1],
+            observed_words[_j] + observed_words[_j + 1])
+
+    def _split_match(_i, _j):
+        return _j + 1 < _m and _token_match(
+            expected_words[_i],
+            observed_words[_j] + observed_words[_j + 1])
+
     _dp = [[0] * (_m + 1) for _ in range(_n + 1)]
     for _i in range(_n - 1, -1, -1):
         for _j in range(_m - 1, -1, -1):
+            _best = max(_dp[_i + 1][_j], _dp[_i][_j + 1])
             if _token_match(expected_words[_i], observed_words[_j]):
-                _dp[_i][_j] = _dp[_i + 1][_j + 1] + 1
-            else:
-                _dp[_i][_j] = max(_dp[_i + 1][_j], _dp[_i][_j + 1])
+                _best = max(_best, _dp[_i + 1][_j + 1] + 1)
+            if _merge_match(_i, _j):
+                _best = max(_best, _dp[_i + 2][_j + 1] + 2)
+            if _split_match(_i, _j):
+                _best = max(_best, _dp[_i + 1][_j + 2] + 1)
+            if _pair_match(_i, _j):
+                _best = max(_best, _dp[_i + 2][_j + 2] + 2)
+            _dp[_i][_j] = _best
     matched_expected_indices = set()
     _i = _j = 0
     while _i < _n and _j < _m:
-        if _token_match(expected_words[_i], observed_words[_j]) and \
+        if _merge_match(_i, _j) and \
+                _dp[_i][_j] == _dp[_i + 2][_j + 1] + 2:
+            matched_expected_indices.update((_i, _i + 1))
+            _i += 2
+            _j += 1
+        elif _pair_match(_i, _j) and \
+                _dp[_i][_j] == _dp[_i + 2][_j + 2] + 2 and \
+                not (_token_match(expected_words[_i], observed_words[_j])
+                     and _dp[_i][_j] == _dp[_i + 1][_j + 1] + 1):
+            matched_expected_indices.update((_i, _i + 1))
+            _i += 2
+            _j += 2
+        elif _split_match(_i, _j) and \
+                _dp[_i][_j] == _dp[_i + 1][_j + 2] + 1 and \
+                not (_token_match(expected_words[_i], observed_words[_j])
+                     and _dp[_i][_j] == _dp[_i + 1][_j + 1] + 1):
+            matched_expected_indices.add(_i)
+            _i += 1
+            _j += 2
+        elif _token_match(expected_words[_i], observed_words[_j]) and \
                 _dp[_i][_j] == _dp[_i + 1][_j + 1] + 1:
             matched_expected_indices.add(_i)
             _i += 1
