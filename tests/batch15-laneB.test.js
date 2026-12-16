@@ -187,7 +187,9 @@ check("MED-11 terminal job duplicate nahi, regenerate sakht true, QAFailed allow
   t.getDb().generation_jobs.push({ id: "jqa", post_id: post2.id, generation_kind: "reel",
     generation_status: "qa_failed", generation_lifecycle: "qa_failed" });
   const fresh = t.queueGeneration(post2.id, "reel", { prompt: false });
-  assert.ok(fresh.id !== "jqa", "QAFailed terminal nahi, dobara allowed");
+  assert.strictEqual(fresh.id, "jqa", "QAFailed retry purane job ko reuse kare");
+  assert.strictEqual(fresh.generation_status, "queued", "QAFailed retry queued ho");
+  assert.strictEqual(fresh.generation_error, "", "purani generation error active field se saaf ho");
 });
 
 /* LOW-13 */
