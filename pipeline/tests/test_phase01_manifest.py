@@ -5,7 +5,7 @@ import channel_manifest as cm
 def test_manifest_one_source():
     m = cm.load_manifest()
     assert set(m["channels"]) == {"snap", "editing", "ramtech"}
-    assert m["weekly"] == {"short_masters": 20, "long_song": 1}
+    assert m["weekly"] == {"short_masters": 19, "long_song": 1}
     assert cm.nightly_quota({})["total"] == 7
 
 def test_posting_rule_16_tak_band_baad_final_ok():

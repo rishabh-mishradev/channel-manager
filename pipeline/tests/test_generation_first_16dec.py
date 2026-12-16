@@ -17,7 +17,7 @@ import generation_jobs
 
 
 class TestWeeklySeedTopic(unittest.TestCase):
-    def test_quota_6_6_8(self):
+    def test_quota_cadence_16dec(self):
         self.assertEqual(weekly_queue._WEEKLY_TARGETS["editing"],
                          {"reels": 6})
         self.assertEqual(weekly_queue._WEEKLY_TARGETS["ramtech"],
@@ -28,13 +28,35 @@ class TestWeeklySeedTopic(unittest.TestCase):
     def test_seed_has_real_rotating_topic(self):
         plan = weekly_queue.compute_weekly_plan(
             {"posts": []}, {"WEEKLY_QUEUE_ENABLED": "true"})
-        self.assertEqual(len(plan), 20)  # 8 + 6 + 6
+        self.assertEqual(len(plan), 20)  # Snap 7 short+1 long, baaki 6+6
         for job in plan:
             self.assertTrue(job["topic"].strip(), job["id"])
             self.assertNotIn("SEED PENDING", job["topic"])
         editing_topics = [j["topic"] for j in plan
                           if j["channel"] == "editing"]
         self.assertEqual(len(set(editing_topics)), 6)
+
+
+class TestCadenceDays16Dec(unittest.TestCase):
+    """Rishabh 16 Dec 11:38: 6-wale har din ek + ek din chhutti;
+    Snap har din short, ek din short + song long."""
+
+    def test_cadence_days(self):
+        plan = weekly_queue.compute_weekly_plan(
+            {"posts": []}, {"WEEKLY_QUEUE_ENABLED": "true"})
+        snap_short = [j for j in plan if j["channel"] == "snap"
+                      and j["kind"] in ("shayari", "comedy")]
+        self.assertEqual(len(snap_short), 7)
+        self.assertEqual(
+            sorted(j["scheduled_weekday"] for j in snap_short),
+            [0, 1, 2, 3, 4, 5, 6])  # har din ek short
+        song = [j for j in plan if j["kind"] == "song_master"]
+        self.assertEqual(len(song), 1)
+        self.assertEqual(song[0]["scheduled_weekday"], 6)  # Ravivaar
+        for ch in ("editing", "ramtech"):
+            days = sorted(j["scheduled_weekday"] for j in plan
+                          if j["channel"] == ch)
+            self.assertEqual(days, [0, 1, 2, 3, 4, 5], ch)  # Sun rest
 
 
 class TestPlaceholderNeverRenders(unittest.TestCase):

@@ -202,3 +202,10 @@ phase6 = 89 pass. Koi post/push/deploy nahi kiya.
 **Dhyaan:** overlay zip (`channel-manager-overlay-16dec.zip`)
 is fix se PEHLE bani thi — push se pehle zip dobara banani hogi
 taaki ye 6 file bhi jaayein, warna weekly flag phir kagaz rahega.
+
+## Cadence sudhaar (Rishabh, 16 Dec 11:38 IST)
+- RamTech: total hafte mein 6 video — har din ek, ek din chhutti (Ravivaar rest).
+- FrameWala: total hafte mein 6 video — har din ek, Ravivaar rest.
+- SnapBakchod: har din ek short (7/week: 3 shayari Som/Budh/Shukra + 4 comedy Mangal/Guru/Shani/Ravi) aur Ravivaar ko short ke saath song long video bhi extra.
+- Kul short masters 19/week (7+6+6) + 1 song long; song teaser long se nikla derivative hai, alag short master nahi.
+- Seed job mein scheduled_weekday/scheduled_day aata hai. Posting taale band: POSTING_ENABLED=false, POSTING_NOT_BEFORE=2026-12-17.

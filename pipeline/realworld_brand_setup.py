@@ -74,7 +74,7 @@ CHANNELS = {
         "cta": "NOT_VERIFIED",
         "content_pillars": ["Comedy", "Shayari", "Songs", "Student life"],
         "posting_frequency_proposal": (
-            "NOT_VERIFIED (weekly cadence: 20 shorts + 1 song)"),
+            "NOT_VERIFIED (weekly cadence: 19 shorts + 1 song long)"),
         "rights_notes": "NOT_VERIFIED — owner must confirm rights/permissions.",
         "brand_colors": ["#FF8C00", "#FFA500", "#4B0082"],
         "fonts": ["Montserrat", "Poppins"],
@@ -86,7 +86,7 @@ CHANNELS = {
         "cta": "NOT_VERIFIED",
         "content_pillars": ["Website demos", "App demos", "Business software demos"],
         "posting_frequency_proposal": (
-            "NOT_VERIFIED (weekly cadence: 20 shorts + 1 song)"),
+            "NOT_VERIFIED (weekly cadence: 19 shorts + 1 song long)"),
         "rights_notes": "NOT_VERIFIED — no client results claimed; owner must confirm.",
         "brand_colors": ["#0b1020", "#35d0ba", "#FFFFFF"],
         "fonts": ["Roboto", "Lato"],
@@ -98,7 +98,7 @@ CHANNELS = {
         "cta": "NOT_VERIFIED",
         "content_pillars": ["Editing", "Before/After"],
         "posting_frequency_proposal": (
-            "NOT_VERIFIED (weekly cadence: 20 shorts + 1 song)"),
+            "NOT_VERIFIED (weekly cadence: 19 shorts + 1 song long)"),
         "rights_notes": "NOT_VERIFIED — owner must confirm rights.",
         "brand_colors": ["#2d2d2d", "#ff69b4", "#FFFFFF"],
         "fonts": ["Inter", "Playfair Display"],

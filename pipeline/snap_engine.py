@@ -3,7 +3,7 @@
 Visual modes alag-alag: real photo (shayari/song — painting BAN
 barkarar), 2D comedy, two-character dialogue, typography, shayari,
 song. Comedy engines alag. No-repeat: last 60 ka script/visual/audio
-signature dobara nahi. Capacity: Snap 8 short/week (3 shayari+4 comedy+1 teaser) + 1 long/week.
+signature dobara nahi. Capacity: Snap 7 short/week (har din ek: 3 shayari+4 comedy) + 1 song long/week (Sunday short ke saath extra).
 System hi banata hai, haath se reel nahi.
 """
 from collections.abc import Mapping

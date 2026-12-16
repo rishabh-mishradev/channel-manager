@@ -14,7 +14,7 @@ def test_framewala_quota():
         assert m["distribution"] == "per_platform_separate"
         assert m["weekly"]["reels_per_platform"] == 6
         assert cm.destinations({"channel": ch, "platform": "youtube"})["ok"]
-    assert cm.weekly_counts() == {"short_masters": 20, "long_song": 1}
+    assert cm.weekly_counts() == {"short_masters": 19, "long_song": 1}
     # posting taala waisa hi band
     assert not cm.posting_allowed("2026-12-15", {"POSTING_ENABLED": "true"})[0]
 

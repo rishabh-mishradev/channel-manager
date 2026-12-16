@@ -18,7 +18,7 @@ def test_snap_weekly_8():
     assert snap_engine.WEEKLY_REELS == 8
     assert snap_engine.WEEKLY_LONG == 1
     assert snap_engine.weekly_capacity()["reels_per_week"] == 8
-    assert cm.weekly_counts() == {"short_masters": 20, "long_song": 1}
+    assert cm.weekly_counts() == {"short_masters": 19, "long_song": 1}
 
 def test_faisla_15dec_quota_block_hata():
     for ch in ("editing", "ramtech"):

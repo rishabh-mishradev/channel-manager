@@ -52,11 +52,30 @@ from collections.abc import Mapping
 FLAG_NAME = "WEEKLY_QUEUE_ENABLED"
 
 # Internal canonical targets (immutable by convention, never exposed)
+# Cadence sudhaar (Rishabh, 16 Dec 11:38 IST): RamTech/FrameWala
+# total hafte mein 6 video — har din ek, ek din chhutti (Sunday rest).
+# SnapBakchod har din ek short (7/week: 3 shayari + 4 comedy) aur
+# hafte mein ek din (Sunday) short ke saath song long video bhi.
 _WEEKLY_TARGETS = {
     "snap": {"shayari": 3, "comedy": 4, "song_master": 1},
     "editing": {"reels": 6},
     "ramtech": {"reels": 6},
 }
+
+# Din-wise cadence: weekday 0=Somvaar ... 6=Ravivaar. Slot kram se
+# din milta hai; 6-wale channel Ravivaar rest, Snap ka song Ravivaar
+# wale short ke saath extra long hai (short ki jagah nahi).
+_CADENCE_DAYS = {
+    ("snap", "shayari"): (0, 2, 4),
+    ("snap", "comedy"): (1, 3, 5, 6),
+    ("snap", "song_master"): (6,),
+    ("editing", "reels"): (0, 1, 2, 3, 4, 5),
+    ("ramtech", "reels"): (0, 1, 2, 3, 4, 5),
+}
+_DAY_NAMES = ("somvaar", "mangalvaar", "budhvaar", "guruvaar",
+              "shukravaar", "shanivaar", "ravivaar")
+WEEKLY_CADENCE_DAYS = {f"{c}/{k}": list(v)
+                       for (c, k), v in _CADENCE_DAYS.items()}
 
 _SONG_DERIVATIVES = ("song_teaser_ig", "song_long_yt")
 
@@ -534,7 +553,11 @@ def _generate_job(channel, kind, week_key, date_str, slot):
     _topics = _SEED_TOPICS.get((channel, kind)) or ("",)
     _week_no = int(week_key[-2:]) if week_key[-2:].isdigit() else 0
     topic = _topics[(_week_no + slot) % len(_topics)]
+    _days = _CADENCE_DAYS.get((channel, kind), (0,))
+    _weekday = _days[slot % len(_days)]
     return {
+        "scheduled_weekday": _weekday,
+        "scheduled_day": _DAY_NAMES[_weekday],
         "id": base_id,
         "title": title,
         "topic": topic,

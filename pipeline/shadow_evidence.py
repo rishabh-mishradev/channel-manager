@@ -4,7 +4,7 @@
 
 Pure offline: network/file-write/secret/posting nahi.
 publishing_permission hamesha False. Cadence WEEKLY hai:
-20 short/week + 1 song/week (daily nahi).
+19 short/week (Snap 7 + FrameWala 6 + RamTech 6) + 1 song long/week.
 shadow_run.run_shadow ke upar: hash-chain evidence, daily owner
 report, pass/fail kasauti, quota simulation, approval-player saboot.
 """
@@ -504,7 +504,7 @@ def evaluate_pass_fail(chain, totals, repeats, posting_attempts,
         problems += v["problems"]
     if len(blocks) != 7:
         problems.append(f"din {len(blocks)} != 7")
-    expected = {"short_masters": 20, "long_song": 1}
+    expected = {"short_masters": 19, "long_song": 1}
     if weekly_counts is not None:
         try:
             expected = weekly_counts()
@@ -616,7 +616,7 @@ def evaluate_pass_fail(chain, totals, repeats, posting_attempts,
     ready = [x for x in items if isinstance(x, dict)
              and isinstance(x.get("status"), str)
              and x["status"].lower() == "ready"]
-    if len(ready) < expected.get("short_masters", 20) + expected.get("long_song", 1):
+    if len(ready) < expected.get("short_masters", 19) + expected.get("long_song", 1):
         problems.append(f"approval ready {len(ready)} < weekly total")
     missing = [check_approval_proof(x)[1] for x in ready
                if not check_approval_proof(x)[0]]
@@ -642,7 +642,7 @@ def evaluate_pass_fail(chain, totals, repeats, posting_attempts,
             "ready_for_owner_final_ok": verdict == "PASS",
             "publishing_permission": False,
             "posting_opening_conditions": [
-                "7/7 din PASS", "weekly 20 short + 1 song",
+                "7/7 din PASS", "weekly 19 short + 1 song long",
                 "repeat 0", "posting_attempts 0",
                 "har ready item approval-player saboot",
                 "hash chain valid",

@@ -146,7 +146,7 @@ def channel_production_plan(state=None, seed_prefix="phase-d",
     """Phase D: teeno channel ka production plan (IDEA, post nahi).
 
     counts na mile toh weekly_queue ke asal weekly target:
-    snap 3 shayari+4 comedy+1 song master=8, editing 6, ramtech 6.
+    snap 7 short (3 shayari+4 comedy, har din ek)+1 song long, editing 6, ramtech 6 (Sunday rest).
     State se snap history + effect ledger padha jata hai (badla nahi
     jata); kharab state par bhi plan banta hai, history khaali maankar.
     """

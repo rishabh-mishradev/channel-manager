@@ -17,7 +17,7 @@ def test_posting_override_band():
 
 def test_manifest_counts_ek_sach():
     assert cm.weekly_counts() == cm.MANIFEST["weekly"] == \
-        {"short_masters": 20, "long_song": 1}
+        {"short_masters": 19, "long_song": 1}
     q = cm.nightly_quota({})
     assert q["per_channel"] == {"snap":3,"editing":2,"ramtech":2}
     assert q["total"] == 7

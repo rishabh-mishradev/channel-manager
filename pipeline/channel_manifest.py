@@ -16,7 +16,7 @@ MANIFEST = {
     "version": 1,
     "posting": {"enabled_default": False, "not_before": "2026-12-17",
                 "rule": "16 Dec tak band, 16 ke baad final OK par chalu"},
-    "weekly": {"short_masters": 20, "long_song": 1},
+    "weekly": {"short_masters": 19, "long_song": 1},  # Snap 7 short + FrameWala 6 + RamTech 6; song long extra (16 Dec cadence)
     "channels": {
         "snap": {"name": "SnapBakchod", "handle": "@snapbakchod",
                  "weekly": {"shayari": 3, "comedy": 4, "song_teaser_ig": 1,
@@ -57,7 +57,9 @@ MANIFEST = {
     },
 }
 CHANNELS = tuple(MANIFEST["channels"])
-_FROZEN_WEEKLY = {"snap": {"shayari": 3, "comedy": 4, "song_teaser_ig": 1, "song_long_yt": 1}, "editing": {"reels": 6}, "ramtech": {"reels": 6}}
+# Snap: 7 short (3 shayari+4 comedy) + 1 song long; teaser long se
+# nikla derivative hai, alag short master nahi. Baaki 6-6, Sunday rest.
+_FROZEN_WEEKLY = {"snap": {"shayari": 3, "comedy": 4, "song_long_yt": 1}, "editing": {"reels": 6}, "ramtech": {"reels": 6}}
 IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30),
                         "Asia/Kolkata")
 

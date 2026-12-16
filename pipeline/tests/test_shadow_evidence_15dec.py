@@ -62,17 +62,17 @@ class ShadowEvidenceProbe(unittest.TestCase):
         check("approval truthy reject", not E.check_approval_proof({"player_checked": 1, "fingerprint": sha})[0])
         check("approval fp reject", not E.check_approval_proof({"player_checked": True, "fingerprint": "xyz"})[0])
         items = [{"status":"ready","player_checked":True,
-                  "fingerprint":format(i, "064x")} for i in range(21)]
-        ok = E.evaluate_pass_fail(c, {"short":20,"long_song":1}, 0, 0, items)
-        check("pass weekly 20+1", ok["verdict"] == "PASS" and ok["ready_for_owner_final_ok"])
+                  "fingerprint":format(i, "064x")} for i in range(20)]
+        ok = E.evaluate_pass_fail(c, {"short":19,"long_song":1}, 0, 0, items)
+        check("pass weekly 19+1", ok["verdict"] == "PASS" and ok["ready_for_owner_final_ok"])
         check("permission hamesha False", ok["publishing_permission"] is False)
         bad = E.evaluate_pass_fail(c, {"short":140,"long_song":7}, 0, 0, items)
         check("daily cadence galat FAIL", bad["verdict"] == "FAIL")
-        bad2 = E.evaluate_pass_fail(c, {"short":20,"long_song":1}, 1, 0, items)
+        bad2 = E.evaluate_pass_fail(c, {"short":19,"long_song":1}, 1, 0, items)
         check("repeat FAIL", bad2["verdict"] == "FAIL")
-        bad3 = E.evaluate_pass_fail(c, {"short":20,"long_song":1}, 0, 1, items)
+        bad3 = E.evaluate_pass_fail(c, {"short":19,"long_song":1}, 0, 1, items)
         check("posting attempt FAIL", bad3["verdict"] == "FAIL")
-        bad4 = E.evaluate_pass_fail(c, {"short":20,"long_song":1}, 0, 0, [{"status":"ready"}])
+        bad4 = E.evaluate_pass_fail(c, {"short":19,"long_song":1}, 0, 0, [{"status":"ready"}])
         check("approval missing FAIL", bad4["verdict"] == "FAIL")
         check("daily report", "Posting attempts: 0" in E.daily_report(c.blocks[0]))
         check("final report", "Publishing permission: False" in E.final_report(c, ok))

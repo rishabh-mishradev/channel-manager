@@ -8,13 +8,13 @@
 const CHANNELS = {
  snap: { name:"SnapBakchod", icon:"", yt:"@snapbakchod", insta:"SnapBakchod page",
  content:"Personal space: shayari (system), random bakchodi/comedy-situation (channel wale andaaz), har hafte 1 gaana (Rishabh ki voice), apni video Rishabh khud dalega",
- ytCadence:"Shayari har 2 din (hafte mein 3) + beech wale din random bakchodi + hafte mein 1 gaana", instaCadence:"7 din post + hafte mein 1-2 reel (YouTube wali ya Insta-special alag)", target:11, longTarget:4, longCadence:"Mahine mein 4 long video (monetize ke liye)" },
+ ytCadence:"Har din ek short (hafte mein 7: 3 shayari + 4 bakchodi) + Ravivaar ko short ke saath song long video bhi", instaCadence:"7 din post + hafte mein 1-2 reel (YouTube wali ya Insta-special alag)", target:11, longTarget:4, longCadence:"Mahine mein 4 long video (monetize ke liye)" },
  ramtech: { name:"RamTech Labs", icon:"", yt:"RamTech Labs channel", insta:"RamTech Labs page",
  content:"Professional: website/app/QR-ordering/booking/billing/CRM/lab software, NFC review card, SEO — Tab ki site ke asal project demo (cafe, guest house, lab, Bagga Pay, B2B)",
- ytCadence:"Hafte mein kam se kam 5 reel (YouTube)", instaCadence:"Hafte mein kam se kam 5 reel (Instagram, alag se)", target:10, longTarget:4, longCadence:"Mahine mein 4 long video (monetize ke liye)" },
+ ytCadence:"Hafte mein total 6 video, har din ek, Ravivaar chhutti", instaCadence:"Wahi 6 video Instagram par bhi", target:10, longTarget:4, longCadence:"Mahine mein 4 long video (monetize ke liye)" },
  editing: { name:"FrameWala", icon:"", yt:"FrameWala", insta:"@framewala.editing",
  content:"Wedding/portrait editing, pehle-baad, natural portrait, editing software jankari, photo-related reel — bade creator analyse karke apne tarike se, alag-alag shot",
- ytCadence:"YouTube reel + post (alag shot, bade creator ke andaaz se seekh kar)", instaCadence:"Instagram reel + post (dono jagah alag)", target:7, longTarget:4, longCadence:"Mahine mein 4 long video (monetize ke liye)" },
+ ytCadence:"Hafte mein total 6 video, har din ek, Ravivaar chhutti", instaCadence:"Wahi 6 video Instagram par bhi", target:7, longTarget:4, longCadence:"Mahine mein 4 long video (monetize ke liye)" },
 };
 /* PAKKA HISAAB (Rishabh, 13 Dec 2026) — system ka roz/hafte ka kaam.
  SnapBakchod: shayari har 2 din = hafte mein 3 (system banayega, dalega);
@@ -32,9 +32,9 @@ const CHANNELS = {
  Sab channel: roz analysis, bade creator analyse, agli reel/post manage,
  title/tags/description/caption/Insta formality — sab system karega. */
 const WEEKLY_HISAAB = {
- snap: { shayari:3, bakchodi:"shayari wale din chhod kar baaki din", gaana:1, instaPost:7, instaReel:"1-2" },
- ramtech: { ytReel:5, instaReel:5 },
- editing: { yt:"reel + post", insta:"reel + post" },
+ snap: { short:7, shayari:3, bakchodi:4, gaanaLong:1, cadence:"har din ek short, Ravivaar short + song long" },
+ ramtech: { video:6, cadence:"har din ek, Ravivaar chhutti" },
+ editing: { video:6, cadence:"har din ek, Ravivaar chhutti" },
  sabChannel: ["Roz analysis (views/retention/share/save/comment)","Bade creator analyse — hook/style seekh kar apne tarike se","Agli reel/post ka plan + schedule","Title, tags, description, caption, hashtag — sab formality system"],
 };
 /* Long video pipeline — shorts subscriber laayenge, monetize long video se hoga.
