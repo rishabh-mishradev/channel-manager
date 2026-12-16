@@ -426,19 +426,22 @@ def _run_song(item, out_dir, env):
     payload = rf.ace_payload(
         lines, bpm=item.get("bpm"), duration=item.get("duration"),
         style=item.get("style") or item.get("ace_style"), env=env)
-    route = str(env.get("ACE_ROUTE") or item.get("ace_route")
-                or "auto").strip().lower()
-    if route not in ("auto", "kaggle", "official", "fallback"):
+    # HF ZeroGPU quota exhausted (16 Dec): no configured route or
+    # legacy "auto" value may silently fall through to Hugging Face.
+    # A direct caller with no ACE_ROUTE is Kaggle-only by default.
+    route = str(env.get("ACE_ROUTE") or "kaggle").strip().lower()
+    if route == "auto":
+        route = "kaggle"
+    if route not in ("kaggle", "official", "fallback"):
         return _blocked(f"ACE_ROUTE samajh nahi aaya: {route!r} — "
-                        "auto/kaggle/official/fallback mein se do")
+                        "kaggle/official/fallback mein se do")
     hf_ok = bool(env.get("HF_TOKEN")) or env.get("ACE_ANONYMOUS") == "true"
-    # Faisla 15 Dec 2026: Kaggle pehle, HuggingFace backup.
-    # auto = Kaggle -> HF official -> HF fallback.
-    # Explicit route par sirf wahi chalega.
+    # Explicit HF routes remain technically available for later use, but
+    # neither an unset route nor legacy "auto" can spend ZeroGPU quota.
     available = {
-        "kaggle": route in ("auto", "kaggle"),
-        "hf_official": hf_ok and route in ("auto", "official"),
-        "hf_fallback_spaces": hf_ok and route in ("auto", "fallback"),
+        "kaggle": route == "kaggle",
+        "hf_official": hf_ok and route == "official",
+        "hf_fallback_spaces": hf_ok and route == "fallback",
     }
     routed = song_factory.song_provider_route(available)
     attempts = []
