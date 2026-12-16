@@ -281,7 +281,8 @@ def test_workflow_contains_hardening():
     assert 'not job.get("timed_out")' in run_script
     assert '"official_error")}' in run_script or '"official_error")' in run_script
     # env secret asal roop (redacted mangling nahi)
-    assert run_script.count("HF_TOKEN: ${{ secrets.HF_TOKEN }}") == 2
+    # HF ZeroGPU disabled: no step receives an HF token while route is Kaggle-only.
+    assert run_script.count("HF_TOKEN: ${{ secrets.HF_TOKEN }}") == 0
     assert "KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}" in run_script
     assert "<redacted>" not in run_script
 
