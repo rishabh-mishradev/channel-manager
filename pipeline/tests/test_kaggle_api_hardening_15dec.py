@@ -750,9 +750,17 @@ class TestRunSongJob(unittest.TestCase):
             calls["n"] += 1
             if method == "POST" and "/kernels/push" in path:
                 return MockResponse(b'{"id": 1, "version": 1}')
-            if method == "GET" and "/kernels/status" in path:
+            if method == "POST" and "GetKernelSessionStatus" in path:
+                body = json.loads(req.data.decode())
+                self.assertEqual(body["versionLabel"], "v1")
                 return MockResponse(b'{"status": "complete"}')
-            if method == "GET" and "/kernels/output" in path:
+            if method == "POST" and "ListKernelSessionOutput" in path:
+                body = {"files": [{
+                    "fileName": "ace_out.zip",
+                    "url": "https://storage.googleapis.com/x/ace_out.zip"}]}
+                return MockResponse(json.dumps(body).encode())
+            if method == "GET" and "storage.googleapis.com" in req.full_url:
+                self.assertIsNone(req.get_header("Authorization"))
                 return MockResponse(z)
             raise RuntimeError(f"unexpected {method} {path}")
         slept = []
@@ -771,7 +779,9 @@ class TestRunSongJob(unittest.TestCase):
             path = req.full_url.replace(ka.API, "")
             if method == "POST" and "/kernels/push" in path:
                 return MockResponse(b'{"id": 1, "version": 1}')
-            if method == "GET" and "/kernels/status" in path:
+            if method == "POST" and "GetKernelSessionStatus" in path:
+                body = json.loads(req.data.decode())
+                self.assertEqual(body["versionLabel"], "v1")
                 return MockResponse(b'{"status": "mystery"}')
             raise RuntimeError(f"unexpected {method} {path}")
         result = ka.run_song_job(
@@ -786,7 +796,9 @@ class TestRunSongJob(unittest.TestCase):
             path = req.full_url.replace(ka.API, "")
             if method == "POST" and "/kernels/push" in path:
                 return MockResponse(b'{"id": 1, "version": 1}')
-            if method == "GET" and "/kernels/status" in path:
+            if method == "POST" and "GetKernelSessionStatus" in path:
+                body = json.loads(req.data.decode())
+                self.assertEqual(body["versionLabel"], "v1")
                 return MockResponse(b'{"status": "running"}')
             raise RuntimeError(f"unexpected {method} {path}")
         slept = []
