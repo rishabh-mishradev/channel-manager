@@ -30,7 +30,8 @@ def ready_state(kind):
                                  "kind": kind, "post_id": "p1"}]}
 
 
-# photo_post done + media_url -> READY
+# Photo READY requires the Cloudflare/Zhipu source -> final lyric-photo
+# provenance chain; missing proof must fail closed.
 st = ready_state("photo_post")
 ss.apply_job_result(st, "p1", {"generation_status": "done",
                                "kind": "photo_post",
@@ -40,7 +41,33 @@ ss.apply_job_result(st, "p1", {"generation_status": "done",
                                "remote_verified": True,
                                "approval_pending": {"status": "pending",
                                                     "probe_ok": True}})
-chk("photo_post done -> READY", st["posts"][0]["status"] == "READY", st)
+chk("photo_post without route proof blocked",
+    st["posts"][0]["status"] != "READY"
+    and st["posts"][0]["generation_status"] == "blocked", st)
+st = ready_state("photo_post")
+photo_proof = {
+    "version": 1, "verified": True, "source": "generated",
+    "route": "cloudflare", "model": "test-photo-model",
+    "source_sha256": "a" * 64, "source_bytes": 12345,
+    "source_width": 900, "source_height": 1200,
+    "prompt_sha256": "c" * 64, "seed": 42,
+    "final_sha256": "b" * 64, "final_bytes": 54321,
+    "final_width": 1080, "final_height": 1350,
+    "caption_line_count": 2, "created_at": "2026-12-16T00:00:00Z",
+}
+ss.apply_job_result(st, "p1", {
+    "generation_status": "done", "kind": "photo_post",
+    "media_url": "https://example.com/a.jpg",
+    "media_sha256": "sha256-" + "b" * 64,
+    "media_bytes": 54321, "remote_verified": True,
+    "approval_pending": {"status": "pending", "probe_ok": True},
+    "image_route": "cloudflare", "image_model": "test-photo-model",
+    "image_route_proof": photo_proof})
+chk("verified photo route proof -> READY",
+    st["posts"][0]["status"] == "READY"
+    and st["posts"][0].get("image_route") == "cloudflare"
+    and st["posts"][0].get("image_route_proof", {}).get("final_sha256") == "b" * 64,
+    st)
 
 # thumbnail done + media_url -> READY nahi
 st = ready_state("thumbnail")

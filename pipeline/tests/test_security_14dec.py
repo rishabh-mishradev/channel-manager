@@ -11,10 +11,12 @@ import ace_kaggle_generate as kg
 
 def read(*p): return open(os.path.join(ROOT, *p), encoding="utf-8").read()
 
-# ACE auto fallback workflow mein pakka, quota par rukta hai
+# HF ZeroGPU route disabled: manual ACE workflow is Kaggle-only.
 wf = read(".github", "workflows", "ace-song.yml")
-assert 'default: "auto"' in wf and "submit_with_fallback" in wf
-assert "quota" in wf and "official_error" in wf
+assert 'default: "kaggle"' in wf and 'route != "kaggle"' in wf
+assert "HF ZeroGPU routes are disabled" in wf
+assert 'HF_TOKEN: ${{ secrets.HF_TOKEN }}' not in wf
+assert "quota" in wf and "KAGGLE_POLL_MAX_SECONDS" in wf
 
 # Kaggle fail-fast: init nateeja sakhti se, buri job id roki
 assert kg._init_ok(True) and kg._init_ok(None) and kg._init_ok((True, "ok"))

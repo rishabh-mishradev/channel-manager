@@ -254,9 +254,10 @@ def main():
                 "generation_error": "quality gate: photo draft route",
                 "media_url": "", "artifact": "p1.mp4"}})
         by_id = {j["id"]: j for j in jobs}
-        check("song waiting: Kaggle wajah",
-              by_id["g1"]["generation_status"] == "WAITING_FOR_FREE_GPU"
-              and "kaggle" in by_id["g1"]["error"].lower())  # 15 Dec: Kaggle pehle
+        check("missing Kaggle credentials blocked with exact reason",
+              by_id["g1"]["generation_status"] == "blocked"
+              and "KAGGLE_USERNAME/KAGGLE_KEY" in by_id["g1"]["error"]
+              and "HF route disabled" in by_id["g1"]["error"])
         check("image blocked: photo key wajah, painting route nahi",
               by_id["g2"]["generation_status"] == "blocked"
               and "painting" in by_id["g2"]["error"])
