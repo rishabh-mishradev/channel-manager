@@ -16,11 +16,15 @@ FONT_CANDIDATES = {
               "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
               "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
               r"C:\Windows\Fonts\arialbd.ttf"],
-    "devanagari": ["/usr/share/fonts/truetype/noto/NotoSansDevanagari-ExtraBold.ttf",
-                   "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf",
-                   "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-                   r"C:\Windows\Fonts\Nirmala.ttc",
-                   r"C:\Windows\Fonts\mangal.ttf"],
+    # DejaVu has no Devanagari glyphs; never fall back to tofu boxes.
+    "devanagari": [
+        "/usr/share/fonts/truetype/noto/NotoSansDevanagari-ExtraBold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+        "/usr/share/fonts/truetype/lohit-devanagari/Lohit-Devanagari.ttf",
+        r"C:\Windows\Fonts\Nirmala.ttc",
+        r"C:\Windows\Fonts\mangal.ttf",
+    ],
 }
 
 _TS = (1280, 720)
