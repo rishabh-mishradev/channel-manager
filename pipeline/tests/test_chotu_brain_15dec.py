@@ -51,7 +51,7 @@ class MockLLM:
 class TestAnswerQueue(unittest.TestCase):
     def test_basic_evidence_prompt_mein_provider_return_se(self):
         llm = MockLLM()
-        q = [{"id": "a1", "question": "Approval kitne baaki hain?",
+        q = [{"id": "a1", "question": "Approval wale content ko behtar kaise karun?",
               "status": "pending"}]
         r = cb.answer_queue(q, state=STATE, llm=llm)
         self.assertEqual(r["status"], "DONE")
@@ -59,7 +59,13 @@ class TestAnswerQueue(unittest.TestCase):
         self.assertEqual(r["aiAnswers"][0]["id"], "a1")
         self.assertEqual(r["aiAnswers"][0]["provider"], "groq")
         prompt = llm.prompts[0]
-        self.assertIn("Approval kitne baaki hain?", prompt)
+        self.assertIn("Approval wale content ko behtar kaise karun?", prompt)
+        # Ginati sawal LLM par nahi, backend-state se (17 Dec)
+        r2 = cb.answer_queue(
+            [{"id": "g1", "question": "Approval kitne baaki hain?",
+              "status": "pending"}], state=STATE, llm=llm)
+        self.assertEqual(r2["aiAnswers"][0]["provider"], "backend-state")
+        self.assertIn("READY+PENDING content: 3", r2["aiAnswers"][0]["answer"])
         self.assertIn("Shayari reel taiyaar", prompt)     # evidence gaya
         self.assertIn('"pending_replies": 2', prompt)     # PENDING sahi gina
         self.assertIn('"editing"', prompt)                # paused channel
@@ -192,9 +198,9 @@ class TestNightlyPackAIAnswers(unittest.TestCase):
     def test_ai_queue_diya_toh_aianswers_list(self):
         llm = MockLLM()
         pack = self._pack(
-            ai_queue=[{"id": "a1", "question": "Approval kitne?",
+            ai_queue=[{"id": "a1", "question": "Kal ka plan kya rakhein?",
                        "status": "pending"},
-                      {"id": "a2", "question": "approval kitne",
+                      {"id": "a2", "question": "kal ka plan kya rakhein",
                        "status": "pending"}],
             state=STATE, ai_llm=llm)
         self.assertIsInstance(pack["aiAnswers"], list)
