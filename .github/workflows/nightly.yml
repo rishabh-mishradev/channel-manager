@@ -155,13 +155,13 @@ jobs:
         env:
           POSTING_ENABLED: "false"
           POSTING_NOT_BEFORE: "2026-12-17"
-          # Song job asal raasta: Kaggle pehle, HF official backup,
-          # phir fallback Spaces; quota khatm par fallback band
-          # (code mein gate). Ek raat ek gaana.
+          # Rishabh 16 Dec: Kaggle-only while HF ZeroGPU exhausted.
+          # No automatic HF/Spaces fallback and no quota-burning retries.
+          # Exact Kaggle API failure remains visible in job summary.
           # ACE_ENABLED bina HF dono route dry-run the (network hi
           # nahi) — 16 Dec jad, ab pakka true.
           ACE_ENABLED: "true"
-          ACE_ROUTE: "auto"
+          ACE_ROUTE: "kaggle"
           ACE_SONGS_PER_NIGHT: "1"
           # Dispatch lyrics: weekly song seed + _run_song dono yahi
           # padhte hain. Schedule par khaali — queued job ke apne
@@ -435,16 +435,16 @@ jobs:
           if lyrics and not songs:
               # Main step ne song try hi nahi kiya (seed/queue nahi) par
               # lyrics diye gaye hain — asal generation yahi chalao, poora
-              # env ke saath (Kaggle pehle, HF backup). Song job summary
-              # mein ho toh dobara nahi: dugna Kaggle/HF quota band.
+              # Kaggle only: HF ZeroGPU quota exhausted. Never call HF.
+              # Song job summary mein ho toh dobara nahi; single attempt only.
               print("Summary mein song job nahi, par dispatch lyrics "
-                    "mile — ACE generation yahi chal raha hai "
-                    "(Kaggle pehle, HF backup).", flush=True)
+                    "mile — ACE generation Kaggle-only mode mein "
+                    "(HF route disabled).", flush=True)
               sys.path.insert(0, "pipeline")
               import generation_jobs as gj
               import reel_factory as rf
               lines = rf.current_lyrics(env=os.environ)
-              env = dict(os.environ, ACE_ROUTE="auto",
+              env = dict(os.environ, ACE_ROUTE="kaggle",
                          ACE_ENABLED="true")
               job = gj._run_song(
                   {"id": "ace-nightly", "lyrics": lines},
