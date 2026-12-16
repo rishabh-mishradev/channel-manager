@@ -385,11 +385,13 @@ class TestKernelStatus(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             ka.kernel_status(env, opener=opener)
 
-    def test_empty_status_raises(self):
+    def test_empty_status_queued_proto_default(self):
+        # 16 Dec live: push v9 ke baad status response khaali {}
+        # aaya — proto3 default QUEUED=0 gayab ho jata hai.
+        # Khaali status fail nahi, queued hai.
         env = make_env()
         opener = MockOpener([("POST", ka.STATUS_RPC_PATH, b'{"status": ""}')])
-        with self.assertRaises(RuntimeError):
-            ka.kernel_status(env, opener=opener)
+        self.assertEqual(ka.kernel_status(env, opener=opener), "queued")
 
 
 class TestExtractAudio(unittest.TestCase):
