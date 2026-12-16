@@ -823,7 +823,8 @@ def _run_photo_post(item, out_dir, env):
                  {"novelty_hash": novelty, "route": "photo_post",
                   "dry_run": True,
                   "dimensions": rendered.get("dimensions"),
-                  "contrast_ratio": rendered.get("contrast_ratio")})
+                  "contrast_ratio": rendered.get("contrast_ratio"),
+                  "caption_lines": rendered.get("caption_lines") or []})
 
 
 # ---------------- thumbnail: FLUX bg + Pillow text ----------------
