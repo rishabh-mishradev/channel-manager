@@ -577,6 +577,7 @@ def download_output(env, opener=None, version=None):
     overflow = False
     page_token = None
     pages_done = False
+    notebook_log_tail = ""
     for _page in range(_MAX_OUTPUT_PAGES):
         payload = _rpc_payload(env, version=version,
                                page_token=page_token)
@@ -584,6 +585,15 @@ def download_output(env, opener=None, version=None):
         out = _rpc_call(env, OUTPUT_RPC_PATH, payload, opener=opener)
         if not isinstance(out, dict):
             raise RuntimeError("Kaggle output response dict nahi hai")
+        # Kaggle ListKernelSessionOutput also returns the notebook session
+        # log. Preserve its tail: when a completed kernel has zero output
+        # files, this is the only place the actual notebook traceback lives.
+        raw_log = out.get("log")
+        if isinstance(raw_log, str) and raw_log.strip():
+            notebook_log_tail = _redact(raw_log[-1800:].strip(), env)
+        elif raw_log:
+            notebook_log_tail = _redact(
+                _cap_text(json.dumps(raw_log, ensure_ascii=False), 1800), env)
         page_files = out.get("files") or []
         if not isinstance(page_files, list):
             raise RuntimeError("Kaggle output files list nahi hai")
@@ -629,10 +639,13 @@ def download_output(env, opener=None, version=None):
     print(f"[kaggle] output scan: {scanned} files, {skipped} skip, "
           f"{len(wanted)} wanted")
     if not wanted:
-        raise RuntimeError(
+        detail = (
             "Kaggle output mein ace_out.zip/manifest.json nahi "
             f"({scanned} files scan, {skipped} skip"
             + ("" if pages_done else ", pagination cap khatm") + ")")
+        if notebook_log_tail:
+            detail += " | Kaggle notebook log (tail): " + notebook_log_tail
+        raise RuntimeError(detail)
     if overflow:
         raise RuntimeError(
             f"wanted output files cap ({_MAX_WANTED_FILES}) se "
@@ -1070,14 +1083,15 @@ def _retry_readonly(fn, sleep, label, tries=3):
     raise last
 
 
-def _output_error_wajah(env, opener, sleep):
-    """Kernel error par output zip se asal wajah (manifest jobs[]
-    error) nikaalo. Sirf wajah ke liye hai — is raaste se audio
-    kabhi ready nahi hota (jhootha ready band). Na mile toh ''."""
+def _output_error_wajah(env, opener, sleep, version=None):
+    """Kernel error par isi pushed version ke output/manifest se wajah nikaalo.
+    Sirf wajah ke liye hai — is raaste se audio kabhi ready nahi hota.
+    Na mile toh ''."""
     try:
         blobs = _collect_zip_entries(
-            _retry_readonly(lambda: download_output(env, opener=opener),
-                            sleep, "output-download"))
+            _retry_readonly(
+                lambda: download_output(env, opener=opener, version=version),
+                sleep, "output-download"))
     except Exception:
         return ""
     for name, data in blobs:
@@ -1115,11 +1129,9 @@ def check_existing_kernel_output(job_id, out_dir, env=None, opener=None,
     saath (manifest job id + audio jaanch — purana/galat gaana
     kabhi ready nahi hoga).
 
-    Sach: Kaggle status/output API version-specific nahi hai, output
-    sabse naye version ka aata hai. expected_version sirf log ke
-    liye hai; asal raksha manifest job_id exact match hai — beech
-    mein naya push ho gaya ho toh mismatch par ye fail hoga,
-    galat gaana nahi dega.
+    Kaggle RPC version_label (v<N>) accept karta hai. Jab expected_version
+    maloom ho, status aur output dono usi pushed version par pin karo;
+    manifest job_id exact match doosri raksha hai.
 
     Return: audio-ready dict (extract_audio wala + reused_existing)
     ya {"status": "error", "existing_state": ...} jahan state hai
@@ -1154,7 +1166,8 @@ def check_existing_kernel_output(job_id, out_dir, env=None, opener=None,
     try:
         while True:
             info = _retry_readonly(
-                lambda: kernel_status_detail(env, opener=opener),
+                lambda: kernel_status_detail(
+                    env, opener=opener, version=expected_version),
                 sleep, "status")
             status, detail = info["status"], info["detail"]
             line = (f"[kaggle] existing job={job_id} status={status} "
@@ -1170,7 +1183,8 @@ def check_existing_kernel_output(job_id, out_dir, env=None, opener=None,
                 wajah = f"Kaggle existing run {_cap_text(status)}"
                 if detail:
                     wajah += f": {detail}"
-                manifest_wajah = _output_error_wajah(env, opener, sleep)
+                manifest_wajah = _output_error_wajah(
+                    env, opener, sleep, version=expected_version)
                 if manifest_wajah:
                     wajah += f" | notebook: {manifest_wajah}"
                 return {"status": "error", "existing_state": "error",
@@ -1193,7 +1207,8 @@ def check_existing_kernel_output(job_id, out_dir, env=None, opener=None,
             waited += sleep_amount
         result = extract_audio(
             _retry_readonly(
-                lambda: download_output(env, opener=opener),
+                lambda: download_output(
+                    env, opener=opener, version=expected_version),
                 sleep, "output-download"),
             out_dir, job_id=job_id)
         result["reused_existing"] = True
@@ -1354,7 +1369,7 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
                     # se nikaal kar dikhao, warna sirf "run error"
                     # dikhta tha aur jad kabhi pata nahi chalti thi.
                     manifest_wajah = _output_error_wajah(
-                        env, opener, sleep)
+                        env, opener, sleep, version=kernel_version)
                     if manifest_wajah:
                         wajah += f" | notebook: {manifest_wajah}"
                     return {"status": "error", "error": wajah,
@@ -1383,7 +1398,8 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
               f"({waited:.0f}s poll ke baad)", flush=True)
         result = extract_audio(
             _retry_readonly(
-                lambda: download_output(env, opener=opener),
+                lambda: download_output(
+                    env, opener=opener, version=kernel_version),
                 sleep, "output-download"),
             out_dir, job_id=job.get("id"))
         result["kernel_version"] = kernel_version
