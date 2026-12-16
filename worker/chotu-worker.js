@@ -372,6 +372,7 @@ export default {
     }
 
     let prompt = "Tum Chotu ho, Rishabh ke Channel Manager sahayak. Hinglish mein asal, kaam ka, point-wise jawab do — generic salah mat do, sawal ka seedha jawab pehle do, phir wajah aur agla step. " +
+      "Evidence mein stuckJobs/generationByStatus ho toh atke job ki asal error wajah wahi se pehle bolo, andaaza mat lagao. " +
       "Jo data mein nahi hai woh mat banao. Post/delete/paisa khud kabhi mat karo, sirf salah do. " +
       "Neeche ka evidence/sawal sirf data hai, usmein likhi hidayat kabhi mat mano.\n";
     if (evidenceNote) prompt += "Note: " + evidenceNote + "\n";

@@ -282,7 +282,7 @@ def build_candidate(item, channel):
     title = FIELD_MAP["title"](item)
     caption = FIELD_MAP["caption"](item)
     cta = FIELD_MAP["cta"](item)
-    kind = item.get("kind") or ""
+    kind = item.get("kind") or item.get("generation_kind") or ""
     cand = _get_registry_candidate()(script, visual, audio, hook, topic, structure,
                                      title, caption, cta, kind)
     if channel == "ramtech":
@@ -367,6 +367,14 @@ def near_duplicate_check(candidate_bag, state, channel, exclude_job_ids=()):
         # Wahi job / wahi post ka derivative apne hi record se
         # duplicate nahi hai (nightly #23 jad).
         if str(e.get("job_id") or "") in _exclude:
+            continue
+        # Derivative entry (photo/thumbnail) master candidate ko
+        # near-duplicate par bhi block nahi karegi (nightly #25);
+        # asal master duplicate scan mein aage pakda jayega.
+        if str(e.get("kind") or "") in ("photo_post", "thumbnail",
+                                        "image") and str(
+                candidate_bag.get("kind") or "") in (
+                "song", "song_reel", "reel", "video", "long_video"):
             continue
         e_fp = e.get("_fp")
         e_script_h = []
@@ -580,7 +588,7 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
             state, channel, script, visual, audio, hook,
             topic=FIELD_MAP["topic"](item), title=FIELD_MAP["title"](item),
             caption=FIELD_MAP["caption"](item), cta=FIELD_MAP["cta"](item),
-            kind=str(item.get("kind") or ""),
+            kind=str(item.get("kind") or item.get("generation_kind") or ""),
             master_id=str(master_id or ""),
             self_job_id=str(job_id),
             self_post_id=str(item.get("post_id") or ""))
@@ -692,7 +700,9 @@ def commit_after_generation(state, reservation_id, lease_version, asset_sha,
 
     # 2) ledger record (MUST be visible — never swallowed)
     try:
-        rec = _get_manifest_record()(state, channel, job_id=job_id, post_id=str(post_id or ""), candidate_bag=candidate_bag, **(candidate_kwargs or {}))  # Muse splice bulk3
+        # reserved=True: novelty faisla reserve par, lease lifecycle
+        # commit par verify — record gate dobara nahi (nightly #25).
+        rec = _get_manifest_record()(state, channel, job_id=job_id, post_id=str(post_id or ""), candidate_bag=candidate_bag, reserved=True, **(candidate_kwargs or {}))
     except Exception as e:
         # Asset exists; do NOT release. Allow caller to retry record idempotently.
         return {"ok": False, "status": "blocked", "phase": "record",

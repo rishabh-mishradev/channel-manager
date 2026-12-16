@@ -718,6 +718,44 @@ def _run_image(item, out_dir, env):
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
+def _photo_caption_lines(item):
+    """Photo par lyrics ki linein, title nahi (nightly #25: app
+    photo job mein script khaali, post.lyrics khaali, backend sirf
+    lyrics_record/lyrics/script dekhta tha — item.lines aur
+    '|' wali lyrics chhoot gayi, caption title ban gaya).
+    Kram: lyrics_record > lyrics > lines > script > caption
+    (caption sirf multiline/'|' ho tab lyrics maano)."""
+    def _split(val):
+        if not isinstance(val, str):
+            return []
+        return [ln.strip() for ln in val.replace("|", "\n").splitlines()
+                if ln.strip()]
+
+    _lyr = item.get("lyrics_record")
+    if isinstance(_lyr, dict) and isinstance(_lyr.get("lines"), list):
+        lines = [str(r.get("display_text") or r.get("text") or "").strip()
+                 for r in _lyr["lines"] if isinstance(r, dict)]
+        lines = [ln for ln in lines if ln]
+        if lines:
+            return lines
+    lines = _split(item.get("lyrics"))
+    if lines:
+        return lines
+    if isinstance(item.get("lines"), list):
+        lines = []
+        for ln in item["lines"]:
+            lines.extend(_split(ln) if isinstance(ln, str) else [])
+        if lines:
+            return lines
+    lines = _split(item.get("script"))
+    if lines:
+        return lines
+    cap = item.get("caption")
+    if isinstance(cap, str) and ("\n" in cap or "|" in cap):
+        return _split(cap)
+    return []
+
+
 def _run_photo_post(item, out_dir, env):
     """Cycle53 apply (Mercury draft + Muse 6 sudhaar, 16 Dec).
 
@@ -731,18 +769,8 @@ def _run_photo_post(item, out_dir, env):
         return _blocked(f"photo_post channel galat/khaali: {channel!r}")
     caption = None
     # Lyrics hon toh photo par lyrics hi aayein, sirf title nahi
-    # (16 Dec photo proof: title aaya, lyrics nahi).
-    _lyr = item.get("lyrics_record")
-    _lines = []
-    if isinstance(_lyr, dict) and isinstance(_lyr.get("lines"), list):
-        _lines = [str(r.get("display_text") or "").strip()
-                  for r in _lyr["lines"] if isinstance(r, dict)]
-    if not any(_lines) and isinstance(item.get("lyrics"), str):
-        _lines = [ln.strip() for ln in item["lyrics"].splitlines()]
-    if not any(_lines) and isinstance(item.get("script"), str) \
-            and item.get("kind") in ("photo_post", "song", "song_reel"):
-        _lines = [ln.strip() for ln in item["script"].splitlines()]
-    _lines = [ln for ln in _lines if ln]
+    # (nightly #25 bhi title aaya — jad _photo_caption_lines mein).
+    _lines = _photo_caption_lines(item)
     if _lines:
         caption = "\n".join(_lines)
     for field in (() if caption else ("caption", "title")):
@@ -2626,6 +2654,19 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             job_dir = os.path.join(out_dir, safe)
 
             run_item = dict(item)
+            # Photo job mein lyrics khaali hon toh post se bharo —
+            # app script khaali kar deta hai, post.script mein hi
+            # lyrics hote hain (nightly #25 caption title jad).
+            # Pehle se queue hua job bhi isse theek chalega.
+            if kind == "photo_post" and not _photo_caption_lines(run_item):
+                for _p in state.get("posts") or []:
+                    if isinstance(_p, dict) and _p.get("id") in (
+                            item.get("post_id"), cid):
+                        for _f in ("lyrics", "lines", "script",
+                                   "lyrics_record", "caption"):
+                            if _p.get(_f) and not run_item.get(_f):
+                                run_item[_f] = _p[_f]
+                        break
             # Cycle53: photo_post seen_hashes state se item-copy mein;
             # malformed jaisa hai waisa jayega — runner fail-closed
             # karega, yahan chup-chaap [] nahi banta.

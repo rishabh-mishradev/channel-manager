@@ -996,7 +996,7 @@ function queueGeneration(postId,kind,opts){ opts=opts||{};
     caption sirf caption -> title (script/topic kabhi nahi), backend
     500 seema app par bhi; throw nahi, toast + return null. */
  if(kind==="photo_post"){
-  const cap=String(post.caption||"").trim()||String(post.title||"").trim();
+  const cap=String(post.lyrics||"").trim()||String(post.script||"").trim()||String(post.caption||"").trim()||String(post.title||"").trim();
   if(!cap){ toast("Photo Post roka gaya: caption ya title zaroori hai"); return null; }
   if(cap.length>500){ toast("Photo Post roka gaya: caption bahut lamba hai (>500)"); return null; } }
  db.generation_jobs=Array.isArray(db.generation_jobs)?db.generation_jobs:[];
@@ -1008,6 +1008,12 @@ function queueGeneration(postId,kind,opts){ opts=opts||{};
   ||(opts.regenerate===true?null:_mine.find(j=>["Uploaded","Generated","Ready"].includes(genLifecycle(j,post))));
  if(active){ toast("Ye kaam pehle se "+genLifecycle(active,post)+" hai — duplicate job nahi banaya"); return active; }
  let lyrics=String(opts.lyrics||post.lyrics||"").trim();
+ /* Photo par lyrics aayein, title nahi (nightly #25): post.lyrics
+    khaali hon toh post.script ki linein ('|' bhi) lyrics hain. */
+ if(kind==="photo_post"&&!lyrics){
+   const _s=String(post.script||"").trim();
+   if(_s&&!/^Generation queue mein hai/.test(_s))
+     lyrics=_s.replace(/\|/g,"\n"); }
  if((kind==="song"||kind==="song_reel")&&!lyrics){
    const script=String(post.script||"").trim();
    if(script.split(/\n/).filter(Boolean).length>=2) lyrics=script;
@@ -3595,9 +3601,24 @@ function chotuEvidence(){
  for(const [name,val] of Object.entries(db.usage||{}).slice(0,10)){
   if(val&&Number.isInteger(val.calls)&&val.calls>=0) usage[scrubEvidenceText(name).slice(0,30)]=val.calls;
  }
+ /* Generation haal bhi evidence mein (nightly #25: Chotu jawab
+    Groq 120b se aaya par generic — blocked wajah evidence mein
+    jaati hi nahi thi, AI ke paas asal data tha hi nahi).
+    Script/reply text nahi, sirf status + scrubbed wajah. */
+ const genByStatus={},stuckJobs=[];
+ for(const job of (db.generation_jobs||[])){
+  if(!job||typeof job!=="object") continue;
+  const st=String(job.generation_status||job.status||"").toLowerCase().slice(0,30);
+  if(st) genByStatus[st]=(genByStatus[st]||0)+1;
+  if(["blocked","failed","waiting","queued"].includes(st)&&stuckJobs.length<6){
+   stuckJobs.push({channel:scrubEvidenceText(job.channel).slice(0,20),
+    kind:scrubEvidenceText(job.generation_kind||job.kind).slice(0,20),
+    title:scrubEvidenceText(job.title).slice(0,60),status:st,
+    error:scrubEvidenceText(job.generation_error).slice(0,160)}); } }
  return {channels,pendingReplies,pendingRepliesByChannel:pendingByChannel,
   pausedChannels:Object.keys(CHANNELS).filter(ch=>db.paused&&db.paused[ch]===true),
   trends:(db.trends||[]).slice(0,5).map(t=>scrubEvidenceText(t&&t.topic)).filter(Boolean),
+  generationByStatus:genByStatus,stuckJobs,
   nightlyPrompts:(db.nightlyPrompts||[]).length,aiUsageCalls:usage};
 }
 function aiRouterAsk(question){

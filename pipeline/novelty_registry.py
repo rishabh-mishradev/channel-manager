@@ -269,14 +269,39 @@ def _last60(state, channel):
     indexed.sort(key=lambda x: x[0])
     return [e for _, e in indexed][-COOLDOWN:]
 
-def _legacy_match(filled, entry):
-    """True if any legacy 16-hex sig equals candidate's legacy sig (case-insensitive)."""
+def _legacy_match_fields(filled, entry):
+    """Legacy sig match wale field naam (script/hook/visual/audio)."""
+    out = []
     for field in ("script", "hook", "visual", "audio"):
         key = field + "_sig"
         cand_sig = filled.get(key)
         if (isinstance(cand_sig, str) and isinstance(entry.get(key), str)
                 and cand_sig.lower() == entry[key].lower()):
-            return True
+            out.append(field)
+    return out
+
+
+def _legacy_match(filled, entry):
+    """True if any legacy 16-hex sig equals candidate's legacy sig (case-insensitive)."""
+    return bool(_legacy_match_fields(filled, entry))
+
+
+# Derivative (photo/thumbnail) master se hi banta hai — uski ledger
+# entry master ko kabhi block nahi karegi (nightly #25: photo entry
+# alag post_id se thi, song commit record gate par legacy signature
+# match blocked). Asal master duplicate scan mein aage pakda jayega.
+_DERIVATIVE_KINDS = {"photo_post", "thumbnail", "image"}
+_MASTER_KINDS = {"song", "song_reel", "reel", "video", "long_video"}
+
+
+def _derivative_legacy_skip(kind, entry, fields):
+    ekind = str(entry.get("kind") or "")
+    if ekind in _DERIVATIVE_KINDS and str(kind or "") in _MASTER_KINDS:
+        return True
+    # Derivative candidate ka sirf hook/visual (title) match script
+    # duplicate nahi hai — photo apne master ke title se takrayegi hi.
+    if str(kind or "") in _DERIVATIVE_KINDS and "script" not in fields:
+        return True
     return False
 
 def _channel_primary_missing(filled, channel):
@@ -626,7 +651,10 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
             continue
         if self_post_id and _entry_post_id(state, e) == str(self_post_id):
             continue
-        if _legacy_match(filled, e):
+        _lm_fields = _legacy_match_fields(filled, e)
+        if _lm_fields and _derivative_legacy_skip(kind, e, _lm_fields):
+            continue
+        if _lm_fields:
             best = {
                 "verdict": "EXACT_DUPLICATE", "allowed": False,
                 "allowed_as_derivative": False,
@@ -713,7 +741,7 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
         "fingerprint_version": FP_SCHEMA_VERSION,
     }
 
-def record(state, channel, job_id="", master_id="", derivative_of="", candidate_bag=None, post_id="", **kw):
+def record(state, channel, job_id="", master_id="", derivative_of="", candidate_bag=None, post_id="", reserved=False, **kw):
     """Record a candidate as a success event (gate must pass).
 
     If `master_id` or `derivative_of` is provided the entry is recorded as a
@@ -774,12 +802,44 @@ def record(state, channel, job_id="", master_id="", derivative_of="", candidate_
     if _CONTROL_BIDI_RE.search(master_id):
         return _blocked_generic(detail="master_id contains control/bidi chars")
 
-    r = gate(state, channel, master_id=master_id,
-             self_job_id=job_id, self_post_id=str(post_id or ""), **kw)
-    if not r["ok"] and not (master_id and r.get("allowed_as_derivative")):
-        return r
-    if master_id and r.get("allowed_as_derivative"):
-        r = {**r, "ok": True, "status": "derivative"}
+    if reserved:
+        # Novelty faisla reserve par ho chuka, lifecycle lease commit
+        # par verify ho chuka — commit par gate dobara chalana wahi
+        # kaam rok deta tha jo generation ke baad record tak aaya
+        # (nightly #25 song legacy signature blocked). Yahan sirf
+        # candidate banao; shape/ledger/bag validation barkarar.
+        # Direct record() (reserved=False) par gate pura chalega.
+        try:
+            filled = candidate(
+                kw.get("script", ""), kw.get("visual", ""),
+                kw.get("audio", ""), kw.get("hook", ""),
+                kw.get("topic", ""), kw.get("structure"),
+                kw.get("title", ""), kw.get("caption", ""),
+                kw.get("cta", ""), kw.get("kind", ""))
+        except (TypeError, ValueError) as exc:
+            return {"ok": False, "status": "blocked",
+                    "wajah": f"NOVELTY_CHECK_BLOCKED — invalid input: {exc}",
+                    "verdict": "NOVELTY_CHECK_BLOCKED", "allowed": False,
+                    "policy_version": POLICY_VERSION,
+                    "fingerprint_version": FP_SCHEMA_VERSION}
+        r = {"ok": True, "status": "ok", "wajah": "", "sig": filled,
+             "verdict": "DISTINCT", "allowed": True,
+             "allowed_as_derivative": False,
+             "allowed_as_new_master": True,
+             "candidate_id": filled["candidate_id"],
+             "matched_creative_id": None,
+             "reason_code": "DISTINCT",
+             "reason_detail": "reserved commit",
+             "dimension_scores": {}, "missing_dimensions": [],
+             "policy_version": POLICY_VERSION,
+             "fingerprint_version": FP_SCHEMA_VERSION}
+    else:
+        r = gate(state, channel, master_id=master_id,
+                 self_job_id=job_id, self_post_id=str(post_id or ""), **kw)
+        if not r["ok"] and not (master_id and r.get("allowed_as_derivative")):
+            return r
+        if master_id and r.get("allowed_as_derivative"):
+            r = {**r, "ok": True, "status": "derivative"}
 
     # validate candidate_bag against gate-computed sigs/fps
     ok, bagerr = _validate_candidate_bag(candidate_bag, r["sig"], channel, kw)
