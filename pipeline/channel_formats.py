@@ -383,9 +383,11 @@ _PHOTO_POST_FONTS = {
     "latin": ("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
               "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
               r"C:\Windows\Fonts\arialbd.ttf"),
+    # DejaVu has no Devanagari glyphs; do not render tofu boxes.
     "devanagari": (
         "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+        "/usr/share/fonts/truetype/lohit-devanagari/Lohit-Devanagari.ttf",
         r"C:\Windows\Fonts\Nirmala.ttc"),
 }
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
