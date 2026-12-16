@@ -59,10 +59,25 @@ def _levenshtein(a: str, b: str) -> int:
     return prev[-1]
 
 
+def _phonetic_fold(w: str) -> str:
+    """Hinglish awaaz-milan (song_vocal_quality wala hi niyam)."""
+    w = normalize_alignment_text(w).strip()
+    w = w.replace("ph", "f").replace("z", "j").replace("v", "w")
+    w = re.sub(r"aa+", "a", w)
+    w = re.sub(r"ee+", "i", w)
+    w = re.sub(r"oo+", "u", w)
+    w = re.sub(r"(.)\1+", r"\1", w)
+    if len(w) > 3 and w.endswith("h"):
+        w = w[:-1]
+    return w
+
+
 def _token_eq(a: str, b: str) -> bool:
     na = normalize_alignment_text(a)
     nb = normalize_alignment_text(b)
     if na == nb:
+        return True
+    if _phonetic_fold(a) == _phonetic_fold(b):
         return True
     # Edit distance only for reasonably short tokens to avoid DoS
     if len(na) <= _MAX_TOKEN_LEN_FOR_EDIT and len(nb) <= _MAX_TOKEN_LEN_FOR_EDIT:
@@ -168,6 +183,7 @@ def align_reference_lyrics(
         p = start_ptr
         line_hits = []
         missing_in_line = False
+        missing_count = 0
         for tok in tokens:
             found = None
             for j in range(p, len(clean_words)):
@@ -175,6 +191,13 @@ def align_reference_lyrics(
                     found = j
                     break
             if found is None:
+                # Ek shabd Whisper se chhut jaye toh poori line
+                # fail nahi — caption asal line hi dikhata hai,
+                # samay mile hue shabdon se banta hai. 2+ chhute
+                # ya chhoti line mein 1 bhi chhute toh fail.
+                if len(tokens) >= 4 and missing_count == 0 and line_hits:
+                    missing_count += 1
+                    continue
                 missing_in_line = True
                 saw_missing = True
                 problems.append(f"unmatched expected word: {tok} (line {idx})")

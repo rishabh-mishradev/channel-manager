@@ -89,6 +89,19 @@ def _safe_env_value(env, key):
     return None
 
 
+def _whisper_prompt(env):
+    """WHISPER_PROMPT (umeed wale lyrics) — seemit, saaf karke.
+    Prompt sirf dusri koshish mein jata hai (generation_jobs
+    two-pass): pehle bina prompt asal saboot, phir prompt se
+    spelling sudhaar. Instrumental par prompt akela saboot
+    kabhi nahi banta."""
+    val = _safe_env_value(env, "WHISPER_PROMPT")
+    if not val:
+        return None
+    val = " ".join(val.split())[:800]
+    return val or None
+
+
 def _groq_error_detail(err, key):
     """HTTPError ki asal wajah (error.message/type/code) saaf karke do.
     Pehle sirf code number rehta tha, body phenk diya jata tha — 403 par
@@ -326,6 +339,9 @@ def _groq_words(path, env, opener=None):
         if lang and _SAFE_HEADER.match(lang):
             fields.append(("language", lang))
         # note: language omitted if invalid/empty
+        _prompt = _whisper_prompt(env)
+        if _prompt:
+            fields.append(("prompt", _prompt))
 
         body = b""
         for name, val in fields:
@@ -426,7 +442,8 @@ def _local_words(path, env):
         lang = _safe_env_value(env, "WHISPER_LANGUAGE")
         segments, _info = model.transcribe(
             path, word_timestamps=True,
-            language=lang)
+            language=lang,
+            initial_prompt=_whisper_prompt(env))
         raw = [{"word": w.word, "start": w.start, "end": w.end}
                for seg in segments for w in (seg.words or [])]
     except Exception as e:

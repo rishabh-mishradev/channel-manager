@@ -264,6 +264,42 @@ def _verify_song_vocals(audio_path, lines, env, audio_report=None):
                     "HTTP 504", "timed out", "Timeout", "URLError")):
                 continue
             break
+        # Two-pass: pehle bina prompt asal saboot. Score aadha
+        # aaye (gaana hai par spelling bikhri) toh dusri koshish
+        # lyrics prompt ke saath — prompt akela saboot kabhi
+        # nahi, bina-prompt score 0.35 se neeche ho toh prompt
+        # wala nateeja liya hi nahi jayega (instrumental/galat
+        # gaana prompt se pass na ho jaye).
+        _words = tr.get("words") if isinstance(tr, dict) else None
+        if isinstance(_words, list) and _words and lines:
+            try:
+                from song_vocal_quality import _lyric_match as _lm
+                _score = _lm(list(lines), _words).get("score")
+            except Exception:
+                _score = None
+            captured["lyric_score_unprompted"] = _score
+            if isinstance(_score, (int, float)) and \
+                    0.35 <= _score < 0.85:
+                _env2 = dict(_env)
+                _env2["WHISPER_PROMPT"] = " ".join(
+                    str(x) for x in lines)[:800]
+                try:
+                    import whisper_captions as _wc
+                    _tr2 = _wc.transcribe_words(path, env=_env2)
+                except Exception:
+                    _tr2 = None
+                if isinstance(_tr2, dict) and \
+                        isinstance(_tr2.get("words"), list) and \
+                        _tr2["words"]:
+                    try:
+                        _score2 = _lm(list(lines),
+                                      _tr2["words"]).get("score")
+                    except Exception:
+                        _score2 = None
+                    captured["lyric_score_prompted"] = _score2
+                    if isinstance(_score2, (int, float)) and \
+                            _score2 > _score:
+                        tr = _tr2
         captured.update(tr)
         return tr
 
@@ -1494,10 +1530,32 @@ def _run_reel(item, out_dir, env):
             _voc.get("lyric_alignment_verified") is True
         if not (job["vocal_verified"]
                 and job["lyric_alignment_verified"]):
+            # Dobara banane ka raasta seemit: har fail par
+            # vocal_attempts badhega, agla nightly naya gaana
+            # banayega (seed random hai). 3 baar fail = blocked,
+            # Rishabh khud dekhe — Kaggle quota behisab nahi jalegi.
+            _att = item.get("vocal_attempts")
+            _att = _att + 1 if isinstance(_att, int) and \
+                not isinstance(_att, bool) and _att >= 0 else 1
+            job["vocal_attempts"] = _att
+            if _att >= 3:
+                _blk = _blocked(
+                    "gaana 3 baar vocal/lyric jaanch fail — "
+                    "dobara banana band, khud sun kar faisla karo: "
+                    + str(_voc.get("reason") or "unknown")[:240])
+                _blk["vocal_attempts"] = _att
+                _blk["file"] = audio_path
+                _blk["artifact"] = os.path.basename(audio_path)
+                _blk["vocal_report"] = _voc.get("vocal_report")
+                _blk["alignment"] = _voc.get("alignment")
+                return _with_snap_plan(_blk, job)
             wait = _song_wait(
                 _voc.get("status") or "WAITING_FOR_VOCAL_REVIEW",
-                "gaana vocal/alignment jaanch pass nahi: "
-                + str(_voc.get("reason") or "unknown")[:300], env)
+                f"gaana vocal/alignment jaanch pass nahi "
+                f"(koshish {_att}/3, agla nightly naya gaana "
+                f"banega): "
+                + str(_voc.get("reason") or "unknown")[:260], env)
+            wait["vocal_attempts"] = _att
             wait["file"] = audio_path
             wait["artifact"] = os.path.basename(audio_path)
             wait["vocal_verified"] = job["vocal_verified"]

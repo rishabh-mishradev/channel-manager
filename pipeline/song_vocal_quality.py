@@ -195,6 +195,51 @@ def _normalize_word(w: str) -> str:
     return "".join(ch for ch in w if ch.isalnum() or ch.isspace()).strip()
 
 
+def _phonetic_fold(w: str) -> str:
+    """Hinglish awaaz-milan: Whisper roman transcript ki aam
+    spelling-badal (jarurat/zaroorat, bayaan/bayan, yehi/yahi,
+    shok/shock) ek roop mein. Sirf milan ke liye, asal shabd
+    kabhi nahi badalta."""
+    w = _normalize_word(w)
+    w = w.replace("ph", "f").replace("z", "j").replace("v", "w")
+    w = re.sub(r"aa+", "a", w)
+    w = re.sub(r"ee+", "i", w)
+    w = re.sub(r"oo+", "u", w)
+    w = re.sub(r"(.)\1+", r"\1", w)  # double letter -> ek
+    if len(w) > 3 and w.endswith("h"):
+        w = w[:-1]
+    return w
+
+
+def _edit_dist(a: str, b: str) -> int:
+    if a == b:
+        return 0
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1,
+                           prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+def _token_match(a: str, b: str) -> bool:
+    fa, fb = _phonetic_fold(a), _phonetic_fold(b)
+    if fa == fb:
+        return True
+    # Ank wala shabd (word0/word1) sirf exact — edit-distance
+    # se sab ek jaise ho jate hain. Pehla akshar bhi wahi ho.
+    if any(c.isdigit() for c in fa) or any(c.isdigit() for c in fb):
+        return False
+    if len(fa) >= 4 and len(fb) >= 4 and fa[0] == fb[0]:
+        allowed = 2 if min(len(fa), len(fb)) >= 10 else 1
+        if abs(len(fa) - len(fb)) <= allowed and \
+                _edit_dist(fa, fb) <= allowed:
+            return True
+    return False
+
+
 def _lyric_match(expected_lines: List[str], words: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Sequence-aware lyric matching.
 
@@ -223,11 +268,29 @@ def _lyric_match(expected_lines: List[str], words: List[Dict[str, Any]]) -> Dict
     if not expected_words:
         return {"score": 0.0, "matched_words": 0, "expected_words": 0, "missing_lines": list(expected_lines)}
 
-    matcher = difflib.SequenceMatcher(None, expected_words, observed_words, autojunk=False)
+    # Fuzzy sequence milan (DP): exact shabd hi nahi, awaaz-milan
+    # wala shabd bhi ginna hai — gaya hua Hinglish Whisper par
+    # spelling badal kar aata hai, sahi gaana fail ho jata tha.
+    _n, _m = len(expected_words), len(observed_words)
+    _dp = [[0] * (_m + 1) for _ in range(_n + 1)]
+    for _i in range(_n - 1, -1, -1):
+        for _j in range(_m - 1, -1, -1):
+            if _token_match(expected_words[_i], observed_words[_j]):
+                _dp[_i][_j] = _dp[_i + 1][_j + 1] + 1
+            else:
+                _dp[_i][_j] = max(_dp[_i + 1][_j], _dp[_i][_j + 1])
     matched_expected_indices = set()
-    for block in matcher.get_matching_blocks():
-        for i in range(block.a, block.a + block.size):
-            matched_expected_indices.add(i)
+    _i = _j = 0
+    while _i < _n and _j < _m:
+        if _token_match(expected_words[_i], observed_words[_j]) and \
+                _dp[_i][_j] == _dp[_i + 1][_j + 1] + 1:
+            matched_expected_indices.add(_i)
+            _i += 1
+            _j += 1
+        elif _dp[_i + 1][_j] >= _dp[_i][_j + 1]:
+            _i += 1
+        else:
+            _j += 1
 
     matched_total = len(matched_expected_indices)
     score = matched_total / len(expected_words)
@@ -435,9 +498,15 @@ def validate_song_vocals(
 
     if expected_lines is not None and lyric_result is not None and lyric_result.get("score") is not None:
         if lyric_result["score"] < _LYRIC_MATCH_WAIT:
-            reasons.append("lyric match too low")
+            reasons.append("lyric match too low "
+                           f"({lyric_result['score']:.2f}, "
+                           f"{lyric_result.get('matched_words')}/"
+                           f"{lyric_result.get('expected_words')} shabd)")
         elif lyric_result["score"] < _LYRIC_MATCH_PASS:
-            reasons.append("lyric match not high enough")
+            reasons.append("lyric match not high enough "
+                           f"({lyric_result['score']:.2f}, "
+                           f"{lyric_result.get('matched_words')}/"
+                           f"{lyric_result.get('expected_words')} shabd)")
     elif expected_lines is not None and not lyric_injected:
         reasons.append("lyric match not verified")
 

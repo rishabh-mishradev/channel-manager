@@ -2300,6 +2300,10 @@ def apply_job_result(state, job_id, result, now=None):
             if result.get("song_wait_status"):
                 item["song_wait_status"] = _safe_json_string(
                     result["song_wait_status"], 100)
+            _va = result.get("vocal_attempts")
+            if isinstance(_va, int) and not isinstance(_va, bool) \
+                    and 0 <= _va <= 99:
+                item["vocal_attempts"] = _va
             if isinstance(result.get("lyrics_record"), dict):
                 _lr = result["lyrics_record"]
                 # Cycle135: lines=123/True/1.5 (malformed runner JSON)
