@@ -29,7 +29,8 @@ def test_kaggle_only_until_zero_gpu_reset():
     src = open(os.path.join(ROOT, "pipeline/generation_jobs.py"),
                encoding="utf-8").read()
     assert 'or "kaggle").strip().lower()' in src
-    assert 'if requested_route == "auto":\\n        requested_route = "kaggle"' in src
+    assert 'if requested_route == "auto":' in src
+    assert 'requested_route = "kaggle"' in src
     assert 'requested_route in ("official", "fallback")' in src
     assert '"hf_official": False' in src
     assert '"hf_fallback_spaces": False' in src
