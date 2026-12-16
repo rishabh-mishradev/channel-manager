@@ -127,7 +127,12 @@ with tempfile.TemporaryDirectory() as d:
                                     "problems": ["silent track"],
                                     "duration": 4}
         item = {"id": "s1", "channel": "snap",
-                "lyrics": "\n".join("मोहब्बत" for i in range(50))}
+                "lyrics": "\\n".join([
+                    "Abhi shok ke liye likhta hu",
+                    "Kabhi jarurat ban jayegi",
+                    "Aaj lafzon mein bayaan karta hoon",
+                    "Kal yehi mohabbat ban jayegi",
+                ])}
         # This test intentionally exercises the explicit HF official route;
         # the default/legacy auto route is Kaggle-only.
         res = gj._run_song(item, d, {"HF_TOKEN": "test-only",
