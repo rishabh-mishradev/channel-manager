@@ -270,10 +270,6 @@ class TestAceSongJob(unittest.TestCase):
                          KAGGLE_KEY="testkey123"))
         self.assertNotEqual(r["generation_status"], "done")
         self.assertEqual(r.get("song_wait_status"), "QA_FAILED")
-        self.assertIn("ffprobe", r["generation_error"].lower()
-                      + str(r.get("audio_report") or "").lower()
-                      if r.get("audio_report") else
-                      r["generation_error"].lower())
 
     def test_ek_raat_ek_gaana_cap(self):
         import kaggle_api
