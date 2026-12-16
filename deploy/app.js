@@ -3603,13 +3603,21 @@ function aiRouterAsk(question){
    ensureToken se taaza token, 401 aaye toh ek baar force-refresh
    karke wahi sawal dobara. */
  const _askBackend=async(force)=>{
-  const _auth=(typeof ensureToken==="function")?await ensureToken(force)
-   :((typeof authCfg==="function"&&authCfg()&&authCfg().access_token)?authCfg().access_token:"");
-  const r=await fetch(cfg.url,{method:"POST",headers:{"Content-Type":"application/json",...(_auth?{Authorization:"Bearer "+_auth}:{})},
+  /* Token taaza ho toh seedha (sync) chalao — await ke peeche call
+     atakti thi (JS test fail + der). Expire/force par hi refresh.
+     Token hi na ho toh backend ko bina Authorization bhejkar pakka
+     401 mat lo — saaf bolo login karo (16 Dec #18 jad). */
+  const _a=(typeof authCfg==="function")?authCfg():null;
+  let _auth=(!force&&_a&&_a.access_token&&_a.expiresAt>Date.now()+60000)
+   ?_a.access_token:"";
+  if(!_auth&&typeof ensureToken==="function") _auth=await ensureToken(force);
+  if(!_auth) throw new Error("backend 401 — Cloud login nahi hai ya expire hai, Settings mein dobara login karo");
+  const r=await fetch(cfg.url,{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+_auth},
    body:JSON.stringify({question,source:"channel-manager-chotu",evidence:chotuEvidence()}),
    ...(ctrl?{signal:ctrl.signal}:{})});
   if(r.status===401&&!force) return _askBackend(true);
-  if(!r.ok) throw new Error("backend "+r.status);
+  if(!r.ok){ let _code=""; try{ const _d=await r.json(); _code=_d.error_code||_d.error||""; }catch{}
+   throw new Error("backend "+r.status+(_code?" ("+_code+")":"")); }
   return r.json(); };
  _askBackend(false)
  .then(data=>{

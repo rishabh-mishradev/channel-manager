@@ -423,7 +423,10 @@ def validate_song_vocals(
         if not isinstance(tr, dict):
             tr = {"error": "transcriber returned non-dict"}
         if "error" in tr or not isinstance(tr.get("words"), list):
-            reasons.append("lyric transcription failed")
+            # Asal wajah log mein aaye (nightly #18: sirf generic
+            # "lyric transcription failed" tha, jad chhup gayi thi).
+            _detail = str(tr.get("error") or "words nahi aaye")[:240]
+            reasons.append(f"lyric transcription failed: {_detail}")
             lyric_result = {"score": None, "matched_words": None, "expected_words": None, "missing_lines": []}
         else:
             lyric_result = _lyric_match(expected_lines or [], tr["words"])

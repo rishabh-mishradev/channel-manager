@@ -172,11 +172,14 @@ check("Chotu: asal post/upload aadesh par guard barkarar, queue/AI mein nahi",as
 check("Chotu: mushkil sawal generic guard mein na fanse, backend worker tak jaye",async()=>{
  const backendCalls=[];
  const fetchStub=async(url,init)=>{
-  backendCalls.push({url:String(url),body:init&&init.body});
+  backendCalls.push({url:String(url),body:init&&init.body,
+   headers:init&&init.headers});
   return {ok:true,status:200,
    json:async()=>({answer:"Title mein pehle 3 shabd hook rakho.",provider:"test-ai"}),
    text:async()=>""}; };
- const{t}=loadApp({},fetchStub);
+ const{t}=loadApp({mgmtAuth:JSON.stringify({access_token:"tok-test",
+  refresh_token:"ref",expiresAt:Date.now()+3600e3,
+  email:"a@b.c",user_id:"user-1"})},fetchStub);
  const sawal="YouTube par video upload karna hai toh title aur thumbnail mein kya karo ki CTR aur retention dono badhein, strategy samjhao?";
  const a=t.botAnswer(sawal);
  assert.ok(!a.includes("khud post/upload nahi karta"),"sawal guard mein fansa: "+a);
@@ -184,6 +187,8 @@ check("Chotu: mushkil sawal generic guard mein na fanse, backend worker tak jaye
  assert.strictEqual(backendCalls.length,1,"backend worker ko call hi nahi gayi");
  assert.ok(backendCalls[0].url.includes("workers.dev"),backendCalls[0].url);
  assert.ok(JSON.parse(backendCalls[0].body).question===sawal,"sawal backend tak pura nahi gaya");
+ assert.strictEqual(backendCalls[0].headers.Authorization,"Bearer tok-test",
+  "Authorization header backend tak nahi gaya");
  await new Promise(r=>setTimeout(r,30));
  const q=t.loadAIQueue();
  assert.ok(q.length&&q[0].status==="answered","backend jawab queue mein nahi aaya: "+JSON.stringify(q));

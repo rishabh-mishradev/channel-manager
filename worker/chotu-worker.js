@@ -143,10 +143,17 @@ async function readJsonCapped(r) {
   return JSON.parse(text);
 }
 
+// Wajah alag-alag code mein (email kabhi nahi) — pehle har galti ek
+// hi 401 thi, jad pakadna namumkin tha (#18). Config galti 503 hai,
+// login galti 401, dono ka ilaaj alag hai.
 async function verifyOwner(request, env) {
-  if (!env.CHOTU_OWNER_EMAIL) return null;
+  if (!env.CHOTU_OWNER_EMAIL || !env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) {
+    return { error_code: "auth_config_missing", status: 503 };
+  }
   const auth = request.headers.get("Authorization") || "";
-  if (!auth.startsWith("Bearer ") || !env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) return null;
+  if (!auth.startsWith("Bearer ") || !auth.slice(7).trim()) {
+    return { error_code: "auth_no_token", status: 401 };
+  }
   try {
     const r = await fetch(env.SUPABASE_URL.replace(/\/$/, "") + "/auth/v1/user", {
       method: "GET",
@@ -154,16 +161,24 @@ async function verifyOwner(request, env) {
       redirect: "error",
       signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
     });
-    if (!r.ok) return null;
+    if (!r.ok) {
+      // Supabase ne token/anon-key jodi reject ki: token expire, ya
+      // worker ka SUPABASE_ANON_KEY dusre project ka hai.
+      return { error_code: "auth_supabase_reject_" + r.status, status: 401 };
+    }
     const data = await readJsonCapped(r);
     const email = data?.email;
-    if (typeof email !== "string" || typeof env.CHOTU_OWNER_EMAIL !== "string") return null;
-    if (email.trim().toLowerCase() !== env.CHOTU_OWNER_EMAIL.trim().toLowerCase()) return null;
+    if (typeof email !== "string") {
+      return { error_code: "auth_no_email", status: 401 };
+    }
+    if (email.trim().toLowerCase() !== String(env.CHOTU_OWNER_EMAIL).trim().toLowerCase()) {
+      return { error_code: "auth_owner_mismatch", status: 401 };
+    }
     const confirmed = data?.email_confirmed_at || data?.confirmed_at;
-    if (!confirmed) return null;
-    return email;
+    if (!confirmed) return { error_code: "auth_unconfirmed", status: 401 };
+    return { email };
   } catch {
-    return null;
+    return { error_code: "auth_network", status: 401 };
   }
 }
 
@@ -238,10 +253,12 @@ export default {
       return json({ error: "server config galat hai (owner email set nahi)" }, 503, origin);
     }
 
-    const ownerEmail = await verifyOwner(request, env);
-    if (!ownerEmail) {
-      return json({ error: "login lazmi hai (owner)" }, 401, origin);
+    const _auth = await verifyOwner(request, env);
+    if (!_auth.email) {
+      return json({ error: "login lazmi hai (owner)",
+                    error_code: _auth.error_code }, _auth.status, origin);
     }
+    const ownerEmail = _auth.email;
 
     if (!checkRateLimit(ownerEmail)) {
       return json({ error: "bahut zyada requests, thoda ruk kar" }, 429, origin);

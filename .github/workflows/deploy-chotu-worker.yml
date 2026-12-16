@@ -104,6 +104,32 @@ jobs:
             exit 1
           fi
 
+          # Anon key JWT ho toh uska ref SUPABASE_URL ke project se
+          # milna chahiye — dusre project ki anon key worker mein
+          # gayi toh har Chotu call 401 degi aur jad chhupi rahegi
+          # (#18). Publishable (sb_publishable_) key mein ref nahi
+          # hota, woh jaanch chhod di jati hai. Value print nahi.
+          python3 - <<'PYEOF'
+          import base64, json, os, sys
+          key = os.environ.get("SUPABASE_ANON_KEY", "")
+          host = os.environ.get("SUPABASE_URL", "").split("//")[-1].split("/")[0]
+          parts = key.split(".")
+          if len(parts) == 3:
+              try:
+                  pad = "=" * (-len(parts[1]) % 4)
+                  payload = json.loads(base64.urlsafe_b64decode(parts[1] + pad))
+              except Exception:
+                  print("::error::SUPABASE_ANON_KEY JWT padha nahi gaya")
+                  sys.exit(1)
+              ref = payload.get("ref", "")
+              if ref and not host.startswith(ref + "."):
+                  print("::error::SUPABASE_ANON_KEY dusre project ki hai (ref SUPABASE_URL se nahi milta) — sahi anon key secret mein dalo")
+                  sys.exit(1)
+              if payload.get("role") == "service_role":
+                  print("::error::SUPABASE_ANON_KEY mein service_role key hai — anon/publishable dalo")
+                  sys.exit(1)
+          PYEOF
+
       - name: Validate wrangler config
         run: |
           python3 - <<'EOF'

@@ -215,14 +215,18 @@ class TestThumbnailVisual(unittest.TestCase):
         self.assertTrue(r["safe_zone"]["ok"])
 
     def test_long_title_still_fails_closed(self):
-        # Draft ka break_long_words loosening apply NAHI — title
-        # fit na ho toh render band, kata/split shabd nahi chalega
+        # Ek hi vishaal shabd kata/split nahi chalega — fail-closed.
         with self.assertRaises(ValueError):
             te.render_thumbnail("X" * 300, "snap",
                                 self._out("long.png"), "A")
-        with self.assertRaises(ValueError):
-            te.render_thumbnail(" ".join(["shabd"] * 60), "snap",
+        # Nightly #18 naya contract: lambe multi-shabd title shabd
+        # gira kar chhote honge ("…" + title_truncated record),
+        # thumbnail generation nahi rukegi, font min 44 rahega.
+        r = te.render_thumbnail(" ".join(["shabd"] * 60), "snap",
                                 self._out("long2.png"), "A")
+        self.assertTrue(r["title_truncated"])
+        self.assertGreaterEqual(r["font_size"], 44)
+        self.assertLessEqual(len(r["lines"]), 3)
 
     def test_variants_ab_still_render(self):
         for variant in ("A", "B"):

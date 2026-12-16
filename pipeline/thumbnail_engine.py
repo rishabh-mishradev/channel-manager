@@ -412,27 +412,37 @@ def render_thumbnail(title, channel, out_png, variant="A", bg_image=None):
     if not fp:
         raise ValueError("thumbnail font nahi mili — render band")
 
-    # Auto-fit: exact fit required, never silent truncation.
-    lines = []
-    widest = 0
-    size = 104
-    font = None
-    while True:
-        font = ImageFont.truetype(fp, size)
-        candidate = []
-        for para in title.split("\n"):
-            # break_long_words=False ensures words never split; if a single
-            # word is too wide, it will appear as a line and fail the width check.
-            candidate += textwrap.wrap(para, width=max(8, int(1500 / size)),
-                                       break_long_words=False,
-                                       break_on_hyphens=False) or [""]
-        widest = max((d.textlength(l, font=font) for l in candidate), default=0)
-        if len(candidate) <= 3 and widest <= 740:
-            lines = candidate
+    # Auto-fit (nightly #18 jad): size 104 se 8-8 ghatne par 48 ke
+    # baad 40 aa jata tha, gate min 44 hai — snap "font_size chhota"
+    # se rukta tha. Sizes pakki suchi, min 44, kabhi neeche nahi.
+    # Lambe title 44 par bhi 3 line mein na aayein toh shabd gira
+    # kar chhota karo ("…" ke saath, title_truncated record mein —
+    # chup-chaap truncation nahi), thumbnail generation na ruke.
+    def _fit(text):
+        for sz in (104, 96, 88, 80, 72, 64, 56, 48, 44):
+            fnt = ImageFont.truetype(fp, sz)
+            cand = []
+            for para in text.split("\n"):
+                cand += textwrap.wrap(
+                    para, width=max(8, int(1500 / sz)),
+                    break_long_words=False,
+                    break_on_hyphens=False) or [""]
+            wide = max((d.textlength(l, font=fnt) for l in cand),
+                       default=0)
+            if len(cand) <= 3 and wide <= 740:
+                return cand, wide, sz, fnt
+        return [], 0, 44, ImageFont.truetype(fp, 44)
+
+    title_used = title
+    title_truncated = False
+    lines, widest, size, font = _fit(title_used)
+    while not lines:
+        words = title_used.replace("\n", " ").split()
+        if len(words) <= 3:
             break
-        if size <= 44:
-            break
-        size -= 8
+        title_used = " ".join(words[:-1]).rstrip(" ,:;-") + "…"
+        title_truncated = True
+        lines, widest, size, font = _fit(title_used)
 
     if not lines or len(lines) > 3 or widest > 740:
         raise ValueError("title does not fit in 3 lines at minimum font size")
@@ -495,6 +505,8 @@ def render_thumbnail(title, channel, out_png, variant="A", bg_image=None):
 
     return {"path": out_png, "variant": variant, "size": _TS,
             "font": fp, "font_size": size, "lines": lines,
+            "title_used": title_used,
+            "title_truncated": title_truncated,
             "contrast_text_bg": ratio,
             "contrast_badge": badge_ratio, "contrast_cta": cta_ratio,
             "safe_zone": layout,

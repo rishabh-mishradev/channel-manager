@@ -236,15 +236,36 @@ def _verify_song_vocals(audio_path, lines, env, audio_report=None):
             "lyric_alignment_verified": False}
     captured = {}
 
+    # Lyrics script se Whisper language: Devanagari -> hi, roman
+    # Hinglish -> en (roman transcript hi lyric-match se milega;
+    # auto-detect Devanagari de de toh sahi gaana bhi fail hota hai).
+    _env = dict(env) if isinstance(env, dict) else {}
+    if not _env.get("WHISPER_LANGUAGE"):
+        _joined = " ".join(str(x) for x in (lines or []))
+        _env["WHISPER_LANGUAGE"] = (
+            "hi" if any("\u0900" <= c <= "\u097f" for c in _joined)
+            else "en")
+
     def _transcriber(path):
-        try:
-            import whisper_captions
-            tr = whisper_captions.transcribe_words(path, env=env)
-        except Exception as e:
-            tr = {"error": f"transcribe crash: {e}"[:300]}
-        if isinstance(tr, dict):
-            captured.update(tr)
-        return tr if isinstance(tr, dict) else {"error": "non-dict"}
+        tr = {"error": "non-dict"}
+        for _attempt in (1, 2):
+            try:
+                import whisper_captions
+                tr = whisper_captions.transcribe_words(path, env=_env)
+            except Exception as e:
+                tr = {"error": f"transcribe crash: {e}"[:300]}
+            if not isinstance(tr, dict):
+                tr = {"error": "non-dict"}
+            _err = str(tr.get("error") or "")
+            # Transient (quota pal-bhar/5xx/timeout) par ek retry;
+            # key/format wali galti dobara chalane se nahi sudhregi.
+            if _attempt == 1 and any(s in _err for s in (
+                    "HTTP 429", "HTTP 500", "HTTP 502", "HTTP 503",
+                    "HTTP 504", "timed out", "Timeout", "URLError")):
+                continue
+            break
+        captured.update(tr)
+        return tr
 
     try:
         from song_vocal_quality import validate_song_vocals
@@ -610,9 +631,20 @@ def _run_image(item, out_dir, env):
             continue
 
         try:
+            # Seed fixed 42 tha: wahi prompt dobara = wahi photo =
+            # novelty duplicate par photo_post har rerun blocked
+            # (dawn/dusk #18). Seed job+prompt+din se banta hai —
+            # naya din/naya job nayi photo, exact duplicate phir bhi
+            # novelty gate par rukega.
+            import datetime as _dt
+            import hashlib as _hl2
+            _seed_src = (f"{item.get('id')}|{prompt}|"
+                         f"{_dt.date.today().isoformat()}")
+            _seed = int(_hl2.sha256(
+                _seed_src.encode()).hexdigest()[:8], 16) % 100000
             data = fn(gen_images.scene_prompt(str(prompt)),
                       w=width,
-                      h=height, seed=42)
+                      h=height, seed=_seed)
 
             # Validate data type
             if not isinstance(data, (bytes, bytearray)):
@@ -699,6 +731,12 @@ def _run_photo_post(item, out_dir, env):
                         "(script/topic caption nahi banti)")
     if len(caption) > 500:
         return _blocked("photo_post caption bahut lamba hai (>500)")
+    # Lamba title-caption 3 line mein na aakar photo_post blocked
+    # kar deta tha (#18 dawn/dusk). Caption shabd-seema par chhota
+    # karo ("…" ke saath) — renderer ka reject-contract barkarar,
+    # generation nahi rukegi.
+    if len(caption) > 110:
+        caption = caption[:110].rsplit(" ", 1)[0].rstrip(" ,:;-") + "…"
     if "_photo_post_seen_hashes" in item:
         seen = item.get("_photo_post_seen_hashes")
         if not isinstance(seen, list) or any(

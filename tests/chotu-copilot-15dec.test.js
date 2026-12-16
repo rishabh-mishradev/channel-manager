@@ -134,6 +134,8 @@ const tick = () => new Promise(r => setTimeout(r, 30));
   {
     const { t, fetches, spoken } = loadApp({
       mgmtAIBackend: JSON.stringify({ url: "https://backend.example.workers.dev" }),
+      mgmtAuth: JSON.stringify({ access_token: "tok-test", refresh_token: "ref",
+        expiresAt: Date.now() + 3600e3, email: "a@b.c", user_id: "user-1" }),
     });
     const reply = t.aiRouterAsk("Approval ka haal kya hai?");
     check("aiRouterAsk — turant jawab string, chain asal", () => {
@@ -213,6 +215,8 @@ const tick = () => new Promise(r => setTimeout(r, 30));
   {
     const { t, fetches } = loadApp({
       mgmtAIBackend: JSON.stringify({ url: "https://backend.example.workers.dev" }),
+      mgmtAuth: JSON.stringify({ access_token: "tok-test", refresh_token: "ref",
+        expiresAt: Date.now() + 3600e3, email: "a@b.c", user_id: "user-1" }),
     });
     const hardQ = "Is hafte teeno channels mein sabse zyada retention kis format se aayega aur kal ka exact plan kya hona chahiye?";
     const reply = t.botAnswer(hardQ);
@@ -238,4 +242,5 @@ const tick = () => new Promise(r => setTimeout(r, 30));
   }
 
   console.log(`\nKul PASS: ${pass}${process.exitCode ? " (kuch FAIL hai)" : " — sab pass"}`);
+  process.exit(process.exitCode || 0); /* auth refresh timer process na roke */
 })();
