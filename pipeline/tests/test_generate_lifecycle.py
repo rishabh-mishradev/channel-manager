@@ -137,10 +137,10 @@ def t_song_blocked_wajah():
     # jhootha done kabhi nahi (network/quota nahi jalta).
     r = generation_jobs._run_song(
         {"id": "s1", "lyrics": "मोहब्बत\nमोहब्बत"}, tempfile.mkdtemp(), {})
-    # Manual audit: ACE_ENABLED haath se kholna khatm — token na ho
-    # toh Kaggle waiting, nakli done kabhi nahi.
-    assert r["generation_status"] == "WAITING_FOR_FREE_GPU" and \
-        "KAGGLE" in r["generation_error"].upper(), r
+    # Missing Kaggle credentials are a configuration block, not a GPU
+    # quota wait. Preserve the exact reason and never fall through to HF.
+    assert r["generation_status"] == "blocked" and \
+        "KAGGLE_USERNAME/KAGGLE_KEY" in r["generation_error"], r
     r2 = generation_jobs._run_song(
         {"id": "s1", "lyrics": "मोहब्बत\nमोहब्बत"}, tempfile.mkdtemp(),
         {"ACE_ENABLED": "false"})
