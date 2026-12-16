@@ -590,7 +590,8 @@ test("Chotu hard questions get pointwise evidence-first instructions", async () 
   assert.ok(prompt.includes("actual job id"));
   assert.ok(prompt.includes("HTTP Error 403"));
   assert.ok(prompt.includes("Thumbnail, seed, prompt"));
-  assert.ok(prompt.includes("POSTING_ENABLED=false"));
+  assert.ok(prompt.includes("Publishing 17 December 2026 IST se pehle band hai"));
+  assert.ok(prompt.includes("explicit final OK"));
 });
 
 // ---------- batch22 apply-lane extra kinare ----------
