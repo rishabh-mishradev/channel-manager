@@ -299,63 +299,51 @@ class TestCall(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             ka._call(env, "POST", "/kernels/push", opener="not callable")
 
-    def test_download_output_query_path_allowed(self):
+    def test_old_get_output_path_rejected(self):
+        # Purana GET /kernels/output?... asal API mein nahi hai
+        # (live 404 HTML) — allowlist se bahar.
         env = make_env()
-        path = ("/kernels/output?user_name=testuser"
-                "&kernel_slug=channel-manager-ace-song")
-        opener = MockOpener([("GET", path, b"zip-bytes")])
-        result = ka._call(env, "GET", path, opener=opener, raw=True)
-        self.assertEqual(result, b"zip-bytes")
+        with self.assertRaises(RuntimeError):
+            ka._call(env, "GET",
+                     "/kernels/output?user_name=testuser"
+                     "&kernel_slug=channel-manager-ace-song",
+                     opener=MockOpener([]), raw=True)
 
-    def test_download_output_real_path(self):
+    def test_old_get_status_path_rejected(self):
+        env = make_env()
+        with self.assertRaises(RuntimeError):
+            ka._call(env, "GET",
+                     "/kernels/status/testuser/channel-manager-ace-song",
+                     opener=MockOpener([]))
+
+    def test_download_output_rpc_real_path(self):
         env = make_env()
         opener = MockOpener([
-            ("GET",
-             "/kernels/output?user_name=testuser&kernel_slug=channel-manager-ace-song",
+            ("POST", ka.OUTPUT_RPC_PATH, json.dumps({"files": [{
+                "fileName": "ace_out.zip",
+                "url": "https://storage.googleapis.com/x/ace_out.zip"}]}).encode()),
+            ("GET", "https://storage.googleapis.com/x/ace_out.zip",
              b"zip-bytes"),
         ])
         result = ka.download_output(env, opener=opener)
         self.assertEqual(result, b"zip-bytes")
         method, path, req = opener.calls[0]
-        self.assertEqual(path,
-                         "/kernels/output?user_name=testuser&kernel_slug=channel-manager-ace-song")
+        self.assertEqual((method, path), ("POST", ka.OUTPUT_RPC_PATH))
+        body = json.loads(req.data.decode())
+        self.assertEqual(body["userName"], "testuser")
+        self.assertEqual(body["kernelSlug"], "channel-manager-ace-song")
+        # Signed URL par Authorization nahi jaana chahiye
+        signed_req = opener.calls[1][2]
+        self.assertIsNone(signed_req.get_header("Authorization"))
 
-    def test_extra_query_param_rejected(self):
+    def test_rpc_query_param_rejected(self):
         env = make_env()
         with self.assertRaises(RuntimeError):
-            ka._call(env, "GET",
-                     "/kernels/output?user_name=testuser&kernel_slug=channel-manager-ace-song&extra=1",
-                     opener=MockOpener([]))
-
-    def test_missing_query_param_rejected(self):
-        env = make_env()
-        with self.assertRaises(RuntimeError):
-            ka._call(env, "GET",
-                     "/kernels/output?user_name=testuser",
-                     opener=MockOpener([]))
-
-    def test_wrong_username_in_query_rejected(self):
-        env = make_env()
-        with self.assertRaises(RuntimeError):
-            ka._call(env, "GET",
-                     "/kernels/output?user_name=evil&kernel_slug=channel-manager-ace-song",
-                     opener=MockOpener([]))
-
-    def test_duplicate_query_param_rejected(self):
-        env = make_env()
-        with self.assertRaises(RuntimeError):
-            ka._call(env, "GET",
-                     "/kernels/output?user_name=testuser&user_name=testuser&kernel_slug=channel-manager-ace-song",
-                     opener=MockOpener([]))
-
-    def test_fragment_in_query_rejected(self):
-        env = make_env()
-        with self.assertRaises(RuntimeError):
-            ka._call(env, "GET",
-                     "/kernels/output?user_name=testuser&kernel_slug=channel-manager-ace-song#frag",
-                     opener=MockOpener([]))
+            ka._call(env, "POST", ka.STATUS_RPC_PATH + "?x=1",
+                     payload={}, opener=MockOpener([]))
 
 
+class TestPushKernel(unittest.TestCase):
 class TestPushKernel(unittest.TestCase):
     def test_empty_response_rejected(self):
         env = make_env()
