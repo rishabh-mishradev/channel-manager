@@ -77,7 +77,7 @@ jobs:
             echo "::error::Kaggle credentials missing — HF fallback disabled; no MP3 can be produced"
             exit 1
           fi
-          echo "Kaggle credentials present (values hidden); HF ZeroGPU is disabled"
+          echo "Kaggle credentials present (value nahi dikhayi); HF ZeroGPU is disabled"
       - name: ACE-Step generation (Rishabh ke lyrics, recipe pakki)
         env:
           ACE_ENABLED: "true"
