@@ -1,13 +1,13 @@
-# pipeline/tests/test_lyric_hindi_transcript_17dec.py
-"""Live shape 17 Dec: gaana Kaggle se bana/download hua, lyric
-score 0.00 (0/21). Jad: ACE vocal_language=hi par Whisper ko
-language=en zabardasti mila — Hindi gaya hua angrezi bakwaas
-transcript bana, ek shabd nahi mila. Ilaaj: score <0.35 par
-language=hi dusri koshish bina prompt, Devanagari transcript
-ka roman milan. Galat/instrumental gaana phir bhi pass na ho."""
+"""17 Dec regression: low lyric match retries transcription in Hindi.
+
+The live log exposed a lyric-match failure but did not preserve the
+transcript. This test proves the language-mismatch recovery and that
+wrong/empty transcription still cannot pass the lyric gate.
+"""
 import os
 import sys
 import tempfile
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from song_vocal_quality import _lyric_match, devanagari_to_roman
@@ -54,8 +54,8 @@ check("roman text untouched",
 r = align_reference_lyrics(LINES, words(DEV), 30.0)
 check("devanagari alignment ALIGNED", r["status"] == "ALIGNED")
 
-# _verify_song_vocals: en bakwaas ke baad hi koshish khud chale,
-# prompt kabhi na jaye jab bina-prompt score <0.35 ho
+import song_vocal_quality
+
 calls = []
 
 
@@ -67,42 +67,127 @@ def fake_transcribe(path, env=None, opener=None):
     return {"words": words(GIBBERISH), "text": GIBBERISH, "route": "fake"}
 
 
-orig = whisper_captions.transcribe_words
-whisper_captions.transcribe_words = fake_transcribe
-# validate_song_vocals asal pitch jaanch nakli wav par pehle hi
-# rok deta hai; yahan sirf transcriber raasta jaanchna hai.
-import song_vocal_quality
-_orig_validate = song_vocal_quality.validate_song_vocals
-def _fake_validate(path, expected_lines=None, transcriber=None,
-                   audio_report=None):
-    tr = transcriber(path)
-    return {"status": "WAITING_FOR_VOCAL_REVIEW",
-            "reasons": ["lyric match too low (0.00, 0/21 shabd)"]}
-song_vocal_quality.validate_song_vocals = _fake_validate
+def fake_pitch(_samples):
+    return {"voiced_ratio": 0.95, "median_f0_hz": 220.0,
+            "f0_std_semitones": 2.0, "sustained_note_ratio": 0.9,
+            "frame_count": 100, "avg_jitter_st": 0.2,
+            "movement_ratio": 0.8}
+
+
+orig_transcribe = whisper_captions.transcribe_words
+orig_run = song_vocal_quality.subprocess.run
+orig_pitch = song_vocal_quality._analyze_pitch
 try:
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
         f.write(b"RIFF" + b"\x00" * 100)
         audio = f.name
     report = {"status": "PASS", "rms_dbfs": -14.0, "problems": [],
-              "duration_seconds": 30.0,
-              "pitch": {"voiced_ratio": 0.8, "median_f0_hz": 220.0,
-                        "f0_std_semitones": 2.0,
-                        "sustained_note_ratio": 0.1},
-              "vocal_activity_ratio": 0.8}
-    # validate_song_vocals asal pitch jaanch bhi karta hai; yahan
-    # sirf transcriber raasta jaanchna hai isliye audio_report
-    # ke saath bhi nateeja WAITING ho sakta hai — asal baat ye
-    # hai ki hi koshish chali aur prompt nahi gaya.
-    out = generation_jobs._verify_song_vocals(
-        audio, LINES, {}, audio_report=report)
-finally:
-    whisper_captions.transcribe_words = orig
-    song_vocal_quality.validate_song_vocals = _orig_validate
-    os.unlink(audio)
+              "duration_seconds": 30.0}
+    whisper_captions.transcribe_words = fake_transcribe
+    song_vocal_quality.subprocess.run = lambda *a, **k: SimpleNamespace(
+        returncode=0, stdout=b"\x00\x00" * 16000)
+    song_vocal_quality._analyze_pitch = fake_pitch
 
-check(f"hi dusri koshish chali {calls}",
-      any(lang == "hi" for lang, _ in calls))
-check("prompt kabhi nahi gaya (score <0.35 tha)",
-      not any(prompt for _, prompt in calls))
+    recovered = generation_jobs._verify_song_vocals(
+        audio, LINES, {}, audio_report=report)
+
+    # Sahi Hindi transcript passes the real lyric validator and alignment;
+    # high pitch confidence alone cannot make unrelated words pass.
+    check("Hindi recovery passes real lyric and alignment gates",
+          recovered["status"] == "VOCAL_OK"
+          and recovered["vocal_verified"] is True
+          and recovered["lyric_alignment_verified"] is True)
+    check(f"language retry is bounded and prompt-free: {calls}",
+          calls == [("en", False), ("hi", False)])
+
+    # Moderate Hinglish score also gets the Hindi route. If that is the
+    # best transcript, the sole prompted pass stays in Hindi, within 3 calls.
+    calls.clear()
+    expected_roman = " ".join(" ".join(LINES).replace(",", "").split())
+    def fake_moderate(path, env=None, opener=None):
+        lang = (env or {}).get("WHISPER_LANGUAGE")
+        prompted = bool((env or {}).get("WHISPER_PROMPT"))
+        calls.append((lang, prompted))
+        if prompted:
+            return {"words": words(DEV), "text": DEV, "route": "fake"}
+        if lang == "hi":
+            partial = " ".join(DEV.split()[:14])
+        else:
+            partial = " ".join(expected_roman.split()[:10])
+        return {"words": words(partial), "text": partial, "route": "fake"}
+
+    whisper_captions.transcribe_words = fake_moderate
+    moderate_recovered = generation_jobs._verify_song_vocals(
+        audio, LINES, {}, audio_report=report)
+    check("moderate score uses Hindi then selected-language prompt",
+          moderate_recovered["status"] == "VOCAL_OK"
+          and calls == [("en", False), ("hi", False), ("hi", True)])
+
+    # A transient retry shares the same total request budget: one initial,
+    # one retry, one language fallback, and no fourth prompt request.
+    calls.clear()
+    def fake_transient(path, env=None, opener=None):
+        lang = (env or {}).get("WHISPER_LANGUAGE")
+        calls.append((lang, bool((env or {}).get("WHISPER_PROMPT"))))
+        if len(calls) == 1:
+            return {"error": "HTTP 503"}
+        partial = (" ".join(expected_roman.split()[:13]) if lang == "en"
+                   else " ".join(DEV.split()[:14]))
+        return {"words": words(partial), "text": partial, "route": "fake"}
+
+    whisper_captions.transcribe_words = fake_transient
+    capped = generation_jobs._verify_song_vocals(
+        audio, LINES, {}, audio_report=report)
+    check("transient retry stays inside three-request cap",
+          capped["status"] == "WAITING_FOR_VOCAL_REVIEW"
+          and calls == [("en", False), ("en", False), ("hi", False)])
+
+    # A weak transcript cannot be promoted by prompting with the answer.
+    calls.clear()
+    def fake_subthreshold(path, env=None, opener=None):
+        lang = (env or {}).get("WHISPER_LANGUAGE")
+        prompted = bool((env or {}).get("WHISPER_PROMPT"))
+        calls.append((lang, prompted))
+        partial = " ".join(DEV.split()[:10])
+        return {"words": words(partial), "text": partial, "route": "fake"}
+
+    whisper_captions.transcribe_words = fake_subthreshold
+    weak = generation_jobs._verify_song_vocals(
+        audio, LINES, {}, audio_report=report)
+    check("sub-0.60 evidence cannot trigger lyric-prompt pass",
+          weak["status"] == "WAITING_FOR_VOCAL_REVIEW"
+          and calls == [("en", False), ("hi", False)])
+
+    calls.clear()
+    whisper_captions.transcribe_words = lambda *a, **k: {
+        "words": words(GIBBERISH), "text": GIBBERISH, "route": "fake"}
+    wrong = generation_jobs._verify_song_vocals(
+        audio, LINES, {}, audio_report=report)
+    check("wrong transcript remains unverified",
+          wrong["status"] == "WAITING_FOR_VOCAL_REVIEW"
+          and wrong["vocal_verified"] is False
+          and wrong["lyric_alignment_verified"] is False)
+
+    whisper_captions.transcribe_words = lambda *a, **k: {
+        "words": [], "text": "", "route": "fake"}
+    empty_words = generation_jobs._verify_song_vocals(
+        audio, LINES, {}, audio_report=report)
+    check("empty word list remains unverified",
+          empty_words["status"] == "WAITING_FOR_VOCAL_REVIEW"
+          and empty_words["vocal_verified"] is False)
+
+    whisper_captions.transcribe_words = lambda *a, **k: {
+        "error": "Whisper ne shabd-timing nahi di"}
+    no_transcription = generation_jobs._verify_song_vocals(
+        audio, LINES, {}, audio_report=report)
+    check("transcription error remains unverified",
+          no_transcription["status"] == "WAITING_FOR_VOCAL_REVIEW"
+          and no_transcription["vocal_verified"] is False)
+finally:
+    whisper_captions.transcribe_words = orig_transcribe
+    song_vocal_quality.subprocess.run = orig_run
+    song_vocal_quality._analyze_pitch = orig_pitch
+    if "audio" in locals():
+        os.unlink(audio)
 
 print("ALL PASS")

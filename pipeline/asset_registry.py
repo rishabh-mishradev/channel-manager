@@ -541,6 +541,18 @@ def insert_remote(entry, env=None, opener=None):
         text = str(text)
 
     if status not in (200, 201):
+        # Jad 17 Dec: table hi nahi hai (PGRST205) toh ye schema
+        # missing hai, generation ki galti nahi. Alag status taaki
+        # nightly har entry par 404 na dohraye aur owner step saaf
+        # dikhe. State-local registry sach rehta hai.
+        if status == 404 and "PGRST205" in text:
+            return {"ok": False, "status": "schema_missing",
+                    "error": "asset_registry table Supabase mein "
+                             "nahi hai (PGRST205) — schema.sql "
+                             "Supabase SQL Editor mein chalao, phir "
+                             "NOTIFY pgrst, 'reload schema'; "
+                             "generation state-registry se chalta "
+                             "rahega, DB sync pending hai"}
         msg = _cap_text(
             f"asset_registry insert fail HTTP {status} "
             f"(schema.sql chalaya?): {text}")
@@ -668,6 +680,17 @@ def sync_state_remote(state, env=None, opener=None):
             out["ok"] += 1
         elif r.get("ok"):
             out["existing"] += 1
+        elif r.get("status") == "schema_missing":
+            # Ek baar pata chal gaya table nahi hai — baaki entry
+            # par wahi 404 dohraya nahi jayega.
+            out["status"] = "schema_missing"
+            out["pending"] = len(reg) - out["ok"] - out["existing"]
+            out["owner_step"] = (
+                "Supabase SQL Editor mein schema.sql chalao, phir "
+                "NOTIFY pgrst, 'reload schema'; verify: "
+                "select to_regclass('public.asset_registry');")
+            out["errors"].append(_cap_text(str(r.get("error"))))
+            break
         else:
             err = r.get("error") or r.get("status") or "unknown"
             out["errors"].append(_cap_text(str(err)))

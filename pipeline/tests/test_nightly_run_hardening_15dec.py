@@ -1,5 +1,6 @@
 """Hardening tests for nightly_run.py — offline, network-zero, mocks only."""
 import json
+import datetime
 import os
 import sys
 import tempfile
@@ -377,6 +378,140 @@ class TestEnsureSongReelJob(unittest.TestCase):
         result = nightly_run.ensure_song_reel_job(state, env)
         self.assertEqual(result["song_wait_status"], "WAITING_FOR_LYRICS")
         self.assertEqual(result["status"], "waiting")
+
+
+class TestWeeklySongBuffer(unittest.TestCase):
+    def setUp(self):
+        self.env = {"WEEKLY_QUEUE_ENABLED": "true"}
+        self.sunday = datetime.datetime(
+            2026, 12, 20, 2, 0,
+            tzinfo=datetime.timezone(datetime.timedelta(hours=5, minutes=30)))
+        self.lyrics = {
+            "title": "सपनों की राह",
+            "lines": [
+                "नीली सुबह में नई किरण जागे",
+                "सूनी राहों पर कदम फिर भागे",
+                "दिल की खिड़की खुलकर मुस्काए",
+                "दूर सितारे अपना गीत सुनाए",
+                "बूँदों से धरती खुशबू पाए",
+                "मन का पंछी नभ में उड़ जाए",
+                "कल की चिंता आज मिटाएँ",
+                "मिलकर अपना दीप जलाएँ",
+            ],
+        }
+
+    def test_sunday_seeds_next_week_once_with_original_lyrics(self):
+        state = {"posts": [], "generation_jobs": []}
+        with patch("dynamic_prompt_engine._llm",
+                   return_value=("groq", json.dumps(
+                       self.lyrics, ensure_ascii=False))) as llm:
+            result = nightly_run.ensure_weekly_song_buffer(
+                state, self.env, self.sunday)
+            again = nightly_run.ensure_weekly_song_buffer(
+                state, self.env, self.sunday)
+
+        self.assertTrue(result["seeded"])
+        self.assertEqual(result["week_key"], "2026-W52")
+        self.assertEqual(result["buffer_days_before_saturday"], 6)
+        self.assertEqual(again["status"], "EXISTS")
+        self.assertEqual(llm.call_count, 1)
+        self.assertEqual(len(state["generation_jobs"]), 1)
+        job = state["generation_jobs"][0]
+        self.assertEqual(job["kind"], "song_master")
+        self.assertEqual(job["generation_status"], "queued")
+        self.assertEqual(job["requested_at"], "2026-12-21")
+        self.assertEqual(job["lyrics_provider"], "groq")
+        self.assertEqual(job["lyrics_record"]["lines"][0]["display_text"],
+                         self.lyrics["lines"][0])
+
+    def test_sunday_buffer_reaches_song_runner_before_saturday(self):
+        state = {"posts": [], "generation_jobs": []}
+        with patch("dynamic_prompt_engine._llm",
+                   return_value=("groq", json.dumps(
+                       self.lyrics, ensure_ascii=False))):
+            buffered = nightly_run.ensure_weekly_song_buffer(
+                state, self.env, self.sunday)
+
+        calls = []
+
+        def waiting_song_runner(item, out_dir, env):
+            calls.append(item)
+            return {
+                "generation_status": "WAITING_FOR_FREE_GPU",
+                "generation_error": "Kaggle free GPU unavailable",
+            }
+
+        with tempfile.TemporaryDirectory() as out_dir, \
+                patch("novelty_integration.reserve_before_generation",
+                      return_value={"ok": True, "reservation_id": "test",
+                                    "lease_version": 1, "candidate": {}}), \
+                patch("novelty_integration.release_on_failure"):
+            result = nightly_run.generation_jobs.run_queued_jobs(
+                state, out_dir,
+                env={"ACE_SONGS_PER_NIGHT": "1",
+                     "GENERATION_JOBS_LIMIT": "3"},
+                runners={"reel": waiting_song_runner})
+
+        self.assertTrue(buffered["seeded"])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["requested_at"], "2026-12-21")
+        self.assertTrue(calls[0]["song_buffer"])
+        self.assertEqual(result[0]["generation_status"],
+                         "WAITING_FOR_FREE_GPU")
+
+    def test_duplicate_generated_line_is_rejected_and_bounded(self):
+        state = {"posts": [], "generation_jobs": []}
+        duplicate = dict(self.lyrics)
+        duplicate["lines"] = list(self.lyrics["lines"])
+        duplicate["lines"][-1] = duplicate["lines"][0]
+        with patch("dynamic_prompt_engine._llm",
+                   return_value=("gemini", json.dumps(
+                       duplicate, ensure_ascii=False))):
+            first = nightly_run.ensure_weekly_song_buffer(
+                state, self.env, self.sunday)
+            second = nightly_run.ensure_weekly_song_buffer(
+                state, self.env, self.sunday)
+            third = nightly_run.ensure_weekly_song_buffer(
+                state, self.env, self.sunday)
+            fourth = nightly_run.ensure_weekly_song_buffer(
+                state, self.env, self.sunday)
+
+        self.assertEqual(first["status"], "RETRY_NEXT_NIGHT")
+        self.assertEqual(second["status"], "RETRY_NEXT_NIGHT")
+        self.assertEqual(third["status"], "WAITING_FOR_OWNER_REVIEW")
+        self.assertEqual(fourth["status"], "WAITING_FOR_OWNER_REVIEW")
+        self.assertEqual(state["generation_jobs"], [])
+
+    def test_kaggle_wait_requeues_only_below_three_attempts(self):
+        job_id = "snap-song-2026-W52"
+        state = {
+            "posts": [{"id": job_id, "generation_status":
+                       "WAITING_FOR_FREE_QUOTA",
+                       "song_buffer_attempts": 1}],
+            "generation_jobs": [{"id": job_id, "generation_status":
+                                 "WAITING_FOR_FREE_QUOTA",
+                                 "song_buffer_attempts": 1}],
+        }
+        monday = datetime.datetime(
+            2026, 12, 21, 2, 0,
+            tzinfo=datetime.timezone(datetime.timedelta(hours=5, minutes=30)))
+        result = nightly_run.ensure_weekly_song_buffer(
+            state, self.env, monday)
+        self.assertEqual(result["status"], "REQUEUED")
+        self.assertEqual(state["generation_jobs"][0]["status"], "queued")
+        self.assertEqual(
+            state["generation_jobs"][0]["song_buffer_attempts"], 2)
+
+        for item in state["posts"] + state["generation_jobs"]:
+            item["generation_status"] = "WAITING_FOR_FREE_QUOTA"
+            item["song_buffer_attempts"] = 3
+        exhausted = nightly_run.ensure_weekly_song_buffer(
+            state, self.env, monday)
+        self.assertEqual(exhausted["status"], "WAITING_FOR_OWNER_REVIEW")
+        self.assertTrue(state["generation_jobs"][0]["song_buffer_exhausted"])
+        self.assertEqual(
+            state["generation_jobs"][0]["generation_status"],
+            "WAITING_FOR_FREE_QUOTA")
 
 
 class TestWriteFunction(unittest.TestCase):

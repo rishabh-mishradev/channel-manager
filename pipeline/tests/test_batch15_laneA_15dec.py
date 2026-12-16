@@ -146,7 +146,8 @@ with tempfile.TemporaryDirectory() as td:
     src = open(os.path.join(os.path.dirname(__file__), "..", "nightly_run.py")).read()
     check("nightly wiring weekly<long<first-upsert",
           src.index("apply_weekly_plan") < src.index("apply_monthly_long_plan")
-          < src.index("client.upsert(state)"))
+          < src.index("_first_upsert, _first_upsert_meta = "
+                      "_upsert_with_retry(client, state)"))
 
     # ---- meta per-channel ----
     issued_old = (now - datetime.timedelta(days=50)).isoformat()

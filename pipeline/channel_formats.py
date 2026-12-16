@@ -8,6 +8,7 @@ haldi/grade/VN/before-after), har reel unique. Fake demo BAN.
 """
 import hashlib
 import io
+import json
 import math
 import os
 import re
@@ -65,6 +66,91 @@ _FROZEN_RULES = types.MappingProxyType({
 })
 
 _MAX_INPUT_BYTES = 50 * 1024 * 1024  # 50MB
+_PHOTO_EVIDENCE_MARKER = b"CHANNEL-MANAGER-PHOTO-EVIDENCE-V1:"
+
+
+def embed_photo_evidence_jpeg(data, evidence):
+    """JPEG COM segment mein photo evidence embed karo, pixels ko re-encode kiye bina."""
+    if not isinstance(data, bytes) or len(data) < 4 \
+            or not data.startswith(b"\xff\xd8") \
+            or not data.endswith(b"\xff\xd9"):
+        raise ValueError("valid JPEG bytes chahiye")
+    if not isinstance(evidence, dict) \
+            or evidence.get("schema") != "channel-manager.photo-evidence.v1":
+        raise ValueError("photo evidence schema galat hai")
+    if _find_photo_evidence_jpeg_segment(data) is not None:
+        raise ValueError("photo evidence pehle se embedded hai")
+    try:
+        payload = _PHOTO_EVIDENCE_MARKER + json.dumps(
+            evidence, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError, UnicodeEncodeError) as exc:
+        raise ValueError("photo evidence JSON encode nahi hua") from exc
+    segment_length = len(payload) + 2
+    if segment_length > 65535:
+        raise ValueError("photo evidence JPEG limit se bada hai")
+    segment = b"\xff\xfe" + segment_length.to_bytes(2, "big") + payload
+    return data[:2] + segment + data[2:]
+
+
+def _find_photo_evidence_jpeg_segment(data):
+    if not isinstance(data, bytes) or len(data) < 4 \
+            or not data.startswith(b"\xff\xd8"):
+        return None
+    index = 2
+    while index < len(data):
+        marker_start = index
+        if data[index] != 0xff:
+            return None
+        while index < len(data) and data[index] == 0xff:
+            index += 1
+        if index >= len(data):
+            return None
+        marker = data[index]
+        index += 1
+        if marker == 0xda:
+            return None
+        if marker in (0xd8, 0xd9, 0x01) or 0xd0 <= marker <= 0xd7:
+            if marker == 0xd9:
+                return None
+            continue
+        if index + 2 > len(data):
+            return None
+        segment_length = int.from_bytes(data[index:index + 2], "big")
+        if segment_length < 2:
+            return None
+        segment_end = index + segment_length
+        if segment_end > len(data):
+            return None
+        payload = data[index + 2:segment_end]
+        if marker == 0xfe and payload.startswith(_PHOTO_EVIDENCE_MARKER):
+            try:
+                evidence = json.loads(
+                    payload[len(_PHOTO_EVIDENCE_MARKER):].decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                evidence = None
+            if (not isinstance(evidence, dict)
+                    or evidence.get("schema")
+                    != "channel-manager.photo-evidence.v1"):
+                evidence = None
+            return evidence, marker_start, segment_end
+        index = segment_end
+    return None
+
+
+def read_photo_evidence_jpeg(data):
+    """JPEG COM segment se validated JSON evidence padho."""
+    found = _find_photo_evidence_jpeg_segment(data)
+    return found[0] if found else None
+
+
+def strip_photo_evidence_jpeg(data):
+    """Embedded evidence segment hata kar exact pre-metadata JPEG bytes do."""
+    found = _find_photo_evidence_jpeg_segment(data)
+    if not found or found[0] is None:
+        raise ValueError("embedded photo evidence nahi mila")
+    _evidence, start, end = found
+    return data[:start] + data[end:]
 
 
 def _normalise_format(fmt):

@@ -13,6 +13,8 @@ from song_vocal_quality import (
     _normalize_word,
     _bad,
 )
+import generation_jobs
+from generation_jobs import _compact_vocal_qa
 
 
 class TestValidateSongVocals(unittest.TestCase):
@@ -40,6 +42,98 @@ class TestValidateSongVocals(unittest.TestCase):
             v = int(amp * math.sin(2 * math.pi * freq * i / 16000))
             samples.append(v)
         return array.array("h", samples).tobytes()
+
+    def test_compact_vocal_qa_preserves_failure_metrics(self):
+        summary = _compact_vocal_qa({
+            "status": "WAITING_FOR_VOCAL_REVIEW",
+            "singing_confidence": 0.91,
+            "reasons": ["singing confidence 0.62 is below 0.75"],
+            "lyric_match": {
+                "score": 0.42,
+                "matched_words": 6,
+                "expected_words": 14,
+                "missing_lines": ["Kal yehi mohabbat ban jayegi"],
+            },
+        }, {"status": "NOT_ALIGNED", "problems": ["not persisted"]})
+
+        self.assertEqual(summary["status"], "WAITING_FOR_VOCAL_REVIEW")
+        self.assertEqual(summary["singing_confidence"], 0.91)
+        self.assertEqual(summary["reasons"],
+                         ["singing confidence 0.62 is below 0.75"])
+        self.assertEqual(summary["lyric_match"]["score"], 0.42)
+        self.assertEqual(summary["lyric_match"]["matched_words"], 6)
+        self.assertEqual(summary["lyric_match"]["expected_words"], 14)
+        self.assertEqual(summary["lyric_match"]["missing_lines"],
+                         ["Kal yehi mohabbat ban jayegi"])
+        self.assertEqual(summary["alignment_status"], "NOT_ALIGNED")
+        self.assertEqual(_compact_vocal_qa({"status": "bad"}, None),
+                         {"status": "bad"})
+
+    def test_medium_singing_score_has_explicit_review_reason(self):
+        path = self._make_file()
+        pitch = {
+            "voiced_ratio": 0.7806666666666666,
+            "median_f0_hz": 102.56410256410257,
+            "f0_std_semitones": 9.030483864998182,
+            "sustained_note_ratio": 0.730999146029035,
+            "frame_count": 1500,
+            "avg_jitter_st": 1.8332066356621053,
+            "movement_ratio": 0.1452991452991453,
+        }
+        with patch("song_vocal_quality._analyze_pitch", return_value=pitch), \
+                patch("song_vocal_quality.subprocess.run",
+                      return_value=MagicMock(returncode=0, stdout=self._make_pcm())):
+            result = validate_song_vocals(
+                path, audio_report=self._make_audio_report())
+        self.assertEqual(result["status"], "WAITING_FOR_VOCAL_REVIEW")
+        self.assertTrue(result["vocal_present"])
+        self.assertAlmostEqual(result["singing_confidence"], 0.5820, places=3)
+        self.assertTrue(any("singing confidence 0.58" in r
+                            and "human vocal review" in r
+                            for r in result["reasons"]), result["reasons"])
+
+    def test_waiting_song_summary_includes_vocal_qa(self):
+        state = {
+            "noveltyLedger": [], "noveltyEvents": [],
+            "noveltyReservations": [],
+            "posts": [{
+                "id": "p1", "channel": "snap", "title": "T",
+                "script": "Abhi shok ke liye likhta hu",
+                "status": "MAKING", "generation_status": "queued",
+            }],
+            "generation_jobs": [{
+                "id": "j1", "post_id": "p1", "channel": "snap",
+                "title": "T", "script": "Abhi shok ke liye likhta hu",
+                "lyrics": ["Abhi shok ke liye likhta hu"],
+                "generation_kind": "song", "generation_status": "queued",
+            }],
+        }
+
+        def waiting_runner(item, out_dir, env):
+            return {
+                "generation_status": "WAITING_FOR_VOCAL_REVIEW",
+                "generation_error": "lyrics gate wait",
+                "vocal_report": {
+                    "status": "WAITING_FOR_VOCAL_REVIEW",
+                    "singing_confidence": 0.91,
+                    "lyric_match": {
+                        "score": 0.42, "matched_words": 6,
+                        "expected_words": 14, "missing_lines": ["line"],
+                    },
+                },
+                "alignment": {"status": "NOT_ALIGNED"},
+            }
+
+        with tempfile.TemporaryDirectory() as out_dir:
+            summary = generation_jobs.run_queued_jobs(
+                state, out_dir, env={}, runners={"song": waiting_runner})
+
+        qa = summary[0]["vocal_qa"]
+        self.assertEqual(summary[0]["generation_status"],
+                         "WAITING_FOR_VOCAL_REVIEW")
+        self.assertEqual(qa["lyric_match"]["score"], 0.42)
+        self.assertEqual(qa["lyric_match"]["matched_words"], 6)
+        self.assertEqual(qa["alignment_status"], "NOT_ALIGNED")
 
     # --- Audio quality gate tests ---
 

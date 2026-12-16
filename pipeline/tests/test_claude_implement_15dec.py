@@ -1,6 +1,8 @@
 """Claude audit implementation (15 Dec): remote read-back, approval
 pending record, Chotu queue sync merge, storage guard. Offline."""
 import json
+import hashlib
+import io
 import os
 import sys
 import tempfile
@@ -14,10 +16,17 @@ import media_host
 import supabase_sync
 
 
-def _client(opener):
+def _client(opener, readback=None):
+    def wrapped(method, url, headers, body):
+        if method == "GET":
+            if readback is not None:
+                return readback(method, url, headers, body)
+            return 200, b"x" * 100
+        return opener(method, url, headers, body)
+
     return supabase_sync.SupabaseState(
         env={"SUPABASE_URL": "https://x.supabase.co",
-             "SUPABASE_SERVICE_ROLE_KEY": "k"}, opener=opener)
+             "SUPABASE_SERVICE_ROLE_KEY": "k"}, opener=wrapped)
 
 
 class ReadBack(unittest.TestCase):
@@ -39,6 +48,80 @@ class ReadBack(unittest.TestCase):
             f.write(data)
         return path
 
+    def test_default_transport_streams_and_hashes_signed_bytes(self):
+        body = b"media-bytes" * 20000
+
+        class Response:
+            status = 200
+
+            def __init__(self):
+                self.stream = io.BytesIO(body)
+                self.read_calls = 0
+
+            def read(self, size):
+                self.read_calls += 1
+                return self.stream.read(size)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        response = Response()
+
+        class Opener:
+            def open(self, request, timeout):
+                self.request = request
+                self.timeout = timeout
+                return response
+
+        opener = Opener()
+        client = supabase_sync.SupabaseState(
+            env={"SUPABASE_URL": "https://x.supabase.co",
+                 "SUPABASE_SERVICE_ROLE_KEY": "k"})
+        with patch("supabase_sync.urllib.request.build_opener",
+                   return_value=opener):
+            size, sha, error = client._signed_object_digest(
+                "https://x.supabase.co/storage/v1/object/sign/"
+                "media-temp/generation/p1/r.mp4?token=t", len(body))
+        self.assertEqual((size, sha, error),
+                         (len(body), hashlib.sha256(body).hexdigest(), ""))
+        self.assertGreater(response.read_calls, 1)
+        self.assertEqual(opener.timeout, 60)
+        self.assertIsNone(opener.request.get_header("Authorization"))
+
+    def test_default_transport_stops_when_remote_bytes_exceed_expected(self):
+        body = b"x" * 101
+
+        class Response:
+            status = 200
+
+            def read(self, size):
+                return body[:size]
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        class Opener:
+            def open(self, request, timeout):
+                return Response()
+
+        client = supabase_sync.SupabaseState(
+            env={"SUPABASE_URL": "https://x.supabase.co",
+                 "SUPABASE_SERVICE_ROLE_KEY": "k"})
+        with patch("supabase_sync.urllib.request.build_opener",
+                   return_value=Opener()):
+            size, sha, error = client._signed_object_digest(
+                "https://x.supabase.co/storage/v1/object/sign/"
+                "media-temp/generation/p1/r.mp4?token=t", 100)
+        self.assertEqual(size, 101)
+        self.assertIsNone(sha)
+        self.assertEqual(error, "remote byte count mismatch")
+
     def test_readback_size_match_verified(self):
         def opener(m, u, h, b):
             if "/object/list/" in u:
@@ -51,6 +134,8 @@ class ReadBack(unittest.TestCase):
         self.assertTrue(out["remote_verified"])
         self.assertEqual(out["remote_size"], 100)
         self.assertTrue(out["sha256"].startswith("sha256-"))
+        self.assertEqual(out["remote_sha256"], out["sha256"][7:])
+        self.assertEqual(out["byte_readback_attempts"], 1)
         self.assertIn("url", out)
 
     def test_readback_visibility_delay_retries_without_reupload(self):
@@ -98,6 +183,138 @@ class ReadBack(unittest.TestCase):
                 self._file(td), "generation/p1/r.mp4")
         self.assertIn("error", out)
         self.assertNotIn("url", out)
+
+    def test_remote_byte_mismatch_retries_then_matches(self):
+        reads = {"n": 0}
+
+        def readback(*args):
+            reads["n"] += 1
+            return 200, b"y" * 100 if reads["n"] == 1 else b"x" * 100
+
+        def opener(m, u, h, b):
+            if "/object/list/" in u:
+                return 200, json.dumps(
+                    [{"name": "r.mp4", "metadata": {"size": 100}}])
+            return 200, "{}"
+
+        with tempfile.TemporaryDirectory() as td:
+            out = _client(opener, readback=readback).upload_media(
+                self._file(td), "generation/p1/r.mp4")
+        self.assertTrue(out["remote_verified"])
+        self.assertEqual(out["byte_readback_attempts"], 2)
+        self.assertEqual(out["remote_sha256"], out["sha256"][7:])
+        self.assertEqual(reads["n"], 2)
+
+    def test_remote_byte_hash_mismatch_fails_closed(self):
+        def readback(*args):
+            return 200, b"y" * 100
+
+        def opener(m, u, h, b):
+            if "/object/list/" in u:
+                return 200, json.dumps(
+                    [{"name": "r.mp4", "metadata": {"size": 100}}])
+            return 200, "{}"
+
+        with tempfile.TemporaryDirectory() as td:
+            out = _client(opener, readback=readback).upload_media(
+                self._file(td), "generation/p1/r.mp4")
+        self.assertFalse(out["remote_verified"])
+        self.assertNotIn("url", out)
+        self.assertIn("remote SHA-256 mismatch", out["error"])
+        self.assertEqual(out["byte_readback_attempts"], 3)
+
+    def test_signed_url_transient_failure_retries(self):
+        calls = {"sign": 0}
+
+        def signed_url(*args, **kwargs):
+            calls["sign"] += 1
+            if calls["sign"] == 1:
+                return {"error": "temporary signing failure"}
+            return {"url": "https://x.supabase.co/storage/v1/object/sign/"
+                           "media-temp/generation/p1/r.mp4?token=t"}
+
+        def opener(m, u, h, b):
+            if "/object/list/" in u:
+                return 200, json.dumps(
+                    [{"name": "r.mp4", "metadata": {"size": 100}}])
+            return 200, "{}"
+
+        with patch("media_host.supabase_signed_url", side_effect=signed_url):
+            with tempfile.TemporaryDirectory() as td:
+                out = _client(opener).upload_media(
+                    self._file(td), "generation/p1/r.mp4")
+        self.assertTrue(out["remote_verified"])
+        self.assertEqual(out["signed_url_attempts"], 2)
+        self.assertEqual(calls["sign"], 2)
+        self.mock_sleep.assert_called_once_with(1)
+
+    def test_signed_url_transport_exception_retries(self):
+        calls = {"sign": 0}
+
+        def signed_url(*args, **kwargs):
+            calls["sign"] += 1
+            if calls["sign"] == 1:
+                raise OSError("connection reset")
+            return {"url": "https://x.supabase.co/storage/v1/object/sign/"
+                           "media-temp/generation/p1/r.mp4?token=t"}
+
+        def opener(m, u, h, b):
+            if "/object/list/" in u:
+                return 200, json.dumps(
+                    [{"name": "r.mp4", "metadata": {"size": 100}}])
+            return 200, "{}"
+
+        with patch("media_host.supabase_signed_url", side_effect=signed_url):
+            with tempfile.TemporaryDirectory() as td:
+                out = _client(opener).upload_media(
+                    self._file(td), "generation/p1/r.mp4")
+        self.assertTrue(out["remote_verified"])
+        self.assertEqual(out["signed_url_attempts"], 2)
+        self.assertEqual(calls["sign"], 2)
+        self.mock_sleep.assert_called_once_with(1)
+
+    def test_signed_url_wrong_object_path_retries_then_fails_closed(self):
+        calls = {"sign": 0}
+
+        def signed_url(*args, **kwargs):
+            calls["sign"] += 1
+            return {"url": "https://x.supabase.co/storage/v1/object/sign/"
+                           "media-temp/generation/p2/r.mp4?token=t"}
+
+        def opener(m, u, h, b):
+            if "/object/list/" in u:
+                return 200, json.dumps(
+                    [{"name": "r.mp4", "metadata": {"size": 100}}])
+            return 200, "{}"
+
+        with patch("media_host.supabase_signed_url", side_effect=signed_url):
+            with tempfile.TemporaryDirectory() as td:
+                out = _client(opener).upload_media(
+                    self._file(td), "generation/p1/r.mp4")
+        self.assertIn("error", out)
+        self.assertIn("path differs from uploaded object", out["error"])
+        self.assertNotIn("url", out)
+        self.assertEqual(out["signed_url_attempts"], 3)
+        self.assertEqual(calls["sign"], 3)
+
+    def test_signed_url_empty_token_fails_closed(self):
+        def signed_url(*args, **kwargs):
+            return {"url": "https://x.supabase.co/storage/v1/object/sign/"
+                           "media-temp/generation/p1/r.mp4?token="}
+
+        def opener(m, u, h, b):
+            if "/object/list/" in u:
+                return 200, json.dumps(
+                    [{"name": "r.mp4", "metadata": {"size": 100}}])
+            return 200, "{}"
+
+        with patch("media_host.supabase_signed_url", side_effect=signed_url):
+            with tempfile.TemporaryDirectory() as td:
+                out = _client(opener).upload_media(
+                    self._file(td), "generation/p1/r.mp4")
+        self.assertIn("error", out)
+        self.assertNotIn("url", out)
+        self.assertEqual(out["signed_url_attempts"], 3)
 
 
 class ApprovalPending(unittest.TestCase):

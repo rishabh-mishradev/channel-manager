@@ -124,14 +124,47 @@ with tempfile.TemporaryDirectory(dir=TEST_WORKDIR) as td:
         r_lyrics.get("image_route") == "cloudflare"
         and _proof.get("route") == "cloudflare"
         and _proof.get("model") == "test-photo-model", r_lyrics)
+    with open(r_lyrics.get("file") or "", "rb") as _lyric_photo_file:
+        _lyric_photo_data = _lyric_photo_file.read()
     chk("photo route proof binds final file SHA/bytes",
-        _proof.get("final_sha256") == r_lyrics.get("novelty_hash")
+        _proof.get("final_sha256") == hashlib.sha256(
+            _lyric_photo_data).hexdigest()
         and _proof.get("final_bytes") == os.path.getsize(r_lyrics.get("file") or "")
         and (_proof.get("final_width"), _proof.get("final_height")) == (1080, 1350),
         _proof)
 
     # Hindi lyrics must use a Devanagari-capable font, never DejaVu tofu.
     import channel_formats as cf
+    with open(r_lyrics.get("file") or "", "rb") as _photo_file:
+        _photo_data = _photo_file.read()
+    _embedded_photo_proof = cf.read_photo_evidence_jpeg(_photo_data) or {}
+    chk("JPEG contains lyrics and route proof, bound to rendered bytes",
+        _embedded_photo_proof.get("version") == 1
+        and _embedded_photo_proof.get("verified") is True
+        and _embedded_photo_proof.get("route") == "cloudflare"
+        and _embedded_photo_proof.get("model") == "test-photo-model"
+        and _embedded_photo_proof.get("source_sha256")
+        == _proof.get("source_sha256")
+        and _embedded_photo_proof.get("prompt_sha256")
+        == _proof.get("prompt_sha256")
+        and _embedded_photo_proof.get("caption_lines") == lyric_lines
+        and _embedded_photo_proof.get("caption_lines_sha256")
+        == _proof.get("caption_lines_sha256")
+        and (_embedded_photo_proof.get("final_width"),
+             _embedded_photo_proof.get("final_height")) == (1080, 1350)
+        and hashlib.sha256(cf.strip_photo_evidence_jpeg(
+            _photo_data)).hexdigest()
+        == _embedded_photo_proof.get("rendered_sha256")
+        and hashlib.sha256(_photo_data).hexdigest()
+        == _proof.get("final_sha256"))
+    from PIL import Image
+    with Image.open(r_lyrics.get("file") or "") as _embedded_image:
+        _embedded_image.load()
+        chk("embedded JPEG remains decodable without pixel changes",
+            _embedded_image.size == (1080, 1350)
+            and hashlib.sha256(
+                _embedded_image.convert("RGB").tobytes()).hexdigest()
+                == _embedded_photo_proof.get("pixel_sha256"))
     hindi_paths = cf._PHOTO_POST_FONTS["devanagari"]
     chk("photo Devanagari font excludes DejaVu",
         not any("DejaVuSans" in path for path in hindi_paths))
@@ -268,12 +301,22 @@ with tempfile.TemporaryDirectory(dir=TEST_WORKDIR) as td:
         "image_route_proof": proof,
         "caption_lines": photo_ready.get("caption_lines"),
     }
+    with open(photo_ready.get("file") or "", "rb") as _photo_file:
+        _ready_photo_data = _photo_file.read()
     chk("photo final proof binds actual rendered JPEG",
         photo_ready.get("generation_status") == "done"
         and os.path.isfile(photo_ready.get("file") or "")
-        and proof.get("final_sha256") == photo_ready.get("novelty_hash")
+        and proof.get("final_sha256") == hashlib.sha256(
+            _ready_photo_data).hexdigest()
+        and proof.get("final_sha256") != photo_ready.get("novelty_hash")
         and proof.get("final_width") == 1080
         and proof.get("final_height") == 1350, photo_ready)
+    _embedded = cf.read_photo_evidence_jpeg(_ready_photo_data)
+    chk("embedded photo evidence survives the READY handoff",
+        isinstance(_embedded, dict)
+        and _embedded.get("caption_lines")
+        == photo_ready.get("caption_lines")
+        and _embedded.get("route") == "cloudflare")
     supabase_sync.apply_job_result(state, "photo-proof-1", result)
     post = state["posts"][0]
     chk("valid photo provider proof reaches READY",

@@ -122,6 +122,8 @@ def test_upload_creates_missing_bucket_and_retries():
 
     def opener(method, url, headers, body):
         calls.append(url)
+        if method == "GET":
+            return 200, b"\x00" * 1000
         if url.endswith("/storage/v1/bucket"):
             return 201, "{}"
         if "/object/list/" in url:
@@ -137,12 +139,16 @@ def test_upload_creates_missing_bucket_and_retries():
     open(f,"wb").write(b"\x00"*1000)
     import media_host
     orig = media_host.supabase_signed_url
-    media_host.supabase_signed_url = lambda *a, **k: {"url": "https://s/x"}
+    media_host.supabase_signed_url = lambda *a, **k: {
+        "url": "https://x.supabase.co/storage/v1/object/sign/"
+               "media-temp/generation/p1/r.mp4?token=t"}
     try:
         out = client.upload_media(f, "generation/p1/r.mp4")
     finally:
         media_host.supabase_signed_url = orig
-    assert out["url"] == "https://s/x"
+    assert out["url"] == (
+        "https://x.supabase.co/storage/v1/object/sign/"
+        "media-temp/generation/p1/r.mp4?token=t")
     assert any(c.endswith("/storage/v1/bucket") for c in calls)
 
 if __name__ == "__main__":

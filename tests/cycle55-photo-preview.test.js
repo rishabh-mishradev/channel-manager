@@ -41,14 +41,19 @@ ok(/Media abhi nahi aaya/.test(h5),"media na ho toh khaali haal");
 const proof={version:1,verified:true,source:"generated",route:"cloudflare",model:"flux-test",
  source_sha256:"a".repeat(64),source_bytes:12000,source_width:900,source_height:1200,
  prompt_sha256:"b".repeat(64),seed:42,final_sha256:"c".repeat(64),final_bytes:54321,
- final_width:1080,final_height:1350,caption_line_count:2,created_at:"2026-12-16T00:00:00Z"};
+ final_width:1080,final_height:1350,caption_line_count:2,
+ caption_lines_sha256:"ba494db3b179feaadbe76235e94f4b1866e92500b644a587867a295953e55e91",
+ created_at:"2026-12-16T00:00:00Z"};
 let lyricHtml=photoLyricsHTML({generation_kind:"photo_post",image_route_proof:proof,
- photo_caption_lines:["Pehli asli lyric","Doosri asli lyric"]});
-ok(/Pehli asli lyric/.test(lyricHtml)&&/Doosri asli lyric/.test(lyricHtml),
+ photo_caption_lines:["पहली असली पंक्ति","दूसरी असली पंक्ति"]});
+ok(/पहली असली पंक्ति/.test(lyricHtml)&&/दूसरी असली पंक्ति/.test(lyricHtml),
  "Approval mein renderer ki exact lyric lines dikhti hain");
 lyricHtml=photoLyricsHTML({generation_kind:"photo_post",image_route_proof:proof,
  photo_caption_lines:["Badli hui line"]});
 ok(/Approval blocked/.test(lyricHtml),"proof count mismatch par Approval roka");
+lyricHtml=photoLyricsHTML({generation_kind:"photo_post",image_route_proof:proof,
+ photo_caption_lines:["Badli hui line","Doosri asli lyric"]});
+ok(/Approval blocked/.test(lyricHtml),"same count par badli lyric Approval roka");
 ok(!imageRouteProofReady({generation_kind:"photo_post",image_route:"cloudflare",
  image_model:"flux-test",image_route_proof:proof,media_sha256:"sha256-"+"c".repeat(64),
  asset_sha256:"sha256-"+"c".repeat(64),media_bytes:54321,photo_caption_lines:["Badli hui line"]}),

@@ -816,6 +816,23 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+class _SameHostRedirectHandler(_SafeRedirectHandler):
+    """Signed object downloads must not forward their URL to another host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        try:
+            old = urllib.parse.urlsplit(req.full_url)
+            new = urllib.parse.urlsplit(newurl)
+            same_host = (new.scheme == "https"
+                         and old.hostname == new.hostname
+                         and old.port == new.port)
+        except ValueError:
+            return None
+        if not same_host:
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _limited_read(response, max_bytes=_MAX_RESPONSE_BYTES):
     chunks = []
     total = 0
@@ -900,6 +917,62 @@ class SupabaseState:
             return self.opener(method, url, headers, body)
         except Exception as e:
             raise RuntimeError(redact(str(e), self.env)) from None
+
+    def _signed_object_digest(self, signed_url, expected_size):
+        """Stream signed object bytes and return their size and SHA-256."""
+        digest = hashlib.sha256()
+        total = 0
+
+        def consume(response):
+            nonlocal total
+            while True:
+                block = response.read(min(65536, expected_size - total + 1))
+                if not block:
+                    break
+                total += len(block)
+                if total > expected_size:
+                    return False
+                digest.update(block)
+            return True
+
+        if self.opener is not _default_opener:
+            try:
+                status, body = self._call_opener(
+                    "GET", signed_url, {"Accept": "application/octet-stream"},
+                    None)
+            except Exception as exc:  # noqa: BLE001 — caller retries bounded
+                return None, None, redact(
+                    f"remote byte read-back request failed: {exc}", self.env)
+            if status != 200:
+                return None, None, f"remote byte read-back HTTP {status}"
+            if not isinstance(body, (bytes, bytearray, memoryview)):
+                return None, None, "remote byte read-back was not binary"
+            body = bytes(body)
+            if len(body) != expected_size:
+                return len(body), None, "remote byte count mismatch"
+            digest.update(body)
+            return len(body), digest.hexdigest(), ""
+
+        request = urllib.request.Request(
+            signed_url, headers={"Accept": "application/octet-stream"},
+            method="GET")
+        opener = urllib.request.build_opener(_SameHostRedirectHandler())
+        try:
+            with opener.open(request, timeout=60) as response:
+                if response.status != 200:
+                    return None, None, (
+                        f"remote byte read-back HTTP {response.status}")
+                if not consume(response):
+                    return total, None, "remote byte count mismatch"
+        except urllib.error.HTTPError as exc:
+            return None, None, f"remote byte read-back HTTP {exc.code}"
+        except Exception as exc:  # noqa: BLE001 — caller retries bounded
+            return None, None, redact(
+                f"remote byte read-back failed: {type(exc).__name__}: "
+                f"{exc}", self.env)
+        if total != expected_size:
+            return total, None, "remote byte count mismatch"
+        return total, digest.hexdigest(), ""
 
     def _get_rows(self, params):
         q = urllib.parse.urlencode(params)
@@ -1248,22 +1321,82 @@ class SupabaseState:
             # Asal upload wala bucket hi signed path mein mile — custom
             # bucket par env ka purana bucket mismatch na kare (15 Dec).
             env2["SUPABASE_MEDIA_BUCKET"] = bucket
-            signed = supabase_signed_url(object_path, expires_in=604800,
-                                         env=env2)
-            if isinstance(signed, dict) and signed.get("url"):
-                returned_url = signed["url"]
-                if isinstance(returned_url, str) and returned_url.startswith("https://") \
-                        and _validate_url_host(returned_url, env2):
+            sign_error = "bad response"
+            returned_url = None
+            for _sign_attempt in range(1, 4):
+                try:
+                    signed = supabase_signed_url(
+                        object_path, expires_in=604800, env=env2)
+                except Exception as exc:  # noqa: BLE001 — bounded retry below
+                    sign_error = redact(
+                        f"signed URL request failed: {type(exc).__name__}: "
+                        f"{exc}", self.env)
+                    if _sign_attempt < 3:
+                        time.sleep(_sign_attempt)
+                    continue
+                returned_url = signed.get("url") if isinstance(signed, dict) else None
+                if isinstance(returned_url, str):
+                    try:
+                        parsed = urllib.parse.urlsplit(returned_url)
+                        base = urllib.parse.urlsplit(self.url)
+                        signed_path = urllib.parse.unquote(parsed.path)
+                        expected_path = (
+                            f"/storage/v1/object/sign/{bucket}/{object_path}")
+                        token_values = urllib.parse.parse_qs(
+                            parsed.query).get("token")
+                        if (_validate_url_host(returned_url, env2)
+                                and parsed.scheme == "https"
+                                and parsed.hostname == base.hostname
+                                and parsed.port == base.port
+                                and not parsed.fragment
+                                and signed_path == expected_path
+                                and token_values and token_values[0]):
+                            break
+                        returned_url = None
+                        sign_error = "returned URL path differs from uploaded object"
+                    except (TypeError, ValueError):
+                        returned_url = None
+                        sign_error = "signed URL malformed"
+                elif isinstance(signed, dict):
+                    sign_error = str(signed.get("error") or "signed URL missing")
+                if _sign_attempt < 3:
+                    time.sleep(_sign_attempt)
+            if not returned_url:
+                return {"error": redact(
+                    f"signed URL fail after 3 attempts: {sign_error}",
+                    self.env), "bucket": bucket, "object_path": object_path,
+                    "signed_url_attempts": 3}
+            _signed_sha = _sha[7:]
+            _byte_error = "remote byte read-back did not match"
+            _byte_attempts = 0
+            for _byte_attempts in range(1, 4):
+                _remote_bytes, _remote_sha, _byte_error = (
+                    self._signed_object_digest(returned_url, size))
+                if (_remote_bytes == size and _remote_sha == _signed_sha):
                     return {"url": returned_url, "bucket": bucket,
                             "object_path": object_path,
                             "remote_verified": True,
                             "remote_size": _remote_size,
                             "readback_attempts": _readback_attempts,
-                            "sha256": _sha, "bytes": size,
-                            "note": "signed URL 7 din chalega; remote "
-                                    "size read-back mil gaya"}
-            return {"error": f"signed URL nahi bana: {signed.get('error') if isinstance(signed, dict) else 'bad response'}",
-                    "bucket": bucket, "object_path": object_path}
+                            "byte_readback_attempts": _byte_attempts,
+                            "signed_url_attempts": _sign_attempt,
+                            "sha256": _sha, "remote_sha256": _remote_sha,
+                            "bytes": size,
+                            "note": "remote size aur exact byte SHA-256 "
+                                    "read-back verify hua"}
+                if (_remote_bytes == size and _remote_sha
+                        and _remote_sha != _signed_sha):
+                    _byte_error = "remote SHA-256 mismatch"
+                if _byte_attempts < 3:
+                    time.sleep(_byte_attempts)
+            return {"error": redact(
+                f"remote byte read-back fail after 3 attempts: "
+                f"{_byte_error}", self.env),
+                "bucket": bucket, "object_path": object_path,
+                "remote_verified": False, "remote_size": _remote_bytes,
+                "readback_attempts": _readback_attempts,
+                "byte_readback_attempts": _byte_attempts,
+                "signed_url_attempts": _sign_attempt}
         except Exception as e:  # noqa: BLE001 — wajah report mein jayegi
             return {"error": redact(f"signed URL fail: {e}", self.env),
                     "bucket": bucket, "object_path": object_path}
@@ -2100,7 +2233,8 @@ def _photo_route_proof_ok(result):
             or proof.get("source") != "generated"
             or proof.get("route") != route or proof.get("model") != model):
         return False
-    for key in ("source_sha256", "prompt_sha256", "final_sha256"):
+    for key in ("source_sha256", "prompt_sha256", "final_sha256",
+                "caption_lines_sha256"):
         value = proof.get(key)
         if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
             return False
@@ -2141,8 +2275,11 @@ def _photo_caption_lines_ok(result):
     proof = result.get("image_route_proof")
     if not isinstance(lines, list) or not isinstance(proof, dict):
         return None
-    if len(lines) < 1 or len(lines) > 4 or \
-            proof.get("caption_line_count") != len(lines):
+    line_count = proof.get("caption_line_count")
+    if (len(lines) < 1 or len(lines) > 4
+            or isinstance(line_count, bool)
+            or not isinstance(line_count, int)
+            or line_count != len(lines)):
         return None
     clean = []
     for line in lines:
@@ -2152,7 +2289,29 @@ def _photo_caption_lines_ok(result):
         if not line or len(line) > 500:
             return None
         clean.append(line)
+    if proof.get("caption_lines_sha256") != photo_caption_lines_sha256(clean):
+        return None
     return clean
+
+
+def photo_caption_lines_sha256(lines):
+    """Canonical hash shared with the Approval UI for the rendered lines."""
+    if not isinstance(lines, list) or not 1 <= len(lines) <= 4:
+        raise ValueError("caption lines must contain 1-4 strings")
+    clean = []
+    for line in lines:
+        if not isinstance(line, str):
+            raise ValueError("caption line must be a string")
+        line = line.strip()
+        if not line or len(line) > 500:
+            raise ValueError("caption line is empty or too long")
+        clean.append(line)
+    payload = json.dumps(clean, ensure_ascii=False, separators=(",", ":"))
+    try:
+        encoded = payload.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("caption line is not valid UTF-8 text") from exc
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def apply_job_result(state, job_id, result, now=None):
@@ -2389,7 +2548,8 @@ def apply_job_result(state, job_id, result, now=None):
                             "source_sha256", "source_bytes", "source_width",
                             "source_height", "prompt_sha256", "seed",
                             "final_sha256", "final_bytes", "final_width",
-                            "final_height", "caption_line_count", "created_at")}
+                            "final_height", "caption_line_count",
+                            "caption_lines_sha256", "created_at")}
                     item["photo_caption_lines"] = list(_photo_caption_lines)
             item["generation_error"] = _safe_json_string(
                 result.get("generation_error") or "", 2000)

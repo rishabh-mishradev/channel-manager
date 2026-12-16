@@ -734,14 +734,39 @@ def validate_song_vocals(
     if confidence < _MEDIAN_CONFIDENCE_LOW and voiced_ratio <= 0.05:
         do_reject = True
         reasons.append("insufficient singing evidence")
+    # Jad-fix 17 Dec: ACE full-mix par DSP singing_confidence
+    # uncalibrated heuristic hai (asal gaana 0.582 aaya). Ordered
+    # lyric transcript >=0.85 usse kahin mazboot saboot hai ki
+    # shabd asal mein gaye gaye hain — confidence akela sahi
+    # gaana na roke. Shart sakht: pure_tone nahi, vocal_present,
+    # confidence >=0.45, lyric score >= pass seema. Galat/khaali/
+    # instrumental gaana lyric score se hi rukega.
+    _lyric_score = (lyric_result or {}).get("score") \
+        if isinstance(lyric_result, dict) else None
+    lyric_evidence_strong = (
+        isinstance(_lyric_score, (int, float))
+        and not isinstance(_lyric_score, bool)
+        and _lyric_score >= _LYRIC_MATCH_PASS
+        and voiced_ratio > 0.1 and not pure_tone
+        and confidence >= 0.45)
+    if lyric_evidence_strong and confidence < _MEDIAN_CONFIDENCE_HIGH:
+        warnings.append(
+            f"DSP singing confidence {confidence:.2f} kam hai par "
+            f"ordered lyric match {_lyric_score:.2f} mazboot saboot "
+            "hai — confidence akela gate nahi")
     elif confidence < _MEDIAN_CONFIDENCE_LOW:
         reasons.append("singing evidence uncertain on full mix — "
                        "human review needed")
+    elif confidence < _MEDIAN_CONFIDENCE_HIGH:
+        reasons.append(
+            f"singing confidence {confidence:.2f} is below "
+            f"{_MEDIAN_CONFIDENCE_HIGH:.2f}; human vocal review needed")
 
     status = "VOCAL_OK"
     if do_reject:
         status = "REJECT"
-    elif confidence < _MEDIAN_CONFIDENCE_HIGH:
+    elif confidence < _MEDIAN_CONFIDENCE_HIGH \
+            and not lyric_evidence_strong:
         status = "WAITING_FOR_VOCAL_REVIEW"
     elif expected_lines is not None and (lyric_result is None or lyric_result["score"] is None):
         status = "WAITING_FOR_VOCAL_REVIEW"

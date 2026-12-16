@@ -3511,6 +3511,9 @@ def ensure_visual_reviews(job, bg_images, lines, env=None, opener=None):
     ke saath woh wajah bhi bolega (fail-closed barkarar)."""
     if not isinstance(job, dict):
         return False
+    if job.get("kind") == "ramtech":
+        job.pop("visual_review_error", None)
+        return False
     existing = job.get("visual_reviews")
     if existing is not None and existing != []:
         return False
@@ -4181,20 +4184,36 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
         job["_caption_size"] = caption_size_for(lines, job["kind"])
         segments = []
         for i, (line, dur) in enumerate(zip(lines, durations)):
-            frame = _overlay_pill(bgs[i].copy(), job, i, len(lines))
+            frame = bgs[i].copy()
             bg_png = _safe_output_path(out_dir, f"{stem}-{i}.png")
             created_outside.append(bg_png)
             frame.save(bg_png)
+            from PIL import Image
+            pill_png = os.path.join(tmp, f"pill{i}.png")
+            pill = _overlay_pill(
+                Image.new("RGBA", frame.size, (0, 0, 0, 0)),
+                job, i, len(lines))
+            pill.save(pill_png)
             seg = os.path.join(tmp, f"seg{i}.mp4")
             timings = (word_timings(line, dur, VOICE_LEAD,
                                     voice_parts[i]["duration"])
                        if voice_parts else None)
-            vf = (_reel_motion_vf(i, dur)
-                  + "," + _drawtext_chain(job, line, dur, tmp, timings)
-                  + ",unsharp=5:5:0.55:5:5:0.0,eq=saturation=1.06:contrast=1.02,format=yuv420p")
+            captions = _drawtext_chain(job, line, dur, tmp, timings)
+            filter_complex = (
+                f"[0:v]{_reel_motion_vf(i, dur)}[motion];"
+                f"[motion][1:v]overlay=0:0:shortest=1,{captions},"
+                "unsharp=5:5:0.55:5:5:0.0,"
+                "eq=saturation=1.06:contrast=1.02,"
+                "format=yuv420p[vout]")
             try:
-                subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", bg_png,
-                                "-vf", vf, "-t", str(dur), "-c:v", "libx264",
+                subprocess.run(["ffmpeg", "-y", "-v", "error",
+                                "-loop", "1", "-framerate", "30",
+                                "-t", str(dur), "-i", bg_png,
+                                "-loop", "1", "-framerate", "30",
+                                "-t", str(dur), "-i", pill_png,
+                                "-filter_complex", filter_complex,
+                                "-map", "[vout]", "-t", str(dur),
+                                "-c:v", "libx264",
                                 "-crf", "17", "-preset", "medium", seg],
                                check=True, timeout=_FFMPEG_TIMEOUT)
             except subprocess.TimeoutExpired:

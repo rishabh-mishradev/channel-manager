@@ -38,6 +38,7 @@ import math
 import os
 import re
 import sys
+import tempfile
 import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -245,101 +246,106 @@ def _verify_song_vocals(audio_path, lines, env, audio_report=None):
         _env["WHISPER_LANGUAGE"] = (
             "hi" if any("\u0900" <= c <= "\u097f" for c in _joined)
             else "en")
+    _env.pop("WHISPER_PROMPT", None)
+    _transcription_requests = 0
+    _transcription_request_limit = 3
 
-    def _transcriber(path):
-        tr = {"error": "non-dict"}
+    def _request_transcription(path, request_env):
+        nonlocal _transcription_requests
+        tr = {"error": "transcription attempt budget exhausted"}
         for _attempt in (1, 2):
+            if _transcription_requests >= _transcription_request_limit:
+                break
+            _transcription_requests += 1
             try:
                 import whisper_captions
-                tr = whisper_captions.transcribe_words(path, env=_env)
+                tr = whisper_captions.transcribe_words(path, env=request_env)
             except Exception as e:
                 tr = {"error": f"transcribe crash: {e}"[:300]}
             if not isinstance(tr, dict):
                 tr = {"error": "non-dict"}
             _err = str(tr.get("error") or "")
             # Transient (quota pal-bhar/5xx/timeout) par ek retry;
-            # key/format wali galti dobara chalane se nahi sudhregi.
-            if _attempt == 1 and any(s in _err for s in (
+            # shared three-request cap ke andar hi retry.
+            if _attempt == 1 and \
+                    _transcription_requests < _transcription_request_limit \
+                    and any(s in _err for s in (
                     "HTTP 429", "HTTP 500", "HTTP 502", "HTTP 503",
                     "HTTP 504", "timed out", "Timeout", "URLError")):
                 continue
             break
-        # Two-pass: pehle bina prompt asal saboot. Score aadha
-        # aaye (gaana hai par spelling bikhri) toh dusri koshish
-        # lyrics prompt ke saath — prompt akela saboot kabhi
-        # nahi, bina-prompt score 0.35 se neeche ho toh prompt
-        # wala nateeja liya hi nahi jayega (instrumental/galat
-        # gaana prompt se pass na ho jaye).
+        return tr
+
+    def _transcriber(path):
+        # Pehla transcript bina prompt saboot hai. Roman Hinglish lyrics
+        # mein ASR ke aadhe-se-zyada par adhure score par bhi Hindi route
+        # try hota hai; pehle sirf <0.35 score par hota tha.
+        tr = _request_transcription(path, _env)
+        best_env = _env
         _words = tr.get("words") if isinstance(tr, dict) else None
-        if isinstance(_words, list) and _words and lines:
+        _score = None
+        if isinstance(_words, list) and lines:
             try:
                 from song_vocal_quality import _lyric_match as _lm
                 _score = _lm(list(lines), _words).get("score")
             except Exception:
                 _score = None
             captured["lyric_score_unprompted"] = _score
-            captured["transcript_words"] = len(_words)
-            captured["transcript_snippet"] = " ".join(
-                str(w.get("word") or "") for w in _words[:12])[:200]
-            captured["whisper_language"] = _env.get("WHISPER_LANGUAGE")
-            # Score bahut kam (<0.35) aur pehli bhasha en thi:
-            # gaana Hindi mein gaya hai (ACE vocal_language=hi),
-            # en zabardasti par transcript angrezi bakwaas banta
-            # hai aur score 0/21 aata hai (17 Dec live jad).
-            # Dusri koshish language=hi bina prompt — Devanagari
-            # transcript ka roman milan ab hota hai. Prompt yahan
-            # bhi nahi, instrumental jhootha pass na ho.
-            if isinstance(_score, (int, float)) and _score < 0.35 \
-                    and _env.get("WHISPER_LANGUAGE") != "hi":
-                _env_hi = dict(_env)
-                _env_hi["WHISPER_LANGUAGE"] = "hi"
-                _env_hi.pop("WHISPER_PROMPT", None)
-                try:
-                    import whisper_captions as _wc_hi
-                    _tr_hi = _wc_hi.transcribe_words(path, env=_env_hi)
-                except Exception:
-                    _tr_hi = None
-                if isinstance(_tr_hi, dict) and \
-                        isinstance(_tr_hi.get("words"), list) and \
-                        _tr_hi["words"]:
-                    try:
-                        _score_hi = _lm(list(lines),
-                                        _tr_hi["words"]).get("score")
-                    except Exception:
-                        _score_hi = None
-                    captured["lyric_score_hindi"] = _score_hi
-                    if isinstance(_score_hi, (int, float)) and \
-                            _score_hi > _score:
-                        tr = _tr_hi
-                        _score = _score_hi
-                        captured["transcript_words"] = len(
-                            _tr_hi["words"])
-                        captured["transcript_snippet"] = " ".join(
-                            str(w.get("word") or "")
-                            for w in _tr_hi["words"][:12])[:200]
-                        captured["whisper_language"] = "hi"
+            alt_language = (
+                "hi" if not any("\u0900" <= c <= "\u097f"
+                                for c in " ".join(str(x) for x in lines))
+                else "en")
             if isinstance(_score, (int, float)) and \
-                    0.35 <= _score < 0.85:
-                _env2 = dict(_env)
-                _env2["WHISPER_PROMPT"] = " ".join(
-                    str(x) for x in lines)[:800]
-                try:
-                    import whisper_captions as _wc
-                    _tr2 = _wc.transcribe_words(path, env=_env2)
-                except Exception:
-                    _tr2 = None
-                if isinstance(_tr2, dict) and \
-                        isinstance(_tr2.get("words"), list) and \
-                        _tr2["words"]:
+                    _score < 0.85 and \
+                    best_env.get("WHISPER_LANGUAGE") != alt_language:
+                alt_env = dict(best_env)
+                alt_env["WHISPER_LANGUAGE"] = alt_language
+                alt_env.pop("WHISPER_PROMPT", None)
+                alt_result = _request_transcription(path, alt_env)
+                alt_words = alt_result.get("words") \
+                    if isinstance(alt_result, dict) else None
+                if isinstance(alt_words, list):
                     try:
-                        _score2 = _lm(list(lines),
-                                      _tr2["words"]).get("score")
+                        alt_score = _lm(list(lines), alt_words).get("score")
                     except Exception:
-                        _score2 = None
-                    captured["lyric_score_prompted"] = _score2
-                    if isinstance(_score2, (int, float)) and \
-                            _score2 > _score:
-                        tr = _tr2
+                        alt_score = None
+                    captured["lyric_score_alternate_language"] = alt_score
+                    if isinstance(alt_score, (int, float)) and \
+                            alt_score > _score:
+                        tr, _words, _score, best_env = (
+                            alt_result, alt_words, alt_score, alt_env)
+
+            # Prompt sirf tab jab bina-prompt audio se kam-se-kam 60%
+            # ordered words milte hon. Prompt akela proof nahi, aur
+            # weak/galat gaane ko expected lyrics se push nahi karega.
+            if isinstance(_score, (int, float)) and \
+                    0.60 <= _score < 0.85 and \
+                    _transcription_requests < _transcription_request_limit:
+                prompted_env = dict(best_env)
+                prompted_env["WHISPER_PROMPT"] = " ".join(
+                    str(x) for x in lines)[:800]
+                prompted_result = _request_transcription(path, prompted_env)
+                prompted_words = prompted_result.get("words") \
+                    if isinstance(prompted_result, dict) else None
+                if isinstance(prompted_words, list):
+                    try:
+                        prompted_score = _lm(
+                            list(lines), prompted_words).get("score")
+                    except Exception:
+                        prompted_score = None
+                    captured["lyric_score_prompted"] = prompted_score
+                    if isinstance(prompted_score, (int, float)) and \
+                            prompted_score > _score:
+                        tr, _words, _score = (
+                            prompted_result, prompted_words, prompted_score)
+                        captured["whisper_language"] = \
+                            best_env.get("WHISPER_LANGUAGE")
+            if isinstance(_words, list):
+                captured["transcript_words"] = len(_words)
+                captured["transcript_snippet"] = " ".join(
+                    str(w.get("word") or "") for w in _words[:24])[:320]
+            captured.setdefault(
+                "whisper_language", best_env.get("WHISPER_LANGUAGE"))
         captured.update(tr)
         return tr
 
@@ -363,9 +369,16 @@ def _verify_song_vocals(audio_path, lines, env, audio_report=None):
         # mein na dhundhni pade (khaali/bakwaas/Devanagari saaf
         # dikhega). Gaane ke apne shabd hain, personal nahi.
         _snip = captured.get("transcript_snippet")
+        _lm = (vocal.get("lyric_match") or {}) \
+            if isinstance(vocal.get("lyric_match"), dict) else {}
+        if _lm.get("score") is not None:
+            reasons = (reasons + f" | lyric_score={_lm['score']:.2f} "
+                       f"matched={_lm.get('matched_words')}/"
+                       f"{_lm.get('expected_words')} "
+                       f"confidence={vocal.get('singing_confidence')}")[:700]
         if _snip:
             reasons = (reasons + f" | transcript[{captured.get('whisper_language')},"
-                       f"{captured.get('transcript_words')} shabd]: {_snip}")[:600]
+                       f"{captured.get('transcript_words')} shabd]: {_snip}")[:900]
         return {**fail, "status": "WAITING_FOR_VOCAL_REVIEW",
                 "vocal_report": vocal,
                 "reason": reasons or "vocal review baaki hai"}
@@ -402,6 +415,114 @@ def _verify_song_vocals(audio_path, lines, env, audio_report=None):
     return {"voice": True, "vocal_verified": True,
             "lyric_alignment_verified": True, "status": "VOCAL_OK",
             "vocal_report": vocal, "alignment": alignment, "reason": ""}
+
+
+def _make_mp3_derivative(audio_path, out_dir, job_id):
+    """WAV master se asal MP3 derivative (Approval mein bajne ke
+    liye). Pehle MP3 banta hi nahi tha — sirf WAV+MP4, isliye
+    Approval mein MP3 kabhi dikha hi nahi (17 Dec jad).
+    -> {file, artifact, sha256, bytes, duration_sec, probe} ya
+    {error: wajah}. Fail-closed: nakli MP3 saboot nahi."""
+    import hashlib as _hl
+    import re as _re2
+    import subprocess as _sp
+    if not isinstance(audio_path, str) or not os.path.isfile(audio_path):
+        return {"error": "MP3 ke liye audio master nahi mila"}
+    safe = _re2.sub(r"[^A-Za-z0-9._-]", "-", str(job_id or "song"))[:80]
+    mp3_path = os.path.join(out_dir, f"{safe}-gaana.mp3")
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+        _sp.run(["ffmpeg", "-y", "-v", "error", "-i", audio_path,
+                 "-vn", "-codec:a", "libmp3lame", "-b:a", "192k",
+                 "-ar", "44100", mp3_path],
+                check=True, capture_output=True, timeout=300)
+    except Exception as e:
+        return {"error": f"MP3 encode fail: {type(e).__name__}"}
+    if not os.path.isfile(mp3_path) or os.path.getsize(mp3_path) == 0:
+        return {"error": "MP3 file bani nahi/khaali hai"}
+    # ffprobe se asal audio stream + duration verify
+    duration = None
+    try:
+        out = _sp.run(["ffprobe", "-v", "error", "-show_entries",
+                       "stream=codec_type,codec_name",
+                       "-show_entries", "format=duration",
+                       "-of", "json", mp3_path],
+                      check=True, capture_output=True, text=True,
+                      timeout=60)
+        info = json.loads(out.stdout or "{}")
+        streams = info.get("streams") or []
+        if not any(isinstance(x, dict)
+                   and x.get("codec_type") == "audio"
+                   for x in streams):
+            return {"error": "MP3 mein audio stream nahi hai"}
+        duration = float((info.get("format") or {}).get("duration"))
+        if not (duration > 0):
+            return {"error": "MP3 duration sahi nahi hai"}
+        # WAV master se duration milan (Mercury audit): kata hua
+        # MP3 Approval mein na jaye.
+        _src = _sp.run(["ffprobe", "-v", "error", "-show_entries",
+                        "format=duration", "-of", "json", audio_path],
+                       check=True, capture_output=True, text=True,
+                       timeout=60)
+        _src_dur = float((json.loads(_src.stdout or "{}")
+                          .get("format") or {}).get("duration"))
+        if _src_dur > 0 and abs(duration - _src_dur) > max(2.0, _src_dur * 0.05):
+            return {"error": f"MP3 duration master se nahi mili "
+                             f"({duration:.1f}s vs {_src_dur:.1f}s)"}
+    except Exception as e:
+        return {"error": f"MP3 probe fail: {type(e).__name__}"}
+    h = _hl.sha256()
+    with open(mp3_path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return {"file": mp3_path,
+            "artifact": os.path.basename(mp3_path),
+            "kind": "song_mp3", "platform": "approval",
+            "sha256": h.hexdigest(),
+            "bytes": os.path.getsize(mp3_path),
+            "duration_sec": round(duration, 3),
+            "probe": {"ok": True, "codec": "mp3"}}
+
+def _compact_vocal_qa(report, alignment=None):
+    """Keep enough bounded vocal evidence in nightly summaries to diagnose waits."""
+    if not isinstance(report, dict):
+        return None
+
+    compact = {"status": str(report.get("status") or "")[:40]}
+    reasons = report.get("reasons")
+    if isinstance(reasons, list):
+        compact["reasons"] = [
+            str(reason)[:240] for reason in reasons[:4]
+            if isinstance(reason, str) and reason.strip()
+        ]
+    confidence = report.get("singing_confidence")
+    if (isinstance(confidence, (int, float))
+            and not isinstance(confidence, bool)
+            and math.isfinite(confidence)):
+        compact["singing_confidence"] = round(confidence, 4)
+
+    match = report.get("lyric_match")
+    if isinstance(match, dict):
+        compact_match = {}
+        score = match.get("score")
+        if (isinstance(score, (int, float))
+                and not isinstance(score, bool) and math.isfinite(score)):
+            compact_match["score"] = round(score, 4)
+        for key in ("matched_words", "expected_words"):
+            value = match.get(key)
+            if isinstance(value, int) and not isinstance(value, bool):
+                compact_match[key] = max(0, value)
+        missing = match.get("missing_lines")
+        if isinstance(missing, list):
+            compact_match["missing_lines"] = [
+                str(line)[:120] for line in missing[:4]
+                if isinstance(line, str)
+            ]
+        compact["lyric_match"] = compact_match
+
+    if isinstance(alignment, dict):
+        compact["alignment_status"] = str(alignment.get("status") or "")[:40]
+    return compact
 
 
 # ---------------- asal runners (default) ----------------
@@ -1035,25 +1156,96 @@ def _run_photo_post(item, out_dir, env):
         return _blocked("photo_post novelty_hash galat/missing — done band")
     if not isinstance(out_path, str) or not out_path:
         return _blocked("photo_post output_path missing — done band")
-    try:
-        with open(out_path, "rb") as _final_file:
-            _final_data = _final_file.read()
-        _final_sha = hashlib.sha256(_final_data).hexdigest()
-        _final_bytes = len(_final_data)
-        from PIL import Image as _PILImage
-        with _PILImage.open(out_path) as _final_image:
-            _final_image.load()
-            _final_width, _final_height = _final_image.size
-    except Exception:
-        return _blocked("photo_post final proof read failed")
-    _expected_dimensions = tuple(channel_formats.PHOTO_POST_DIMENSIONS)
-    if (_final_sha != novelty or _final_bytes <= 0
-            or (_final_width, _final_height) != _expected_dimensions):
-        return _blocked("photo_post final bytes/hash/dimensions mismatch")
     _caption_lines = rendered.get("caption_lines") or []
     if (not isinstance(_caption_lines, list) or not _caption_lines
             or len(_caption_lines) > 4):
         return _blocked("photo_post lyric/caption line proof malformed")
+    try:
+        _caption_lines_sha = supabase_sync.photo_caption_lines_sha256(
+            _caption_lines)
+    except ValueError:
+        return _blocked("photo_post lyric/caption line proof malformed")
+    try:
+        with open(out_path, "rb") as _rendered_file:
+            _rendered_data = _rendered_file.read()
+        _rendered_sha = hashlib.sha256(_rendered_data).hexdigest()
+        from PIL import Image as _PILImage
+        with _PILImage.open(out_path) as _rendered_image:
+            _rendered_image.load()
+            _rendered_width, _rendered_height = _rendered_image.size
+            _pixel_sha = hashlib.sha256(
+                _rendered_image.convert("RGB").tobytes()).hexdigest()
+    except Exception:
+        return _blocked("photo_post final proof read/decode failed")
+    _expected_dimensions = tuple(channel_formats.PHOTO_POST_DIMENSIONS)
+    if (_rendered_sha != novelty or len(_rendered_data) <= 0
+            or (_rendered_width, _rendered_height) != _expected_dimensions):
+        return _blocked(
+            "photo_post rendered bytes/hash/dimensions mismatch before embedding")
+
+    _proof_created_at = datetime.datetime.now(
+        datetime.timezone.utc).isoformat(timespec="seconds")
+    _embedded_evidence = {
+        "schema": "channel-manager.photo-evidence.v1",
+        "version": 1,
+        "verified": True,
+        "source": "generated",
+        "route": image_route,
+        "model": image_model,
+        "source_sha256": source_proof["source_sha256"],
+        "source_bytes": source_proof["source_bytes"],
+        "source_width": source_proof["source_width"],
+        "source_height": source_proof["source_height"],
+        "prompt_sha256": source_proof["prompt_sha256"],
+        "seed": source_proof["seed"],
+        "rendered_sha256": _rendered_sha,
+        "rendered_bytes": len(_rendered_data),
+        "pixel_sha256": _pixel_sha,
+        "final_width": _rendered_width,
+        "final_height": _rendered_height,
+        "caption_line_count": len(_caption_lines),
+        "caption_lines": _caption_lines,
+        "caption_lines_sha256": _caption_lines_sha,
+        "created_at": _proof_created_at,
+    }
+    _tmp_path = None
+    try:
+        _embedded_data = channel_formats.embed_photo_evidence_jpeg(
+            _rendered_data, _embedded_evidence)
+        _fd, _tmp_path = tempfile.mkstemp(
+            dir=os.path.dirname(out_path), prefix=".photo-proof-",
+            suffix=".jpg")
+        with os.fdopen(_fd, "wb") as _proof_file:
+            _proof_file.write(_embedded_data)
+        os.replace(_tmp_path, out_path)
+        _tmp_path = None
+        with open(out_path, "rb") as _final_file:
+            _final_data = _final_file.read()
+        if (channel_formats.read_photo_evidence_jpeg(_final_data)
+                != _embedded_evidence
+                or hashlib.sha256(
+                    channel_formats.strip_photo_evidence_jpeg(_final_data)
+                ).hexdigest() != _rendered_sha):
+            return _blocked("photo_post embedded evidence read-back mismatch")
+        with _PILImage.open(out_path) as _final_image:
+            _final_image.load()
+            _final_width, _final_height = _final_image.size
+            _final_pixel_sha = hashlib.sha256(
+                _final_image.convert("RGB").tobytes()).hexdigest()
+        _final_sha = hashlib.sha256(_final_data).hexdigest()
+        _final_bytes = len(_final_data)
+    except Exception as exc:
+        if _tmp_path:
+            try:
+                os.unlink(_tmp_path)
+            except OSError:
+                pass
+        return _blocked(
+            f"photo_post evidence embed/read-back failed: {type(exc).__name__}")
+    if (_final_bytes <= 0
+            or (_final_width, _final_height) != _expected_dimensions
+            or _final_pixel_sha != _pixel_sha):
+        return _blocked("photo_post embedded file pixels/dimensions mismatch")
     _route_proof = {
         **source_proof,
         "version": 1, "verified": True, "source": "generated",
@@ -1061,7 +1253,8 @@ def _run_photo_post(item, out_dir, env):
         "final_sha256": _final_sha, "final_bytes": _final_bytes,
         "final_width": _final_width, "final_height": _final_height,
         "caption_line_count": len(_caption_lines),
-        "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "caption_lines_sha256": _caption_lines_sha,
+        "created_at": _proof_created_at,
     }
     return _done(out_path, os.path.basename(out_path),
                  {"novelty_hash": novelty, "route": "photo_post",
@@ -1613,20 +1806,47 @@ def _run_reel(item, out_dir, env):
             wait["audio_report"] = song.get("audio_report")
             return _with_snap_plan(wait, job)
 
-        try:
-            meta = song_video.render_song_outputs(
-                job, lines, out_dir, audio_path,
-                vocal_report=_voc.get("vocal_report"),
-                alignment=_voc.get("alignment"))
-        except rf.SnapPhotoUnavailable as e:
-            return _snap_wait_response(e, job)
-        except Exception as e:
-            return _with_snap_plan(_blocked(
-                "song_video render crash: " + _safe_err(e)), job)
+        _song_render_errors = []
+        meta = None
+        for _attempt in range(1, 3):
+            try:
+                meta = song_video.render_song_outputs(
+                    job, lines, out_dir, audio_path,
+                    vocal_report=_voc.get("vocal_report"),
+                    alignment=_voc.get("alignment"))
+            except rf.SnapPhotoUnavailable as e:
+                return _snap_wait_response(e, job)
+            except Exception as e:
+                _song_render_errors.append(
+                    f"attempt {_attempt} render crash: {_safe_err(e)}")
+                meta = None
+                continue
+            if isinstance(meta, dict) and meta.get("status") == \
+                    "preview-ready":
+                break
+            _attempt_reasons = []
+            if isinstance(meta, dict):
+                _quality = meta.get("quality")
+                if isinstance(_quality, dict) and isinstance(
+                        _quality.get("reasons"), list):
+                    _attempt_reasons.extend(
+                        str(x) for x in _quality["reasons"] if x)
+                _attempt_reasons.append(
+                    f"status not preview-ready: {meta.get('status')!r}")
+            else:
+                _attempt_reasons.append(
+                    f"render returned {type(meta).__name__}")
+            _song_render_errors.append(
+                f"attempt {_attempt}: "
+                + _safe_join(_attempt_reasons,
+                             fallback="render result invalid"))
 
         if not isinstance(meta, dict):
             return _with_snap_plan(
-                _blocked("song_video returned non-dict"), job)
+                _blocked("song_video render failed after 2 attempts: "
+                         + _safe_join(
+                             _song_render_errors,
+                             fallback="render returned non-dict")), job)
 
         outs = meta.get("outputs")
         if not isinstance(outs, dict):
@@ -1639,6 +1859,7 @@ def _run_reel(item, out_dir, env):
 
         if meta.get("status") != "preview-ready":
             reasons.append(f"status not preview-ready: {meta.get('status')!r}")
+            reasons.extend(_song_render_errors)
 
         for label, section in (("teaser", teaser), ("long", long_)):
             if not isinstance(section, dict):
@@ -1753,9 +1974,23 @@ def _run_reel(item, out_dir, env):
             out["song_outputs"] = outs
             return _with_snap_plan(out, job)
 
+        _mp3 = _make_mp3_derivative(
+            audio_path, out_dir, str(item.get("id") or job_id))
+        if not isinstance(_mp3, dict) or _mp3.get("error"):
+            out = _song_wait(
+                "QA_FAILED",
+                "MP3 derivative fail: "
+                + str((_mp3 or {}).get("error") or "unknown"), env)
+            out["file"] = teaser["file"]
+            out["artifact"] = os.path.basename(teaser["file"])
+            out["song_outputs"] = outs
+            return _with_snap_plan(out, job)
+        outs = dict(outs)
+        outs["mp3"] = _mp3
         return _done(teaser["file"], teaser.get("artifact") or os.path.basename(teaser["file"]),
                      {"route": meta.get("background_source") or "",
                       "audio_file": audio_path,
+                      "audio_mp3_file": _mp3["file"],
                       "audio_report": song.get("audio_report"),
                       "vocal_report": _voc.get("vocal_report"),
                       "alignment": _voc.get("alignment"),
@@ -1806,66 +2041,80 @@ def _run_reel(item, out_dir, env):
             _blocked("script_lines empty/invalid lines"), job)
     job["lines"] = lines
 
-    try:
-        meta = rf.render_with_meta(job, lines, out_dir, audio_path=audio_path)
-    except rf.SnapPhotoUnavailable as e:
-        return _snap_wait_response(e, job)
-    except Exception as e:
-        _fw = _framewala_photo_wait(e, job)
-        if _fw is not None:
-            return _fw
-        return _with_snap_plan(
-            _blocked("render_with_meta crash: " + _safe_err(e)), job)
+    render_errors = []
+    meta = None
+    probe = None
+    f = None
+    for attempt in range(1, 3):
+        try:
+            meta = rf.render_with_meta(
+                job, lines, out_dir, audio_path=audio_path)
+        except rf.SnapPhotoUnavailable as e:
+            return _snap_wait_response(e, job)
+        except Exception as e:
+            _fw = _framewala_photo_wait(e, job)
+            if _fw is not None:
+                return _fw
+            render_errors.append(
+                f"attempt {attempt} render crash: {_safe_err(e)}")
+            meta = None
+            continue
 
-    if not isinstance(meta, dict):
-        return _with_snap_plan(_blocked("render_with_meta non-dict"), job)
+        if not isinstance(meta, dict):
+            render_errors.append(
+                f"attempt {attempt} render returned non-dict")
+            continue
+        if meta.get("status") != "preview-ready":
+            reasons = []
+            q = meta.get("quality")
+            if isinstance(q, dict):
+                r = q.get("reasons")
+                if isinstance(r, list):
+                    reasons.extend(str(x) for x in r if x is not None)
+                elif r is not None:
+                    reasons.append(str(r))
+            if not reasons:
+                reasons.append(str(meta.get("status") or "quality gate fail"))
+            render_errors.append(
+                f"attempt {attempt} quality gate: "
+                f"{_safe_join(reasons, fallback='quality gate fail')}")
+            continue
 
-    if meta.get("status") != "preview-ready":
-        reasons = []
-        q = meta.get("quality")
-        if isinstance(q, dict):
-            r = q.get("reasons")
-            if isinstance(r, list):
-                reasons.extend(str(x) for x in r if x is not None)
-            elif r is not None:
-                reasons.append(str(r))
-        if not reasons:
-            reasons.append(str(meta.get("status") or "quality gate fail"))
-        reason = _safe_join(reasons, fallback="quality gate fail")
-        out = _blocked("reel bani par quality gate par ruki: " + reason)
-        # Visual review ki saaf wajah summary/state tak (16 Dec):
-        # blocked par upload jaan-bujh kar nahi hota (media_url
-        # khaali = Approval band), par wajah kabhi generic nahi.
-        out["visual_review_error"] = str(
-            meta.get("visual_review_error")
-            or job.get("visual_review_error") or "")[:400]
-        out["visual_reviews"] = meta.get("visual_reviews") or []
-        out["quality"] = q if isinstance(q, dict) else None
         f = meta.get("file")
+        if not isinstance(f, str) or not f:
+            render_errors.append(f"attempt {attempt} render no file")
+            continue
+        try:
+            probe = probe_media(f)
+        except Exception as e:
+            render_errors.append(
+                f"attempt {attempt} ffprobe crash: {_safe_err(e)}")
+            continue
+        if not isinstance(probe, dict):
+            render_errors.append(f"attempt {attempt} ffprobe returned non-dict")
+            continue
+        if probe.get("ok") is not True:
+            ptext = _safe_join(
+                probe.get("problems"), fallback="probe ok not True")
+            render_errors.append(
+                f"attempt {attempt} MP4 ffprobe acceptance fail: {ptext}")
+            continue
+        break
+    else:
+        reason = _safe_join(render_errors, fallback="unknown render failure")
+        out = _blocked("render failed after 2 attempts: " + reason)
+        if isinstance(meta, dict):
+            q = meta.get("quality")
+            out["quality"] = q if isinstance(q, dict) else None
+            out["visual_review_error"] = str(
+                meta.get("visual_review_error")
+                or job.get("visual_review_error") or "")[:400]
+            out["visual_reviews"] = meta.get("visual_reviews") or []
         if isinstance(f, str) and f:
             out["file"] = f
             out["artifact"] = os.path.basename(f)
-        return _with_snap_plan(out, job)
-
-    f = meta.get("file")
-    if not isinstance(f, str) or not f:
-        return _with_snap_plan(_blocked("render no file"), job)
-
-    try:
-        probe = probe_media(f)
-    except Exception as e:
-        return _with_snap_plan(
-            _blocked("probe crash: " + _safe_err(e)), job)
-
-    if not isinstance(probe, dict):
-        return _with_snap_plan(_blocked("probe non-dict"), job)
-
-    if probe.get("ok") is not True:
-        ptext = _safe_join(probe.get("problems"), fallback="probe ok not True")
-        out = _blocked("MP4 ffprobe acceptance fail: " + ptext)
-        out["file"] = f
-        out["artifact"] = os.path.basename(f)
-        out["probe"] = probe
+        if isinstance(probe, dict):
+            out["probe"] = probe
         return _with_snap_plan(out, job)
 
     return _done(f, os.path.basename(f),
@@ -2224,12 +2473,12 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
                     f"public URL nahi bana ({safe_err}) — file "
                     "nightly artifact mein hai")
 
-    # Song dual upload: teaser + long MP4.
+    # Song upload: teaser + long MP4 + MP3 derivative.
     if (result.get("generation_status") == "done" and uploader is not None
             and callable(uploader)):
         _outs = result.get("song_outputs")
         if isinstance(_outs, dict) and _outs.get("long"):
-            for _key in ("teaser", "long"):
+            for _key in ("teaser", "long", "mp3"):
                 _orig = _outs.get(_key)
                 if isinstance(_orig, dict):
                     _o = dict(_orig)
@@ -2286,7 +2535,7 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
                                 _err = str(_err)
                             safe_err = supabase_sync.redact(_err, env)[:300]
                             result["generation_error"] = (
-                                f"gaana {_key} MP4 bana par upload fail: "
+                                f"gaana {_key} bana par upload fail: "
                                 f"{safe_err} — agla nightly retry karega")
                 _outs[_key] = _o
 
@@ -2569,7 +2818,8 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
              media_note="", song_outputs=None, note="", lifecycle=None,
              probe=None, quality=None, qa=None, vocal_verified=None,
              lyric_alignment_verified=None, snap_plan=None,
-             variety=None, on_status_error="", song_wait_status=""):
+             variety=None, on_status_error="", song_wait_status="",
+             vocal_qa=None):
         if song_outputs is None:
             song_outputs = {}
         if lifecycle is None:
@@ -2599,6 +2849,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             "variety": variety if isinstance(variety, dict) else None,
             "on_status_error": _redact(on_status_error or ""),
             "song_wait_status": song_wait_status or "",
+            "vocal_qa": vocal_qa if isinstance(vocal_qa, dict) else None,
         }
 
     try:
@@ -2733,18 +2984,8 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
     _ch_run = {}
     _songs_run = 0
 
-    for _idx, entry in enumerate(queued):
+    for entry in queued:
         try:
-            if _idx >= total_limit and isinstance(entry, dict) \
-                    and isinstance(entry.get("item"), dict):
-                _it = entry["item"]
-                summary.append(_row(
-                    str(_it.get("id") or ""), entry.get("container"),
-                    job_kind(_it), "queued",
-                    f"raat ki seema (kul {total_limit}) — "
-                    "agle nightly mein chalega",
-                    channel=_it.get("channel")))
-                continue
             if not isinstance(entry, dict):
                 summary.append(_row("", "", None, "blocked",
                                     "malformed queue entry"))
@@ -3354,7 +3595,9 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 snap_plan=result.get("snap_plan"),
                 variety=result.get("variety"),
                 on_status_error=_on_status_error,
-                song_wait_status=result.get("song_wait_status") or ""))
+                song_wait_status=result.get("song_wait_status") or "",
+                vocal_qa=_compact_vocal_qa(
+                    result.get("vocal_report"), result.get("alignment"))))
         except Exception as _outer_e:
             summary.append(_row("", "", None, "blocked",
                                 f"queue orchestrator entry fail: {_outer_e}"))

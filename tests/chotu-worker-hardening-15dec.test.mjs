@@ -598,6 +598,129 @@ test("Chotu hard questions get pointwise evidence-first instructions", async () 
   assert.ok(prompt.includes("explicit final OK"));
 });
 
+// ---------- Exact count answers ----------
+test("count questions read owner-scoped Supabase state and bypass the LLM", async () => {
+  const env = makeEnv();
+  const ownerId = "7e57e8a4-4a2d-4ed0-9e76-8e2d274104cf";
+  const calls = setupMock(async (entry) => {
+    if (entry.url.includes("/auth/v1/user")) {
+      return jsonResponse({
+        id: ownerId,
+        email: env.CHOTU_OWNER_EMAIL,
+        email_confirmed_at: "2025-01-01T00:00:00Z",
+      });
+    }
+    if (entry.url.includes("/rest/v1/app_state")) {
+      const url = new URL(entry.url);
+      assert.equal(url.searchParams.get("id"), "eq." + ownerId);
+      assert.equal(entry.options.headers.Authorization, "Bearer owner-token");
+      return jsonResponse([{
+        updated_at: "2025-12-17T10:00:00Z",
+        data: {
+          posts: [
+            { id: "p1", channel: "snap", status: "READY" },
+            { id: "p2", channel: "snap", status: "READY" },
+            { id: "p3", channel: "snap", status: "POSTED" },
+            { id: "p4", channel: "ramtech", status: "READY" },
+          ],
+        },
+      }]);
+    }
+    return new Response(null, { status: 404 });
+  });
+  const req = makeRequest({
+    headers: { Authorization: "Bearer owner-token" },
+    body: JSON.stringify({
+      question: "SnapBakchod mein kitne Approval ready hain?",
+      evidence: { channels: { snap: { total: 999, byStatus: { READY: 999 } } } },
+    }),
+  });
+  const res = await worker.fetch(req, env);
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.provider, "Supabase backend");
+  assert.match(data.answer, /SnapBakchod mein READY content: 2/);
+  assert.match(data.answer, /2025-12-17T10:00:00Z/);
+  assert.equal(calls.some(c => /nvidia\.com|groq\.com|generativelanguage\.googleapis\.com/.test(c.url)), false);
+});
+
+test("Devanagari count request is answered from backend rows", async () => {
+  const env = makeEnv();
+  const ownerId = "7e57e8a4-4a2d-4ed0-9e76-8e2d274104cf";
+  setupMock(async (entry) => {
+    if (entry.url.includes("/auth/v1/user")) {
+      return jsonResponse({
+        id: ownerId,
+        email: env.CHOTU_OWNER_EMAIL,
+        email_confirmed_at: "2025-01-01T00:00:00Z",
+      });
+    }
+    if (entry.url.includes("/rest/v1/app_state")) {
+      return jsonResponse([{
+        updated_at: "2025-12-17T10:00:00Z",
+        data: {
+          posts: [
+            { id: "p1", channel: "snap", status: "READY" },
+            { id: "p2", channel: "snap", status: "POSTED" },
+          ],
+        },
+      }]);
+    }
+    return new Response(null, { status: 404 });
+  });
+  const req = makeRequest({
+    headers: { Authorization: "Bearer owner-token" },
+    body: JSON.stringify({ question: "स्नैप में कितनी रेडी पोस्ट हैं?" }),
+  });
+  const res = await worker.fetch(req, env);
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.match(data.answer, /SnapBakchod mein READY content: 1/);
+});
+
+test("count questions fail clearly when backend snapshot is missing", async () => {
+  const env = makeEnv();
+  const ownerId = "7e57e8a4-4a2d-4ed0-9e76-8e2d274104cf";
+  const calls = setupMock(async (entry) => {
+    if (entry.url.includes("/auth/v1/user")) {
+      return jsonResponse({
+        id: ownerId,
+        email: env.CHOTU_OWNER_EMAIL,
+        email_confirmed_at: "2025-01-01T00:00:00Z",
+      });
+    }
+    if (entry.url.includes("/rest/v1/app_state")) return jsonResponse([], 200);
+    return new Response(null, { status: 404 });
+  });
+  const req = makeRequest({
+    headers: { Authorization: "Bearer owner-token" },
+    body: JSON.stringify({ question: "Kul kitne posts hain?" }),
+  });
+  const res = await worker.fetch(req, env);
+  assert.equal(res.status, 503);
+  const data = await res.json();
+  assert.equal(data.error_code, "backend_count_state_missing");
+  assert.equal(calls.some(c => /nvidia\.com|groq\.com|generativelanguage\.googleapis\.com/.test(c.url)), false);
+});
+
+test("ambiguous count request asks for a target instead of inventing a total", async () => {
+  const env = makeEnv();
+  const calls = setupMock(async (entry) => {
+    if (entry.url.includes("/auth/v1/user")) return jsonResponse(defaultSupabaseUser(env.CHOTU_OWNER_EMAIL));
+    return new Response(null, { status: 404 });
+  });
+  const req = makeRequest({
+    headers: { Authorization: "Bearer owner-token" },
+    body: JSON.stringify({ question: "Kul kitne hain?" }),
+  });
+  const res = await worker.fetch(req, env);
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.match(data.answer, /Kaunsi ginati chahiye/);
+  assert.equal(calls.some(c => c.url.includes("/rest/v1/app_state")), false);
+  assert.equal(calls.some(c => /nvidia\.com|groq\.com|generativelanguage\.googleapis\.com/.test(c.url)), false);
+});
+
 // ---------- batch22 apply-lane extra kinare ----------
 test("evidence password plain value -> REDACTED", async () => {
   const env = makeEnv();
@@ -654,4 +777,69 @@ test("provider bahut bada jawab -> agla route, crash nahi", async () => {
   const res = await worker.fetch(req, env);
   assert.equal(res.status, 200);
   assert.equal((await res.json()).provider, "Groq gpt-oss-120b");
+});
+
+test("status sawal backend state se deterministic, LLM bypass (17 Dec)", async () => {
+  const env = makeEnv();
+  const ownerId = "7e57e8a4-4a2d-4ed0-9e76-8e2d274104cf";
+  const calls = setupMock(async (entry) => {
+    if (entry.url.includes("/auth/v1/user")) {
+      return jsonResponse({ id: ownerId, email: env.CHOTU_OWNER_EMAIL,
+        email_confirmed_at: "2025-01-01T00:00:00Z" });
+    }
+    if (entry.url.includes("/rest/v1/app_state")) {
+      return jsonResponse([{ updated_at: "2026-12-17T02:00:00Z", data: {
+        posts: [{ id: "p1", status: "READY" }],
+        generation_jobs: [
+          { id: "snap-song-1", channel: "snap",
+            generation_status: "WAITING_FOR_VOCAL_REVIEW",
+            generation_error: "lyric score 0.72" },
+          { id: "job-2", channel: "ramtech", generation_status: "done" },
+        ],
+      } }]);
+    }
+    return new Response(null, { status: 404 });
+  });
+  const req = makeRequest({
+    headers: { Authorization: "Bearer test-token" },
+    body: JSON.stringify({ question: "generation ka haal" }),
+  });
+  const res = await worker.fetch(req, env);
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.provider, "Supabase backend");
+  assert.match(data.answer, /WAITING_FOR_VOCAL_REVIEW=1/);
+  assert.match(data.answer, /Approval READY content: 1/);
+  assert.match(data.answer, /snap-song-1/);
+  assert.ok(!calls.some(c => c.url.includes("groq.com")));
+});
+
+test("chotuMemory bounded recall prompt mein jata hai (17 Dec)", async () => {
+  const env = makeEnv();
+  const ownerId = "7e57e8a4-4a2d-4ed0-9e76-8e2d274104cf";
+  const calls = setupMock(async (entry) => {
+    if (entry.url.includes("/auth/v1/user")) {
+      return jsonResponse({ id: ownerId, email: env.CHOTU_OWNER_EMAIL,
+        email_confirmed_at: "2025-01-01T00:00:00Z" });
+    }
+    if (entry.url.includes("/rest/v1/app_state")) {
+      return jsonResponse([{ updated_at: "2026-12-17T02:00:00Z", data: {
+        chotuMemory: ["Jawab hamesha Hinglish mein do",
+                      "password: hunter2 kabhi mat dikhao"],
+      } }]);
+    }
+    if (entry.url.includes("groq.com")) return jsonResponse(groqOk("theek hai"));
+    return new Response(null, { status: 404 });
+  });
+  const req = makeRequest({
+    headers: { Authorization: "Bearer test-token" },
+    body: JSON.stringify({ question: "thumbnail kaise sudharun?" }),
+  });
+  const res = await worker.fetch(req, env);
+  assert.equal(res.status, 200);
+  const groqCall = calls.find(c => c.url.includes("groq.com"));
+  assert.ok(groqCall);
+  const prompt = getOpenAICompatPrompt(groqCall);
+  assert.match(prompt, /Jawab hamesha Hinglish mein do/);
+  assert.ok(!prompt.includes("hunter2"));
 });

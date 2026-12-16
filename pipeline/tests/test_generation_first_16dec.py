@@ -108,6 +108,175 @@ class TestPlaceholderNeverRenders(unittest.TestCase):
         self.assertEqual(out["generation_status"], "blocked")
 
 
+class TestReelRenderRetry(unittest.TestCase):
+    def test_quality_gate_failure_retries_then_accepts_probed_mp4(self):
+        import tempfile
+        calls = []
+
+        with tempfile.TemporaryDirectory() as td:
+            mp4 = os.path.join(td, "reel.mp4")
+            with open(mp4, "wb") as handle:
+                handle.write(b"test render")
+
+            def fake_render(job, lines, out_dir, audio_path=None):
+                calls.append(1)
+                if len(calls) == 1:
+                    return {"status": "preview-blocked-quality",
+                            "quality": {"reasons": ["transient gate issue"]}}
+                return {"status": "preview-ready", "file": mp4,
+                        "quality": {"reasons": []}}
+
+            with patch("reel_factory.script_lines",
+                       return_value=(["Test hook", "Test payoff"], "test")), \
+                    patch("reel_factory.render_with_meta",
+                          side_effect=fake_render), \
+                    patch("media_probe.probe_media", return_value={
+                        "ok": True, "width": 1080, "height": 1920,
+                        "duration": 3.0}):
+                out = generation_jobs._run_reel(
+                    {"id": "retry-quality", "channel": "editing",
+                     "topic": "test"}, td, {})
+
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(out["generation_status"], "done")
+        self.assertEqual(out["file"], mp4)
+
+    def test_two_render_failures_keep_each_reason(self):
+        import tempfile
+        calls = []
+
+        def fake_render(job, lines, out_dir, audio_path=None):
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError("ffmpeg temporary failure")
+            return {"status": "preview-blocked-quality",
+                    "quality": {"reasons": ["font validation failed"]}}
+
+        with tempfile.TemporaryDirectory() as td:
+            with patch("reel_factory.script_lines",
+                       return_value=(["Test hook", "Test payoff"], "test")), \
+                    patch("reel_factory.render_with_meta",
+                          side_effect=fake_render):
+                out = generation_jobs._run_reel(
+                    {"id": "retry-failed", "channel": "editing",
+                     "topic": "test"}, td, {})
+
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(out["generation_status"], "blocked")
+        self.assertIn("ffmpeg temporary failure",
+                      out["generation_error"])
+        self.assertIn("font validation failed", out["generation_error"])
+        self.assertIn("2 attempts", out["generation_error"])
+
+
+class TestSongRenderRetry(unittest.TestCase):
+    def test_quality_failure_retries_song_derivatives(self):
+        import tempfile
+        import song_video
+        calls = []
+
+        with tempfile.TemporaryDirectory() as td:
+            audio = os.path.join(td, "master.wav")
+            teaser = os.path.join(td, "teaser.mp4")
+            long_video = os.path.join(td, "long.mp4")
+            for path in (teaser, long_video):
+                with open(path, "wb") as handle:
+                    handle.write(b"test media")
+            # MP3 derivative asal encode hota hai — master asal WAV ho
+            import subprocess as _sp
+            _sp.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                     "-i", "sine=frequency=330:duration=3", audio],
+                    check=True, capture_output=True, timeout=60)
+
+            def fake_render(*args, **kwargs):
+                calls.append(1)
+                if len(calls) == 1:
+                    return {"status": "preview-blocked-quality",
+                            "quality": {"reasons": ["transient ffprobe fail"]}}
+                return {
+                    "status": "preview-ready",
+                    "outputs": {
+                        "teaser": {"file": teaser, "artifact": "teaser.mp4",
+                                   "probe": {"ok": True},
+                                   "sha256": "a" * 64},
+                        "long": {"file": long_video, "artifact": "long.mp4",
+                                 "probe": {"ok": True},
+                                 "sha256": "b" * 64},
+                    },
+                    "quality": {"reasons": []},
+                    "duration_sec": 30,
+                    "audio_sha256": "c" * 64,
+                }
+
+            vocals = {
+                "voice": True, "vocal_verified": True,
+                "lyric_alignment_verified": True,
+                "vocal_report": {"status": "VOCAL_OK"},
+                "alignment": {"status": "ALIGNED"},
+            }
+            with patch("generation_jobs._run_song", return_value={
+                       "generation_status": "done", "file": audio}), \
+                    patch("generation_jobs._verify_song_vocals",
+                          return_value=vocals), \
+                    patch.object(song_video, "render_song_outputs",
+                                 side_effect=fake_render), \
+                    patch("song_derivative_verify.verify_song_derivatives",
+                          return_value={"status": "READY_FOR_OWNER_REVIEW",
+                                        "problems": []}), \
+                    patch("song_media_acceptance.accept_song_master_audio",
+                          return_value={"ok": True, "problems": []}), \
+                    patch("song_media_acceptance.accept_song_long",
+                          return_value={"ok": True, "problems": []}), \
+                    patch("song_media_acceptance.accept_song_teaser",
+                          return_value={"ok": True, "problems": []}):
+                out = generation_jobs._run_reel(
+                    {"id": "song-retry", "channel": "snap",
+                     "generation_kind": "song_video", "reel_kind": "song",
+                     "lyrics": ["Pehli line", "Doosri line"]},
+                    td, {})
+
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(out["generation_status"], "done")
+        self.assertEqual(out["file"], teaser)
+        self.assertIn("mp3", out.get("song_outputs") or {})
+        self.assertTrue(out["song_outputs"]["mp3"]["artifact"]
+                        .endswith(".mp3"))
+
+
+class TestGenerationLimitSkipsInvalidQueueRows(unittest.TestCase):
+    def test_invalid_jobs_do_not_consume_generation_limit(self):
+        state = {"generation_jobs": [
+            {"id": "bad-1", "generation_status": "queued",
+             "generation_kind": "unknown", "channel": "snap"},
+            {"id": "bad-2", "generation_status": "queued",
+             "generation_kind": "unknown", "channel": "snap"},
+            {"id": "bad-3", "generation_status": "queued",
+             "generation_kind": "unknown", "channel": "snap"},
+            {"id": "valid-1", "generation_status": "queued",
+             "generation_kind": "reel", "channel": "snap"},
+        ], "posts": []}
+        run_ids = []
+
+        def fake_run_job(item, job_dir, env=None, runners=None,
+                         uploader=None):
+            run_ids.append(item["id"])
+            return generation_jobs._blocked("expected test stop")
+
+        with patch("generation_jobs.run_job", side_effect=fake_run_job), \
+                patch("novelty_integration.reserve_before_generation",
+                      return_value={"ok": True, "reservation_id": "test",
+                                    "lease_version": 1,
+                                    "candidate": {}}), \
+                patch("novelty_integration.release_on_failure"):
+            result = generation_jobs.run_queued_jobs(
+                state, ".", env={"GENERATION_JOBS_LIMIT": "1"})
+
+        self.assertEqual(run_ids, ["valid-1"])
+        self.assertTrue(any(row["id"] == "valid-1"
+                            and row["generation_status"] == "blocked"
+                            for row in result))
+
+
 class TestNightlyWorkflowFlags(unittest.TestCase):
     def test_weekly_and_research_flags_on(self):
         path = os.path.join(os.path.dirname(__file__), "..", "..",

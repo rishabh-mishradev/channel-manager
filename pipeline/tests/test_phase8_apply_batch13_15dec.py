@@ -61,12 +61,29 @@ try:
     arows = [{"id": str(i), "channel": "snap", "platform": "youtube",
               "title": "shayari", "views": 2000, "retention": 25, "shares": 2,
               "saves": 1, "comments": 1, "subscribers": 0} for i in range(8)]
+    competitor_state = {
+        "snap": [{"channel_id": "UCsnap", "title": "Hindi shayari",
+                  "views": 12000, "videos": 80,
+                  "source": "youtube-data-api"}],
+        "ramtech": [{"channel_id": "UCtech", "title": "Cafe QR ordering",
+                     "views": 24000, "videos": 60,
+                     "source": "youtube-data-api"}],
+        "editing": [],
+    }
     pack = nightly_pack.build_pack(history=[], hook_history={},
-                                   analytics={"rows": arows}, use_llm=False)
+                                   analytics={"rows": arows}, use_llm=False,
+                                   state={"competitors": competitor_state})
     check("flag ON dashboard+briefs", pack["analyticsLearning"]["enabled"] is True
           and set(pack["researchBriefs"]) == {"snap", "ramtech", "editing"})
     check("flag ON permission band",
           pack["analyticsLearning"]["dashboard"]["publishing_permission"] is False)
+    check("research compares channel-specific persisted competitors",
+          pack["researchBriefs"]["snap"]["source_status"]
+          ["competitors"]["ok"] == 1
+          and pack["researchBriefs"]["ramtech"]["source_status"]
+          ["competitors"]["ok"] == 1
+          and pack["researchBriefs"]["editing"]["source_status"]
+          ["competitors"]["total"] == 0)
 finally:
     os.environ.pop("RESEARCH_LOOP_ENABLED", None)
 

@@ -31,7 +31,9 @@ def main():
     os.environ["POSTING_ENABLED"] = "true"
     allowed, why = posting.posting_gate(today=datetime.date(2026, 12, 15))
     check("16 Dec se pehle band", not allowed and "2026-12-17" in why)
-    r = posting.ig_post_reel("snap", "https://x/v.mp4", "cap", opener=boom)
+    r = posting.ig_post_reel(
+        "snap", "https://x/v.mp4", "cap", opener=boom,
+        today=datetime.date(2026, 12, 15))
     check("gate band toh ig dry-run hi", r["dry_run"] in (True, False) and r.get("dry_run") is not None)
     allowed, _ = posting.posting_gate(today=datetime.date(2026, 12, 16))
     check("16 Dec tak band (asal niyam)", not allowed)

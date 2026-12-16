@@ -495,7 +495,10 @@ class TestApplyCorrections(unittest.TestCase):
                     env={"SUPABASE_URL": "https://x.supabase.co",
                          "SUPABASE_SERVICE_ROLE_KEY": "k",
                          "SUPABASE_MEDIA_BUCKET": "env-bucket"},
-                    opener=lambda m, u, h, b: (200, '[{"name":"r.mp4","metadata":{"size":100}}]' if "/object/list/" in u else "{}"))
+                    opener=lambda m, u, h, b: (
+                        (200, b"x" * 100) if m == "GET" else
+                        (200, '[{"name":"r.mp4","metadata":{"size":100}}]'
+                         if "/object/list/" in u else "{}")))
                 out = client.upload_media(path, "generation/p1/r.mp4",
                                           bucket="custom-bucket")
                 self.assertEqual(seen["bucket"], "custom-bucket")

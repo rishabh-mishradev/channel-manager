@@ -244,13 +244,16 @@ def _clean_words(raw):
 
 
 def _halki_copy(path):
-    """25MB+ file ki 16kHz mono mp3 copy (Whisper ke liye kaafi).
-    Returns (path, is_temp) or (None, False)."""
+    """ASR copy: 16kHz mono + highpass + loudnorm (timing barkarar,
+    trim nahi — alignment timestamps na bigdein). ACE full-mix mein
+    bass/music awaaz dabata tha, transcript shuruaat garbled aati
+    thi (17 Dec). Returns (path, is_temp) or (None, False)."""
     fd, tmp = tempfile.mkstemp(suffix=".mp3", prefix="whisper-")
     os.close(fd)
     try:
         subprocess.run(
             ["ffmpeg", "-y", "-v", "error", "-i", path, "-vn",
+             "-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11",
              "-ac", "1", "-ar", "16000", "-b:a", "64k", tmp],
             check=True, capture_output=True, timeout=600)
     except Exception:
@@ -324,12 +327,18 @@ def _groq_words(path, env, opener=None):
     except OSError:
         return None, "audio file read nahi ho sakti"
 
-    send_path, is_temp = path, False
-    if size > MAX_BYTES:
+    # Hamesha ASR copy bhejo (loudnorm/highpass); copy fail ho aur
+    # asal file seema ke andar ho toh asal file hi fallback hai.
+    if _safe_env_value(env, "_ASR_ORIGINAL"):
+        send_path, is_temp = (path, False) if size <= MAX_BYTES \
+            else _halki_copy(path)
+    else:
         send_path, is_temp = _halki_copy(path)
-        if not send_path:
+    if not send_path:
+        if size > MAX_BYTES:
             return None, ("file 25MB se badi hai aur ffmpeg halki copy "
                           "nahi bani — chhota audio do")
+        send_path, is_temp = path, False
     try:
         boundary = uuid.uuid4().hex
         fields = [("model", model_val),
@@ -413,6 +422,14 @@ def _groq_words(path, env, opener=None):
         return None, "Whisper ne shabd-timing nahi di (awaaz saaf hai?)"
     words = _clean_words(d["words"])
     if not words:
+        # ASR copy se khaali transcript aaya toh asal file par ek
+        # baar (Mercury audit) — loudnorm kabhi ulta pad sakta hai.
+        if is_temp and not _safe_env_value(env, "_ASR_ORIGINAL"):
+            env2 = dict(env) if isinstance(env, Mapping) else {}
+            env2["_ASR_ORIGINAL"] = "1"
+            result, err2 = _groq_words(path, env2, opener=opener)
+            if result is not None:
+                return result, None
         return None, "Whisper ne shabd-timing nahi di (awaaz saaf hai?)"
     text = d.get("text")
     if not isinstance(text, str):

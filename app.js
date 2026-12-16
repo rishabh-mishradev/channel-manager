@@ -201,6 +201,7 @@ function cleanImageRouteProof(v){
   !["cloudflare","zhipu"].includes(v.route)||
   typeof v.model!=="string"||!v.model.trim()||
   !hex(v.source_sha256)||!hex(v.prompt_sha256)||!hex(v.final_sha256)||
+  !hex(v.caption_lines_sha256)||
   !pos(v.source_bytes)||!pos(v.source_width)||v.source_width<512||
   !pos(v.source_height)||v.source_height<512||
   !pos(v.final_bytes)||v.final_width!==1080||v.final_height!==1350||
@@ -213,7 +214,8 @@ function cleanImageRouteProof(v){
   source_height:v.source_height,prompt_sha256:v.prompt_sha256,seed:v.seed,
   final_sha256:v.final_sha256,final_bytes:v.final_bytes,
   final_width:v.final_width,final_height:v.final_height,
-  caption_line_count:v.caption_line_count,created_at:v.created_at};
+  caption_line_count:v.caption_line_count,
+  caption_lines_sha256:v.caption_lines_sha256,created_at:v.created_at};
 }
 function cleanPhotoCaptionLines(v){
  if(!Array.isArray(v)||v.length<1||v.length>4)return [];
@@ -855,6 +857,13 @@ function migrate(d){
   return out.slice(-1000); })(),
  /* Owner ka Final OK migrate mein udna nahi chahiye (15 Dec CAS jaanch
     mein mila) — sirf sakht true bache, truthy 1/"true" nahi. */
+ /* Chotu memory (17 Dec): bounded 50, har entry saaf text 300
+    akshar tak — secret jaisi cheez migrate mein bhi nahi bachegi. */
+ chotuMemory:(Array.isArray(d.chotuMemory)?d.chotuMemory:[])
+  .map(m=>typeof m==="string"?m:(m&&typeof m.text==="string"?m.text:""))
+  .map(t=>t.replace(/\s+/g," ").trim().slice(0,300))
+  .filter(t=>t&&!/(api[_-]?key|secret|password|token)\s*[:=]/i.test(t))
+  .slice(-50),
  aiQueue:_cleanAIQueue(d.aiQueue).slice(0,50),
  aiAnswersStatus:_cleanFpStr(d.aiAnswersStatus),
  postingFinalOk:d.postingFinalOk===true,
@@ -1248,10 +1257,11 @@ document.addEventListener("change",e=>{
 /* ---------- Approval ---------- */
 function songPackageReady(p){
  const so=p&&p.song_outputs; if(!so||typeof so!=="object") return true;
- const L=so.long,T=so.teaser;
+ const L=so.long,T=so.teaser,M=so.mp3;
  if(!L&&!T) return true;
- return !!(L&&T&&safeMediaUrl(L.media_url)&&safeMediaUrl(T.media_url)
-  &&L.sha256&&T.sha256&&L.sha256!==T.sha256&&p.rights!=="red"); }
+ return !!(L&&T&&M&&safeMediaUrl(L.media_url)&&safeMediaUrl(T.media_url)
+  &&safeMediaUrl(M.media_url)
+  &&L.sha256&&T.sha256&&M.sha256&&L.sha256!==T.sha256&&p.rights!=="red"); }
 function songPackageHTML(p){
  const so=p&&p.song_outputs; if(!so||(!so.long&&!so.teaser)) return "";
  const card=(label,o)=>o?`<div class="item"><h3>${esc(label)}</h3>
@@ -1263,7 +1273,8 @@ function songPackageHTML(p){
   <div class="meta">${rep("Audio",p.audio_report)}${rep("Vocal",p.vocal_report)}${rep("Alignment",p.alignment)}</div>
   ${lines.length?`<div class="meta">Lyrics:<br>${lines.map(r=>esc(r.display_text||"")).join("<br>")}<br>Pronunciation:<br>${lines.map(r=>esc(r.singing_text||"")).join("<br>")}</div>`:""}
   ${card("Long — YouTube",so.long)}${card("Teaser — Instagram",so.teaser)}
-  ${songPackageReady(p)?"":`<div class="meta text-red">Approve band — dono derivative READY + alag SHA + rights ok lazmi hai.</div>`}
+  ${so.mp3?`<div class="item"><h3>Gaana MP3</h3>${safeMediaUrl(so.mp3.media_url)?`<audio controls preload="metadata" src="${esc(safeMediaUrl(so.mp3.media_url))}"></audio>`:`<div class="media-empty">MP3 abhi nahi aaya</div>`}<div class="meta">SHA: ${esc(so.mp3.sha256||"—")} • ${esc(so.mp3.duration_sec||"")}s</div></div>`:""}
+  ${songPackageReady(p)?"":`<div class="meta text-red">Approve band — Long + Teaser + MP3 teeno READY + alag SHA + rights ok lazmi hai.</div>`}
  </div>`; }
 function postDestinations(p){ const ds=Array.isArray(p.destinations)?p.destinations.filter(d=>["youtube","instagram"].includes(d)):[];
  const out=[...new Set(ds)]; if(out.length)return out;
@@ -1286,10 +1297,13 @@ function imageRouteProofReady(p){
  const proof=cleanImageRouteProof(p.image_route_proof);
  const media=mediaShaHex(p);
  const lines=cleanPhotoCaptionLines(p.photo_caption_lines);
+ let linesSha="";
+ try{linesSha=sha256Hex(JSON.stringify(lines));}catch(e){return false;}
  return !!proof&&p.image_route===proof.route&&p.image_model===proof.model&&
   !!media&&media===proof.final_sha256&&
   Number.isSafeInteger(p.media_bytes)&&p.media_bytes===proof.final_bytes&&
-  lines.length===proof.caption_line_count;
+  lines.length===proof.caption_line_count&&
+  linesSha===proof.caption_lines_sha256;
 }
 function imageRouteProofHTML(p){
  if(!isGeneratedPhotoPost(p))return "";
@@ -1305,7 +1319,10 @@ function photoLyricsHTML(p){
  if(!isGeneratedPhotoPost(p))return "";
  const proof=cleanImageRouteProof(p.image_route_proof);
  const lines=cleanPhotoCaptionLines(p.photo_caption_lines);
- if(!proof||lines.length!==proof.caption_line_count)
+ let linesSha="";
+ try{linesSha=sha256Hex(JSON.stringify(lines));}catch(e){}
+ if(!proof||lines.length!==proof.caption_line_count||
+    linesSha!==proof.caption_lines_sha256)
   return '<div class="meta text-red">Photo lyric proof missing/mismatch — Approval blocked.</div>';
  return '<div class="meta">Image mein lyrics:<br>'+lines.map(esc).join("<br>")+"</div>";
 }
@@ -3739,6 +3756,18 @@ function chotuEvidence(){
   nightlyPrompts:(db.nightlyPrompts||[]).length,aiUsageCalls:usage};
 }
 function aiRouterAsk(question){
+ /* Seekhna (17 Dec): "yaad rakho: ..." bolne par bounded memory
+    mein save, Sync se cloud jayega, Chotu worker wahi padhega.
+    Secret jaisi cheez kabhi save nahi hogi. */
+ const _mem=String(question||"").match(/^\s*yaad rakho\s*[:\-]?\s*(.+)$/i);
+ if(_mem){
+  const text=_mem[1].replace(/\s+/g," ").trim().slice(0,300);
+  if(!text||/(api[_-]?key|secret|password|token)\s*[:=]/i.test(text))
+   return "Ye yaad nahi rakh sakta — khaali hai ya secret jaisi cheez hai. Secret kabhi chat mein mat do.";
+  db.chotuMemory=[...(Array.isArray(db.chotuMemory)?db.chotuMemory:[]),text].slice(-50);
+  save();
+  return `Yaad rakh liya (${db.chotuMemory.length}/50): ${text}\nSync kar do toh har device par Chotu ko yaad rahega.`;
+ }
  const q=loadAIQueue();
  const dup=q.find(x=>x.status!=="answered"&&normText(x.question)===normText(question));
  const entry=dup||{id:uid(),question,status:"pending",when:new Date().toLocaleString("en-IN",{day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})};

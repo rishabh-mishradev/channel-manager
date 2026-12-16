@@ -5,7 +5,9 @@ import io
 import json
 import os
 import sys
+import urllib.error
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -49,6 +51,23 @@ class CompetitorTest(unittest.TestCase):
         self.assertTrue(any(d["reason"] == "surpassed"
                             for d in out["dropped"]))
 
+    def test_growth_replaces_weak_competitors_in_full_list(self):
+        existing = [cand(f"UCsmall{i}", 100, 1000, videos=1000)
+                    for i in range(10)]
+        growing_level = [
+            cand(f"UCgrowth{i}", 50000, 100_000_000, videos=1000)
+            for i in range(10)
+        ]
+        out = ce.select_competitors(
+            existing, growing_level, own_subs=10_000, own_views=500,
+            now=NOW)
+        ids = {c["channel_id"] for c in out["competitors"]}
+        self.assertEqual(len(ids), 10)
+        self.assertTrue(all(f"UCgrowth{i}" in ids for i in range(10)))
+        self.assertFalse(any(f"UCsmall{i}" in ids for i in range(10)))
+        self.assertEqual(
+            {d["reason"] for d in out["dropped"]}, {"weakest"})
+
     def test_discover_quota_and_parse(self):
         calls = []
 
@@ -87,6 +106,98 @@ class CompetitorTest(unittest.TestCase):
         self.assertEqual(err, "")
         self.assertEqual(len(cands), 2)
         self.assertEqual(quota, 2 * 100 + 1)  # 2 query + channels.list
+
+    def test_transient_discovery_request_retries_once(self):
+        attempts = []
+
+        class Resp:
+            def read(self, n=-1):
+                return b'{"ok":true}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def opener(req, timeout=None):
+            attempts.append(req.full_url)
+            if len(attempts) == 1:
+                raise urllib.error.URLError("temporary network issue")
+            return Resp()
+
+        with patch.object(ce.time, "sleep") as sleep:
+            result = ce._get_json("https://example.test/api", opener=opener)
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(len(attempts), 2)
+        sleep.assert_called_once_with(ce.RETRY_DELAY_SECONDS)
+
+    def test_discovery_retry_error_is_sanitized(self):
+        def opener(req, timeout=None):
+            raise urllib.error.URLError(
+                "Bearer private-test-value")
+
+        with patch.object(ce.time, "sleep"):
+            with self.assertRaises(RuntimeError) as raised:
+                ce._get_json("https://example.test/api", opener=opener)
+        self.assertEqual(str(raised.exception),
+                         "YouTube API network URLError")
+        self.assertNotIn("private-test-value", str(raised.exception))
+
+    def test_quota_counts_each_retry_attempt_conservatively(self):
+        calls = {"search": 0}
+
+        class Resp:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def read(self, n=-1):
+                return json.dumps(self.payload).encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def opener(req, timeout=None):
+            if "/search?" in req.full_url:
+                calls["search"] += 1
+                if calls["search"] == 1:
+                    raise urllib.error.URLError("temporary")
+                return Resp({"items": [{"snippet": {"channelId": "UCa"}}]})
+            return Resp({"items": [{
+                "id": "UCa", "snippet": {"title": "A"},
+                "statistics": {"subscriberCount": "5000",
+                               "viewCount": "900000",
+                               "videoCount": "90"},
+            }]})
+
+        with patch.object(ce.time, "sleep"):
+            candidates, quota, error = ce.discover_candidates(
+                "snap", env={"YOUTUBE_API_KEY": "test-key"}, opener=opener)
+        self.assertEqual(error, "")
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(calls["search"], 3)
+        self.assertEqual(quota, 3 * ce.SEARCH_QUOTA_COST
+                         + ce.CHANNELS_QUOTA_COST)
+
+    def test_refresh_failure_preserves_existing_lists(self):
+        old = {"snap": [cand("UCsnap", 100, 1000)],
+               "ramtech": [cand("UCtech", 200, 2000)],
+               "editing": [cand("UCedit", 300, 3000)]}
+        state = {"competitors": json.loads(json.dumps(old))}
+        with patch.object(
+                ce, "discover_candidates",
+                side_effect=RuntimeError("provider unavailable")):
+            result = ce.update_competitors(state, now=NOW)
+        self.assertEqual(state["competitors"], old)
+        self.assertEqual(
+            {name: data["kept"] for name, data in
+             result["channels"].items()},
+            {"snap": 1, "ramtech": 1, "editing": 1})
+        self.assertTrue(all(data["error"] == "RuntimeError"
+                            for data in result["channels"].values()))
 
     def test_no_key_no_fake(self):
         cands, quota, err = ce.discover_candidates("snap", env={})
@@ -146,6 +257,47 @@ class PhotoRetryTest(unittest.TestCase):
         self.assertEqual(out["photo_route"], "cloudflare")
         self.assertEqual(len(out["photo_attempts"]), 3)
         self.assertTrue(out["photo_sha256"])
+
+    def test_primary_route_exhaustion_falls_back_to_zhipu(self):
+        import tempfile
+        import gen_images
+        import generation_jobs as gj
+        from PIL import Image
+        buf = io.BytesIO()
+        Image.new("RGB", (768, 1344), (120, 80, 40)).save(buf, "JPEG")
+        data = buf.getvalue() + b"x" * 6000
+        calls = {"cloudflare": 0, "zhipu": 0}
+
+        def cloudflare(prompt, w=768, h=1344, seed=42):
+            calls["cloudflare"] += 1
+            raise RuntimeError("transient provider timeout")
+
+        def zhipu(prompt, w=768, h=1344, seed=42):
+            calls["zhipu"] += 1
+            return data
+
+        old_routes = gen_images.ROUTES
+        old_provenance = gen_images._route_provenance_model
+        gen_images.ROUTES = [("cloudflare", cloudflare), ("zhipu", zhipu)]
+        gen_images._route_provenance_model = lambda name, fn: "glm-image-test"
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                out = gj._run_image(
+                    {"id": "img-fallback", "image_prompt": "chai ki dukaan"},
+                    td, {"CLOUDFLARE_ACCOUNT_ID": "a",
+                         "CLOUDFLARE_API_TOKEN": "t",
+                         "ZHIPU_API_KEY": "test-key",
+                         "PHOTO_RETRY_SLEEP_SECONDS": "0"})
+        finally:
+            gen_images.ROUTES = old_routes
+            gen_images._route_provenance_model = old_provenance
+        self.assertEqual(out["generation_status"], "done")
+        self.assertEqual(calls, {"cloudflare": 3, "zhipu": 1})
+        self.assertEqual(out["photo_route"], "zhipu")
+        self.assertEqual(out["image_route_proof"]["route"], "zhipu")
+        self.assertEqual(len(out["photo_attempts"]), 4)
+        self.assertFalse(out["photo_attempts"][0]["ok"])
+        self.assertTrue(out["photo_attempts"][-1]["ok"])
 
 
 class StorageCleanupTest(unittest.TestCase):

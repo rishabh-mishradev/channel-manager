@@ -32,6 +32,7 @@ posting-plan skip on first-upsert failure, IST dates, symlink refusal.
 """
 import json
 import collections.abc
+import datetime
 import os
 import re
 import sys
@@ -425,6 +426,297 @@ def ensure_song_reel_job(state, env):
     return out
 
 
+SONG_BUFFER_MAX_ATTEMPTS = 3
+
+
+def ensure_weekly_song_buffer(state, env, moment=None):
+    """Create one original song ahead of Saturday and resume bounded waits."""
+    if not isinstance(env, collections.abc.Mapping) or \
+            _env_get(env, "WEEKLY_QUEUE_ENABLED") != "true":
+        return {"seeded": False, "status": "disabled"}
+    if not isinstance(state, dict):
+        return {"seeded": False, "status": "blocked",
+                "wajah": "invalid state"}
+    if str(_env_get(env, "ACE_LYRICS") or "").strip():
+        return {"seeded": False, "status": "manual lyrics supplied"}
+
+    import song_factory
+
+    if moment is None:
+        now = datetime.datetime.now(song_factory.IST)
+    elif isinstance(moment, datetime.datetime):
+        now = moment
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=datetime.timezone.utc)
+        now = now.astimezone(song_factory.IST)
+    elif isinstance(moment, datetime.date):
+        now = datetime.datetime.combine(
+            moment, datetime.time.min, tzinfo=song_factory.IST)
+    else:
+        return {"seeded": False, "status": "blocked",
+                "wajah": "moment must be a date or datetime"}
+
+    current_id = song_factory.weekly_song_id(now)
+    current_week = f"{now.isocalendar()[0]}-W{now.isocalendar()[1]:02d}"
+
+    def _entries(week_id, week_key):
+        found = []
+        seen = set()
+        for container in ("generation_jobs", "posts"):
+            items = state.get(container, [])
+            if not isinstance(items, list):
+                return None
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                is_song = (item.get("id") == week_id or
+                           (item.get("week_key") == week_key
+                            and (item.get("kind") == "song_master"
+                                 or item.get("reel_kind") == "song"
+                                 or item.get("seed_placeholder") is True)))
+                if is_song and id(item) not in seen:
+                    found.append(item)
+                    seen.add(id(item))
+        return found
+
+    def _requeue(entries, week_id):
+        statuses = [
+            str(item.get("generation_status") or item.get("status") or "")
+            .strip().lower() for item in entries
+        ]
+        wait_statuses = {
+            "waiting_for_free_quota", "waiting_for_free_gpu",
+            "waiting_for_vocal_review", "waiting_for_lyric_alignment",
+        }
+        waiting = next((status for status in statuses
+                        if status in wait_statuses), "")
+        if not waiting:
+            return None
+
+        if waiting in ("waiting_for_vocal_review",
+                       "waiting_for_lyric_alignment"):
+            attempts = max(
+                (item.get("vocal_attempts")
+                 if isinstance(item.get("vocal_attempts"), int)
+                 and not isinstance(item.get("vocal_attempts"), bool)
+                 else 1) for item in entries)
+        else:
+            attempts = max(
+                (item.get("song_buffer_attempts")
+                 if isinstance(item.get("song_buffer_attempts"), int)
+                 and not isinstance(item.get("song_buffer_attempts"), bool)
+                 else 1) for item in entries)
+        if attempts >= SONG_BUFFER_MAX_ATTEMPTS:
+            for item in entries:
+                item["song_buffer_exhausted"] = True
+                item["generation_error"] = (
+                    str(item.get("generation_error") or "")[:220]
+                    + " — 3 song attempts reached; owner review required"
+                ).strip(" —")
+            return {"seeded": False, "id": week_id,
+                    "status": "WAITING_FOR_OWNER_REVIEW",
+                    "attempts": attempts,
+                    "wajah": "3 song attempts reached; owner review required"}
+
+        next_attempt = attempts + 1
+        for item in entries:
+            item["generation_status"] = "queued"
+            item["status"] = "queued"
+            item["song_wait_status"] = ""
+            if waiting not in ("waiting_for_vocal_review",
+                               "waiting_for_lyric_alignment"):
+                item["song_buffer_attempts"] = next_attempt
+            item["song_buffer_exhausted"] = False
+        return {"seeded": False, "id": week_id, "status": "REQUEUED",
+                "attempts": next_attempt}
+
+    # Existing work for this week takes precedence. A completed Saturday
+    # song lets Sunday's run fill next week's cloud buffer.
+    entries = _entries(current_id, current_week)
+    if entries is None:
+        return {"seeded": False, "id": current_id, "status": "blocked",
+                "wajah": "posts/generation_jobs must be lists"}
+    if entries:
+        retry = _requeue(entries, current_id)
+        if retry:
+            return retry
+        statuses = {
+            str(item.get("generation_status") or item.get("status") or "")
+            .strip().lower() for item in entries
+        }
+        waiting_for_lyrics = bool(statuses & {
+            "waiting_for_lyrics", "waiting"})
+        if not waiting_for_lyrics and now.weekday() != 6:
+            if statuses & {"blocked", "failed"}:
+                return {"seeded": False, "id": current_id,
+                        "status": "WAITING_FOR_OWNER_REVIEW",
+                        "wajah": "weekly song is blocked; existing work preserved"}
+            return {"seeded": False, "id": current_id, "status": "EXISTS"}
+        if waiting_for_lyrics:
+            target = now
+        else:
+            target = now + datetime.timedelta(days=1)
+    else:
+        target = (now + datetime.timedelta(days=1)
+                  if now.weekday() == 6 else now)
+
+    target_week_id = song_factory.weekly_song_id(target)
+    target_iso = target.isocalendar()
+    target_week = f"{target_iso[0]}-W{target_iso[1]:02d}"
+    target_monday = target.date() - datetime.timedelta(days=target.weekday())
+    target_date = target_monday.isoformat()
+
+    entries = _entries(target_week_id, target_week)
+    if entries is None:
+        return {"seeded": False, "id": target_week_id,
+                "status": "blocked",
+                "wajah": "posts/generation_jobs must be lists"}
+    if entries:
+        retry = _requeue(entries, target_week_id)
+        if retry:
+            return retry
+        statuses = {
+            str(item.get("generation_status") or item.get("status") or "")
+            .strip().lower() for item in entries
+        }
+        if not statuses & {"waiting_for_lyrics", "waiting"}:
+            if statuses & {"blocked", "failed"}:
+                return {"seeded": False, "id": target_week_id,
+                        "status": "WAITING_FOR_OWNER_REVIEW",
+                        "wajah": "buffered song is blocked; existing work preserved"}
+            return {"seeded": False, "id": target_week_id,
+                    "status": "EXISTS"}
+
+    attempts_map = state.get("weeklySongBufferAttempts")
+    if attempts_map is None:
+        attempts_map = {}
+        state["weeklySongBufferAttempts"] = attempts_map
+    if not isinstance(attempts_map, dict):
+        return {"seeded": False, "id": target_week_id,
+                "status": "blocked",
+                "wajah": "weeklySongBufferAttempts must be a dict"}
+    record_attempts = attempts_map.get(target_week_id, 0)
+    if not isinstance(record_attempts, int) or isinstance(record_attempts, bool) \
+            or record_attempts < 0:
+        return {"seeded": False, "id": target_week_id,
+                "status": "blocked",
+                "wajah": "weekly song attempt counter malformed"}
+    if record_attempts >= SONG_BUFFER_MAX_ATTEMPTS:
+        return {"seeded": False, "id": target_week_id,
+                "status": "WAITING_FOR_OWNER_REVIEW",
+                "attempts": record_attempts,
+                "wajah": "3 lyric-generation attempts reached; owner review required"}
+
+    def _failed(reason):
+        count = record_attempts + 1
+        attempts_map[target_week_id] = count
+        status = ("WAITING_FOR_OWNER_REVIEW"
+                  if count >= SONG_BUFFER_MAX_ATTEMPTS
+                  else "RETRY_NEXT_NIGHT")
+        return {"seeded": False, "id": target_week_id, "status": status,
+                "attempts": count,
+                "wajah": _scrub_secrets(str(reason))[:240]}
+
+    old_lines = []
+    seen_items = set()
+    for container in ("generation_jobs", "posts"):
+        for item in state.get(container, []):
+            if not isinstance(item, dict) or id(item) in seen_items:
+                continue
+            seen_items.add(id(item))
+            if (item.get("kind") == "song_master"
+                    or item.get("reel_kind") == "song"
+                    or item.get("generation_kind") == "song_reel"):
+                if item.get("seed_placeholder") is not True:
+                    old_lines.extend(song_factory._existing_lyric_lines(item))
+    used_lines = set(song_factory._norm_lyric_lines(old_lines))
+
+    prompt = (
+        "Write an original Hindi song for a new Indian creator channel. "
+        "Return ONLY JSON with keys title and lines. title must be a short "
+        "original Hindi title. lines must contain exactly 8 distinct lyric "
+        "lines in Devanagari, no numbering, section labels, quotes, or "
+        "English words. Make the lines singable, emotionally coherent, and "
+        "new; do not imitate any artist or existing song. Do not reuse any "
+        "of these earlier lyric lines: "
+        + json.dumps(sorted(used_lines)[:80], ensure_ascii=False)
+    )
+    try:
+        from dynamic_prompt_engine import _llm
+        provider, text = _llm(prompt)
+        raw = str(text or "").strip()
+        if raw.startswith("```"):
+            raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw,
+                         flags=re.IGNORECASE).strip()
+        generated = json.loads(raw)
+        title = generated.get("title") if isinstance(generated, dict) else None
+        lines = generated.get("lines") if isinstance(generated, dict) else None
+        if (not isinstance(title, str) or not title.strip()
+                or not isinstance(lines, list) or len(lines) != 8
+                or any(not isinstance(line, str) or not line.strip()
+                       or len(line) > MAX_LYRIC_LINE_LEN
+                       or not any("\u0900" <= char <= "\u097f"
+                                  for char in line)
+                       or any(("A" <= char <= "Z")
+                              or ("a" <= char <= "z") for char in line)
+                       for line in lines)):
+            return _failed("LLM lyrics JSON/line format invalid")
+        record_lines = [line.strip() for line in lines]
+        normalized = song_factory._norm_lyric_lines(record_lines)
+        if len(normalized) != 8 or len(set(normalized)) != 8:
+            return _failed("generated lyrics repeat within the song")
+        if any(line in used_lines for line in normalized):
+            return _failed("generated lyrics repeat an existing song line")
+        record = song_factory.canonical_lyrics_record(
+            record_lines, title.strip())
+        if record.get("status") != "approved-lyrics":
+            return _failed("generated lyrics need pronunciation review")
+    except Exception as exc:  # noqa: BLE001
+        return _failed(f"weekly lyrics provider/validation failed: {type(exc).__name__}")
+
+    if entries:
+        seeded_items = entries
+        display = [line["display_text"] for line in record["lines"]]
+        for item in seeded_items:
+            item.update({
+                "title": record["title"], "script": "\n".join(display),
+                "lines": display, "lyrics": "\n".join(display),
+                "lyrics_record": record, "lyrics_id":
+                    record["display_lyrics_sha256"],
+                "generation_kind": "song_reel", "reel_kind": "song",
+                "kind": "song_master", "seed_placeholder": False,
+                "generation_status": "queued", "status": "queued",
+                "song_wait_status": "", "song_buffer": True,
+                "song_buffer_attempts": 1, "lyrics_provider": provider,
+                "week_key": target_week, "requested_at": target_date,
+                "scheduled_weekday": 5,
+            })
+        result = {"seeded": True, "status": "BUFFERED"}
+    else:
+        result = song_factory.ensure_weekly_song_job(
+            state, record, moment=target)
+        if result.get("status") == "CONFLICT":
+            return {"seeded": False, "id": target_week_id,
+                    "status": "CONFLICT",
+                    "wajah": "existing weekly lyrics conflict; not overwritten"}
+        seeded_items = _entries(target_week_id, target_week) or []
+        for item in seeded_items:
+            item.update({
+                "kind": "song_master", "week_key": target_week,
+                "requested_at": target_date, "scheduled_weekday": 5,
+                "song_buffer": True, "song_buffer_attempts": 1,
+                "lyrics_provider": provider,
+            })
+        result = {"seeded": bool(result.get("seeded")),
+                  "status": result.get("status") or "BUFFERED"}
+    attempts_map.pop(target_week_id, None)
+    return {"seeded": result["seeded"], "id": target_week_id,
+            "week_key": target_week, "status": result["status"],
+            "provider": provider, "buffer_days_before_saturday":
+                max(0, (datetime.date.fromisoformat(target_date)
+                        + datetime.timedelta(days=5) - now.date()).days)}
+
+
 def ensure_reel_job(state, env, force=False):
     """ENSURE_REEL_JOB=true (workflow_dispatch) aur queue mein koi
     reel job na ho toh ek asal test-reel job seed karo — warna khaali
@@ -789,6 +1081,14 @@ def run(env=None, pack=None, client=None, runners=None,
         # Ek seed fail se poora run nahi rukega — jo ban sakta hai bane.
         summary["song_reel_seed"] = {"seeded": False,
                                      "error": type(e).__name__}
+    try:
+        summary["weekly_song_buffer"] = ensure_weekly_song_buffer(
+            state, env)
+    except Exception as e:  # noqa: BLE001
+        summary["weekly_song_buffer"] = {
+            "seeded": False, "status": "blocked",
+            "wajah": f"{type(e).__name__}: "
+                     f"{_scrub_secrets(str(e))[:180]}"}
     try:
         import ramtech_p0 as _rp
         ramp = _rp.weekly_seed(state)

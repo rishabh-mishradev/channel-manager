@@ -11,7 +11,9 @@ List Rishabh nahi dega. Har channel apne 10 competitor khud chunta hai:
 - Jinse aage nikal gaye (apne subs AUR views dono >= competitor)
   ya jo 180 din se inactive hain, woh hat-te hain.
 - Quota: search.list 100 unit/query, roz max 2 query/channel
-  (3 channel = 600 unit), channels.list 1 unit/50 channel.
+(3 channel = 600 unit), channels.list 1 unit/50 channel.
+Transient network/API failure par sirf ek bounded retry; worst case
+competitor search budget 1200 units/day, Google free quota ke andar.
   YouTube free quota 10,000 unit/roz — iske andar aaram se.
 - Instagram competitor ki official API nahi hai (dusre ke account
   ke share/like official raaste se nahi milte) — IG taraf sirf apne
@@ -25,6 +27,8 @@ import datetime
 import json
 import math
 import os
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -36,6 +40,9 @@ CHANNELS_QUOTA_COST = 1
 INACTIVE_DAYS = 180
 TIMEOUT = 30
 MAX_BODY = 1_000_000
+MAX_REQUEST_ATTEMPTS = 2
+RETRY_DELAY_SECONDS = 1
+RETRYABLE_HTTP_CODES = frozenset({408, 429, 500, 502, 503, 504})
 
 # Niche queries — channel ke kaam se, kisi naam ki list nahi.
 NICHE_QUERIES = {
@@ -115,9 +122,9 @@ def is_surpassed(comp, own_subs, own_views):
 def select_competitors(existing, candidates, own_subs, own_views,
                        now=None, limit=MAX_COMPETITORS):
     """10 competitor chuno: purane jo ab bhi layak hain bachein,
-    surpassed/inactive hatein, naye bade juden. Band ke sab
-    surpass ho jayein toh band khud upar khulta hai (candidates
-    mein bade aate hi woh jeetenge kyunki purane hat chuke)."""
+    surpassed/inactive hatein, naye bade juden. Har successful refresh
+    mein retained aur naye candidates ko ek score par rank karo, taaki
+    channel grow hone par naya level purani full list ko replace kar sake."""
     if now is None:
         now = datetime.datetime.now(datetime.timezone.utc)
     by_id = {}
@@ -162,26 +169,54 @@ def select_competitors(existing, candidates, own_subs, own_views,
         c["last_seen_at"] = now.isoformat(timespec="seconds")
         c["reason"] = "auto_discovered"
         fresh_pool.append(c)
-    fresh_pool.sort(key=lambda x: -x["score"])
-    selected = kept + fresh_pool[:max(0, limit - len(kept))]
-    # Limit se zyada purane hon toh kamzor hatein
+    selected = kept + fresh_pool
+    selected.sort(key=lambda x: -x.get("score", 0))
     if len(selected) > limit:
-        selected.sort(key=lambda x: -x.get("score", 0))
         dropped += [{"channel_id": str(s["channel_id"]),
                      "reason": "weakest"} for s in selected[limit:]]
         selected = selected[:limit]
-    selected.sort(key=lambda x: -x.get("score", 0))
     return {"competitors": selected, "dropped": dropped}
 
 
-def _get_json(url, opener=None):
+def _get_json(url, opener=None, on_attempt=None):
     req = urllib.request.Request(url, headers={"Accept": "application/json"})
     open_fn = opener or urllib.request.urlopen
-    with open_fn(req, timeout=TIMEOUT) as resp:
-        body = resp.read(MAX_BODY + 1)
-    if len(body) > MAX_BODY:
-        raise RuntimeError("response bahut bada")
-    return json.loads(body.decode("utf-8"))
+    for attempt in range(MAX_REQUEST_ATTEMPTS):
+        try:
+            if callable(on_attempt):
+                on_attempt()
+            with open_fn(req, timeout=TIMEOUT) as resp:
+                body = resp.read(MAX_BODY + 1)
+            if len(body) > MAX_BODY:
+                raise RuntimeError("response bahut bada")
+            try:
+                return json.loads(body.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                raise RuntimeError("YouTube API invalid JSON") from None
+        except urllib.error.HTTPError as exc:
+            if (attempt + 1 < MAX_REQUEST_ATTEMPTS
+                    and exc.code in RETRYABLE_HTTP_CODES):
+                time.sleep(RETRY_DELAY_SECONDS)
+                continue
+            raise RuntimeError(
+                f"YouTube API HTTP {exc.code}") from None
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+            if attempt + 1 < MAX_REQUEST_ATTEMPTS:
+                time.sleep(RETRY_DELAY_SECONDS)
+                continue
+            raise RuntimeError(
+                f"YouTube API network {type(exc).__name__}") from None
+    raise RuntimeError("YouTube API request attempts exhausted")
+
+
+def _safe_failure(exc):
+    message = str(exc)
+    if (message.startswith("YouTube API HTTP ")
+            or message.startswith("YouTube API network ")
+            or message == "YouTube API invalid JSON"
+            or message == "response bahut bada"):
+        return message[:100]
+    return type(exc).__name__
 
 
 def discover_candidates(channel, env=None, opener=None,
@@ -194,6 +229,16 @@ def discover_candidates(channel, env=None, opener=None,
         return [], 0, "YOUTUBE_API_KEY nahi hai"
     qs = list(queries or NICHE_QUERIES.get(channel, ()))[:MAX_QUERIES_PER_CHANNEL]
     quota = 0
+
+    def request_json(url, cost):
+        nonlocal quota
+
+        def charge_attempt():
+            nonlocal quota
+            quota += cost
+
+        return _get_json(url, opener, on_attempt=charge_attempt)
+
     channel_ids = []
     since = (datetime.datetime.now(datetime.timezone.utc)
              - datetime.timedelta(days=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -202,8 +247,7 @@ def discover_candidates(channel, env=None, opener=None,
             "part": "snippet", "type": "video", "q": q,
             "order": "viewCount", "publishedAfter": since,
             "regionCode": "IN", "maxResults": 25, "key": key})
-        data = _get_json(f"{SEARCH_URL}?{params}", opener)
-        quota += SEARCH_QUOTA_COST
+        data = request_json(f"{SEARCH_URL}?{params}", SEARCH_QUOTA_COST)
         for item in data.get("items") or []:
             cid = ((item.get("snippet") or {}).get("channelId") or "")
             if cid and cid not in channel_ids:
@@ -214,8 +258,7 @@ def discover_candidates(channel, env=None, opener=None,
         params = urllib.parse.urlencode({
             "part": "snippet,statistics", "id": ",".join(batch),
             "key": key})
-        data = _get_json(f"{CHANNELS_URL}?{params}", opener)
-        quota += CHANNELS_QUOTA_COST
+        data = request_json(f"{CHANNELS_URL}?{params}", CHANNELS_QUOTA_COST)
         for item in data.get("items") or []:
             stats = item.get("statistics") or {}
             if stats.get("hiddenSubscriberCount"):
@@ -253,7 +296,7 @@ def update_competitors(state, env=None, opener=None, now=None):
             candidates, quota, err = discover_candidates(
                 channel, env=env, opener=opener)
         except Exception as e:  # noqa: BLE001
-            candidates, quota, err = [], 0, type(e).__name__
+            candidates, quota, err = [], 0, _safe_failure(e)
         summary["quota_units"] += quota
         if err and not candidates:
             summary["channels"][channel] = {

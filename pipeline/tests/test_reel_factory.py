@@ -45,9 +45,6 @@ class T(unittest.TestCase):
             lines, src = rf.script_lines(j)
             self.assertGreaterEqual(len(lines), 4)
 
-if __name__ == "__main__":
-    unittest.main()
-
 class QualityBar(unittest.TestCase):
     """Rishabh ka bar: blank/text-only reel reject, word-by-word asal."""
 
@@ -119,10 +116,11 @@ class QualityBar(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             job = [j for j in rf.QUEUE if j["kind"] == "ramtech"][0]
             scenes, src = rf.backgrounds(job, 4, d)
-            self.assertIn("drawn-motion-graphics MOCKUP", src)
+            self.assertIn("concept demo label motion-graphics (asal screenshot nahi)",
+                          src)
             gate = rf.quality_gate(scenes, ["line"] * 4, "ramtech",
                                    bg_source=src)
-            self.assertFalse(gate["ok"], gate["reasons"])
+            self.assertTrue(gate["ok"], gate["reasons"])
 
     def test_music_bed_chord_progression_not_sine_drone(self):
         import tempfile, wave
@@ -206,11 +204,8 @@ class QualityBar(unittest.TestCase):
                 rf.backgrounds(job, 4, d)
 
     def test_render_smoke_word_reveal_file(self):
-        """Asal render: file bane, duration sahi. Status
-        preview-blocked-quality hi sahi hai: no-net ramtech reel ka
-        background drawn/mockup hota hai aur WP4 quality gate asal
-        screenshot bina preview-ready nahi deta (batch16 jaanch:
-        asal run mein yahi status aaya tha)."""
+        """Asal render: labeled concept demo passes; pill stays on-screen
+        while the photo moves, captions stay in their fixed safe zone."""
         import shutil, subprocess, tempfile
         if not shutil.which("ffmpeg"):
             self.skipTest("ffmpeg nahi")
@@ -221,14 +216,7 @@ class QualityBar(unittest.TestCase):
             # 1.8s/line: kul ~3.3s, media probe ke 3s minimum se upar
             # (1.4 par file probe-fail hokar null ho jati thi).
             meta = rf.render_with_meta(job, lines[:2], d, line_seconds=1.8)
-            self.assertEqual(meta["status"], "preview-blocked-quality")
-            reasons = " ".join(
-                str(r) for r in (meta.get("quality") or {})
-                .get("reasons") or [])
-            self.assertTrue(
-                any(k in reasons.lower()
-                    for k in ("mockup", "drawn", "screenshot")),
-                reasons)
+            self.assertEqual(meta["status"], "preview-ready")
             self.assertTrue(os.path.getsize(meta["file"]) > 50000)
             out = subprocess.run(
                 ["ffprobe", "-v", "error", "-show_entries",
@@ -236,6 +224,19 @@ class QualityBar(unittest.TestCase):
                 capture_output=True, text=True)
             self.assertAlmostEqual(float(out.stdout.strip()),
                                    meta["duration_sec"], delta=0.3)
+            from PIL import Image
+            dot_x = rf.SAFE["x0"] + 38
+            dot_y = rf.SAFE["y0"] + 36
+            for idx, second in enumerate((0.2, 2.2)):
+                frame_path = os.path.join(d, f"pill-check-{idx}.png")
+                subprocess.run(
+                    ["ffmpeg", "-y", "-v", "error", "-ss", str(second),
+                     "-i", meta["file"], "-frames:v", "1", frame_path],
+                    check=True)
+                pixel = Image.open(frame_path).convert("RGB").getpixel(
+                    (dot_x, dot_y))
+                self.assertGreater(pixel[0], pixel[1] * 1.3, pixel)
+                self.assertGreater(pixel[1], pixel[2], pixel)
 
 class AceIntegration14Dec(unittest.TestCase):
     """ACE sach: code juda hai, asal gaana abhi nahi bana."""
@@ -267,8 +268,12 @@ class AceIntegration14Dec(unittest.TestCase):
 
     def test_workflows_ace_juda_quota_guard(self):
         root = os.path.join(os.path.dirname(__file__), "..", "..")
-        ace = open(os.path.join(root, ".github/workflows/ace-song.yml")).read()
-        nightly = open(os.path.join(root, ".github/workflows/nightly.yml")).read()
+        with open(os.path.join(root, ".github/workflows/ace-song.yml"),
+                  encoding="utf-8") as f:
+            ace = f.read()
+        with open(os.path.join(root, ".github/workflows/nightly.yml"),
+                  encoding="utf-8") as f:
+            nightly = f.read()
         self.assertIn("ACE_ENABLED", ace)
         self.assertIn("current_lyrics", ace)
         self.assertIn("inputs.lyrics", ace)
@@ -277,7 +282,8 @@ class AceIntegration14Dec(unittest.TestCase):
 
     def test_app_chotu_ace_sach(self):
         root = os.path.join(os.path.dirname(__file__), "..", "..")
-        app = open(os.path.join(root, "app.js")).read()
+        with open(os.path.join(root, "app.js"), encoding="utf-8") as f:
+            app = f.read()
         self.assertIn("ACE-Step 1.5 Turbo", app)
         self.assertIn("asal gaya gaana abhi ek bhi nahi bana", app)
 
@@ -306,7 +312,8 @@ class PerLinePhoto(unittest.TestCase):
                     self.assertNotIn(banned, p)
 
     def test_snap_stock_band(self):
-        src = open(rf.__file__).read().lower()
+        with open(rf.__file__, encoding="utf-8") as f:
+            src = f.read().lower()
         for banned in ("pexels", "pixabay", "unsplash"):
             self.assertNotIn(banned, src)
 
@@ -323,3 +330,7 @@ class PerLinePhoto(unittest.TestCase):
                     quality=92)
             with self.assertRaises(rf.SnapPhotoUnavailable):
                 rf.backgrounds(job, 4, d, rf.SHAYARI)
+
+
+if __name__ == "__main__":
+    unittest.main()

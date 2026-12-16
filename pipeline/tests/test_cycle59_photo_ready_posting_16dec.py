@@ -53,7 +53,10 @@ photo_proof = {
     "prompt_sha256": "c" * 64, "seed": 42,
     "final_sha256": "b" * 64, "final_bytes": 54321,
     "final_width": 1080, "final_height": 1350,
-    "caption_line_count": 2, "created_at": "2026-12-16T00:00:00Z",
+    "caption_line_count": 2,
+    "caption_lines_sha256": ss.photo_caption_lines_sha256(
+        ["पहली असली पंक्ति", "दूसरी असली पंक्ति"]),
+    "created_at": "2026-12-16T00:00:00Z",
 }
 ss.apply_job_result(st, "p1", {
     "generation_status": "done", "kind": "photo_post",
@@ -63,12 +66,13 @@ ss.apply_job_result(st, "p1", {
     "approval_pending": {"status": "pending", "probe_ok": True},
     "image_route": "cloudflare", "image_model": "test-photo-model",
     "image_route_proof": photo_proof,
-    "caption_lines": ["Pehli asli lyric", "Doosri asli lyric"]})
+    "caption_lines": ["पहली असली पंक्ति", "दूसरी असली पंक्ति"]})
 chk("verified photo route proof -> READY",
     st["posts"][0]["status"] == "READY"
     and st["posts"][0].get("image_route") == "cloudflare"
     and st["posts"][0].get("image_route_proof", {}).get("final_sha256") == "b" * 64
-    and st["posts"][0].get("photo_caption_lines") == ["Pehli asli lyric", "Doosri asli lyric"],
+    and st["posts"][0].get("photo_caption_lines")
+    == ["पहली असली पंक्ति", "दूसरी असली पंक्ति"],
     st)
 
 # Renderer proof says two overlay lines; one line must not silently reach Approval.
@@ -83,6 +87,21 @@ ss.apply_job_result(st, "p1", {
     "image_route_proof": photo_proof,
     "caption_lines": ["Sirf ek line"]})
 chk("photo lyric count mismatch blocked",
+    st["posts"][0]["generation_status"] == "blocked"
+    and st["posts"][0].get("status") != "READY", st)
+
+# Same count is not enough: persisted lyrics must match the renderer proof.
+st = ready_state("photo_post")
+ss.apply_job_result(st, "p1", {
+    "generation_status": "done", "kind": "photo_post",
+    "media_url": "https://example.com/a.jpg",
+    "media_sha256": "sha256-" + "b" * 64,
+    "media_bytes": 54321, "remote_verified": True,
+    "approval_pending": {"status": "pending", "probe_ok": True},
+    "image_route": "cloudflare", "image_model": "test-photo-model",
+    "image_route_proof": photo_proof,
+    "caption_lines": ["बदली हुई पहली पंक्ति", "दूसरी असली पंक्ति"]})
+chk("photo lyric text mismatch blocked",
     st["posts"][0]["generation_status"] == "blocked"
     and st["posts"][0].get("status") != "READY", st)
 

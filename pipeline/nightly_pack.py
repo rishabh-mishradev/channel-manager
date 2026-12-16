@@ -378,7 +378,7 @@ def _cap_list(items, cap, label, notes):
     return items
 
 
-def _research_loop(rows, trends, today):
+def _research_loop(rows, trends, today, competitors=None):
     """Phase 8: RESEARCH_LOOP_ENABLED=1 par hi dashboard + research
     briefs; default OFF — prompt/topic par koi asar nahi, sirf
     metadata. publishing_permission hamesha False."""
@@ -390,7 +390,13 @@ def _research_loop(rows, trends, today):
         import analytics_learning
         import research_improvement
         dash = analytics_learning.dashboard_report(rows, collect_output=trends)
-        comp = {ch: trends for ch in ("snap", "ramtech", "editing")}
+        comp = {}
+        for ch in ("snap", "ramtech", "editing"):
+            channel_rows = (competitors.get(ch)
+                            if isinstance(competitors, dict) else None)
+            comp[ch] = ([row for row in channel_rows
+                         if isinstance(row, dict)]
+                        if isinstance(channel_rows, list) else [])
         briefs = research_improvement.build_all_briefs(
             trends=[x for x in trends if isinstance(x, dict) and x.get("topic")],
             competitor_by_channel=comp, analytics_rows=rows, today=today)
@@ -412,10 +418,10 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
     diye jayein toh chotu_brain.answer_queue se pack["aiAnswers"] list
     banti hai (app applyNightlyAIAnswers wahi padhta hai). ai_queue na
     diya jaye toh aiAnswersStatus="SKIPPED" — band hi rehta hai, koi
-    LLM quota nahi jalta. Queue abhi device-local hai (mgmtAIQueue),
-    nightly tak sync ka rasta owner faisle ke baad hi judega; tab tak
-    ye code-ready, flag-off hai. ai_llm test ke liye mock hai, asal
-    signature _llm(prompt) -> (provider, text)."""
+    LLM quota nahi jalta. Production queue Supabase state ke aiQueue
+    field se nightly_run pass karta hai; khaali ya unavailable cloud
+    queue par jawab ka jhootha daava nahi hota. ai_llm test ke liye
+    mock hai, asal signature _llm(prompt) -> (provider, text)."""
     notes = {}
 
     # --- validate topics ---
@@ -698,7 +704,10 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
                         "repo-file mein hai, agla CI run use nahi dekhega; "
                         "dedupe tabhi pakka hoga jab SUPABASE secrets lagein")
 
-    learning, research_briefs = _research_loop(rows, trends, today)
+    _competitors = (state.get("competitors")
+                    if isinstance(state, dict) else None)
+    learning, research_briefs = _research_loop(
+        rows, trends, today, competitors=_competitors)
     if isinstance(research_briefs, list):
         research_briefs = _cap_list(research_briefs, _MAX_RESEARCH_BRIEFS,
                                     "researchBriefsCapped", notes)
