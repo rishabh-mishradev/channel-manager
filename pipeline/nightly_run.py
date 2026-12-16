@@ -317,6 +317,71 @@ def ensure_song_reel_job(state, env):
         return {"seeded": False, "id": "", "wajah": "invalid state"}
     import song_factory
     week_id = song_factory.weekly_song_id()
+
+    # Existing weekly master is the source of truth. A new workflow
+    # ACE_LYRICS input must never replace/re-conflict a song already
+    # persisted for this week; blocked jobs resume with their own lyrics.
+    existing = []
+    for _container in ("generation_jobs", "posts"):
+        _rows = state.get(_container)
+        if isinstance(_rows, list):
+            existing.extend(x for x in _rows
+                            if isinstance(x, dict) and x.get("id") == week_id)
+    existing_records = []
+    for _row in existing:
+        _lr = _row.get("lyrics_record")
+        if isinstance(_lr, dict):
+            _ok, _err = song_factory._validate_lyrics_record(_lr)
+            if not _ok:
+                return {"seeded": False, "id": week_id, "status": "blocked",
+                        "wajah": "persisted weekly lyrics_record invalid: " + _err[:180]}
+            existing_records.append(_lr)
+    if existing_records:
+        _sha_set = {x.get("display_lyrics_sha256") for x in existing_records}
+        if len(_sha_set) != 1:
+            return {"seeded": False, "id": week_id, "status": "blocked",
+                    "wajah": "posts/generation_jobs persisted song lyrics disagree"}
+        record = existing_records[0]
+    elif existing:
+        # Legacy weekly job without lyrics_record: only reconstruct from
+        # its own persisted lyrics/lines, never from the new env payload.
+        _stored_lines = []
+        for _row in existing:
+            _lines = song_factory._existing_lyric_lines(_row)
+            if _lines:
+                if _stored_lines and song_factory._norm_lyric_lines(
+                        _stored_lines) != song_factory._norm_lyric_lines(_lines):
+                    return {"seeded": False, "id": week_id, "status": "blocked",
+                            "wajah": "legacy weekly song copies disagree on persisted lyrics"}
+                _stored_lines = _lines
+        if not _stored_lines:
+            return {"seeded": False, "id": week_id, "status": "blocked",
+                    "wajah": "existing weekly song has no recoverable lyrics; manual repair required"}
+        _stored_title = next((x.get("title") for x in existing
+                              if isinstance(x.get("title"), str) and x.get("title").strip()),
+                             "Gaana — Rishabh ke shabd")
+        try:
+            record = song_factory.canonical_lyrics_record(
+                _stored_lines, _stored_title)
+        except Exception as _exc:
+            return {"seeded": False, "id": week_id, "status": "blocked",
+                    "wajah": "legacy weekly lyrics reconstruction failed: "
+                    + type(_exc).__name__}
+    else:
+        record = None
+
+    if record is not None:
+        result = song_factory.ensure_weekly_song_job(state, record)
+        out = {"seeded": bool(result.get("seeded")), "id": week_id,
+               "status": result.get("status")}
+        if result.get("status") == "CONFLICT":
+            out["wajah"] = result.get("wajah") or (
+                "persisted weekly song conflict — overwrite blocked")
+        elif not out["seeded"]:
+            out["wajah"] = ("persisted weekly song already exists; " 
+                            "kept canonical lyrics, no ACE rerun needed")
+        return out
+
     raw = _env_get(env, "ACE_LYRICS")
     lines = []
     if isinstance(raw, str) and raw.strip():
@@ -364,9 +429,9 @@ def ensure_song_reel_job(state, env):
     out = {"seeded": bool(result.get("seeded")), "id": week_id,
            "status": result.get("status")}
     if result.get("status") == "CONFLICT":
-        out["wajah"] = "is hafte ka gaana alag lyrics se pehle se hai — overwrite band"
+        out["wajah"] = result.get("wajah") or "weekly lyrics conflict — overwrite band"
     elif not out["seeded"]:
-        out["wajah"] = "is hafte ka gaana pehle se queued/done hai"
+        out["wajah"] = "weekly song already exists; canonical record retained"
     return out
 
 
