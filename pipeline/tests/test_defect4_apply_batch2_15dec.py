@@ -118,7 +118,7 @@ with tempfile.TemporaryDirectory() as d:
             "fallback": lambda *a, **k: calls.append("fallback"),
         })
         item = {"id": "s1", "channel": "snap",
-                "lyrics": "\\n".join([
+                "lyrics": "\n".join([
                     "Abhi shok ke liye likhta hu",
                     "Kabhi jarurat ban jayegi",
                     "Aaj lafzon mein bayaan karta hoon",
