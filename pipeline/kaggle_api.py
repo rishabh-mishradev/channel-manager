@@ -937,24 +937,71 @@ def extract_audio(zip_bytes, out_dir, job_id=None):
         if not isinstance(files, list) or not files:
             raise RuntimeError("selected job has no files[]")
 
-    def _find(artifact_path):
+    def _find(artifact_path, hint=None):
         if not isinstance(artifact_path, str) or not artifact_path:
             raise RuntimeError("file entry missing 'file' path")
-        norm = artifact_path.replace("\\", "/").lstrip("/")
+        slashed = artifact_path.replace("\\", "/")
+        norm = slashed.lstrip("/")
         if not norm:
             raise RuntimeError("artifact path khaali hai")
         if ".." in norm.split("/"):
             raise RuntimeError(f"unsafe artifact path: {artifact_path!r}")
-        # Exact member match first (preferred)
+        # Absolute path sirf jaane-pehchane ACE output root ke andar
+        # manzoor hai (/etc/passwd.wav jaisa path kabhi nahi), aur
+        # neeche wala dheela fallback bhi sirf usi par chalega —
+        # relative galat-dir path par exact-match wali sakhti barkarar.
+        ace_absolute = slashed.startswith(
+            ("/kaggle/working/ace_out/", "/content/ace_out/"))
+        if slashed.startswith("/") and not ace_absolute:
+            raise RuntimeError(f"unsafe artifact path: {artifact_path!r}")
+        # Live jad (16 Dec raat): gaana complete, ace_out.zip download
+        # hua, par manifest mein Kaggle ka absolute path tha
+        # (/kaggle/working/ace_out/<job>/x.wav) aur zip member chhota
+        # (<job>/x.wav ya x.wav) — exact match fail, MP4 nahi bana.
+        # Isliye fallback chain, har kadam par UNIQUE hona shart hai;
+        # ambiguous ho toh hard fail, galat take kabhi nahi.
         if norm in members:
             return norm
-        # Then suffix match: path ending with "/" + norm
+        # Member manifest se lamba ho (ace_out/ prefix) — hamesha ok.
         suffix = [n for n in members if n.endswith("/" + norm)]
         if len(suffix) == 1:
+            print(f"[kaggle] zip member suffix match: "
+                  f"{artifact_path!r} -> {suffix[0]!r}")
             return suffix[0]
-        # NO basename guessing — too dangerous. Legacy fallback
-        # (manifest without filenames) is handled separately above.
-        raise RuntimeError(f"artifact {artifact_path!r} exact zip member nahi mila")
+        if not ace_absolute:
+            raise RuntimeError(
+                f"artifact {artifact_path!r} exact zip member nahi mila")
+        # Absolute Kaggle path, chhota member: member manifest ka
+        # suffix ho toh wahi.
+        suffix = [n for n in members if norm.endswith("/" + n)]
+        if len(suffix) == 1:
+            print(f"[kaggle] zip member suffix match: "
+                  f"{artifact_path!r} -> {suffix[0]!r}")
+            return suffix[0]
+        base = norm.rsplit("/", 1)[-1]
+        same_base = [n for n in members
+                     if n.rsplit("/", 1)[-1] == base]
+        if len(same_base) == 1:
+            print(f"[kaggle] zip member basename match: "
+                  f"{artifact_path!r} -> {same_base[0]!r}")
+            return same_base[0]
+        if len(same_base) > 1 and isinstance(hint, int) \
+                and not isinstance(hint, bool):
+            sized = [n for n in same_base if len(members[n]) == hint]
+            if len(sized) == 1:
+                print(f"[kaggle] zip member basename+bytes match: "
+                      f"{artifact_path!r} -> {sized[0]!r}")
+                return sized[0]
+        # Aakhri raasta: zip mein kul ek hi wav hai toh wahi gaana
+        # hai (bytes hint ki jaanch neeche phir bhi hogi).
+        wavs = [n for n in members if n.lower().endswith(".wav")]
+        if len(wavs) == 1 and base.lower().endswith(".wav"):
+            print(f"[kaggle] zip mein ek hi wav, wahi uthaya: "
+                  f"{artifact_path!r} -> {wavs[0]!r}")
+            return wavs[0]
+        raise RuntimeError(
+            f"artifact {artifact_path!r} zip member nahi mila; "
+            f"zip audio members: {sorted(members)[:20]!r}")
 
     # Validate ALL artifacts BEFORE writing anything
     validated = []  # (member_name, data, base_name, final_path)
@@ -962,7 +1009,7 @@ def extract_audio(zip_bytes, out_dir, job_id=None):
     for artifact in files:
         if not isinstance(artifact, dict):
             raise RuntimeError("file entry must be a dict")
-        member = _find(artifact.get("file"))
+        member = _find(artifact.get("file"), artifact.get("bytes"))
         data = members[member]
         hint = artifact.get("bytes")
         if hint is not None:

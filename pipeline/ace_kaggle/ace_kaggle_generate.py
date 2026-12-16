@@ -539,7 +539,13 @@ def _generate_inner(jobs, out_dir, repo_dir, audio_format, manifest):
                 for n in names:
                     if n.lower().endswith((".wav", ".mp3", ".flac")):
                         p = os.path.join(root, n)
-                        files.append({"file": p, "bytes": os.path.getsize(p)})
+                        # Manifest mein out_dir se relative path —
+                        # absolute Kaggle path zip member se kabhi
+                        # match nahi karta tha (16 Dec raat jad).
+                        rel = os.path.relpath(p, out_dir)
+                        files.append({
+                            "file": rel.replace(os.sep, "/"),
+                            "bytes": os.path.getsize(p)})
             if not getattr(result, "success", bool(files)) or not files:
                 raise RuntimeError(
                     f"generate_music success={getattr(result, 'success', '?')} "
