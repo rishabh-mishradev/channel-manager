@@ -44,7 +44,12 @@ for raw in ("DONE", " Done "):
     st = state()
     apply_job_result(st, "j1", {"generation_status": raw,
                                 "media_url": "https://x/v.mp4",
-                                "kind": "reel"})
+                                "kind": "reel",
+                                "media_sha256": "sha256-" + "a" * 64,
+                                "media_bytes": 1234,
+                                "remote_verified": True,
+                                "approval_pending": {
+                                    "status": "pending", "probe_ok": True}})
     j, p = st["generation_jobs"][0], st["posts"][0]
     check("status %r -> done+READY" % (raw,),
           j["generation_status"] == "done" and j.get("finished_at")
@@ -100,7 +105,12 @@ check("date-only full iso",
 st = state()
 apply_job_result(st, "j1", {"generation_status": "done",
                             "media_url": "https://x/v.mp4",
-                            "kind": "reel"})
+                            "kind": "reel",
+                            "media_sha256": "sha256-" + "a" * 64,
+                            "media_bytes": 1234,
+                            "remote_verified": True,
+                            "approval_pending": {
+                                "status": "pending", "probe_ok": True}})
 check("normal done READY", st["posts"][0]["status"] == "READY")
 
 print("%d/%d PASS" % (sum(PASS), len(PASS)))
