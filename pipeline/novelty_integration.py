@@ -546,27 +546,42 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
                                   "terminal_job_sweep", now_iso)
     except Exception:
         pass
-    # Idempotent same-job retry: look for active reservation first.
-    reservs = state.get("noveltyReservations")
-    if isinstance(reservs, list):
-        for r in reservs:
-            if (isinstance(r, dict) and r.get("job_id") == job_id
-                    and r.get("channel") == channel
-                    and r.get("status") in ("RESERVED", "GENERATING")
-                    and r.get("reservation_id")
-                    and _not_expired(r.get("expires_at"), now_iso)):
-                return {"ok": True,
-                        "reservation_id": r.get("reservation_id"),
-                        "lease_version": r.get("lease_version"),
-                        "candidate": r.get("candidate"),
-                        "already": True}
-
-    # ---------- build candidate ----------
+    # Build the canonical candidate before retry detection. Reservation
+    # rows store fingerprints, not raw candidate bags; returning r['candidate']
+    # therefore returned None and later ledger commit could not record the
+    # successful media. Rebuild it and compare the exact stored fingerprint.
     try:
         cand = build_candidate(item, channel)
-    except Exception as e:
+        try:
+            from novelty_registry import strip_canon_fp as _strip_canon
+        except ImportError:
+            from .novelty_registry import strip_canon_fp as _strip_canon
+        current_fp = _strip_canon(cand.get("_fp"))
+    except Exception:
         return {"ok": False, "status": "blocked", "verdict": "error",
                 "message": "build_candidate failed"}
+
+    reservs = state.get("noveltyReservations")
+    if isinstance(reservs, list):
+        for reservation in reservs:
+            if (isinstance(reservation, dict)
+                    and reservation.get("job_id") == job_id
+                    and reservation.get("channel") == channel
+                    and reservation.get("status") in ("RESERVED", "GENERATING")
+                    and reservation.get("reservation_id")
+                    and _not_expired(reservation.get("expires_at"), now_iso)):
+                stored_fp = reservation.get("candidate_fingerprint")
+                if isinstance(stored_fp, dict) and stored_fp == current_fp:
+                    return {"ok": True,
+                            "reservation_id": reservation.get("reservation_id"),
+                            "lease_version": reservation.get("lease_version"),
+                            "candidate": cand,
+                            "already": True}
+                # Same job but changed creative: do not silently inherit the
+                # old lease. Let the lifecycle conflict path fail closed.
+                return {"ok": False, "status": "blocked",
+                        "verdict": "NOVELTY_RESERVED_CONFLICT",
+                        "message": "same job active reservation fingerprint changed"}
 
     # ---------- canonical gate ----------
     script = FIELD_MAP["script"](item)
@@ -639,7 +654,7 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
             from .novelty_registry import strip_canon_fp as _strip_canon
         try:
             res = _get_lifecycle_reserve()(
-                state, channel, job_id, _strip_canon(cand.get("_fp")),
+                state, channel, job_id, current_fp,
                 now_iso, ttl_seconds=ttl_seconds,
                 derivative_of=_matched_job if _self_match else "")
         except TypeError:
