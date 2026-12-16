@@ -95,7 +95,7 @@ def t_reservation_conflict_release():
     _later = (_dt.datetime.fromisoformat(NOW.replace("Z", "+00:00"))
               + _dt.timedelta(minutes=30)).isoformat()
     r2 = ni.reserve_before_generation(st, item, "snap", "a2", _later)
-    assert r2["ok"], r2
+    assert not r2["ok"], r2  # alag job same script block (adoption band)
     r2b = ni.reserve_before_generation(
         st, dict(item, script="hostel ki raat aur maggi ki kahani "
                               "doston ke saath bilkul alag ant"),

@@ -869,12 +869,48 @@ def script_lines(job, history=None, hook=None):
     # 16 Dec: fallback mein purani di hui shayari kabhi nahi —
     # topic par nayi line, warna wahi reel baar-baar banti thi.
     _topic = str(job.get("topic") or "dil ki baat").strip()
+    if kind == "shayari":
+        # ChatGPT Generation Fix: wahi 4 line repeat band. Topic/job/
+        # history se varied chunaav; saare combination history mein
+        # hon toh blocked (purani shayari nayi bankar nahi jayegi).
+        _pools = (
+            (f"{_topic} par dil kuch kehna chahta hai",
+             f"{_topic} ki baat raat bhar jaagti rahi",
+             f"{_topic} mein chhupa ek purana sawaal hai",
+             f"{_topic} se guzra toh khud ko paaya"),
+            ("Lafz chhote hain, ehsaas gehra hai",
+             "Khamoshi ne woh kaha jo zubaan na keh saki",
+             "Har dard ne ek naya sabak diya hai",
+             "Aankhein bolti hain, lafz thak jate hain"),
+            ("Jo beet gaya woh sabak ban gaya",
+             "Waqt ne har zakhm par marham rakha hai",
+             "Dooriyan bhi kabhi mohabbat hoti hain",
+             "Intezaar mein bhi ek sukoon chhupa hai"),
+            ("Aaj phir khud se mulaqat hui hai",
+             "Kal phir nayi subah, nayi aas hogi",
+             "Dil ab bhi usi mod par khada hai",
+             "Manzil door hai, par hausla saath hai"),
+        )
+        _hist = " \n ".join(history or []).lower()
+        _seed = int(hashlib.sha256(
+            f"{job.get('id') or ''}|{_topic}|{len(history or [])}"
+            .encode("utf-8")).hexdigest()[:8], 16)
+        _combos = []
+        for _a in range(4):
+            for _b in range(4):
+                for _c in range(4):
+                    for _d in range(4):
+                        _combos.append((_pools[0][_a], _pools[1][_b],
+                                        _pools[2][_c], _pools[3][_d]))
+        for _i in range(len(_combos)):
+            _cand = _combos[(_seed + _i) % len(_combos)]
+            if not any(_l.lower() in _hist for _l in _cand):
+                return list(_cand), "local-fallback-varied"
+        raise RuntimeError(
+            "shayari fallback blocked: fresh shayari nahi mili, "
+            "purani repeat band — naya topic/history chahiye")
     fall = {
         "song": list(LYRICS),
-        "shayari": [f"{_topic} par dil kuch kehna chahta hai",
-                    "Lafz chhote hain, ehsaas gehra hai",
-                    "Jo beet gaya woh sabak ban gaya",
-                    "Aaj phir khud se mulaqat hui hai"],
         "bakchodi": ["Exam kal hai, syllabus aaj khula hai",
                      "Notes dost ke, neend meri gayab hai",
                      "Padhai kam, confidence full hai",
@@ -2190,14 +2226,14 @@ def backgrounds(job, n_lines, out_dir, lines=None):
         # Rishabh 16 Dec 11:45: asal screenshot na ho toh service/
         # occupation/problem video saaf "concept demo" label ke
         # saath chalega; bina label wala mockup gate par rukega.
-        if (str(job.get("visual_source") or "") == "concept_demo"
-                and str(job.get("concept_label") or "").strip().lower()
-                == "concept demo"):
-            return [ramtech_scene(i, n_lines, concept_demo=True)
-                    for i in range(n_lines)], \
-                "concept demo label motion-graphics (asal screenshot nahi)"
-        return [ramtech_scene(i, n_lines) for i in range(n_lines)], \
-            "drawn-motion-graphics MOCKUP"
+        # ChatGPT Generation Fix: asal screenshot na ho toh label
+        # pakka — bina label mockup kabhi nahi, job par label likh
+        # bhi do taaki aage ke gate mein sach dikhe.
+        job["visual_source"] = "concept_demo"
+        job["concept_label"] = "concept demo"
+        return [ramtech_scene(i, n_lines, concept_demo=True)
+                for i in range(n_lines)], \
+            "concept demo label motion-graphics (asal screenshot nahi)"
 
     if kind == "editing":
         imgs = _real_input_images(

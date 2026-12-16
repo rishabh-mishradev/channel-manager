@@ -109,6 +109,25 @@ def _available_values(fp: Any) -> Set[str]:
                 vals.add(v)
     return vals
 
+# ChatGPT Generation Fix (16 Dec): takraav sirf strong pehchan par —
+# script/title/hook. Visual route, topic, metadata, structure, audio
+# akela kabhi takraav nahi karega (alag script, wahi topic allowed).
+# Hook dim title se bhi banta hai (novelty_integration FIELD_MAP),
+# title_fingerprint ho toh woh bhi strong hai.
+_STRONG_DIMS = ("script_fingerprint", "hook_fingerprint",
+                "title_fingerprint")
+
+def _strong_values(fp: Any) -> Dict[str, str]:
+    if not isinstance(fp, dict):
+        return {}
+    out = {}
+    for dim in _STRONG_DIMS:
+        item = fp.get(dim)
+        v = item.get("value") if isinstance(item, dict) else item
+        if isinstance(v, str) and v and v != "NOT_AVAILABLE":
+            out[dim] = v
+    return out
+
 def _append_event(
     state: Dict[str, Any],
     event_type: str,
@@ -198,12 +217,16 @@ def reserve(
 
     reservations = state.get("noveltyReservations", [])
 
-    # Idempotent active reservation same job+channel
+    cand_strong = _strong_values(candidate_fp)
+    # Idempotent active reservation same job+channel: strong pehchan
+    # wahi ho toh retry idempotent hai, weak dim badle toh bhi.
     for r in reservations:
         if r.get("job_id") == job_id and r.get("channel") == channel and _safe_is_active(r, now_dt):
-            other_vals = _available_values(r.get("candidate_fingerprint"))
-            if other_vals == cand_vals:
-                # Duplicate with same fingerprint values -> ok
+            other_strong = _strong_values(r.get("candidate_fingerprint"))
+            if other_strong and other_strong == cand_strong:
+                return {"ok": True, "duplicate": True, "reservation": r}
+            if not other_strong and _available_values(
+                    r.get("candidate_fingerprint")) == cand_vals:
                 return {"ok": True, "duplicate": True, "reservation": r}
             # Wahi job retry par fingerprint badla (lyrics format/
             # script sudhra) toh purani reservation usi job ki hai —
@@ -223,30 +246,28 @@ def reserve(
             return {"ok": True, "duplicate": True, "adopted": True,
                     "reservation": r}
 
-    # Conflict: same channel, different job, shared available fingerprint value
+    # Conflict: same channel, different job, wahi strong pehchan
+    # (script/title/hook). Adoption alag job ko NAHI (ChatGPT:
+    # unsafe — do job ek hi creative chala sakte hain); purani
+    # reservation terminal job ki ho toh sweep use pehle saaf
+    # karta hai (novelty_integration), active ho toh block sahi hai.
+    # Weak dim (visual/topic/metadata) akela takraav nahi.
     for r in reservations:
         if r.get("channel") == channel and r.get("job_id") != job_id and _safe_is_active(r, now_dt):
-            other_vals = _available_values(r.get("candidate_fingerprint"))
-            if cand_vals & other_vals:
-                _age = None
-                try:
-                    _age = (now_dt - _parse_iso(
-                        r.get("created_at"))).total_seconds()
-                except Exception:
-                    _age = None
-                if cand_vals == other_vals and _age is not None \
-                        and _age >= 600:
-                    # Wahi creative dobara queue hua (naya job id, wahi
-                    # fingerprint — maslan gaana waiting ke baad phir
-                    # queue). Purani reservation 6h TTL tak atki rehti
-                    # thi aur har agla run takraav par ruk jata tha
-                    # (nightly #15 ke baad #16). Reservation naye job
-                    # ko saunp do — duplicate creative phir bhi ek hi
-                    # chalega, do nahi banenge.
-                    r["job_id"] = job_id
-                    return {"ok": True, "duplicate": True,
-                            "adopted": True, "reservation": r}
-                return _blocked("NOVELTY_RESERVED_CONFLICT", "active reservation conflict on shared fingerprint value")
+            other_strong = _strong_values(r.get("candidate_fingerprint"))
+            shared = [d for d, v in cand_strong.items()
+                      if other_strong.get(d) == v]
+            if not shared and not other_strong:
+                # Purana generic fingerprint (strong dim hi nahi):
+                # fail-closed, wahi value = takraav.
+                if cand_vals & _available_values(
+                        r.get("candidate_fingerprint")):
+                    shared = ["legacy"]
+            if shared:
+                return _blocked(
+                    "NOVELTY_RESERVED_CONFLICT",
+                    "active reservation conflict on strong fingerprint "
+                    + ",".join(sorted(shared)))
 
     # All checks passed -> now mutate
     _ensure_state_keys(state)

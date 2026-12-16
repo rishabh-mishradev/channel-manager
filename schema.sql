@@ -144,7 +144,8 @@ grant select, insert, update, delete on public.app_state to service_role;
 grant select, insert, update, delete on public.generation_jobs to service_role;
 
 insert into storage.buckets (id, name, public)
-values ('media-temp', 'media-temp', false)
+values ('media-temp', 'media-temp', false),
+       ('media-test', 'media-test', false)
 on conflict (id) do update set public = false;
 
 -- MIGRATION KE BAAD (upar kadam 3 pakka ho tabhi, pehle NAHI):

@@ -119,15 +119,12 @@ jobs:
                   pad = "=" * (-len(parts[1]) % 4)
                   payload = json.loads(base64.urlsafe_b64decode(parts[1] + pad))
               except Exception:
-                  print("::error::SUPABASE_ANON_KEY JWT padha nahi gaya")
-                  sys.exit(1)
+                  raise SystemExit("::error::SUPABASE_ANON_KEY JWT padha nahi gaya")
               ref = payload.get("ref", "")
               if ref and not host.startswith(ref + "."):
-                  print("::error::SUPABASE_ANON_KEY dusre project ki hai (ref SUPABASE_URL se nahi milta) — sahi anon key secret mein dalo")
-                  sys.exit(1)
+                  raise SystemExit("::error::SUPABASE_ANON_KEY dusre project ki hai (ref SUPABASE_URL se nahi milta) — sahi anon key secret mein dalo")
               if payload.get("role") == "service_role":
-                  print("::error::SUPABASE_ANON_KEY mein service_role key hai — anon/publishable dalo")
-                  sys.exit(1)
+                  raise SystemExit("::error::SUPABASE_ANON_KEY mein service_role key hai — anon/publishable dalo")
           PYEOF
 
       - name: Validate wrangler config

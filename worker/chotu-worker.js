@@ -154,13 +154,32 @@ async function verifyOwner(request, env) {
   if (!auth.startsWith("Bearer ") || !auth.slice(7).trim()) {
     return { error_code: "auth_no_token", status: 401 };
   }
+  // SUPABASE_URL secret mein path/trailing slash ho toh fetch
+  // auth_network par girta tha — origin pakka karke chalao.
+  let origin;
   try {
-    const r = await fetch(env.SUPABASE_URL.replace(/\/$/, "") + "/auth/v1/user", {
-      method: "GET",
-      headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: auth },
-      redirect: "error",
-      signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
-    });
+    origin = new URL(env.SUPABASE_URL).origin;
+  } catch {
+    return { error_code: "auth_config_url", status: 503 };
+  }
+  try {
+    let r;
+    try {
+      r = await fetch(origin + "/auth/v1/user", {
+        method: "GET",
+        headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: auth },
+        redirect: "error",
+        signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
+      });
+    } catch {
+      // Ek retry: pal-bhar network/timeout par 401 jhooth hai.
+      r = await fetch(origin + "/auth/v1/user", {
+        method: "GET",
+        headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: auth },
+        redirect: "error",
+        signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
+      });
+    }
     if (!r.ok) {
       // Supabase ne token/anon-key jodi reject ki: token expire, ya
       // worker ka SUPABASE_ANON_KEY dusre project ka hai.
@@ -178,7 +197,7 @@ async function verifyOwner(request, env) {
     if (!confirmed) return { error_code: "auth_unconfirmed", status: 401 };
     return { email };
   } catch {
-    return { error_code: "auth_network", status: 401 };
+    return { error_code: "auth_network", status: 503 };
   }
 }
 

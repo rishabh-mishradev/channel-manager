@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory() as td:
         try:
             v = te.render_thumbnail(long_title, ch, out)
             chk(f"thumbnail {ch} lamba title", os.path.getsize(out) > 0
-                and v["font_size"] >= 44 and len(v["lines"]) <= 3,
+                and v["font_size"] >= 44 and len(v["lines"]) <= 4,
                 str(v.get("font_size")))
         except Exception as e:
             chk(f"thumbnail {ch} lamba title", False, str(e))

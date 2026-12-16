@@ -21,8 +21,13 @@ r1 = L.reserve(state, "snap", "song-old", FP, NOW, ttl_seconds=21600)
 assert r1["ok"], r1
 r2 = L.reserve(state, "snap", "song-new", FP,
                "2026-12-16T10:30:00+00:00", ttl_seconds=21600)
-assert r2["ok"] and r2.get("adopted"), r2
-assert state["noveltyReservations"][0]["job_id"] == "song-new"
+# ChatGPT Generation Fix: alag job adoption unsafe, block pakka.
+assert not r2["ok"], r2
+assert state["noveltyReservations"][0]["job_id"] == "song-old"
+# Same job retry idempotent hai.
+r2b = L.reserve(state, "snap", "song-old", FP,
+                "2026-12-16T10:30:00+00:00", ttl_seconds=21600)
+assert r2b["ok"] and r2b.get("duplicate"), r2b
 # Alag fingerprint ka hissa mile toh ab bhi takraav (duplicate band).
 FP2 = {"script_fingerprint": {"value": "abc123"},
        "title_fingerprint": {"value": "zzz999"}}

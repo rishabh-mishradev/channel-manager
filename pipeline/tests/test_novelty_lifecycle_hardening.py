@@ -386,10 +386,12 @@ class TestNoveltyLifecycle(unittest.TestCase):
         _later = (_dt.datetime.fromisoformat(
             self.now.replace("Z", "+00:00"))
             + _dt.timedelta(minutes=30)).isoformat()
+        # ChatGPT Generation Fix: alag job same script adoption
+        # unsafe — purani reservation par bhi block.
         res2 = L.reserve(state, "snap", "job2", self.fp, _later)
-        self.assertTrue(res2["ok"] and res2.get("adopted"))
+        self.assertFalse(res2["ok"])
         fp2 = dict(self.fp)
-        fp2["title_fingerprint"] = {"value": "alag999"}
+        fp2["script_fingerprint"] = {"value": "v1"}
         res3 = L.reserve(state, "snap", "job3", fp2, _later)
         self.assertFalse(res3["ok"])
         self.assertEqual(res3["verdict"], "NOVELTY_RESERVED_CONFLICT")

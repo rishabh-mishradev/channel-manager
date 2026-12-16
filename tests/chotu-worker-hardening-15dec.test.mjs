@@ -105,7 +105,7 @@ test("owner check: CHOTU_OWNER_EMAIL missing -> 503 (fail-closed)", async () => 
   assert.equal(res.status, 503);
 });
 
-test("owner check: auth JSON parse fail -> 401", async () => {
+test("owner check: auth JSON parse fail -> 503 auth_network", async () => {
   const env = makeEnv();
   setupMock(async (entry) => {
     if (entry.url.includes("/auth/v1/user")) return new Response("not-json", { status: 200, headers: { "Content-Type": "text/plain" } });
@@ -113,7 +113,7 @@ test("owner check: auth JSON parse fail -> 401", async () => {
   });
   const req = makeRequest({ headers: { Authorization: "Bearer token" }, body: JSON.stringify({ question: "hi" }) });
   const res = await worker.fetch(req, env);
-  assert.equal(res.status, 401);
+  assert.equal(res.status, 503);
 });
 
 test("owner check: email case-insensitive + confirmed -> 200", async () => {

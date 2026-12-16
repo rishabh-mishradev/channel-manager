@@ -120,6 +120,10 @@ jobs:
         timeout-minutes: 8
         run: |
           pip install --quiet -r requirements-render.txt
+          # Whisper alternate free raasta: Groq 403/quota par
+          # local faster-whisper (tiny) — vocal jaanch atke nahi
+          # (#19 Groq Whisper HTTP 403 + faster-whisper nahi tha).
+          pip install --quiet faster-whisper
           sudo apt-get update -qq
           # Run #5 jad (14 Dec): ubuntu runner par ffmpeg tha hi nahi,
           # render wahi gira. Ab pakka install + asal jaanch neeche.
@@ -165,6 +169,7 @@ jobs:
           ACE_LYRICS: ${{ inputs.lyrics }}
           ACE_TIMEOUT: "420"
           ACE_FALLBACK_TIMEOUT: "180"
+          WHISPER_LOCAL_MODEL: "tiny"
           KAGGLE_POLL_MAX_SECONDS: "2400"
           # Har nightly prompt ka thumbnail: Snap FLUX bg + Pillow
           # text, RamTech/FrameWala brand-rang (AI bg wahan BAN).
@@ -245,6 +250,29 @@ jobs:
           # purana vyavhaar barkarar (ENSURE_REEL_JOB test-reel seed karta hai).
           import os
           if os.environ.get("EVENT_NAME") == "workflow_dispatch":
+              # Quota khatm wali raat: koi done/rendered job nahi aur
+              # WAITING_FOR_FREE_QUOTA hai toh MP4 ban hi nahi sakta
+              # tha — warning, jhootha fail nahi (nightly #19).
+              try:
+                  _s = json.load(open("nightly-summary.json"))
+              except Exception:
+                  _s = {}
+              _jobs = _s.get("generation_jobs") or []
+              _done = [j for j in _jobs if isinstance(j, dict)
+                       and j.get("generation_status")
+                       in ("done", "rendered")]
+              _quota = [j for j in _jobs if isinstance(j, dict)
+                        and ("WAITING_FOR_FREE_QUOTA" in str(
+                            j.get("generation_status") or "")
+                            or "WAITING_FOR_FREE_QUOTA" in str(
+                                j.get("song_wait_status") or "")
+                            or "quota" in str(
+                                j.get("error") or "").lower())]
+              if not _done and _quota:
+                  print("::warning::MP4 probe skip — quota khatm, "
+                        "koi done job nahi, gaana/video quota reset "
+                        "par banega")
+                  sys.exit(0)
               print("::error::dispatch run par MP4 probe fail — saboot nahi")
               sys.exit(1)
           # Schedule par tolerate sirf tab jab koi job done/rendered nahi
@@ -393,7 +421,11 @@ jobs:
                     copied or "nahi mili (generation-media artifact dekho)")
               raise SystemExit(0)
           quota = [j for j in songs
-                   if "quota" in str(j.get("error") or "").lower()]
+                   if "quota" in str(j.get("error") or "").lower()
+                   or "WAITING_FOR_FREE_QUOTA" in str(
+                       j.get("generation_status") or "")
+                   or "WAITING_FOR_FREE_QUOTA" in str(
+                       j.get("song_wait_status") or "")]
           if quota:
               print("::warning::ACE quota khatm — gaana is run mein nahi "
                     "ban sakta, asal wajah upar song job ki line mein hai. "

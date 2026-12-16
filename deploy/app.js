@@ -3326,9 +3326,24 @@ function ansMissing(){
  `• Ready/Approved par caption khaali: ${noCap.length}${noCap.length?" ("+noCap.map(p=>p.title).join(", ")+")":""}\n\n`+
  `Description/caption Generation + SEO tab se ek click mein ban jata hai.`;
 }
+function generationBlockedList(){
+ const out=[];
+ const seen=new Set();
+ for(const j of [...(db.generation_jobs||[]),...(db.posts||[])]){
+  const st=String(j.generation_status||j.status||"");
+  if(!/blocked|waiting/i.test(st)) continue;
+  const err=String(j.generation_error||"").trim();
+  const key=(j.id||j.title||"")+st+err;
+  if(seen.has(key)) continue; seen.add(key);
+  out.push({title:j.title||j.id||"job",status:st,error:err||"asal wajah record nahi hai"});
+ }
+ return out;
+}
 function ansGeneration(){
  const making=stagePosts("MAKING").length, script=stagePosts("SCRIPT").length;
- return `Generation ka haal: Script stage ${script} • Ban rahi ${making} • Ready ${stagePosts("READY").length}\n\n`+
+ const blocked=generationBlockedList();
+ const blockedText=blocked.length?`\n\nGeneration atki hai (${blocked.length}):\n`+blocked.slice(0,8).map((x,i)=>`${i+1}. ${x.title} [${x.status}] — asal error: ${x.error}`).join("\n"):"\n\nGeneration mein koi blocked/waiting job nahi hai.";
+ return `Generation ka haal: Script stage ${script} • Ban rahi ${making} • Ready ${stagePosts("READY").length}`+blockedText+`\n\n`+
  Object.entries(FORMAT_RULES).map(([k,r])=>`${CHANNELS[k].name}: ${r.rule}`).join("\n")+
  `\n\nTitle + description + caption + hashtag Generation + SEO tab par ek click mein banta hai. Raat ke GitHub cron ka dynamic AI pack Settings se import hota hai — browser mein AI key nahi hai, ye suraksha ke liye pakka hai.`;
 }
@@ -4362,9 +4377,12 @@ function findConflicts(){
 }
 function ansConflicts(){
  const c=findConflicts();
- if(!c.length) return `Schedule takraav jaancha — koi takraav nahi. Ek channel par ek samay ek hi post hai, ruke channel par kuch schedule nahi, rights red ready par nahi hai.`;
+ const blocked=generationBlockedList();
+ const genText=blocked.length?`\n\nGeneration atki hai (${blocked.length}):\n`+blocked.slice(0,8).map((x,i)=>`${i+1}. ${x.title} [${x.status}] — asal error: ${x.error}`).join("\n"):"\n\nGeneration mein koi blocked/waiting job nahi hai.";
+ if(!c.length) return `Schedule takraav jaancha — koi takraav nahi. Ek channel par ek samay ek hi post hai, ruke channel par kuch schedule nahi, rights red ready par nahi hai.`+genText;
  return `Takraav mila (${c.length}), sabse tez pehle:\n`+
   c.map((x,i)=>`${i+1}. [${x.score}] ${x.text}\n   Salah: ${x.next}`).join("\n")+
+  genText+
   `\n\nMain khud tareekh nahi badlunga bina haan ke — “khaali din bharo” se khaali din ka plan banega, haan ke baad hi lagega.`;
 }
 

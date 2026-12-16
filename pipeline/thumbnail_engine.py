@@ -374,6 +374,14 @@ def _sanitize_error(exc):
     return _PATH_RE.sub("<path>", msg)
 
 
+def validate_thumbnail_lines(lines, font_size):
+    """Validator: 1-4 line, min font 44 (ChatGPT Generation Fix)."""
+    return (isinstance(lines, list) and 1 <= len(lines) <= 4
+            and all(isinstance(x, str) and x.strip() for x in lines)
+            and isinstance(font_size, (int, float))
+            and not isinstance(font_size, bool) and font_size >= 44)
+
+
 def render_thumbnail(title, channel, out_png, variant="A", bg_image=None):
     """1280x720 PNG. Variant A=brand rang, B=accent bg, C=tasveer+strip."""
     _validate_variant(variant)
@@ -418,18 +426,39 @@ def render_thumbnail(title, channel, out_png, variant="A", bg_image=None):
     # Lambe title 44 par bhi 3 line mein na aayein toh shabd gira
     # kar chhota karo ("…" ke saath, title_truncated record mein —
     # chup-chaap truncation nahi), thumbnail generation na ruke.
+    # ChatGPT Generation Fix: akshar-ginti andaaza band — asal
+    # textlength se greedy wrap, max 4 line, min font 44.
+    def _wrap_actual(text, fnt, max_w=740):
+        cand = []
+        for para in text.split("\n"):
+            words = para.split()
+            if not words:
+                cand.append("")
+                continue
+            cur = words[0]
+            if d.textlength(cur, font=fnt) > max_w:
+                return None
+            for w in words[1:]:
+                trial = cur + " " + w
+                if d.textlength(trial, font=fnt) <= max_w:
+                    cur = trial
+                else:
+                    if d.textlength(w, font=fnt) > max_w:
+                        return None
+                    cand.append(cur)
+                    cur = w
+            cand.append(cur)
+        return cand
+
     def _fit(text):
         for sz in (104, 96, 88, 80, 72, 64, 56, 48, 44):
             fnt = ImageFont.truetype(fp, sz)
-            cand = []
-            for para in text.split("\n"):
-                cand += textwrap.wrap(
-                    para, width=max(8, int(1500 / sz)),
-                    break_long_words=False,
-                    break_on_hyphens=False) or [""]
+            cand = _wrap_actual(text, fnt)
+            if cand is None:
+                continue
             wide = max((d.textlength(l, font=fnt) for l in cand),
                        default=0)
-            if len(cand) <= 3 and wide <= 740:
+            if 1 <= len(cand) <= 4 and wide <= 740:
                 return cand, wide, sz, fnt
         return [], 0, 44, ImageFont.truetype(fp, 44)
 
@@ -444,8 +473,8 @@ def render_thumbnail(title, channel, out_png, variant="A", bg_image=None):
         title_truncated = True
         lines, widest, size, font = _fit(title_used)
 
-    if not lines or len(lines) > 3 or widest > 740:
-        raise ValueError("title does not fit in 3 lines at minimum font size")
+    if not validate_thumbnail_lines(lines, size) or widest > 740:
+        raise ValueError("title does not fit in 4 lines at minimum font size")
 
     badge_font = ImageFont.truetype(fp, 34)
     badge_w = d.textlength(b["name"], font=badge_font) + 48

@@ -1969,6 +1969,25 @@ def find_queued_jobs(state):
     for job in state["generation_jobs"]:
         if job.get("generation_status") == "running":
             _handle_stale_running(job)
+        # Photo_post purana blocked (contrast/image/key wajah) fix
+        # ke baad bhi kabhi dobara queue nahi hota tha (#19 dono
+        # blocked purane). Retryable wajah + seema ke andar ek
+        # baar phir queue; seema paar blocked hi rahega.
+        if (job.get("generation_status") == "blocked"
+                and str(job.get("generation_kind") or "")
+                in ("photo_post", "photo-post")
+                and _safe_counter(job.get("retry_count"))
+                < MAX_STALE_REQUEUE
+                and any(k in str(job.get("generation_error") or "")
+                        .lower() for k in (
+                            "contrast", "image fail", "image lane",
+                            "api key", "key nahi", "render fail"))):
+            job["retry_count"] = _safe_counter(
+                job.get("retry_count")) + 1
+            job["generation_status"] = "queued"
+            job["generation_lifecycle"] = "queued"
+            job["generation_error"] = (
+                "purana blocked photo_post fix ke baad dobara queue")
         if job.get("generation_status") == "rendered":
             # Behaviour badlav (batch16): retry>=3 ya corrupt retry_count
             # par pehle rendered atka rehta / int() crash hota tha,
@@ -2221,11 +2240,28 @@ def apply_job_result(state, job_id, result, now=None):
                 # READY sirf asal video/audio par (kind jaanch ke saath).
                 _kind = str(result.get("kind")
                             or item.get("generation_kind") or "").lower()
-                _proof_ok = result.get("remote_verified") is not False \
-                    and not (isinstance(result.get("approval_pending"),
-                                        dict)
-                             and result["approval_pending"].get(
-                                 "status") != "pending")
+                # ChatGPT Generation Fix READY gate: asal file ka
+                # SHA + bytes + remote size verify pakka, video/audio
+                # par ffprobe bhi. Kuch bhi na mile toh jhootha
+                # READY kabhi nahi (pehle remote_verified missing
+                # bhi pass ho jata tha).
+                _ap = result.get("approval_pending")
+                _sha_ok = bool(re.fullmatch(
+                    r"sha256-[0-9a-f]{64}",
+                    str(result.get("media_sha256") or "")))
+                _bytes_ok = (isinstance(result.get("media_bytes"), int)
+                             and not isinstance(
+                                 result.get("media_bytes"), bool)
+                             and result["media_bytes"] > 0)
+                _probe_ok = True
+                if _kind in ("reel", "song", "template", ""):
+                    _probe_ok = (isinstance(_ap, dict)
+                                 and _ap.get("probe_ok") is True)
+                _proof_ok = (result.get("remote_verified") is True
+                             and _sha_ok and _bytes_ok and _probe_ok
+                             and not (isinstance(_ap, dict)
+                                      and _ap.get("status")
+                                      != "pending"))
                 if status == "done" and _proof_ok and _kind not in ("thumbnail", "image") \
                         and (result.get("video_url")
                              or result.get("audio_url")

@@ -343,6 +343,19 @@ def _ace_fallback(payload, out_dir, env):
 ACE_SUBMITTERS = {"official": _ace_official, "fallback": _ace_fallback}
 
 
+def _framewala_photo_wait(exc, job):
+    """FrameWala asal/AI photo na mile toh nakli before/after kabhi
+    nahi — WAITING_FOR_FREE_QUOTA, agla nightly retry (ChatGPT
+    Generation Fix). Doosri crash blocked hi rahegi."""
+    msg = str(exc)[:400]
+    if "FrameWala render blocked" in msg:
+        out = _waiting(
+            "WAITING_FOR_FREE_QUOTA",
+            msg + " — asal photo ka intezaar, nakli before/after band")
+        return _with_snap_plan(out, job)
+    return None
+
+
 def _quota_error(text):
     t = str(text or "").lower()
     return "quota" in t or "exceeded" in t or "zero gpu" in t \
@@ -1493,6 +1506,9 @@ def _run_reel(item, out_dir, env):
     except rf.SnapPhotoUnavailable as e:
         return _snap_wait_response(e, job)
     except Exception as e:
+        _fw = _framewala_photo_wait(e, job)
+        if _fw is not None:
+            return _fw
         return _with_snap_plan(
             _blocked("render_with_meta crash: " + _safe_err(e)), job)
 
@@ -1840,10 +1856,20 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
                                   or item.get("test") is True)
                        else "generation")
             object_path = f"{_prefix}/{_seg}/{os.path.basename(fpath)}"
-            result["media_bucket"] = ""
+            # ChatGPT Generation Fix: test media alag bucket
+            # media-test, asal media-temp — mili hui jagah band.
+            _bucket = "media-test" if _prefix == "test" else None
+            result["media_bucket"] = _bucket or ""
             result["media_path"] = object_path
             try:
-                up = uploader(fpath, object_path)
+                import inspect as _insp
+                _params = _insp.signature(uploader).parameters
+                if "bucket" in _params or any(
+                        v.kind == _insp.Parameter.VAR_KEYWORD
+                        for v in _params.values()):
+                    up = uploader(fpath, object_path, bucket=_bucket)
+                else:
+                    up = uploader(fpath, object_path)
             except Exception as e:
                 up = {"error": supabase_sync.redact(str(e), env)}
             if not isinstance(up, dict):
@@ -1878,7 +1904,13 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
                 if not isinstance(err, str):
                     err = str(err)
                 safe_err = supabase_sync.redact(err, env)[:300]
-                result["generation_status"] = "rendered"
+                # Quota khatm = WAITING (bill nahi, retry quota
+                # reset par); baaki upload fail = rendered retry.
+                if _quota_error(safe_err) or "429" in safe_err:
+                    result["generation_status"] = \
+                        "WAITING_FOR_FREE_QUOTA"
+                else:
+                    result["generation_status"] = "rendered"
                 result["upload_status"] = "failed"
                 result["generation_error"] = (
                     "file bani (rendered) par upload fail: "
@@ -1918,7 +1950,18 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
                     else:
                         _path = f"{_prefix}/{_seg}/{os.path.basename(_f)}"
                         try:
-                            _up = uploader(_f, _path)
+                            import inspect as _insp2
+                            _p2 = _insp2.signature(uploader).parameters
+                            if "bucket" in _p2 or any(
+                                    v.kind == _insp2.Parameter.VAR_KEYWORD
+                                    for v in _p2.values()):
+                                _up = uploader(
+                                    _f, _path,
+                                    bucket=("media-test"
+                                            if _prefix == "test"
+                                            else None))
+                            else:
+                                _up = uploader(_f, _path)
                         except Exception as e:
                             _up = {"error": supabase_sync.redact(str(e), env)}
                         if not isinstance(_up, dict):
