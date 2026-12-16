@@ -10,6 +10,8 @@
 Dusre post ka master duplicate ab bhi blocked rehna chahiye."""
 import os
 import sys
+import tempfile
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -30,6 +32,87 @@ def _kw(kind):
             "topic": TITLE, "title": TITLE, "caption": "",
             "cta": "", "kind": kind}
 
+
+
+def test_kaggle_only_failure_diagnostics():
+    import kaggle_api
+    payload = {
+        "lyrics": "[Verse]\\nAbhi shok ke liye likhta hu\\nKabhi jarurat ban jayegi",
+        "style": "Hindi sad acoustic ballad",
+        "bpm": 84,
+        "duration": 60,
+        "vocal_language": "hi",
+    }
+    env = {
+        "ACE_ENABLED": "true",
+        "ACE_ROUTE": "kaggle",
+        "KAGGLE_USERNAME": "testuser",
+        "KAGGLE_KEY": "testkey123",
+        "HF_TOKEN": "must-never-be-used",
+    }
+    lyric_record = {"status": "approved-lyrics", "lyrics_id": "a" * 64}
+
+    # A Kaggle auth/API failure must remain visible and must NOT call HF.
+    with tempfile.TemporaryDirectory() as td:
+        official = Mock(side_effect=AssertionError("HF official called"))
+        fallback = Mock(side_effect=AssertionError("HF fallback called"))
+        with patch("song_factory.canonical_lyrics_record",
+                   return_value=lyric_record), \\
+             patch("reel_factory.ace_payload", return_value=payload), \\
+             patch.object(kaggle_api, "configured", return_value=True), \\
+             patch.object(kaggle_api, "run_song_job", return_value={
+                 "status": "error",
+                 "error": "Kaggle API: network error: HTTP Error 403: Forbidden",
+             }), \\
+             patch.dict(gj.ACE_SUBMITTERS, {
+                 "official": official, "fallback": fallback,
+             }):
+            result = gj._run_song(
+                {"id": "snap-song-test", "title": TITLE,
+                 "lines": LYR_LINES}, td, env)
+        assert result["generation_status"] == "blocked", result
+        assert "HTTP Error 403" in result["generation_error"], result
+        assert result["route"] == "ace-step-kaggle", result
+        assert any("HTTP Error 403" in a for a in result["attempts"]), result
+        assert official.call_count == 0 and fallback.call_count == 0
+        assert os.path.isfile(os.path.join(td, "ace-kaggle-jobs.json"))
+
+    # A real quota/queue signal becomes WAITING, not a false failure.
+    with tempfile.TemporaryDirectory() as td:
+        official = Mock(side_effect=AssertionError("HF official called"))
+        fallback = Mock(side_effect=AssertionError("HF fallback called"))
+        with patch("song_factory.canonical_lyrics_record",
+                   return_value=lyric_record), \\
+             patch("reel_factory.ace_payload", return_value=payload), \\
+             patch.object(kaggle_api, "configured", return_value=True), \\
+             patch.object(kaggle_api, "run_song_job", return_value={
+                 "status": "error",
+                 "error": "Kaggle API: HTTP Error 429: quota rate limit",
+             }), \\
+             patch.dict(gj.ACE_SUBMITTERS, {
+                 "official": official, "fallback": fallback,
+             }):
+            result = gj._run_song(
+                {"id": "snap-song-test", "title": TITLE,
+                 "lines": LYR_LINES}, td, env)
+        assert result["generation_status"] == "WAITING_FOR_FREE_GPU", result
+        assert "HTTP Error 429" in result["generation_error"], result
+        assert official.call_count == 0 and fallback.call_count == 0
+
+    # Missing Kaggle credentials must block with the exact reason; no HF.
+    with tempfile.TemporaryDirectory() as td:
+        with patch("song_factory.canonical_lyrics_record",
+                   return_value=lyric_record), \\
+             patch("reel_factory.ace_payload", return_value=payload), \\
+             patch.object(kaggle_api, "configured", return_value=False), \\
+             patch.object(kaggle_api, "run_song_job",
+                          side_effect=AssertionError("Kaggle called")):
+            result = gj._run_song(
+                {"id": "snap-song-test", "title": TITLE,
+                 "lines": LYR_LINES}, td,
+                {"ACE_ENABLED": "true", "ACE_ROUTE": "kaggle"})
+        assert result["generation_status"] == "blocked", result
+        assert "KAGGLE_USERNAME/KAGGLE_KEY" in result["generation_error"], result
 
 def main():
     state = {"noveltyLedger": [], "noveltyEvents": [],
@@ -101,6 +184,7 @@ def main():
                   encoding="utf-8").read()
     assert "stuckJobs" in worker
 
+    test_kaggle_only_failure_diagnostics()
     print("test_nightly25_fix_16dec PASS")
 
 
