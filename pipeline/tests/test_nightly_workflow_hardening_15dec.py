@@ -104,7 +104,7 @@ class TestNightlyWorkflowHardening(unittest.TestCase):
             "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY",
             "SUPABASE_STATE_ROW_ID", "GROQ_API_KEY", "GEMINI_API_KEY",
             "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN",
-            "ZHIPU_API_KEY", "HF_TOKEN", "KAGGLE_USERNAME", "KAGGLE_KEY",
+            "ZHIPU_API_KEY", "KAGGLE_USERNAME", "KAGGLE_KEY",
             "PIXABAY_API_KEY", "TELEGRAM_BOT_TOKEN", "YOUTUBE_API_KEY",
             "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "YT_REFRESH_SNAP",
             "YT_REFRESH_RAMTECH", "YT_REFRESH_EDITING", "IG_TOKEN_SNAP",
@@ -112,6 +112,9 @@ class TestNightlyWorkflowHardening(unittest.TestCase):
             "TELEGRAM_CHAT_ID", "TG_ARCHIVE_CHAT_ID",
         }
         self.assertEqual(found, expected)
+        # ZeroGPU quota exhausted: nightly Kaggle-only job must not receive
+        # the HF token, even if the repository secret still exists.
+        self.assertNotIn('HF_TOKEN: ${{ secrets.HF_TOKEN }}', text)
 
     # --- artifacts ---
 
