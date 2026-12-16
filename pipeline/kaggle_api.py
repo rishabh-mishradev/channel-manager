@@ -15,6 +15,7 @@ job WAITING_FOR_FREE_GPU rahega — nakli gaana kabhi nahi.
 """
 import base64, io, json, math, os, time
 import collections.abc
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -295,6 +296,21 @@ def _call(env, method, path, payload=None, opener=None, raw=False):
     try:
         with open_(req, timeout=120) as resp:
             body = resp.read(limit + 1)
+    except urllib.error.HTTPError as e:
+        # Kaggle ki asal wajah body mein hoti hai (GPU quota khatm,
+        # phone verify nahi, slug takraav) — pehle sirf "HTTP Error
+        # 403" dikhta tha aur wajah masked thi (16 Dec nightly #26:
+        # "kaggle: error", jad pata hi nahi chali). Body ka chhota
+        # hissa redacted karke error mein rakho.
+        detail = ""
+        try:
+            detail = e.read(2048).decode("utf-8", "replace").strip()
+        except Exception:
+            detail = ""
+        msg = f"HTTP {e.code}"
+        if detail:
+            msg += ": " + _cap_text(detail, 400)
+        raise RuntimeError(_redact(msg, env))
     except Exception as e:
         raise RuntimeError("network error: " + _redact(_cap_text(e), env))
 
@@ -374,10 +390,24 @@ def push_kernel(env, job, opener=None):
     # If the actual API shape differs, this will fail loudly.
     if not isinstance(out, dict) or not out:
         raise RuntimeError("Kaggle push response khaali hai")
-    if "id" not in out and "version" not in out:
+    # Kaggle's current push response uses versionNumberNullable /
+    # versionNumber (observed live: both=7, error=""). Earlier code
+    # only accepted id/version and rejected a successful kernel push,
+    # then fell through to the exhausted HF ZeroGPU route.
+    has_legacy_id = bool(out.get("id")) or bool(out.get("version"))
+    raw_version = (out.get("versionNumber") or
+                   out.get("versionNumberNullable"))
+    version_ok = False
+    if not isinstance(raw_version, bool) and raw_version is not None:
+        try:
+            version_ok = int(raw_version) > 0
+        except (TypeError, ValueError, OverflowError):
+            version_ok = False
+    if not has_legacy_id and not version_ok:
         raise RuntimeError(
-            "Kaggle push response mein id/version nahi — "
-            "API shape badla? response=" + _cap_text(_redact(json.dumps(out), env)))
+            "Kaggle push response mein valid id/versionNumber nahi — "
+            "API shape badla? response=" +
+            _cap_text(_redact(json.dumps(out), env)))
     return out
 
 
@@ -809,6 +839,66 @@ def extract_audio(zip_bytes, out_dir, job_id=None):
             "route": "kaggle-api", "manifest": manifest}
 
 
+def _retry_readonly(fn, sleep, label, tries=3):
+    """Status/download jaise read-only call par chhoti retry —
+    ek network hiccup par poora gaana fail + HF quota jalna band.
+    Push par KABHI nahi: push dobara = dusra run = dugna GPU quota.
+    Backoff poll budget se alag hai, kul ~20s."""
+    last = None
+    for attempt in range(tries):
+        try:
+            return fn()
+        except Exception as e:
+            last = e
+            # Pakki galti (unknown status, credentials) dobara try
+            # karne se nahi sudhregi — sirf network/HTTP hiccup retry.
+            if str(e).startswith(("unknown Kaggle status",
+                                  "Kaggle status response",
+                                  "Kaggle credentials",
+                                  "request path")):
+                raise
+            if attempt + 1 < tries:
+                wait = 5 * (attempt + 1)
+                print(f"[kaggle] {label} try {attempt + 1} fail "
+                      f"({_cap_text(str(e), 160)}) — {wait}s baad "
+                      "dobara (read-only, quota nahi jalta)",
+                      flush=True)
+                sleep(wait)
+    raise last
+
+
+def _output_error_wajah(env, opener, sleep):
+    """Kernel error par output zip se asal wajah (manifest jobs[]
+    error) nikaalo. Sirf wajah ke liye hai — is raaste se audio
+    kabhi ready nahi hota (jhootha ready band). Na mile toh ''."""
+    try:
+        blobs = _collect_zip_entries(
+            _retry_readonly(lambda: download_output(env, opener=opener),
+                            sleep, "output-download"))
+    except Exception:
+        return ""
+    for name, data in blobs:
+        if not name.endswith("manifest.json"):
+            continue
+        try:
+            manifest = json.loads(data.decode("utf-8"))
+        except Exception:
+            continue
+        if not isinstance(manifest, dict):
+            continue
+        if isinstance(manifest.get("error"), str) and \
+                manifest["error"].strip():
+            return _redact(_cap_text(manifest["error"].strip(), 400),
+                           env)
+        for entry in manifest.get("jobs") or []:
+            if isinstance(entry, dict) and \
+                    isinstance(entry.get("error"), str) and \
+                    entry["error"].strip():
+                return _redact(
+                    _cap_text(entry["error"].strip(), 400), env)
+    return ""
+
+
 def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
                  poll_seconds=60, max_seconds=2700):
     """Poora chakkar khud: push -> poll -> download -> jaanch.
@@ -855,6 +945,27 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
                                  "number hona chahiye, mila: "
                                  f"{_cap_text(str(raw_cap), 60)!r}"}
             max_seconds = min(max_seconds, cap)
+    # Push ke turant baad status purane version ka dikh sakta hai
+    # (Kaggle status race) — pehle error dikhte hi turant fail ho
+    # jata tha, naya run chalta rehta aur output kabhi download
+    # nahi hota tha (16 Dec nightly #26: kul 92s, "kaggle: error").
+    # Grace ke andar error/cancelled = purana status maan kar poll
+    # jaari; grace ke baad bhi error = asal fail. Env se badal
+    # sakte ho, galat value saaf error (chup-chaap ignore nahi).
+    grace_seconds = 180.0
+    if isinstance(env, collections.abc.Mapping):
+        raw_grace = env.get("KAGGLE_STATUS_GRACE_SECONDS")
+        if raw_grace is not None and str(raw_grace).strip() != "":
+            try:
+                grace = float(raw_grace)
+            except (TypeError, ValueError):
+                grace = None
+            if grace is None or not math.isfinite(grace) or grace < 0:
+                return {"status": "error",
+                        "error": "KAGGLE_STATUS_GRACE_SECONDS 0 ya "
+                                 "positive number hona chahiye, mila: "
+                                 f"{_cap_text(str(raw_grace), 60)!r}"}
+            grace_seconds = min(grace, 900.0)
     poll_seconds = min(poll_seconds, max_seconds)
     if not callable(sleep):
         return {"status": "error",
@@ -869,7 +980,9 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
         waited = 0
         last_status, last_detail = "", ""
         while True:
-            info = kernel_status_detail(env, opener=opener)
+            info = _retry_readonly(
+                lambda: kernel_status_detail(env, opener=opener),
+                sleep, "status")
             status, detail = info["status"], info["detail"]
             last_status, last_detail = status, detail
             # Har poll log mein: waiting/queued/running asal haal
@@ -882,12 +995,29 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
             if status in ("complete", "completed"):
                 break
             if status in ("error", "cancelled", "canceled"):
-                wajah = f"Kaggle run {_cap_text(status)}"
-                if detail:
-                    wajah += f": {detail}"
-                return {"status": "error", "error": wajah,
-                        "kaggle_status": status}
-            if status not in _NON_TERMINAL_STATUSES:
+                if waited < grace_seconds and waited < max_seconds:
+                    # Purane version ka status race ho sakta hai —
+                    # naya run shuru ho raha hai, turant fail karke
+                    # uska output phenkna hi dhoka tha. Poll jaari.
+                    print(f"[kaggle] job={job_id} status={status} "
+                          f"grace {grace_seconds:.0f}s ke andar hai — "
+                          "purana version race maan kar poll jaari",
+                          flush=True)
+                else:
+                    wajah = f"Kaggle run {_cap_text(status)}"
+                    if detail:
+                        wajah += f": {detail}"
+                    # Asal wajah notebook ke manifest mein hoti hai
+                    # (model download/init/generation error) — output
+                    # se nikaal kar dikhao, warna sirf "run error"
+                    # dikhta tha aur jad kabhi pata nahi chalti thi.
+                    manifest_wajah = _output_error_wajah(
+                        env, opener, sleep)
+                    if manifest_wajah:
+                        wajah += f" | notebook: {manifest_wajah}"
+                    return {"status": "error", "error": wajah,
+                            "kaggle_status": status}
+            elif status not in _NON_TERMINAL_STATUSES:
                 return {"status": "error",
                         "error": f"unknown Kaggle status: {_cap_text(status)}"}
             if waited >= max_seconds:
@@ -907,8 +1037,11 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
             waited += sleep_amount
         print(f"[kaggle] job={job_id} complete — output download "
               f"({waited:.0f}s poll ke baad)", flush=True)
-        return extract_audio(download_output(env, opener=opener),
-                             out_dir, job_id=job.get("id"))
+        return extract_audio(
+            _retry_readonly(
+                lambda: download_output(env, opener=opener),
+                sleep, "output-download"),
+            out_dir, job_id=job.get("id"))
     except Exception as e:
         msg = _redact(_cap_text(str(e)), env)
         return {"status": "error", "error": f"Kaggle API: {msg}"}
