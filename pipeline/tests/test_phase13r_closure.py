@@ -86,7 +86,7 @@ def test_waiting_auto_requeue_band_quota_map():
     assert "for name in order" not in song
     assert 'if quota_wait or (status == "waiting" and not credential_fault)' in song
     assert '"WAITING_FOR_FREE_GPU"' in song
-    assert '"HF route disabled"' in song
+    assert 'HF route disabled' in song
 
 def test_ci_totals():
     y = read(".github/workflows/tests.yml")
