@@ -501,7 +501,14 @@ def _run_song(item, out_dir, env):
             attempts.append(f"kaggle: invalid result {repr(kres)[:160]}")
             kres = {}
         else:
-            attempts.append(f"kaggle: {kres.get('status')}")
+            # Asal wajah saath rakho — pehle sirf "kaggle: error"
+            # dikhta tha, jad masked thi aur HF quota jal jaati thi
+            # (16 Dec nightly #26). Error kaggle_api pehle hi
+            # redacted deta hai, yahan sirf cap hai.
+            line = f"kaggle: {kres.get('status')}"
+            if kres.get("error"):
+                line += f" ({str(kres['error'])[:300]})"
+            attempts.append(line)
         if kres.get("status") == "audio-ready" and \
                 rf.is_audio_file(kres.get("audio_file") or ""):
             return _audio_done(kres["audio_file"], "ace-step-kaggle-api",

@@ -217,11 +217,14 @@ def test_auto_stop_timeout_contract():
                         encoding="utf-8"))
     cells = ["".join(c.get("source", [])) for c in nb["cells"]]
     gen = [c for c in cells if "--format wav" in c]
-    assert gen and "timeout 3000" in gen[0] and \
-        "--max-seconds 2700" in gen[0], gen
+    # 16 Dec: notebook timeout poll budget 2400s ke andar (2250/2100),
+    # pehle 3000/2700 tha — gaana bante-bante poll khatm ho jata tha.
+    assert gen and "timeout 2250" in gen[0] and \
+        "--max-seconds 2100" in gen[0], gen
     last = cells[-1]
     assert "AUTO-BAND" in last and "do_shutdown" in last and \
-        "os._exit(0)" in last, last[:200]
+        "os._exit(0)" in last and "KAGGLE_KERNEL_RUN_TYPE" in last, \
+        last[:200]
     # zip cell auto-band se pehle hai — band hone par file surakshit
     zi = next(i for i, c in enumerate(cells) if "make_archive" in c)
     assert zi < len(cells) - 1
