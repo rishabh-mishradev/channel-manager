@@ -382,19 +382,52 @@ def push_kernel(env, job, opener=None):
         "kernelDataSources": [], "categoryIds": [],
     }
     out = _call(env, "POST", "/kernels/push", payload, opener=opener)
+    if not isinstance(out, dict) or not out:
+        raise RuntimeError("Kaggle push response khaali hai")
     if out.get("error"):
         err = _redact(_cap_text(str(out["error"])), env)
         raise RuntimeError(f"Kaggle push fail: {err}")
-    # Success requires positive proof: Kaggle API returns a dict with
-    # "id" and/or "version" on success (documented in Kaggle API).
-    # If the actual API shape differs, this will fail loudly.
-    if not isinstance(out, dict) or not out:
-        raise RuntimeError("Kaggle push response khaali hai")
-    if "id" not in out and "version" not in out:
+    # Success ka positive saboot chahiye. Asal Kaggle push response
+    # (16 Dec 2026 live): {"versionNumber": 7, "error": ""} — error
+    # khaali matlab success, aur version "versionNumber" mein aata
+    # hai, "version"/"id" mein nahi. Purana parser sirf id/version
+    # dhoondhta tha, isliye safal push (kernel version 7 ban gaya,
+    # run shuru) ko fail maan liya gaya aur gaana wahi ruk gaya —
+    # quota jala, output kabhi check hi nahi hua. Ab teeno shape
+    # chalte hain; khaali error akela saboot NAHI hai.
+    if push_version(out) is None and not _push_id(out):
         raise RuntimeError(
-            "Kaggle push response mein id/version nahi — "
-            "API shape badla? response=" + _cap_text(_redact(json.dumps(out), env)))
+            "Kaggle push response mein versionNumber/version/id ka "
+            "sahi saboot nahi — API shape badla? response="
+            + _cap_text(_redact(json.dumps(out), env)))
     return out
+
+
+def push_version(out):
+    """Push response se kernel version number (int > 0) ya None.
+    Asal shape versionNumber hai; purana version bhi chalta hai.
+    Bool/float-fraction/0/negative saboot nahi hain."""
+    if not isinstance(out, dict):
+        return None
+    for key in ("versionNumber", "version"):
+        v = out.get(key)
+        if isinstance(v, bool):
+            continue
+        if isinstance(v, int) and v > 0:
+            return v
+        if isinstance(v, str) and v.strip().isdigit() \
+                and int(v.strip()) > 0:
+            return int(v.strip())
+    return None
+
+
+def _push_id(out):
+    v = out.get("id") if isinstance(out, dict) else None
+    if isinstance(v, bool):
+        return False
+    if isinstance(v, int):
+        return v > 0
+    return isinstance(v, str) and bool(v.strip())
 
 
 def kernel_status_detail(env, opener=None):
@@ -885,6 +918,115 @@ def _output_error_wajah(env, opener, sleep):
     return ""
 
 
+def check_existing_kernel_output(job_id, out_dir, env=None, opener=None,
+                                 sleep=time.sleep, poll_seconds=60,
+                                 max_seconds=2700, expected_version=None):
+    """Bina naya push kiye maujooda kernel run ka output check karo.
+
+    16 Dec 2026: push asal mein safal tha (kernel version 7 ban gaya)
+    par parser mismatch se code ne fail maan liya — run Kaggle par
+    chalta raha, output kabhi download nahi hua. Ye raasta wahi
+    output bina dusra push/GPU quota jalaye uthata hai: status poll,
+    complete par output zip, extract_audio exact job_id match ke
+    saath (manifest job id + audio jaanch — purana/galat gaana
+    kabhi ready nahi hoga).
+
+    Sach: Kaggle status/output API version-specific nahi hai, output
+    sabse naye version ka aata hai. expected_version sirf log ke
+    liye hai; asal raksha manifest job_id exact match hai — beech
+    mein naya push ho gaya ho toh mismatch par ye fail hoga,
+    galat gaana nahi dega.
+
+    Return: audio-ready dict (extract_audio wala + reused_existing)
+    ya {"status": "error", "existing_state": ...} jahan state hai
+    mismatch (output is job ka nahi/corrupt), error (run fail),
+    running_timeout (budget khatm, run ab bhi chal raha hai —
+    is par dusra push MAT karo), network."""
+    env = _env_or_default(env)
+    if not configured(env):
+        return {"status": "error", "existing_state": "network",
+                "error": "KAGGLE credentials set nahi hain"}
+    if not callable(sleep):
+        return {"status": "error", "existing_state": "network",
+                "error": "sleep callable nahi hai"}
+
+    def _positive_finite(x):
+        return isinstance(x, (int, float)) and not isinstance(x, bool) \
+            and math.isfinite(x) and x > 0
+
+    if not _positive_finite(poll_seconds) or \
+            not _positive_finite(max_seconds):
+        return {"status": "error", "existing_state": "network",
+                "error": "poll_seconds/max_seconds positive finite "
+                         "number hone chahiye"}
+    max_seconds = min(max_seconds, MAX_POLL_SECONDS)
+    poll_seconds = min(poll_seconds, max_seconds)
+    ver_note = (f" expected_version={expected_version}"
+                if expected_version is not None else "")
+    print(f"[kaggle] existing kernel output check job={job_id}"
+          f"{ver_note} — naya push nahi, quota nahi jalega",
+          flush=True)
+    waited = 0
+    try:
+        while True:
+            info = _retry_readonly(
+                lambda: kernel_status_detail(env, opener=opener),
+                sleep, "status")
+            status, detail = info["status"], info["detail"]
+            line = (f"[kaggle] existing job={job_id} status={status} "
+                    f"waited={waited:.0f}s/{max_seconds:.0f}s")
+            if detail:
+                line += f" detail={detail}"
+            print(line, flush=True)
+            if status in ("complete", "completed"):
+                break
+            if status in ("error", "cancelled", "canceled"):
+                wajah = f"Kaggle existing run {_cap_text(status)}"
+                if detail:
+                    wajah += f": {detail}"
+                manifest_wajah = _output_error_wajah(env, opener, sleep)
+                if manifest_wajah:
+                    wajah += f" | notebook: {manifest_wajah}"
+                return {"status": "error", "existing_state": "error",
+                        "error": wajah, "kaggle_status": status}
+            if status not in _NON_TERMINAL_STATUSES:
+                return {"status": "error", "existing_state": "error",
+                        "error": f"unknown Kaggle status: "
+                                 f"{_cap_text(status)}"}
+            if waited >= max_seconds:
+                return {"status": "error",
+                        "existing_state": "running_timeout",
+                        "kaggle_status": status,
+                        "error": f"existing kernel run ab bhi "
+                                 f"{status} hai, poll budget "
+                                 f"{max_seconds:.0f}s khatm — dusra "
+                                 "push mat karo, baad mein phir "
+                                 "existing output check karo"}
+            sleep_amount = min(poll_seconds, max_seconds - waited)
+            sleep(sleep_amount)
+            waited += sleep_amount
+        result = extract_audio(
+            _retry_readonly(
+                lambda: download_output(env, opener=opener),
+                sleep, "output-download"),
+            out_dir, job_id=job_id)
+        result["reused_existing"] = True
+        if expected_version is not None:
+            result["kernel_version"] = expected_version
+        print(f"[kaggle] existing output job={job_id} audio-ready "
+              "mil gaya — naya push nahi hua", flush=True)
+        return result
+    except Exception as e:
+        # Manifest mismatch / corrupt audio / network — sab par
+        # caller chahe toh naya push kar sakta hai; galat gaana
+        # yahan se kabhi ready nahi hota.
+        msg = _redact(_cap_text(str(e)), env)
+        state = "network" if "network" in msg or "HTTP" in msg \
+            else "mismatch"
+        return {"status": "error", "existing_state": state,
+                "error": f"existing output check: {msg}"}
+
+
 def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
                  poll_seconds=60, max_seconds=2700):
     """Poora chakkar khud: push -> poll -> download -> jaanch.
@@ -958,9 +1100,34 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
                 "error": "sleep callable nahi hai"}
 
     job_id = _cap_text(str(job.get("id") or "ace-song"), 80)
+    # Opt-in: pehle maujooda kernel output check karo (bina push).
+    # 16 Dec version 7 wala haal — push safal tha par code fail maan
+    # baitha, run Kaggle par chalta raha. KAGGLE_CHECK_EXISTING_FIRST=1
+    # par wahi output uth jayega, GPU quota dobara nahi jalega.
+    # Default band: aam raat mein purana output uthane ka khatra nahi
+    # (manifest job_id exact match raksha hai, phir bhi opt-in hi).
+    if isinstance(env, collections.abc.Mapping) and str(
+            env.get("KAGGLE_CHECK_EXISTING_FIRST") or "").strip().lower() \
+            in ("1", "true", "yes"):
+        existing = check_existing_kernel_output(
+            job.get("id"), out_dir, env=env, opener=opener,
+            sleep=sleep, poll_seconds=poll_seconds,
+            max_seconds=max_seconds)
+        if existing.get("status") == "audio-ready":
+            return existing
+        if existing.get("existing_state") == "running_timeout":
+            # Run ab bhi chal raha hai — dusra push = dusra run =
+            # dugna quota. Yahi rukna sahi hai.
+            return existing
+        print(f"[kaggle] job={job_id} existing output nahi mila "
+              f"({existing.get('existing_state')}: "
+              f"{_cap_text(str(existing.get('error')), 160)}) — "
+              "naya push chalega", flush=True)
     try:
-        push_kernel(env, job, opener=opener)
-        print(f"[kaggle] job={job_id} notebook push ho gaya — "
+        push_out = push_kernel(env, job, opener=opener)
+        kernel_version = push_version(push_out)
+        print(f"[kaggle] job={job_id} notebook push ho gaya "
+              f"kernel_version={kernel_version} — "
               f"poll har {poll_seconds:.0f}s, budget {max_seconds:.0f}s",
               flush=True)
         waited = 0
@@ -1002,7 +1169,8 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
                     if manifest_wajah:
                         wajah += f" | notebook: {manifest_wajah}"
                     return {"status": "error", "error": wajah,
-                            "kaggle_status": status}
+                            "kaggle_status": status,
+                            "kernel_version": kernel_version}
             elif status not in _NON_TERMINAL_STATUSES:
                 return {"status": "error",
                         "error": f"unknown Kaggle status: {_cap_text(status)}"}
@@ -1016,18 +1184,21 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
                 if last_detail:
                     wajah += f" | detail={last_detail}"
                 return {"status": "error", "error": wajah,
-                        "kaggle_status": last_status}
+                        "kaggle_status": last_status,
+                        "kernel_version": kernel_version}
             # Cap sleep to not exceed max_seconds
             sleep_amount = min(poll_seconds, max_seconds - waited)
             sleep(sleep_amount)
             waited += sleep_amount
         print(f"[kaggle] job={job_id} complete — output download "
               f"({waited:.0f}s poll ke baad)", flush=True)
-        return extract_audio(
+        result = extract_audio(
             _retry_readonly(
                 lambda: download_output(env, opener=opener),
                 sleep, "output-download"),
             out_dir, job_id=job.get("id"))
+        result["kernel_version"] = kernel_version
+        return result
     except Exception as e:
         msg = _redact(_cap_text(str(e)), env)
         return {"status": "error", "error": f"Kaggle API: {msg}"}
