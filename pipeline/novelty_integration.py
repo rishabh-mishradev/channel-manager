@@ -282,7 +282,11 @@ def build_candidate(item, channel):
     title = FIELD_MAP["title"](item)
     caption = FIELD_MAP["caption"](item)
     cta = FIELD_MAP["cta"](item)
-    kind = item.get("kind") or ""
+    # Persisted jobs use generation_kind/reel_kind; `kind` is often
+    # absent. Preserve the master-vs-derivative distinction in BOTH
+    # canonical gate and the shingle/legacy fallback.
+    kind = (item.get("kind") or item.get("generation_kind")
+            or item.get("reel_kind") or "")
     cand = _get_registry_candidate()(script, visual, audio, hook, topic, structure,
                                      title, caption, cta, kind)
     if channel == "ramtech":
@@ -367,6 +371,15 @@ def near_duplicate_check(candidate_bag, state, channel, exclude_job_ids=()):
         # Wahi job / wahi post ka derivative apne hi record se
         # duplicate nahi hai (nightly #23 jad).
         if str(e.get("job_id") or "") in _exclude:
+            continue
+        # A song/video master may naturally share a legacy script sig
+        # with its own visual derivative. Do not mistake a photo_post
+        # derivative for a second master; other song/reel masters remain
+        # fully subject to exact + perceptual novelty checks.
+        _cand_kind = str(candidate_bag.get("kind") or "")
+        _entry_kind = str(e.get("kind") or "")
+        if (_cand_kind in {"song", "song_reel", "reel", "video", "long_video"}
+                and _entry_kind in {"photo_post", "thumbnail", "image"}):
             continue
         e_fp = e.get("_fp")
         e_script_h = []
@@ -580,7 +593,8 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
             state, channel, script, visual, audio, hook,
             topic=FIELD_MAP["topic"](item), title=FIELD_MAP["title"](item),
             caption=FIELD_MAP["caption"](item), cta=FIELD_MAP["cta"](item),
-            kind=str(item.get("kind") or ""),
+            kind=str(item.get("kind") or item.get("generation_kind")
+                     or item.get("reel_kind") or ""),
             master_id=str(master_id or ""),
             self_job_id=str(job_id),
             self_post_id=str(item.get("post_id") or ""))
