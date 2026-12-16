@@ -477,15 +477,28 @@ def _run_song(item, out_dir, env):
                       "attempts": attempts})
 
     quota_hit = False
+    kaggle_result = {}
+
+    def _kaggle_safe_detail(value, kaggle_api):
+        raw = str(value or "").strip()
+        try:
+            raw = kaggle_api._redact(raw, env)
+        except Exception:
+            pass
+        return raw[:320]
 
     def _try_kaggle():
-        """Kaggle primary. (done_dict ya None, kaggle_file ya '')"""
+        """Kaggle primary; preserve exact redacted failure, not status alone."""
         import kaggle_api
         if not kaggle_api.configured(env):
-            attempts.append("kaggle: credentials nahi — HF backup par jao")
-            # Jobs file phir bhi banao: HF backup quota par atke toh
-            # Kaggle notebook ke liye taiyaar job artifact mein rahe,
-            # warna WAITING haal mein haath khaali reh jata tha.
+            kaggle_result.clear()
+            kaggle_result.update({
+                "status": "waiting",
+                "error": "KAGGLE_USERNAME/KAGGLE_KEY missing or invalid",
+            })
+            line = "kaggle: credentials missing/invalid"
+            attempts.append(line)
+            print("[ace-step] " + line, flush=True)
             return None, _kaggle_jobs_file(item, payload, out_dir) or ""
         kjob = {"id": str(item.get("id") or "ace-song"),
                 "lyrics": payload["lyrics"], "style": payload["style"],
@@ -495,14 +508,28 @@ def _run_song(item, out_dir, env):
         try:
             kres = kaggle_api.run_song_job(kjob, out_dir, env=env)
         except Exception as e:
-            attempts.append(f"kaggle: exception: {str(e)[:160]}")
-            kres = {}
+            kres = {"status": "error",
+                    "error": _kaggle_safe_detail(e, kaggle_api)}
         if not isinstance(kres, dict):
-            attempts.append(f"kaggle: invalid result {repr(kres)[:160]}")
-            kres = {}
+            kres = {"status": "error",
+                    "error": "invalid result: " +
+                             _kaggle_safe_detail(repr(kres), kaggle_api)}
         else:
-            attempts.append(f"kaggle: {kres.get('status')}")
-        if kres.get("status") == "audio-ready" and \
+            # Preserve Kaggle API/network/status detail for Chotu and
+            # nightly summary; the provider key is redacted by kaggle_api.
+            kres = dict(kres)
+            if kres.get("error"):
+                kres["error"] = _kaggle_safe_detail(kres["error"], kaggle_api)
+            if kres.get("detail"):
+                kres["detail"] = _kaggle_safe_detail(kres["detail"], kaggle_api)
+        kaggle_result.clear()
+        kaggle_result.update(kres)
+        status = str(kres.get("status") or "unknown")
+        detail = str(kres.get("error") or kres.get("detail") or "").strip()
+        line = "kaggle: " + status + ((" — " + detail) if detail else "")
+        attempts.append(line[:420])
+        print("[ace-step] " + attempts[-1], flush=True)
+        if status == "audio-ready" and \
                 rf.is_audio_file(kres.get("audio_file") or ""):
             return _audio_done(kres["audio_file"], "ace-step-kaggle-api",
                                f"Kaggle API gaana (primary), {len(lines)} line"), ""
@@ -514,16 +541,30 @@ def _run_song(item, out_dir, env):
         if done is not None:
             return done
         if route == "kaggle":
-            out = _waiting("WAITING_FOR_FREE_GPU",
-                           "ACE-Step Kaggle fail: " + " | ".join(attempts)
-                           + " — explicit kaggle route, HF nahi chalaya")
+            status = str(kaggle_result.get("status") or "").lower()
+            reason = str(kaggle_result.get("error") or
+                         kaggle_result.get("detail") or "").strip()
+            reason_low = reason.lower()
+            quota_wait = any(mark in reason_low for mark in (
+                "quota", "rate limit", "too many requests", "http error 429",
+                "gpu unavailable", "no gpu available", "gpu limit",
+                "poll budget", "still running", "resource exhausted"))
+            credential_fault = any(mark in reason_low for mark in (
+                "credential", "username", "kaggle_key", "unauthorized",
+                "http error 401", "http error 403", "forbidden"))
+            message = "Kaggle primary: " + (reason or status or "unknown")
+            if quota_wait or (status == "waiting" and not credential_fault):
+                out = _waiting("WAITING_FOR_FREE_GPU",
+                               message + " — Kaggle GPU quota/queue wait; HF route disabled")
+            else:
+                out = _blocked(message + " — Kaggle API/credentials fix required; HF route disabled")
             if kaggle_file:
                 out["artifact"] = os.path.basename(kaggle_file)
                 out["file"] = kaggle_file
             out["route"] = "ace-step-kaggle"
             out["attempts"] = attempts
             return out
-        attempts.append("Kaggle nahi bana — HuggingFace backup chal raha hai")
+        attempts.append("Kaggle nahi bana — HuggingFace backup allowed by route=auto")
 
     order = [n for n in ("official", "fallback")
              if (n == "official" and available["hf_official"])
