@@ -14,7 +14,19 @@ def test_resume_free_check():
     st={"generation_jobs":[{"id":"j1","generation_kind":"song","generation_status":"WAITING_FOR_FREE_GPU"}]}
     r=ss.resume_waiting(st,"j1",env={})
     assert not r["resumed"] and st["generation_jobs"][0]["generation_status"]=="WAITING_FOR_FREE_GPU"
-    r=ss.resume_waiting(st,"j1",env={"KAGGLE_KEY":"x"})
+    # Song default + legacy auto route are Kaggle-only: HF_TOKEN alone
+    # must not wake a job that cannot run on the selected provider.
+    r=ss.resume_waiting(st,"j1",env={"HF_TOKEN":"hf-test-token"})
+    assert not r["resumed"] and st["generation_jobs"][0]["generation_status"]=="WAITING_FOR_FREE_GPU"
+    r=ss.resume_waiting(st,"j1",env={"ACE_ROUTE":"auto","HF_TOKEN":"hf-test-token"})
+    assert not r["resumed"] and st["generation_jobs"][0]["generation_status"]=="WAITING_FOR_FREE_GPU"
+    # Actual Kaggle credentials do wake the same waiting job.
+    r=ss.resume_waiting(st,"j1",env={"KAGGLE_USERNAME":"testuser","KAGGLE_KEY":"testkey123"})
+    assert r["resumed"] and st["generation_jobs"][0]["generation_status"]=="queued"
+    assert not ss.resume_waiting(st,"j1",env={"KAGGLE_USERNAME":"testuser","KAGGLE_KEY":"testkey123"})["resumed"]
+    # Explicit HF provider routes remain resumable when selected.
+    hf={"generation_jobs":[{"id":"j2","generation_kind":"song_reel","generation_status":"WAITING_FOR_FREE_GPU"}]}
+    r=ss.resume_waiting(hf,"j2",env={"ACE_ROUTE":"official","HF_TOKEN":"hf-test-token"})
     assert r["resumed"]
 if __name__=="__main__":
     test_malformed_date_blocked();test_ramtech_double_ledger_band();test_resume_free_check();print("3/3 PASS")
