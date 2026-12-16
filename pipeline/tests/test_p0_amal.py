@@ -15,7 +15,7 @@ def test_all():
     assert p0_amal.visual_allowed('snap','bakchodi','2d')
     assert not p0_amal.visual_allowed('snap','shayari','2d')
     lim=snap_engine.nightly_limits({})
-    assert lim['total']==7 and lim['per_channel']=={'snap':3,'editing':2,'ramtech':2},lim
+    assert lim['total']==3 and lim['per_channel']=={'snap':1,'editing':1,'ramtech':1},lim
     plan=snap_engine.pick_plan([],seed='x',kind='shayari')
     assert plan['visual_mode']!='2d'
     print('p0-amal PASS')

@@ -1798,7 +1798,10 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
             _raw_id = str(item.get('id') or 'job')
             _seg = (_raw_id if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", _raw_id)
                     else "job-" + hashlib.sha1(_raw_id.encode()).hexdigest()[:12])
-            object_path = f"generation/{_seg}/{os.path.basename(fpath)}"
+            _prefix = ("test" if (_raw_id.startswith("test-")
+                                  or item.get("test") is True)
+                       else "generation")
+            object_path = f"{_prefix}/{_seg}/{os.path.basename(fpath)}"
             result["media_bucket"] = ""
             result["media_path"] = object_path
             try:
@@ -1875,7 +1878,7 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
                             result["upload_status"] = "failed"
                             result["generation_error"] = "gaana long MP4 me file nahi hai"
                     else:
-                        _path = f"generation/{_seg}/{os.path.basename(_f)}"
+                        _path = f"{_prefix}/{_seg}/{os.path.basename(_f)}"
                         try:
                             _up = uploader(_f, _path)
                         except Exception as e:
@@ -2263,17 +2266,26 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
         queued = []
 
     def _prio(e):
+        # Rishabh ke haath se queue kiya kaam (photo_post/song) seed
+        # se pehle — warna din ki 1/1/1 seema mein seed pehle kha
+        # jata tha aur photo_post Queued hi reh jata tha (16 Dec).
         try:
             if not isinstance(e, dict) or not isinstance(e.get("item"), dict):
-                return 3
-            i = str(e["item"].get("id") or "")
-            if i.startswith("song-reel-"):
+                return 5
+            it = e["item"]
+            i = str(it.get("id") or "")
+            kind = str(it.get("generation_kind") or it.get("kind") or "")
+            if i.startswith("song-reel-") or kind in ("song", "song_reel"):
                 return 0
-            if i.startswith("test-reel-"):
+            if kind == "photo_post":
                 return 1
-            return 2
-        except Exception:
+            if i.startswith("test-reel-"):
+                return 2
+            if it.get("seed_placeholder"):
+                return 4
             return 3
+        except Exception:
+            return 5
     queued.sort(key=_prio)
 
     # Phase-6 worker_router wiring — flag exact "true" par hi; OFF par
@@ -2404,8 +2416,12 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                     ("song_reel", "song_video", "gaana_video")))
 
             _ch_lim = per_channel.get(ch, pc_def)
+            # Haath-queue kiya kaam (gaana/photo/test/manual) din ke
+            # seed cadence mein nahi atkega; per-channel seema sirf
+            # seed_placeholder par hai. Kul seema sab par rahegi.
+            _manual = not item.get("seed_placeholder")
             if total_limit == 0 or (_total_run >= total_limit) or \
-               (_ch_run.get(ch, 0) >= _ch_lim) or \
+               (not _manual and _ch_run.get(ch, 0) >= _ch_lim) or \
                (is_song and _songs_run >= song_cap):
                 if is_song and _songs_run >= song_cap:
                     _why = (f"ek raat mein {song_cap} gaana ki seema "
@@ -2564,7 +2580,8 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                         f"{type(_ose).__name__}: {_ose}")[:200]
 
             _total_run += 1
-            _ch_run[ch] = _ch_run.get(ch, 0) + 1
+            if item.get("seed_placeholder"):
+                _ch_run[ch] = _ch_run.get(ch, 0) + 1
             if is_song:
                 _songs_run += 1
 

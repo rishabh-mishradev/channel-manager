@@ -213,6 +213,17 @@ def reserve(
         if r.get("channel") == channel and r.get("job_id") != job_id and _safe_is_active(r, now_dt):
             other_vals = _available_values(r.get("candidate_fingerprint"))
             if cand_vals & other_vals:
+                if cand_vals == other_vals:
+                    # Wahi creative dobara queue hua (naya job id, wahi
+                    # fingerprint — maslan gaana waiting ke baad phir
+                    # queue). Purani reservation 6h TTL tak atki rehti
+                    # thi aur har agla run takraav par ruk jata tha
+                    # (nightly #15 ke baad #16). Reservation naye job
+                    # ko saunp do — duplicate creative phir bhi ek hi
+                    # chalega, do nahi banenge.
+                    r["job_id"] = job_id
+                    return {"ok": True, "duplicate": True,
+                            "adopted": True, "reservation": r}
                 return _blocked("NOVELTY_RESERVED_CONFLICT", "active reservation conflict on shared fingerprint value")
 
     # All checks passed -> now mutate

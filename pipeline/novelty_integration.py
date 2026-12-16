@@ -505,6 +505,42 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
             or not isinstance(job_id, str) or not job_id.strip():
         return {"ok": False, "status": "blocked", "verdict": "error",
                 "message": "malformed reserve input"}
+    # Purani atki reservation saaf karo (16 Dec proof-fix): expire()
+    # kahin call hi nahi hota tha, aur terminal (blocked/done/failed)
+    # job ki reservation bhi 6h TTL tak zinda reh kar agle run ko
+    # takraav par rok deti thi.
+    try:
+        try:
+            from novelty_lifecycle import expire as _expire
+        except ImportError:
+            from .novelty_lifecycle import expire as _expire
+        _expire(state, now_iso)
+    except Exception:
+        pass
+    try:
+        _terminal = {"blocked", "done", "failed", "published",
+                     "GENERATED", "RELEASED", "EXPIRED"}
+        _job_status = {}
+        for _cont in ("generation_jobs", "posts"):
+            _items = state.get(_cont)
+            if isinstance(_items, list):
+                for _it in _items:
+                    if isinstance(_it, dict) and _it.get("id"):
+                        _job_status[str(_it["id"])] = str(
+                            _it.get("generation_status")
+                            or _it.get("status") or "")
+        _reservs0 = state.get("noveltyReservations")
+        if isinstance(_reservs0, list):
+            for _r in _reservs0:
+                if (isinstance(_r, dict)
+                        and _r.get("status") in ("RESERVED", "GENERATING")
+                        and str(_r.get("job_id") or "") != job_id
+                        and _job_status.get(str(_r.get("job_id") or ""))
+                        in _terminal):
+                    _safe_release(state, _r.get("reservation_id"),
+                                  "terminal_job_sweep", now_iso)
+    except Exception:
+        pass
     # Idempotent same-job retry: look for active reservation first.
     reservs = state.get("noveltyReservations")
     if isinstance(reservs, list):

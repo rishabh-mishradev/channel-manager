@@ -1,0 +1,127 @@
+# pipeline/storage_cleanup.py
+"""Supabase media-temp bucket cleanup — asal delete, sirf plan nahi.
+
+16 Dec 2026: bucket se delete ka code hi nahi tha, retention sirf
+plan banta tha, file jama hoti rehti thi. Ab:
+- Publish ho chuke post ki bucket copy delete/archive candidate hai
+  (asal video channel par ja chuka, bucket copy bekaar hai).
+- Test media (test/ prefix ya test- job) retention ke baad hate.
+- media_expires_at + grace guzar chuki generation/ file hate,
+  lekin jo post abhi Approval/ready hai uski file kabhi nahi.
+Dry-run default hai — asal delete sirf execute=True par, jo nightly
+mein STORAGE_CLEANUP_EXECUTE=1 flag se aata hai. Kuch asal delete
+bina flag ke kabhi nahi hota.
+"""
+import datetime
+
+_TERMINAL_OK = {"POSTED", "published", "PUBLISHED"}
+_KEEP_STATUSES = {"READY", "APPROVED", "MAKING", "SCRIPT", "IDEA",
+                  "queued", "running", "done", "rendered", "waiting"}
+
+
+def _parse_iso(s):
+    try:
+        dt = datetime.datetime.fromisoformat(
+            str(s).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        return dt.astimezone(datetime.timezone.utc)
+    except Exception:
+        return None
+
+
+def plan_cleanup(state, now=None, test_retention_days=2,
+                 expiry_grace_days=7):
+    """Delete candidate list banao. State badlo mat, delete mat karo."""
+    if now is None:
+        now = datetime.datetime.now(datetime.timezone.utc)
+    elif isinstance(now, str):
+        now = _parse_iso(now) or datetime.datetime.now(
+            datetime.timezone.utc)
+    out = []
+    if not isinstance(state, dict):
+        return out
+    seen = set()
+    for container in ("posts", "generation_jobs"):
+        items = state.get(container)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            path = item.get("media_path")
+            if not isinstance(path, str) or not path:
+                continue
+            if path in seen:
+                continue
+            status = str(item.get("status")
+                         or item.get("generation_status") or "")
+            posted = (status in _TERMINAL_OK
+                      or bool(item.get("posted_url"))
+                      or bool(item.get("posted_at")))
+            is_test = (path.startswith("test/")
+                       or str(item.get("id") or "").startswith("test-"))
+            exp = _parse_iso(item.get("media_expires_at"))
+            reason = None
+            if posted:
+                reason = "published_bucket_copy"
+            elif is_test and exp is not None and now > exp + \
+                    datetime.timedelta(days=test_retention_days):
+                reason = "test_retention"
+            elif (not is_test and status not in _KEEP_STATUSES
+                    and exp is not None and now > exp +
+                    datetime.timedelta(days=expiry_grace_days)):
+                reason = "expired_retention"
+            if reason:
+                seen.add(path)
+                out.append({
+                    "bucket": item.get("media_bucket") or "media-temp",
+                    "object_path": path,
+                    "reason": reason,
+                    "item_id": item.get("id"),
+                    "container": container,
+                })
+    return out
+
+
+def run_cleanup(state, deleter, execute=False, now=None, **kw):
+    """Plan banao; execute=True ho tabhi deleter se asal delete karo.
+    Delete safal ho toh state mein nishaan lagao taaki dobara na
+    koshish ho aur record saaf rahe."""
+    plan = plan_cleanup(state, now=now, **kw)
+    result = {"dry_run": not execute, "planned": len(plan),
+              "deleted": 0, "failed": [], "plan": plan}
+    if not execute:
+        return result
+    if not callable(deleter):
+        result["failed"] = [{"object_path": p["object_path"],
+                             "error": "deleter callable nahi hai"}
+                            for p in plan]
+        return result
+    done_paths = set()
+    for entry in plan:
+        try:
+            res = deleter(entry["bucket"], entry["object_path"])
+        except Exception as e:  # noqa: BLE001
+            res = {"ok": False, "error": type(e).__name__}
+        if isinstance(res, dict) and res.get("ok"):
+            result["deleted"] += 1
+            done_paths.add(entry["object_path"])
+        else:
+            result["failed"].append({
+                "object_path": entry["object_path"],
+                "error": str((res or {}).get("error") or "delete fail")[:200]})
+    if done_paths and isinstance(state, dict):
+        stamp = (now.isoformat() if isinstance(now, datetime.datetime)
+                 else datetime.datetime.now(
+                     datetime.timezone.utc).isoformat())
+        for container in ("posts", "generation_jobs"):
+            items = state.get(container)
+            if not isinstance(items, list):
+                continue
+            for item in items:
+                if isinstance(item, dict) and \
+                        item.get("media_path") in done_paths:
+                    item["media_deleted_at"] = stamp
+                    item["media_url"] = ""
+    return result

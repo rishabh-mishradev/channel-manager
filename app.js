@@ -4635,6 +4635,8 @@ function isComplexAIQuestion(raw,t){
  const has=(...ws)=>ws.some(w=>t.includes(w));
  const words=t.trim().split(/\s+/).filter(Boolean).length;
  if(has("kis format","kaunsa format","kya hona chahiye","strategy","predict","suggest","behtar rahega","zyada chalega","jyada chalega","retention kaise","growth kaise","algorithm","samjhao","explain","tulna karke","compare karke")) return true;
+ /* Jad/proof wala mushkil sawal backend ko — keyword jawab nahi */
+ if(words>=7&&has("reservation","photo_post","photo post","nightly","proof","jad","fail kyun","kyun atka","kyun nahi bana","blocked kyun","takraav kyun","sync fail","mp4 probe","ace-step","ace step")) return true;
  return words>=11&&has(" aur "," vs "," ya ")&&(raw.includes("?")||has("kya","kaun","kis","kaise","kyun"));
 }
 
@@ -4672,6 +4674,12 @@ function botAnswer(raw){
     jawab nahi milega. */
  const postg=postGuard(t,raw);
  if(postg) return remember("suraksha",postg);
+ /* Mushkil sawal keyword intent se PEHLE backend ko (16 Dec):
+    sawal mein "takraav/atka/gaana" shabd aate hi woh schedule
+    wale generic jawab mein fans jata tha, backend tak jaata hi
+    nahi tha. Seedhe chhote aadesh complex nahi hote, woh neeche
+    keyword raaste se hi chalenge. */
+ if(isComplexAIQuestion(raw,t)) return remember("ai",aiRouterAsk(raw.trim()));
  if(has("approval ek ek","ek ek karke approval","approval chalao","approval niptao","ek ek karke chalao"))
  return remember("approval-walk",startApprovalWalk());
  if(has("atka kaam","atka hua","kya atka","atke kaam","stuck"))

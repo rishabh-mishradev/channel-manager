@@ -29,7 +29,7 @@ def perfect(i, iso):
             3: [mk(9), mk(10, "ramtech"), mk(11, "editing")],
             4: [mk(12), mk(13, "ramtech"), mk(14, "editing")],
             5: [mk(15), mk(16, "ramtech"), mk(17, "editing")],
-            6: [mk(18), mk(19, "snap", "long_song")]}
+            6: [mk(19, "snap", "long_song")]}
     return plan[i]
 
 def variant(day, **kw):
@@ -41,8 +41,8 @@ def variant(day, **kw):
     return runner
 
 r = S.run_shadow(7, perfect, start_date="2026-12-17")
-check("perfect PASS 19+1 posting 0 permission band",
-      r["verdict"] == "PASS" and r["totals"]["short"] == 19
+check("perfect PASS 18+1 posting 0 permission band",
+      r["verdict"] == "PASS" and r["totals"]["short"] == 18
       and r["totals"]["long_song"] == 1 and r["posting_attempts"] == 0
       and r["publishing_permission"] is False)
 check("6 din FAIL", S.run_shadow(6, perfect)["verdict"] == "FAIL")
@@ -116,7 +116,7 @@ check("lock band warning nahi", r3["warnings"] == [])
 check("report text verdict",
       "PASS" in S.shadow_report_text(r)
       and "NOT VERIFIED" in S.shadow_report_text(None))
-check("quota jod", r["totals"]["quota"] == {"groq": 20})
+check("quota jod", r["totals"]["quota"] == {"groq": 19})
 check("galat start_date FAIL",
       S.run_shadow(7, perfect, start_date="bakwaas")["verdict"] == "FAIL")
 check("history list nahi FAIL",

@@ -372,13 +372,11 @@ def nightly_limits(env=None):
     }
     total_default = sum(per_channel.values())
     total = _parse_env_int(env, "GENERATION_JOBS_LIMIT", total_default)
-
-    if env.get("GENERATION_JOBS_LIMIT") is not None:
-        for ch, name in (("snap", "SNAP_JOBS_PER_NIGHT"),
-                         ("editing", "EDITING_JOBS_PER_NIGHT"),
-                         ("ramtech", "RAMTECH_JOBS_PER_NIGHT")):
-            if env.get(name) is None:
-                per_channel[ch] = total
+    # 16 Dec proof-fix: kul seema per-channel seema ko kabhi nahi
+    # badhayegi. Pehle GENERATION_JOBS_LIMIT=3 lagte hi har channel
+    # ki seema 3 ho jati thi, manifest ka 1/1/1 toot jata tha aur
+    # kataar ke pehle 3 job (aksar Snap) baaki channel/photo ko
+    # peeche dhakel dete the.
 
     for ch in per_channel:
         per_channel[ch] = min(per_channel[ch], 50)

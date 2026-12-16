@@ -37,7 +37,7 @@ def test_faisla_15dec_per_platform_separate():
     import ramtech_p0
     st = {"posts": []}
     ramtech_p0.weekly_seed(st, datetime.date(2026, 12, 14))
-    assert len(st["posts"]) == 12
+    assert len(st["posts"]) == 2  # din-wise: 1 master x 2 platform
     assert {p["platform"] for p in st["posts"]} == {"youtube", "instagram"}
     assert all(p["destinations"] == [p["platform"]] for p in st["posts"])
 

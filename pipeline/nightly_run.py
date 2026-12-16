@@ -422,9 +422,13 @@ def ensure_reel_job(state, env, force=False):
     # kind (shayari/comedy) ka naya, seen-se-bacha topic jayega;
     # asal script dynamic engine topic se banayega.
     _today_dt = datetime.datetime.now(IST)
-    _weekday = _today_dt.weekday()
-    _iso = _today_dt.isocalendar()
-    _week_key = f"{_iso[0]}-W{_iso[1]:02d}"
+    try:
+        _weekday = int(_today_dt.weekday())
+        _iso = _today_dt.isocalendar()
+        _week_key = f"{int(_iso[0])}-W{int(_iso[1]):02d}"
+    except Exception:
+        _weekday = 0
+        _week_key = "2026-W51"
     if _ch == "snap":
         _snap_kind = "shayari" if _weekday in (0, 2, 4) else "comedy"
         _kind = "shayari" if _snap_kind == "shayari" else "bakchodi"
@@ -705,6 +709,17 @@ def run(env=None, pack=None, client=None, runners=None,
             summary["signed_url_renewal"] = {"error": type(e).__name__}
     else:
         summary["signed_url_renewal"] = {"renewed": 0, "failed": [], "skipped_no_path": 0}
+    # Storage cleanup (16 Dec): publish ke baad bucket copy + test
+    # retention asal delete kare, par sirf STORAGE_CLEANUP_EXECUTE=1
+    # par. Bina flag sirf plan summary mein aayega, kuch delete nahi.
+    try:
+        import storage_cleanup as _sc
+        _execute = _env_get(env, "STORAGE_CLEANUP_EXECUTE") == "1"
+        summary["storage_cleanup"] = _sc.run_cleanup(
+            state, getattr(client, "delete_media", None),
+            execute=_execute)
+    except Exception as e:  # noqa: BLE001
+        summary["storage_cleanup"] = {"error": type(e).__name__}
     summary["song_reel_seed"] = ensure_song_reel_job(state, env)
     try:
         import ramtech_p0 as _rp

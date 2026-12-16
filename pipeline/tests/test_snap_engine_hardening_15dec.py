@@ -260,14 +260,14 @@ def test_shayari_song_mode():
 
 
 def test_nightly_total_7():
-    """Old behavior: nightly total is 7 (3+2+2)."""
+    """Old behavior: nightly total is 3 (1+1+1, din-wise cadence)."""
     limits = se.nightly_limits({})
-    assert limits["total"] == 7, \
-        f"expected total 7, got {limits['total']}"
-    assert limits["per_channel"]["snap"] == 3
-    assert limits["per_channel"]["editing"] == 2
-    assert limits["per_channel"]["ramtech"] == 2
-    print("PASS: nightly total 7")
+    assert limits["total"] == 3, \
+        f"expected total 3, got {limits['total']}"
+    assert limits["per_channel"]["snap"] == 1
+    assert limits["per_channel"]["editing"] == 1
+    assert limits["per_channel"]["ramtech"] == 1
+    print("PASS: nightly total 3")
 
 
 def test_append_combo_match():

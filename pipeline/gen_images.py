@@ -589,7 +589,10 @@ def cloudflare(prompt, w=768, h=1344, seed=42):
         _check_real_photo_image(img, prompt)
         _last_cf_model = "flux-2-klein-4b"
         return img
-    except Exception:
+    except Exception as primary_exc:
+        # Primary ki asal wajah chhupao mat — fallback bhi fail ho
+        # toh dono ka error log mein dikhe (16 Dec proof-fix).
+        _primary_detail = _cf_err_detail(primary_exc)
         _last_cf_model = "flux-1-schnell"
         payload = {"prompt": prompt, "steps": 8, "seed": seed}
         try:
@@ -608,7 +611,8 @@ def cloudflare(prompt, w=768, h=1344, seed=42):
         except Exception as exc:
             raise RuntimeError(
                 "cloudflare: primary and fallback failed "
-                f"({_cf_err_detail(exc)})") from exc
+                f"(primary flux-2: {_primary_detail}; "
+                f"fallback flux-1: {_cf_err_detail(exc)})") from exc
 
 
 def zhipu(prompt, w=768, h=1344, seed=42):

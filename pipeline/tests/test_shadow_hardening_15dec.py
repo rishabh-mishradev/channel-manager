@@ -35,7 +35,7 @@ class TestShadowRunHardening(unittest.TestCase):
                 3: [self._mk(9), self._mk(10, "ramtech"), self._mk(11, "editing")],
                 4: [self._mk(12), self._mk(13, "ramtech"), self._mk(14, "editing")],
                 5: [self._mk(15), self._mk(16, "ramtech"), self._mk(17, "editing")],
-                6: [self._mk(18), self._mk(19, "snap", "long_song")],
+                6: [self._mk(19, "snap", "long_song")],
             }
             return plan[i]
         return runner
@@ -119,7 +119,7 @@ class TestShadowRunHardening(unittest.TestCase):
     def test_quota_valid_passes(self):
         r = S.run_shadow(7, self.perfect, start_date="2026-12-17")
         self.assertEqual(r["verdict"], "PASS")
-        self.assertEqual(r["totals"]["quota"], {"groq": 20})
+        self.assertEqual(r["totals"]["quota"], {"groq": 19})
 
     # --- Gap 5: shadow_report_text robustness ---
     def test_report_text_totals_string(self):

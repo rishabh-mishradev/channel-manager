@@ -1092,6 +1092,31 @@ class SupabaseState:
                 f"(schema.sql chalaya?): {text[:160]}", self.env)}
         return {"ok": True, "status": status}
 
+    def delete_media(self, bucket, object_path):
+        """Bucket se ek object asal mein delete karo (storage cleanup).
+        Sirf generation/ ya test/ prefix chalega — galti se koi aur
+        file kabhi nahi udegi."""
+        bucket = bucket or (self.env.get("SUPABASE_MEDIA_BUCKET")
+                            or "media-temp")
+        if not (_safe_path_component(bucket) and "/" not in bucket) \
+                or not _safe_path_component(object_path):
+            return {"ok": False, "error": "invalid bucket/object_path"}
+        if not (object_path.startswith("generation/")
+                or object_path.startswith("test/")):
+            return {"ok": False,
+                    "error": "sirf generation/ ya test/ prefix delete hoga"}
+        url = (f"{self.url}/storage/v1/object/"
+               f"{urllib.parse.quote(bucket)}/"
+               f"{urllib.parse.quote(object_path, safe='')}")
+        status, text = self._call_opener(
+            "DELETE", url, self._headers(), b"")
+        if status not in (200, 204, 404):
+            return {"ok": False, "error": redact(
+                f"storage delete fail HTTP {status}: {text[:160]}",
+                self.env)}
+        return {"ok": True, "status": status, "bucket": bucket,
+                "object_path": object_path}
+
     def renew_signed_url(self, bucket, object_path, expires_in=604800):
         """Bucket/path se naya signed URL (renewal) — upload nahi."""
         if not (_safe_path_component(bucket) and "/" not in bucket) or not _safe_path_component(object_path):
