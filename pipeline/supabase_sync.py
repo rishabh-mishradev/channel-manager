@@ -97,6 +97,7 @@ import os
 import re
 import socket
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -1196,32 +1197,42 @@ class SupabaseState:
         # milao. Na mile/size alag = fail-closed error, signed URL nahi
         # banega aur job rendered/retry rahega, READY nahi.
         _prefix, _, _name = object_path.rpartition("/")
-        _lstatus, _ltext = self._call_opener(
-            "POST", f"{self.url}/storage/v1/object/list/"
-            f"{urllib.parse.quote(bucket)}",
-            self._headers({"Content-Type": "application/json"}),
-            json.dumps({"prefix": _prefix, "search": _name,
-                        "limit": 100}).encode())
-        _remote_size = None
-        if _lstatus in (200, 201):
-            try:
-                _rows = json.loads(_ltext or "[]")
-            except Exception:
-                _rows = []
-            if isinstance(_rows, list):
-                for _row in _rows:
-                    if isinstance(_row, dict) and _row.get("name") == _name:
-                        _meta = _row.get("metadata") or {}
-                        if isinstance(_meta, dict):
-                            _remote_size = _meta.get("size")
-                        break
+        _remote_size, _lstatus = None, 0
+        _readback_attempts = 0
+        # Object-list visibility can lag a successful free-tier upload.
+        # Do not re-upload bytes: only retry the proof read, bounded.
+        for _readback_attempts in range(1, 4):
+            _lstatus, _ltext = self._call_opener(
+                "POST", f"{self.url}/storage/v1/object/list/"
+                f"{urllib.parse.quote(bucket)}",
+                self._headers({"Content-Type": "application/json"}),
+                json.dumps({"prefix": _prefix, "search": _name,
+                            "limit": 100}).encode())
+            _remote_size = None
+            if _lstatus in (200, 201):
+                try:
+                    _rows = json.loads(_ltext or "[]")
+                except Exception:
+                    _rows = []
+                if isinstance(_rows, list):
+                    for _row in _rows:
+                        if isinstance(_row, dict) and _row.get("name") == _name:
+                            _meta = _row.get("metadata") or {}
+                            if isinstance(_meta, dict):
+                                _remote_size = _meta.get("size")
+                            break
+            if _remote_size == size:
+                break
+            if _readback_attempts < 3:
+                time.sleep(_readback_attempts)
         if _remote_size != size:
             return {"error": redact(
                 f"remote read-back fail: bucket mein object/size nahi "
                 f"mila (local {size} bytes, remote {_remote_size!r}, "
                 f"list HTTP {_lstatus}) — READY band, retry hoga",
                 self.env), "bucket": bucket, "object_path": object_path,
-                "remote_verified": False, "remote_size": _remote_size}
+                "remote_verified": False, "remote_size": _remote_size,
+                "readback_attempts": _readback_attempts}
         import hashlib as _hl
         _sha = "sha256-" + _hl.sha256(data).hexdigest()
         # Signed URL media_host ke maujood raaste se (7 din — app preview)
@@ -1247,6 +1258,7 @@ class SupabaseState:
                             "object_path": object_path,
                             "remote_verified": True,
                             "remote_size": _remote_size,
+                            "readback_attempts": _readback_attempts,
                             "sha256": _sha, "bytes": size,
                             "note": "signed URL 7 din chalega; remote "
                                     "size read-back mil gaya"}

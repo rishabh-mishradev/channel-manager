@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import generation_jobs
@@ -25,8 +26,11 @@ class ReadBack(unittest.TestCase):
         media_host.supabase_signed_url = lambda *a, **k: {
             "url": "https://x.supabase.co/storage/v1/object/sign/"
                    "media-temp/generation/p1/r.mp4?token=t"}
+        self.sleep = patch("supabase_sync.time.sleep")
+        self.mock_sleep = self.sleep.start()
 
     def tearDown(self):
+        self.sleep.stop()
         media_host.supabase_signed_url = self.orig
 
     def _file(self, td, data=b"x" * 100):
@@ -48,6 +52,28 @@ class ReadBack(unittest.TestCase):
         self.assertEqual(out["remote_size"], 100)
         self.assertTrue(out["sha256"].startswith("sha256-"))
         self.assertIn("url", out)
+
+    def test_readback_visibility_delay_retries_without_reupload(self):
+        calls = {"upload": 0, "list": 0}
+
+        def opener(m, u, h, b):
+            if "/object/list/" in u:
+                calls["list"] += 1
+                if calls["list"] == 1:
+                    return 200, "[]"  # object store propagation delay
+                return 200, json.dumps(
+                    [{"name": "r.mp4", "metadata": {"size": 100}}])
+            if "/storage/v1/object/" in u:
+                calls["upload"] += 1
+            return 200, "{}"
+
+        with tempfile.TemporaryDirectory() as td:
+            out = _client(opener).upload_media(
+                self._file(td), "generation/p1/r.mp4")
+        self.assertTrue(out["remote_verified"])
+        self.assertEqual(out["readback_attempts"], 2)
+        self.assertEqual(calls, {"upload": 1, "list": 2})
+        self.mock_sleep.assert_called_once_with(1)
 
     def test_readback_missing_object_fail_closed(self):
         def opener(m, u, h, b):
