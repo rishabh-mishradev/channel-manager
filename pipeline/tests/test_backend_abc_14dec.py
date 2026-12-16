@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import dynamic_prompt_engine as dpe
@@ -171,7 +172,10 @@ class TestAceSongJob(unittest.TestCase):
             return {"status": status, "error": error or "Space down"}
         return submit
 
-    ENV = {"ACE_ENABLED": "true", "HF_TOKEN": "test-token"}
+    # Tests of the HF official provider must opt in explicitly; legacy auto
+    # is Kaggle-only while ZeroGPU quota is exhausted.
+    ENV = {"ACE_ENABLED": "true", "ACE_ROUTE": "official",
+           "HF_TOKEN": "test-token"}
 
     def test_lyrics_bina_blocked_purana_gaana_nahi(self):
         gj.ACE_SUBMITTERS["official"] = self._fake("official")
@@ -199,34 +203,39 @@ class TestAceSongJob(unittest.TestCase):
         self.assertEqual(payload["duration"], 45)
         self.assertIn("मोहब्बत", payload["lyrics"])
 
-    def test_official_fail_par_fallback(self):
+    def test_official_fail_does_not_trigger_implicit_fallback(self):
         gj.ACE_SUBMITTERS["official"] = self._fake(
             "official", status="error", error="Space queue bhara hai")
         gj.ACE_SUBMITTERS["fallback"] = self._fake("fallback")
         with tempfile.TemporaryDirectory() as td:
             r = gj._run_song({"id": "s3", "lyrics": ["मोहब्बत"]}, td,
-                             dict(self.ENV))
-        self.assertEqual(r["generation_status"], "done")
-        self.assertEqual(r["route"], "ace-step-fallback")
-        self.assertEqual([c[0] for c in self.calls],
-                         ["official", "fallback"])
+                             dict(self.ENV, ACE_ROUTE="official"))
+        self.assertNotEqual(r["generation_status"], "done")
+        self.assertEqual([c[0] for c in self.calls], ["official"])
+        self.assertNotIn("fallback", [c[0] for c in self.calls])
 
-    def test_quota_par_fallback_nahi_kaggle_file(self):
-        gj.ACE_SUBMITTERS["official"] = self._fake(
-            "official", status="error",
-            error="exceeded your ZeroGPU quota")
+    def test_kaggle_quota_wait_never_calls_hf(self):
+        import kaggle_api
+        gj.ACE_SUBMITTERS["official"] = self._fake("official")
         gj.ACE_SUBMITTERS["fallback"] = self._fake("fallback")
+        env = {"ACE_ENABLED": "true", "ACE_ROUTE": "kaggle",
+               "KAGGLE_USERNAME": "testuser", "KAGGLE_KEY": "testkey123",
+               "HF_TOKEN": "must-not-be-used"}
         with tempfile.TemporaryDirectory() as td:
-            r = gj._run_song({"id": "s4", "lyrics": ["मोहब्बत"]}, td,
-                             dict(self.ENV))
+            with patch.object(kaggle_api, "configured", return_value=True), \\
+                 patch.object(kaggle_api, "run_song_job", return_value={
+                     "status": "error",
+                     "error": "Kaggle API: HTTP Error 429: quota rate limit"}):
+                r = gj._run_song({"id": "s4", "lyrics": ["मोहब्बत"]},
+                                 td, env)
             kaggle = os.path.join(td, "ace-kaggle-jobs.json")
             self.assertTrue(os.path.isfile(kaggle))
             jobs = json.load(open(kaggle, encoding="utf-8"))["jobs"]
             self.assertEqual(jobs[0]["id"], "s4")
             self.assertIn("मोहब्बत", jobs[0]["lyrics"])
-        self.assertEqual(r["generation_status"], "WAITING_FOR_FREE_QUOTA")
-        self.assertIn("quota", r["generation_error"])
-        self.assertEqual([c[0] for c in self.calls], ["official"])
+        self.assertEqual(r["generation_status"], "WAITING_FOR_FREE_GPU")
+        self.assertIn("HTTP Error 429", r["generation_error"])
+        self.assertEqual(self.calls, [])
 
     def test_nakli_audio_done_nahi(self):
         def bad_audio(payload, out_dir, env):
@@ -240,9 +249,11 @@ class TestAceSongJob(unittest.TestCase):
             "fallback", status="error", error="down")
         with tempfile.TemporaryDirectory() as td:
             r = gj._run_song({"id": "s5", "lyrics": ["मोहब्बत"]}, td,
-                             dict(self.ENV))
-        # nakli audio done nahi; Kaggle secret na ho toh waiting
-        self.assertEqual(r["generation_status"], "WAITING_FOR_FREE_GPU")
+                             dict(self.ENV, ACE_ROUTE="official"))
+        # HTML bytes may never become audio-ready; no implicit fallback.
+        self.assertNotEqual(r["generation_status"], "done")
+        self.assertEqual(r.get("song_wait_status"), "QA_FAILED")
+        self.assertEqual([c[0] for c in self.calls], ["official"])
 
     def test_ek_raat_ek_gaana_cap(self):
         state = {"noveltyLedger": [], "generation_jobs": [
