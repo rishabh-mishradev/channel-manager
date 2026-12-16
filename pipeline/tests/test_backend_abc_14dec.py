@@ -248,7 +248,15 @@ class TestAceSongJob(unittest.TestCase):
         gj.ACE_SUBMITTERS["fallback"] = self._fake(
             "fallback", status="error", error="down")
         with tempfile.TemporaryDirectory() as td:
-            r = gj._run_song({"id": "s5", "lyrics": ["मोहब्बत"]}, td,
+            # Four approved lyrics lines clear canonical pronunciation
+            # review so this test reaches malformed-audio QA, not the wait gate.
+            lyrics = [
+                "अभी शौक़ के लिए लिखता हूँ",
+                "कभी ज़रूरत बन जाएगी",
+                "आज लफ़्ज़ों में बयान करता हूँ",
+                "कल यही मोहब्बत बन जाएगी",
+            ]
+            r = gj._run_song({"id": "s5", "lyrics": lyrics}, td,
                              dict(self.ENV, ACE_ROUTE="official"))
         # HTML bytes may never become audio-ready; no implicit fallback.
         self.assertNotEqual(r["generation_status"], "done")
