@@ -68,6 +68,12 @@ def _phonetic_fold(w: str) -> str:
     """Hinglish awaaz-milan (song_vocal_quality wala hi niyam)."""
     w = normalize_alignment_text(w).strip()
     w = w.replace("ph", "f").replace("z", "j").replace("v", "w")
+    # aye/aae ek roop: jayegi (roman) aur jaaegee
+    # (jaayegi ka transliteration) ek hi awaaz hai; ye->ya
+    # se pehle, warna jayegi jayagi ban kar kabhi milta
+    # hi nahi tha aur line ki ek-chhoot yahi kha jata tha
+    # (17 Dec live: shabd sahi, alignment ruka).
+    w = w.replace("aye", "ae").replace("aae", "ae")
     w = w.replace("iye", "ie").replace("ye", "ya")
     w = re.sub(r"aa+", "a", w)
     w = re.sub(r"ee+", "i", w)
@@ -158,11 +164,13 @@ def align_reference_lyrics(
     for w in words:
         err = _validate_word(w)
         if err:
-            problems.append(err)
+            # Punct-only (Hindi danda) ya kharab entry lyric
+            # saboot nahi hai — chup-chaap hatao, sahi gaana
+            # is par na ruke. Galat gaana vocal score gate
+            # rokta hai, ye nahi.
             continue
         # Reject observed words with normalized length > 64
         if len(normalize_alignment_text(w["word"])) > _MAX_NORMALIZED_OBSERVED_WORD_LEN:
-            problems.append("observed word too long")
             continue
         clean_words.append(w)
     clean_words.sort(key=lambda x: (x["start"], x["end"]))
@@ -208,7 +216,7 @@ def align_reference_lyrics(
                 # fail nahi — caption asal line hi dikhata hai,
                 # samay mile hue shabdon se banta hai. 2+ chhute
                 # ya chhoti line mein 1 bhi chhute toh fail.
-                if len(tokens) >= 4 and missing_count == 0 and line_hits:
+                if len(tokens) >= 4 and missing_count == 0:
                     missing_count += 1
                     continue
                 missing_in_line = True
@@ -218,6 +226,14 @@ def align_reference_lyrics(
             line_hits.append(found)
             p = found + 1
 
+        # Chhoot wala shabd pehla ho toh bhi line tabhi
+        # chalegi jab aadhe se zyada shabd asal mein mile hon.
+        if missing_count and len(line_hits) * 2 < len(tokens):
+            missing_in_line = True
+            saw_missing = True
+            problems.append(
+                f"line {idx} mein mile shabd bahut kam "
+                f"({len(line_hits)}/{len(tokens)})")
         if missing_in_line or not line_hits:
             out_lines.append(
                 {

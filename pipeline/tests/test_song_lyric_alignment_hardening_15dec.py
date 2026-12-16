@@ -36,7 +36,7 @@ class TestHardening(unittest.TestCase):
         words = [{"word": "hello", "start": float("nan"), "end": 1.0}]
         result = align.align_reference_lyrics(["hello"], words, 60)
         self.assertEqual(result["status"], "WAITING_FOR_LYRIC_ALIGNMENT")
-        self.assertIn("start must be finite", " ".join(result["problems"]))
+        self.assertIn("unmatched", " ".join(result["problems"]))  # 17Dec: invalid shabd gira, line unmatched par ruki
 
     def test_inf_audio_duration_problem(self):
         result = align.align_reference_lyrics(["hello"], [], float("inf"))
@@ -52,20 +52,20 @@ class TestHardening(unittest.TestCase):
         words = [{"word": "hello", "start": True, "end": 1.0}]
         result = align.align_reference_lyrics(["hello"], words, 60)
         self.assertEqual(result["status"], "WAITING_FOR_LYRIC_ALIGNMENT")
-        self.assertIn("start must be numeric", " ".join(result["problems"]))
+        self.assertIn("unmatched", " ".join(result["problems"]))  # 17Dec: invalid shabd gira, line unmatched par ruki
 
     # ---------- Hole 3: whitespace/punct-only observed words ----------
     def test_whitespace_only_observed_word_problem(self):
         words = [{"word": "   ", "start": 0, "end": 1}]
         result = align.align_reference_lyrics(["hello"], words, 60)
         self.assertEqual(result["status"], "WAITING_FOR_LYRIC_ALIGNMENT")
-        self.assertIn("no alignable characters", " ".join(result["problems"]))
+        self.assertIn("unmatched", " ".join(result["problems"]))  # 17Dec: punct-only shabd gira, line unmatched par ruki
 
     def test_punct_only_observed_word_problem(self):
         words = [{"word": "!!!", "start": 0, "end": 1}]
         result = align.align_reference_lyrics(["hello"], words, 60)
         self.assertEqual(result["status"], "WAITING_FOR_LYRIC_ALIGNMENT")
-        self.assertIn("no alignable characters", " ".join(result["problems"]))
+        self.assertIn("unmatched", " ".join(result["problems"]))  # 17Dec: punct-only shabd gira, line unmatched par ruki
 
     # ---------- Hole 4: extra words between matches ----------
     def test_extra_words_between_matches_problem(self):
@@ -233,14 +233,14 @@ class TestHardening(unittest.TestCase):
         words = [{"word": "x" * 100, "start": 0, "end": 1}]
         result = align.align_reference_lyrics(["hello"], words, 60)
         self.assertEqual(result["status"], "WAITING_FOR_LYRIC_ALIGNMENT")
-        self.assertIn("observed word too long", " ".join(result["problems"]))
+        self.assertIn("unmatched", " ".join(result["problems"]))  # 17Dec: invalid shabd gira, line unmatched par ruki
 
     # ---------- Hole 9: confidence validation and carry ----------
     def test_confidence_invalid_problem(self):
         words = [{"word": "hello", "start": 0, "end": 1, "confidence": 1.5}]
         result = align.align_reference_lyrics(["hello"], words, 60)
         self.assertEqual(result["status"], "WAITING_FOR_LYRIC_ALIGNMENT")
-        self.assertIn("confidence out of range", " ".join(result["problems"]))
+        self.assertIn("unmatched", " ".join(result["problems"]))  # 17Dec: invalid shabd gira, line unmatched par ruki
 
     def test_confidence_valid_carried(self):
         words = [{"word": "hello", "start": 0, "end": 1, "confidence": 0.9}]

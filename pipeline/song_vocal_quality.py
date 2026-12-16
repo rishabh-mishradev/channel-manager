@@ -285,6 +285,12 @@ def _phonetic_fold(w: str) -> str:
     kabhi nahi badalta."""
     w = _normalize_word(w)
     w = w.replace("ph", "f").replace("z", "j").replace("v", "w")
+    # aye/aae ek roop: jayegi (roman) aur jaaegee
+    # (jaayegi ka transliteration) ek hi awaaz hai; ye->ya
+    # se pehle, warna jayegi jayagi ban kar kabhi milta
+    # hi nahi tha aur line ki ek-chhoot yahi kha jata tha
+    # (17 Dec live: shabd sahi, alignment ruka).
+    w = w.replace("aye", "ae").replace("aae", "ae")
     w = w.replace("iye", "ie").replace("ye", "ya")
     w = re.sub(r"aa+", "a", w)
     w = re.sub(r"ee+", "i", w)
