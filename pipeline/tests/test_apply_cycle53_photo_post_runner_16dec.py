@@ -41,7 +41,7 @@ def fake_image_ok(item, out_dir, env):
         for y in range(0, 1100, 30):
             img.paste(((x * 7) % 200, (y * 5) % 200, 120), (x, y, x + 15, y + 15))
     img.save(p, "JPEG")
-    return gj._done(p, "src.jpg", {"route": "fake"})
+    return gj._done(p, "src.jpg", {"route": "cloudflare"})
 
 
 def fake_image_fail(item, out_dir, env):
@@ -80,6 +80,10 @@ with tempfile.TemporaryDirectory() as td:
     item["title"] = "Title caption"
     r = gj._run_photo_post(item, td, {})
     chk("title fallback done", r["generation_status"] == "done", r)
+    chk("photo source route mandatory and exact",
+        r.get("image_route") == "cloudflare", r)
+    chk("photo caption is the rendered title fallback",
+        r.get("photo_caption") == "Title caption", r)
     chk("novelty_hash done mein",
         isinstance(r.get("novelty_hash"), str)
         and len(r["novelty_hash"]) == 64, r)
