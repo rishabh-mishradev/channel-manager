@@ -461,7 +461,14 @@ def kernel_status_detail(env, opener=None, version=None):
                     _rpc_payload(env, version=version), opener=opener)
     if not isinstance(out, dict):
         raise RuntimeError("Kaggle status response dict nahi hai")
+    detail = ""
+    for key in ("failureMessage", "failure_message", "message", "error"):
+        val = out.get(key)
+        if isinstance(val, str) and val.strip():
+            detail = _redact(_cap_text(val.strip(), 500), env)
+            break
     raw_status = out.get("status")
+    inferred_default = False
     if isinstance(raw_status, bool):
         status = ""
     elif isinstance(raw_status, int):
@@ -474,18 +481,23 @@ def kernel_status_detail(env, opener=None, version=None):
         # Enum naam kabhi KernelWorkerStatus.COMPLETE roop mein
         status = status.rsplit(".", 1)[-1]
     if not status:
-        raise RuntimeError("Kaggle status response khaali hai")
+        # Proto3 JSON default value gayab kar deta hai: QUEUED=0
+        # aur failureMessage="" ho toh poora response {} aata hai
+        # (16 Dec live: push versionNumber=9 success, phir status
+        # response khaali — code ne fail maan liya, gaana wahi
+        # ruk gaya). Khaali status = QUEUED, poll jaari rakho;
+        # poll budget hi seema hai, alag cap nahi — asal QUEUED
+        # GPU intezaar mein lamba chal sakta hai, cap lagaya toh
+        # wahi dhoka phir hoga. failureMessage akela aaye toh
+        # woh asal fail hai, queued nahi.
+        inferred_default = True
+        status = "error" if detail else "queued"
     if status not in _KNOWN_STATUSES:
         raise RuntimeError(f"unknown Kaggle status: {_cap_text(status)}")
     if status == "cancel_acknowledged":
         status = "cancelled"
-    detail = ""
-    for key in ("failureMessage", "failure_message", "message", "error"):
-        val = out.get(key)
-        if isinstance(val, str) and val.strip():
-            detail = _redact(_cap_text(val.strip(), 500), env)
-            break
-    return {"status": status, "detail": detail}
+    return {"status": status, "detail": detail,
+            "inferred_default": inferred_default}
 
 
 def kernel_status(env, opener=None, version=None):
@@ -1098,6 +1110,8 @@ def check_existing_kernel_output(job_id, out_dir, env=None, opener=None,
             status, detail = info["status"], info["detail"]
             line = (f"[kaggle] existing job={job_id} status={status} "
                     f"waited={waited:.0f}s/{max_seconds:.0f}s")
+            if info.get("inferred_default"):
+                line += " (khaali response = proto default QUEUED)"
             if detail:
                 line += f" detail={detail}"
             print(line, flush=True)
@@ -1266,6 +1280,8 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
             # dikhe, session atka hai ya chal raha hai saaf pata chale.
             line = (f"[kaggle] job={job_id} status={status} "
                     f"waited={waited:.0f}s/{max_seconds:.0f}s")
+            if info.get("inferred_default"):
+                line += " (khaali response = proto default QUEUED)"
             if detail:
                 line += f" detail={detail}"
             print(line, flush=True)
