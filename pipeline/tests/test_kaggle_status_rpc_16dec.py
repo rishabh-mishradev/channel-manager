@@ -105,6 +105,28 @@ class TestStatusRpc(unittest.TestCase):
         self.assertTrue(urls[1].startswith(
             "https://api.kaggle.com/v1/kernels.KernelsApiService/"))
 
+    def test_proto3_omitted_zero_status_means_queued(self):
+        # Live Kaggle proto3 JSON omits enum zero (QUEUED), and can
+        # legitimately return {} immediately after a successful push.
+        def opener(req, **kw):
+            return MockResponse(b"{}")
+
+        info = ka.kernel_status_detail(dict(ENV), opener=opener, version=9)
+        self.assertEqual(info["status"], "queued")
+        self.assertEqual(info["detail"], "")
+        self.assertTrue(info["inferred_default"])
+
+    def test_failure_message_without_status_is_not_queued(self):
+        def opener(req, **kw):
+            return MockResponse(json.dumps({
+                "failureMessage": "GPU initialization failed"
+            }).encode())
+
+        info = ka.kernel_status_detail(dict(ENV), opener=opener, version=9)
+        self.assertEqual(info["status"], "error")
+        self.assertEqual(info["detail"], "GPU initialization failed")
+        self.assertTrue(info["inferred_default"])
+
     def test_old_get_status_path_band(self):
         with self.assertRaises(RuntimeError):
             ka._call(dict(ENV), "GET",
