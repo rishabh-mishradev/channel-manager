@@ -75,7 +75,12 @@ class TestHardening(unittest.TestCase):
         words.append({"word": "world", "start": 52, "end": 53})
         result = align.align_reference_lyrics(["hello world"], words, 60)
         self.assertEqual(result["status"], "WAITING_FOR_LYRIC_ALIGNMENT")
-        self.assertTrue(any("too many skipped words" in p for p in result["problems"]))
+        # 17Dec: talaash seemit window mein hai — 50 junk ke baad
+        # wala world line ka match nahi banta, line 2/3 se kam par
+        # WAITING rehti hai (pehle skipped-words problem aata tha).
+        self.assertTrue(any("mile shabd bahut kam" in p or
+                            "too many skipped words" in p
+                            for p in result["problems"]))
 
     def test_line_span_too_long_problem(self):
         words = [

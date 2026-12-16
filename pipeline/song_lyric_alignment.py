@@ -289,13 +289,24 @@ def align_reference_lyrics(
         line_hits = []
         missing_in_line = False
         missing_count = 0
+        missing_tokens = []
         _ti = 0
         while _ti < len(tokens):
             tok = tokens[_ti]
             found = None
             _consume_tok = 1
             _consume_obs = 1
-            for j in range(p, len(clean_words)):
+            # Talaash seemit window mein: shuruaat garbled ho toh
+            # shabd bahut aage ki repeat/chorus se uthakar poori
+            # chain derail na kare (17 Dec live jad). Window se
+            # aage ka match is line ka nahi — shabd missing gina
+            # jayega, aage ke shabd apni jagah milenge.
+            # Window baaki shabdon ke hisaab se: aam shabd (ban/ke)
+            # line mein gayab ho toh agli line wala wahi shabd
+            # uthakar chain derail na kare.
+            _window_end = min(len(clean_words),
+                              p + (len(tokens) - _ti) + 6)
+            for j in range(p, _window_end):
                 _obs = clean_words[j].get("word", "")
                 _obs2 = (clean_words[j + 1].get("word", "")
                          if j + 1 < len(clean_words) else "")
@@ -317,30 +328,41 @@ def align_reference_lyrics(
                     found, _consume_tok, _consume_obs = j, 2, 2
                     break
             if found is None:
-                # Ek shabd Whisper se chhut jaye toh poori line
-                # fail nahi — caption asal line hi dikhata hai,
-                # samay mile hue shabdon se banta hai. 2+ chhute
-                # ya chhoti line mein 1 bhi chhute toh fail.
-                if len(tokens) >= 4 and missing_count == 0:
-                    missing_count += 1
-                    _ti += 1
-                    continue
-                missing_in_line = True
-                saw_missing = True
-                problems.append(f"unmatched expected word: {tok} (line {idx})")
-                break
+                # Shabd na mile toh wahi break mat karo: gaane ki
+                # shuruaat ke chhote shabd (abhi/liye jaise) ACE
+                # intro ke neeche dab jaate hain ya Whisper chhod
+                # deta hai, baaki line sahi hoti hai — break karne
+                # se mile hue shabd bhi ginne se reh jaate the aur
+                # vocal score 0.90 hone par bhi jaanch ruk jaati
+                # thi (17 Dec live jad, run #35-37). Missing gino,
+                # aage ke shabd dhoondhte raho; line ka faisla
+                # aakhir mein 2/3 mile-shabd niyam se hoga.
+                missing_count += 1
+                missing_tokens.append(tok)
+                _ti += 1
+                continue
             line_hits.extend(range(found, found + _consume_obs))
             p = found + _consume_obs
             _ti += _consume_tok
 
-        # Chhoot wala shabd pehla ho toh bhi line tabhi
-        # chalegi jab aadhe se zyada shabd asal mein mile hon.
-        if missing_count and len(line_hits) * 2 < len(tokens):
+        # Line tabhi chalegi jab kam se kam 2/3 shabd asal mein
+        # mile hon (6 shabd line mein 2 chhoot chalegi, 4 milein
+        # toh pass; 4 shabd line mein 1 chhoot). Isse kam mile
+        # toh line asal mein gayi hi nahi — WAITING, galat gaana
+        # vocal score 0.85 gate ke saath yahan bhi rukta hai.
+        # line_hits observed shabdon ki ginati hai; jude shabd
+        # (banjayegi) mein 1 observed = 2 expected, isliye mile
+        # expected shabd = tokens - missing_count se naapo.
+        _matched_tokens = len(tokens) - missing_count
+        if _matched_tokens * 3 < len(tokens) * 2:
             missing_in_line = True
             saw_missing = True
             problems.append(
                 f"line {idx} mein mile shabd bahut kam "
-                f"({len(line_hits)}/{len(tokens)})")
+                f"({_matched_tokens}/{len(tokens)})")
+            for _mt in missing_tokens:
+                problems.append(
+                    f"unmatched expected word: {_mt} (line {idx})")
         if missing_in_line or not line_hits:
             out_lines.append(
                 {
