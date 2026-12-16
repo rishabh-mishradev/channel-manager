@@ -1,5 +1,5 @@
-"""15 Dec faisle: FrameWala, 6/platform alag, Kaggle pehle HF backup,
-Chotu Worker. Network bilkul nahi."""
+"""Current runtime invariants: FrameWala cadence, Kaggle-only song route,
+Chotu Worker. Offline assertions; every test is invoked below."""
 import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import channel_manifest as cm
@@ -18,13 +18,27 @@ def test_framewala_quota():
     # posting taala waisa hi band
     assert not cm.posting_allowed("2026-12-15", {"POSTING_ENABLED": "true"})[0]
 
-def test_kaggle_pehle_hf_backup():
+def test_kaggle_only_until_zero_gpu_reset():
+    # Provider preference is retained for a future verified quota reset,
+    # but the active manifest and runtime default expose Kaggle only.
     assert song_factory.SONG_PROVIDER_ORDER == (
         "kaggle", "hf_official", "hf_fallback_spaces")
-    assert cm.MANIFEST["quota"]["song"] == ["kaggle", "hf_zerogpu"]
+    assert cm.MANIFEST["quota"]["song"] == ["kaggle"]
     src = open(os.path.join(ROOT, "pipeline/generation_jobs.py"),
                encoding="utf-8").read()
-    assert src.index("_try_kaggle()") < src.index('order = [n for n in ("official"')
+    assert 'or "kaggle").strip().lower()' in src
+    assert 'if route == "auto":\n        route = "kaggle"' in src
+    assert '"kaggle": route == "kaggle"' in src
+    assert '"hf_official": hf_ok and route == "official"' in src
+    # The scheduled and manual workflow cannot spend HF ZeroGPU quota.
+    nightly = open(os.path.join(ROOT, ".github/workflows/nightly.yml"),
+                   encoding="utf-8").read()
+    assert 'ACE_ROUTE: "kaggle"' in nightly
+    manual = open(os.path.join(ROOT, ".github/workflows/ace-song.yml"),
+                  encoding="utf-8").read()
+    assert 'default: "kaggle"' in manual
+    assert 'options: ["kaggle"]' in manual
+    assert ("HF_TOKEN: " + "${{ secrets.HF_TOKEN }}") not in manual
 
 def test_chotu_worker():
     w = open(os.path.join(ROOT, "worker/chotu-worker.js"), encoding="utf-8").read()
@@ -36,3 +50,14 @@ def test_chotu_worker():
     app = open(os.path.join(ROOT, "app.js"), encoding="utf-8").read()
     assert "NVIDIA Nemotron → Groq → Gemini" in app
     assert "Authorization" in app
+
+
+def main():
+    test_framewala_quota()
+    test_kaggle_only_until_zero_gpu_reset()
+    test_chotu_worker()
+    print("faisle-15dec: 3/3 PASS")
+
+
+if __name__ == "__main__":
+    main()
