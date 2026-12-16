@@ -53,6 +53,7 @@ def main():
     item = {"title": TITLE, "lyrics": LYR, "script": LYR,
             "hook_line": TITLE, "topic": TITLE,
             "generation_kind": "song_reel",
+            "kind": "song_master",
             "post_id": "snap-song-2026-W51", "caption": ""}
     res = ni.reserve_before_generation(
         state, item, "snap", "snap-song-2026-W51", NOW)
@@ -82,7 +83,13 @@ def main():
     assert gj._photo_caption_lines(
         {"title": TITLE, "lyrics": " | ".join(LYR_LINES)}) == LYR_LINES
     assert gj._photo_caption_lines(
-        {"title": TITLE, "script": LYR}) == LYR_LINES
+        {"title": TITLE, "script": LYR,
+         "kind": "song_master"}) == LYR_LINES
+    assert gj._photo_caption_lines(
+        {"title": TITLE, "script": LYR,
+         "kind": "photo_post"}) == []
+    assert gj._photo_caption_lines(
+        {"title": TITLE, "lyrics_record": LYR_LINES}) == LYR_LINES
     assert gj._photo_caption_lines({"title": TITLE}) == []
 
     # 3. Chotu evidence mein stuck job wajah + worker prompt
