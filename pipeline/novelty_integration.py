@@ -633,8 +633,32 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
     _same_post_jobs = [str(job_id)]
     if master_id:
         _same_post_jobs.append(str(master_id))
-    # Never exclude a prior master merely because post_id matches.
-    # Derivative kinds are filtered explicitly inside near_duplicate_check.
+    # Resolve a legacy ledger row's post_id through generation_jobs/posts.
+    # Exclude it only for a real master<->visual derivative pair on the
+    # same post, or the exact legacy stable-id resume (job_id == post_id).
+    # A fresh same-kind job such as j2 on post p1 is never excluded.
+    _legacy_stable_resume = bool(_item_post and str(job_id) == _item_post)
+    try:
+        try:
+            from novelty_registry import (
+                _entry_post_id as _ledger_post_id,
+                _is_cross_kind_derivative as _cross_kind_derivative)
+        except ImportError:
+            from .novelty_registry import (
+                _entry_post_id as _ledger_post_id,
+                _is_cross_kind_derivative as _cross_kind_derivative)
+        for _entry in state.get("noveltyLedger") or []:
+            if (isinstance(_entry, dict)
+                    and _entry.get("channel") == channel
+                    and _entry.get("job_id")
+                    and _ledger_post_id(state, _entry) == _item_post
+                    and (_cross_kind_derivative(
+                            _candidate_kind, _entry.get("kind"))
+                         or _legacy_stable_resume)):
+                _same_post_jobs.append(str(_entry["job_id"]))
+    except Exception:
+        # Do not broaden exclusions if legacy identity cannot be resolved.
+        pass
     nd = {"allowed": True} if _self_match else near_duplicate_check(
         cand, state, channel, exclude_job_ids=tuple(_same_post_jobs))
     if not nd.get("allowed", False):
