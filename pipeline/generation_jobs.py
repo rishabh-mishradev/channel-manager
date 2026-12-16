@@ -278,6 +278,46 @@ def _verify_song_vocals(audio_path, lines, env, audio_report=None):
             except Exception:
                 _score = None
             captured["lyric_score_unprompted"] = _score
+            captured["transcript_words"] = len(_words)
+            captured["transcript_snippet"] = " ".join(
+                str(w.get("word") or "") for w in _words[:12])[:200]
+            captured["whisper_language"] = _env.get("WHISPER_LANGUAGE")
+            # Score bahut kam (<0.35) aur pehli bhasha en thi:
+            # gaana Hindi mein gaya hai (ACE vocal_language=hi),
+            # en zabardasti par transcript angrezi bakwaas banta
+            # hai aur score 0/21 aata hai (17 Dec live jad).
+            # Dusri koshish language=hi bina prompt — Devanagari
+            # transcript ka roman milan ab hota hai. Prompt yahan
+            # bhi nahi, instrumental jhootha pass na ho.
+            if isinstance(_score, (int, float)) and _score < 0.35 \
+                    and _env.get("WHISPER_LANGUAGE") != "hi":
+                _env_hi = dict(_env)
+                _env_hi["WHISPER_LANGUAGE"] = "hi"
+                _env_hi.pop("WHISPER_PROMPT", None)
+                try:
+                    import whisper_captions as _wc_hi
+                    _tr_hi = _wc_hi.transcribe_words(path, env=_env_hi)
+                except Exception:
+                    _tr_hi = None
+                if isinstance(_tr_hi, dict) and \
+                        isinstance(_tr_hi.get("words"), list) and \
+                        _tr_hi["words"]:
+                    try:
+                        _score_hi = _lm(list(lines),
+                                        _tr_hi["words"]).get("score")
+                    except Exception:
+                        _score_hi = None
+                    captured["lyric_score_hindi"] = _score_hi
+                    if isinstance(_score_hi, (int, float)) and \
+                            _score_hi > _score:
+                        tr = _tr_hi
+                        _score = _score_hi
+                        captured["transcript_words"] = len(
+                            _tr_hi["words"])
+                        captured["transcript_snippet"] = " ".join(
+                            str(w.get("word") or "")
+                            for w in _tr_hi["words"][:12])[:200]
+                        captured["whisper_language"] = "hi"
             if isinstance(_score, (int, float)) and \
                     0.35 <= _score < 0.85:
                 _env2 = dict(_env)
@@ -319,6 +359,13 @@ def _verify_song_vocals(audio_path, lines, env, audio_report=None):
         return {**fail, "status": "QA_FAILED", "vocal_report": vocal,
                 "reason": reasons or "vocal reject"}
     if vstatus != "VOCAL_OK":
+        # Transcript ka tukda wajah mein — agli baar jad andhere
+        # mein na dhundhni pade (khaali/bakwaas/Devanagari saaf
+        # dikhega). Gaane ke apne shabd hain, personal nahi.
+        _snip = captured.get("transcript_snippet")
+        if _snip:
+            reasons = (reasons + f" | transcript[{captured.get('whisper_language')},"
+                       f"{captured.get('transcript_words')} shabd]: {_snip}")[:600]
         return {**fail, "status": "WAITING_FOR_VOCAL_REVIEW",
                 "vocal_report": vocal,
                 "reason": reasons or "vocal review baaki hai"}

@@ -35,6 +35,11 @@ def normalize_alignment_text(text: str) -> str:
     """Normalize text for comparison only (keeps author spelling untouched)."""
     if not isinstance(text, str):
         return ""
+    try:
+        from song_vocal_quality import devanagari_to_roman
+        text = devanagari_to_roman(text)
+    except Exception:
+        pass
     text = unicodedata.normalize("NFKC", text).lower()
     out = []
     for ch in text:
@@ -63,10 +68,18 @@ def _phonetic_fold(w: str) -> str:
     """Hinglish awaaz-milan (song_vocal_quality wala hi niyam)."""
     w = normalize_alignment_text(w).strip()
     w = w.replace("ph", "f").replace("z", "j").replace("v", "w")
+    w = w.replace("iye", "ie").replace("ye", "ya")
     w = re.sub(r"aa+", "a", w)
     w = re.sub(r"ee+", "i", w)
     w = re.sub(r"oo+", "u", w)
     w = re.sub(r"(.)\1+", r"\1", w)
+    # beech wala schwa girao: likhataa/likhta, karataa/karta
+    # ek roop (Devanagari transliteration mein schwa zyada aata hai)
+    w = re.sub(r"([bcdfghjklmnpqrstvwxz])a(?=[bcdfghjklmnpqrstvwxz])",
+               r"\1", w)
+    w = w.replace("ein", "en")
+    if len(w) > 2 and w.endswith("n"):
+        w = w[:-1]  # hoon/hu, mein/men ek roop
     if len(w) > 3 and w.endswith("h"):
         w = w[:-1]
     return w

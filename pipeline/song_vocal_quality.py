@@ -190,8 +190,91 @@ def _analyze_pitch(samples: array.array) -> Dict[str, Any]:
     }
 
 
+_DEV_CONS = {
+    "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "ng",
+    "च": "ch", "छ": "chh", "ज": "j", "झ": "jh", "ञ": "ny",
+    "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n",
+    "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n",
+    "प": "p", "फ": "f", "ब": "b", "भ": "bh", "म": "m",
+    "य": "y", "र": "r", "ल": "l", "व": "w", "श": "sh",
+    "ष": "sh", "स": "s", "ह": "h", "ड़": "d", "ढ़": "dh",
+    "क़": "q", "ख़": "kh", "ग़": "g", "ज़": "j", "फ़": "f",
+}
+_DEV_VOWEL = {
+    "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u",
+    "ऊ": "oo", "ऋ": "ri", "ए": "e", "ऐ": "ai", "ओ": "o",
+    "औ": "au",
+}
+_DEV_MATRA = {
+    "ा": "aa", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo",
+    "ृ": "ri", "े": "e", "ै": "ai", "ो": "o", "ौ": "au",
+    "ं": "n", "ँ": "n", "ः": "h",
+}
+_VIRAMA = "्"
+_NUKTA = "़"
+
+
+def devanagari_to_roman(text: str) -> str:
+    """Devanagari transcript -> roman, sirf milan ke liye.
+    Whisper language=hi par transcript Devanagari aata hai aur
+    lyrics roman Hinglish hain — bina iske sahi gaana bhi 0/21
+    score lata tha (17 Dec live jad). Schwa niyam: consonant ke
+    baad matra na ho toh 'a', shabd ke aakhir wala schwa girta
+    hai (likhta -> likhtaa nahi, mohabbat -> mohabbat)."""
+    text = unicodedata.normalize("NFC", str(text))
+    if not any("\u0900" <= c <= "\u097f" for c in text):
+        return text
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        pair = text[i:i + 2]
+        if pair in _DEV_CONS and len(pair) == 2 and pair[1] == _NUKTA:
+            cons, i = _DEV_CONS[pair], i + 2
+        elif ch in _DEV_CONS:
+            cons, i = _DEV_CONS[ch], i + 1
+            if i < n and text[i] == _NUKTA:
+                i += 1
+        else:
+            cons = None
+        if cons is not None:
+            if i < n and text[i] == _VIRAMA:
+                out.append(cons)
+                i += 1
+            elif i < n and text[i] in _DEV_MATRA:
+                out.append(cons + _DEV_MATRA[text[i]])
+                i += 1
+                while i < n and text[i] in ("ं", "ँ", "ः"):
+                    out.append(_DEV_MATRA[text[i]])
+                    i += 1
+            else:
+                # schwa: aage consonant/vowel ho toh 'a', shabd
+                # khatm ho raha ho toh gira do
+                nxt = text[i] if i < n else ""
+                if nxt and not nxt.isspace():
+                    out.append(cons + "a")
+                else:
+                    out.append(cons)
+            continue
+        if ch in _DEV_VOWEL:
+            out.append(_DEV_VOWEL[ch])
+            i += 1
+            while i < n and text[i] in ("ं", "ँ", "ः"):
+                out.append(_DEV_MATRA[text[i]])
+                i += 1
+            continue
+        if ch in _DEV_MATRA:
+            out.append(_DEV_MATRA[ch])
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _normalize_word(w: str) -> str:
-    w = unicodedata.normalize("NFKC", str(w)).lower()
+    w = devanagari_to_roman(str(w))
+    w = unicodedata.normalize("NFKC", w).lower()
     return "".join(ch for ch in w if ch.isalnum() or ch.isspace()).strip()
 
 
@@ -202,10 +285,18 @@ def _phonetic_fold(w: str) -> str:
     kabhi nahi badalta."""
     w = _normalize_word(w)
     w = w.replace("ph", "f").replace("z", "j").replace("v", "w")
+    w = w.replace("iye", "ie").replace("ye", "ya")
     w = re.sub(r"aa+", "a", w)
     w = re.sub(r"ee+", "i", w)
     w = re.sub(r"oo+", "u", w)
-    w = re.sub(r"(.)\1+", r"\1", w)  # double letter -> ek
+    w = re.sub(r"(.)\1+", r"\1", w)
+    # beech wala schwa girao: likhataa/likhta, karataa/karta
+    # ek roop (Devanagari transliteration mein schwa zyada aata hai)
+    w = re.sub(r"([bcdfghjklmnpqrstvwxz])a(?=[bcdfghjklmnpqrstvwxz])",
+               r"\1", w)
+    w = w.replace("ein", "en")
+    if len(w) > 2 and w.endswith("n"):
+        w = w[:-1]  # hoon/hu, mein/men ek roop  # double letter -> ek
     if len(w) > 3 and w.endswith("h"):
         w = w[:-1]
     return w
