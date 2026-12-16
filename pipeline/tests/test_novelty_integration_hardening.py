@@ -50,7 +50,7 @@ class T(unittest.TestCase):
         script = "yeh nayi kahani raat ke baad subah tak chalegi"
         item = {
             "id": "snap-song-2026-W51",
-            "post_id": "snap-song-2026-W51",
+            # Old persisted song jobs may only have their stable id.
             "channel": "snap",
             "generation_kind": "song_reel",
             "reel_kind": "song",
