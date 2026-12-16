@@ -34,8 +34,19 @@ def ready_state(kind):
 st = ready_state("photo_post")
 ss.apply_job_result(st, "p1", {"generation_status": "done",
                                "kind": "photo_post",
-                               "media_url": "https://example.com/a.jpg"})
+                               "media_url": "https://example.com/a.jpg",
+                               "media_sha256": "sha256-" + "b" * 64,
+                               "media_bytes": 321,
+                               "remote_verified": True,
+                               "approval_pending": {"status": "pending"}})
 chk("photo_post done -> READY", st["posts"][0]["status"] == "READY", st)
+# Bina exact SHA/bytes/remote read-back proof ke photo bhi READY nahi.
+st = ready_state("photo_post")
+ss.apply_job_result(st, "p1", {"generation_status": "done",
+                               "kind": "photo_post",
+                               "media_url": "https://example.com/a.jpg"})
+chk("photo_post missing proof READY nahi",
+    st["posts"][0]["status"] != "READY", st)
 
 # thumbnail done + media_url -> READY nahi
 st = ready_state("thumbnail")
