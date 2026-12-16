@@ -128,7 +128,11 @@ with tempfile.TemporaryDirectory() as d:
                                     "duration": 4}
         item = {"id": "s1", "channel": "snap",
                 "lyrics": "\n".join("मोहब्बत" for i in range(50))}
-        res = gj._run_song(item, d, {"HF_TOKEN": "test-only"})
+        # This test intentionally exercises the explicit HF official route;
+        # the default/legacy auto route is Kaggle-only.
+        res = gj._run_song(item, d, {"HF_TOKEN": "test-only",
+                                     "ACE_ENABLED": "true",
+                                     "ACE_ROUTE": "official"})
         check("run_song silent blocked no fallback",
               res["generation_status"] == "blocked"
               and calls == ["official"])
