@@ -560,6 +560,40 @@ test("Hindi sawal kaam karta hai", async () => {
 });
 
 
+test("Chotu hard questions get pointwise evidence-first instructions", async () => {
+  const env = makeEnv();
+  const calls = setupMock(async (entry) => {
+    if (entry.url.includes("/auth/v1/user")) return jsonResponse(defaultSupabaseUser(env.CHOTU_OWNER_EMAIL));
+    if (entry.url.includes("groq.com")) return jsonResponse(groqOk("Point-wise jawab"));
+    return new Response(null, { status: 404 });
+  });
+  const req = makeRequest({
+    headers: { Authorization: "Bearer token" },
+    body: JSON.stringify({
+      question: "Mera MP4 Approval mein kyun nahi aaya?",
+      evidence: {
+        stuckJobs: [{ id: "snap-song-2026-W51", channel: "snap",
+          generation_status: "blocked",
+          generation_error: "Kaggle API: HTTP Error 403: Forbidden",
+          artifact: "ace-kaggle-jobs.json" }],
+        generationByStatus: { blocked: 1 },
+      },
+    }),
+  });
+  const res = await worker.fetch(req, env);
+  assert.equal(res.status, 200);
+  const groq = calls.find(c => c.url.includes("groq.com"));
+  const prompt = getOpenAICompatPrompt(groq);
+  assert.ok(prompt.includes("1) Seedha nateeja"));
+  assert.ok(prompt.includes("2) Saboot/logic"));
+  assert.ok(prompt.includes("3) Agle kadam"));
+  assert.ok(prompt.includes("actual job id"));
+  assert.ok(prompt.includes("HTTP Error 403"));
+  assert.ok(prompt.includes("Thumbnail, seed, prompt"));
+  assert.ok(prompt.includes("Publishing 17 December 2026 IST se pehle band hai"));
+  assert.ok(prompt.includes("explicit final OK"));
+});
+
 // ---------- batch22 apply-lane extra kinare ----------
 test("evidence password plain value -> REDACTED", async () => {
   const env = makeEnv();

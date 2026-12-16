@@ -3,8 +3,8 @@
 # Posting ismein hai hi nahi — audio sirf artifact mein milega.
 # Chalane ka ek kadam: GitHub repo > Actions > ace-song > Run workflow,
 # phir run ke neeche "ace-song" artifact download karo.
-# Faisla 15 Dec 2026: Kaggle pehle (primary), HuggingFace backup.
-# auto = Kaggle fail/na ho toh HF official, phir HF fallback Spaces.
+# Default route Kaggle-only while HF ZeroGPU quota is exhausted.
+# HF routes remain explicit manual choices; never used by default.
 #
 # Hardening (15 Dec 2026):
 # - Lyrics cap: max 40 lines, 8000 total chars — early fail, payload banne se pehle.
@@ -36,11 +36,11 @@ on:
         required: false
         default: ""
       route:
-        description: "auto = Kaggle pehle, HF backup; kaggle/official/fallback = sirf wahi"
+        description: "Kaggle-only. Hugging Face ZeroGPU route is disabled."
         required: false
-        default: "auto"
+        default: "kaggle"
         type: choice
-        options: ["auto", "kaggle", "official", "fallback"]
+        options: ["kaggle"]
 # Ek samay par ek hi run — do run saath chale toh quota dugna jalta hai.
 concurrency:
   group: ace-song
@@ -70,33 +70,25 @@ jobs:
         run: rm -rf output/ace_step_test
       - name: Secret jaanch (value kabhi print nahi)
         env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
         run: |
           if [ -z "$KAGGLE_USERNAME" ] || [ -z "$KAGGLE_KEY" ]; then
-            echo "::warning::Kaggle secret khaali hai — HF backup chalega"
-          else
-            echo "Kaggle secret maujood hai (value nahi dikhayi) — primary chalega"
-          fi
-          if [ -z "$HF_TOKEN" ]; then
-            echo "::warning::HF_TOKEN khaali hai — HF backup band rahega"
-          fi
-          if { [ -z "$KAGGLE_USERNAME" ] || [ -z "$KAGGLE_KEY" ]; } && [ -z "$HF_TOKEN" ]; then
-            echo "::error::Kaggle aur HF dono secret khaali hain — gaana nahi banega"
+            echo "::error::Kaggle credentials missing — HF fallback disabled; no MP3 can be produced"
             exit 1
           fi
+          echo "Kaggle credentials present (value nahi dikhayi); HF ZeroGPU is disabled"
       - name: ACE-Step generation (Rishabh ke lyrics, recipe pakki)
         env:
           ACE_ENABLED: "true"
-          # HF budget 1200s (20 min) — Kaggle 2400 + HF 1200 + fallback 600 = 4200s <= 4500s job
+          # Kaggle-only mode; no HF/ZeroGPU budget or fallback.
           ACE_TIMEOUT: "1200"
           ACE_LYRICS: ${{ inputs.lyrics }}
           ACE_BPM: ${{ inputs.bpm }}
           ACE_DURATION: ${{ inputs.duration }}
           ACE_STYLE: ${{ inputs.style }}
           ACE_ROUTE: ${{ inputs.route }}
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          KAGGLE_POLL_MAX_SECONDS: "2400"
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
         run: |
@@ -175,7 +167,9 @@ jobs:
                   sys.exit(1)
 
           payload = rf.ace_payload(rf.current_lyrics(allow_legacy_sample=True))
-          route = os.environ.get("ACE_ROUTE") or "auto"
+          route = os.environ.get("ACE_ROUTE") or "kaggle"
+          if route != "kaggle":
+              raise SystemExit("HF ZeroGPU routes are disabled; select Kaggle only")
           job = None
 
           # --- Timeout budget (sab hisaab seconds mein) ---
@@ -243,6 +237,11 @@ jobs:
                       FALLBACK_BUDGET, "fallback-spaces")
                   if not isinstance(job, dict):
                       job = {"status": "error", "space": "fallback-spaces", "error": str(job)}
+              elif job is None and route == "kaggle":
+                  # Fail closed even if Kaggle returned an unexpected shape.
+                  # This branch must never fall through to HF ZeroGPU.
+                  job = {"status": "error", "space": "kaggle-primary",
+                         "error": "Kaggle returned no result; HF ZeroGPU disabled"}
               elif job is None:
                   job = guarded_call(
                       lambda: rf.ace_submit(payload, "output/ace_step_test"),

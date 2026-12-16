@@ -140,6 +140,23 @@ def test_concurrency_group():
     assert wf["concurrency"]["group"] == "ace-song"
     assert wf["concurrency"]["cancel-in-progress"] is False
 
+def test_default_route_is_kaggle_only():
+    wf = load_workflow()
+    inputs = wf["on"]["workflow_dispatch"]["inputs"]
+    route = inputs["route"]
+    assert route["default"] == "kaggle"
+    assert route["options"] == ["kaggle"]
+    raw = raw_workflow()
+    assert 'route != "kaggle"' in raw
+    assert "HF ZeroGPU routes are disabled" in raw
+    assert 'elif job is None and route == "kaggle"' in raw
+    assert 'ACE_ROUTE: ${{ inputs.route }}' in raw
+    # Generation job never receives HF_TOKEN; no accidental ZeroGPU call.
+    step = get_step(wf, "ACE-Step generation")
+    assert "HF_TOKEN" not in (step.get("env") or {})
+    assert step["env"]["KAGGLE_POLL_MAX_SECONDS"] == "2400"
+
+
 def test_only_workflow_dispatch():
     wf = load_workflow()
     assert list(wf["on"].keys()) == ["workflow_dispatch"]
@@ -266,7 +283,8 @@ def test_workflow_contains_hardening():
     assert 'not job.get("timed_out")' in run_script
     assert '"official_error")}' in run_script or '"official_error")' in run_script
     # env secret asal roop (redacted mangling nahi)
-    assert run_script.count("HF_TOKEN: ${{ secrets.HF_TOKEN }}") == 2
+    # HF ZeroGPU disabled: no step receives an HF token while route is Kaggle-only.
+    assert run_script.count("HF_TOKEN: ${{ secrets.HF_TOKEN }}") == 0
     assert "KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}" in run_script
     assert "<redacted>" not in run_script
 

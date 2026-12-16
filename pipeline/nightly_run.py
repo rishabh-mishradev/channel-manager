@@ -103,6 +103,22 @@ def _env_get(env, key, default=None):
     return val
 
 
+def _ramtech_weekly_seed_summary(result):
+    """Normalize ramtech_p0.weekly_seed's documented list-of-IDs result."""
+    if isinstance(result, dict):
+        return result
+    if isinstance(result, list) and all(
+            isinstance(job_id, str) and job_id.strip()
+            for job_id in result):
+        return {
+            "status": "seeded" if result else "no_new_ideas",
+            "seeded_count": len(result),
+            "job_ids": result,
+        }
+    return {"error": "unexpected weekly_seed return",
+            "return_type": type(result).__name__}
+
+
 def _valid_lyric_line(line):
     """Reject control/bidi/surrogate/secret-like; allow Devanagari/ZWJ."""
     if not isinstance(line, str):
@@ -729,9 +745,7 @@ def run(env=None, pack=None, client=None, runners=None,
     try:
         import ramtech_p0 as _rp
         ramp = _rp.weekly_seed(state)
-        if not isinstance(ramp, dict):
-            ramp = {"error": "non-dict return"}
-        summary["ramtech_weekly_seed"] = ramp
+        summary["ramtech_weekly_seed"] = _ramtech_weekly_seed_summary(ramp)
     except Exception as e:  # noqa: BLE001
         summary["ramtech_weekly_seed"] = {"error": type(e).__name__}
     uploader = client.upload_media

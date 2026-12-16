@@ -426,19 +426,22 @@ def _run_song(item, out_dir, env):
     payload = rf.ace_payload(
         lines, bpm=item.get("bpm"), duration=item.get("duration"),
         style=item.get("style") or item.get("ace_style"), env=env)
-    route = str(env.get("ACE_ROUTE") or item.get("ace_route")
-                or "auto").strip().lower()
-    if route not in ("auto", "kaggle", "official", "fallback"):
+    # HF ZeroGPU quota exhausted (16 Dec): no configured route or
+    # legacy "auto" value may silently fall through to Hugging Face.
+    # A direct caller with no ACE_ROUTE is Kaggle-only by default.
+    route = str(env.get("ACE_ROUTE") or "kaggle").strip().lower()
+    if route == "auto":
+        route = "kaggle"
+    if route not in ("kaggle", "official", "fallback"):
         return _blocked(f"ACE_ROUTE samajh nahi aaya: {route!r} — "
-                        "auto/kaggle/official/fallback mein se do")
+                        "kaggle/official/fallback mein se do")
     hf_ok = bool(env.get("HF_TOKEN")) or env.get("ACE_ANONYMOUS") == "true"
-    # Faisla 15 Dec 2026: Kaggle pehle, HuggingFace backup.
-    # auto = Kaggle -> HF official -> HF fallback.
-    # Explicit route par sirf wahi chalega.
+    # Explicit HF routes remain technically available for later use, but
+    # neither an unset route nor legacy "auto" can spend ZeroGPU quota.
     available = {
-        "kaggle": route in ("auto", "kaggle"),
-        "hf_official": hf_ok and route in ("auto", "official"),
-        "hf_fallback_spaces": hf_ok and route in ("auto", "fallback"),
+        "kaggle": route == "kaggle",
+        "hf_official": hf_ok and route == "official",
+        "hf_fallback_spaces": hf_ok and route == "fallback",
     }
     routed = song_factory.song_provider_route(available)
     attempts = []
@@ -477,15 +480,35 @@ def _run_song(item, out_dir, env):
                       "attempts": attempts})
 
     quota_hit = False
+    kaggle_result = {}
+
+    def _nonempty_audio_artifact(path):
+        try:
+            return (isinstance(path, str) and bool(path)
+                    and os.path.isfile(path) and os.path.getsize(path) > 0)
+        except OSError:
+            return False
+
+    def _kaggle_safe_detail(value, kaggle_api):
+        raw = str(value or "").strip()
+        try:
+            raw = kaggle_api._redact(raw, env)
+        except Exception:
+            pass
+        return raw[:320]
 
     def _try_kaggle():
-        """Kaggle primary. (done_dict ya None, kaggle_file ya '')"""
+        """Kaggle primary; preserve exact redacted failure, not status alone."""
         import kaggle_api
         if not kaggle_api.configured(env):
-            attempts.append("kaggle: credentials nahi — HF backup par jao")
-            # Jobs file phir bhi banao: HF backup quota par atke toh
-            # Kaggle notebook ke liye taiyaar job artifact mein rahe,
-            # warna WAITING haal mein haath khaali reh jata tha.
+            kaggle_result.clear()
+            kaggle_result.update({
+                "status": "waiting",
+                "error": "KAGGLE_USERNAME/KAGGLE_KEY missing or invalid",
+            })
+            line = "kaggle: credentials missing/invalid"
+            attempts.append(line)
+            print("[ace-step] " + line, flush=True)
             return None, _kaggle_jobs_file(item, payload, out_dir) or ""
         kjob = {"id": str(item.get("id") or "ace-song"),
                 "lyrics": payload["lyrics"], "style": payload["style"],
@@ -495,22 +518,31 @@ def _run_song(item, out_dir, env):
         try:
             kres = kaggle_api.run_song_job(kjob, out_dir, env=env)
         except Exception as e:
-            attempts.append(f"kaggle: exception: {str(e)[:160]}")
-            kres = {}
+            kres = {"status": "error",
+                    "error": _kaggle_safe_detail(e, kaggle_api)}
         if not isinstance(kres, dict):
-            attempts.append(f"kaggle: invalid result {repr(kres)[:160]}")
-            kres = {}
+            kres = {"status": "error",
+                    "error": "invalid result: " +
+                             _kaggle_safe_detail(repr(kres), kaggle_api)}
         else:
-            # Asal wajah saath rakho — pehle sirf "kaggle: error"
-            # dikhta tha, jad masked thi aur HF quota jal jaati thi
-            # (16 Dec nightly #26). Error kaggle_api pehle hi
-            # redacted deta hai, yahan sirf cap hai.
-            line = f"kaggle: {kres.get('status')}"
+            # Preserve Kaggle API/network/status detail for Chotu and
+            # nightly summary; the provider key is redacted by kaggle_api.
+            kres = dict(kres)
             if kres.get("error"):
-                line += f" ({str(kres['error'])[:300]})"
-            attempts.append(line)
-        if kres.get("status") == "audio-ready" and \
-                rf.is_audio_file(kres.get("audio_file") or ""):
+                kres["error"] = _kaggle_safe_detail(kres["error"], kaggle_api)
+            if kres.get("detail"):
+                kres["detail"] = _kaggle_safe_detail(kres["detail"], kaggle_api)
+        kaggle_result.clear()
+        kaggle_result.update(kres)
+        status = str(kres.get("status") or "unknown")
+        detail = str(kres.get("error") or kres.get("detail") or "").strip()
+        line = "kaggle: " + status + ((" — " + detail) if detail else "")
+        attempts.append(line[:420])
+        print("[ace-step] " + attempts[-1], flush=True)
+        if status == "audio-ready" and _nonempty_audio_artifact(
+                kres.get("audio_file")):
+            # Provider status/file presence is not acceptance. Always pass
+            # bytes through ffprobe/PCM QA so malformed audio becomes QA_FAILED.
             return _audio_done(kres["audio_file"], "ace-step-kaggle-api",
                                f"Kaggle API gaana (primary), {len(lines)} line"), ""
         return None, _kaggle_jobs_file(item, payload, out_dir) or ""
@@ -521,16 +553,30 @@ def _run_song(item, out_dir, env):
         if done is not None:
             return done
         if route == "kaggle":
-            out = _waiting("WAITING_FOR_FREE_GPU",
-                           "ACE-Step Kaggle fail: " + " | ".join(attempts)
-                           + " — explicit kaggle route, HF nahi chalaya")
+            status = str(kaggle_result.get("status") or "").lower()
+            reason = str(kaggle_result.get("error") or
+                         kaggle_result.get("detail") or "").strip()
+            reason_low = reason.lower()
+            quota_wait = any(mark in reason_low for mark in (
+                "quota", "rate limit", "too many requests", "http error 429",
+                "gpu unavailable", "no gpu available", "gpu limit",
+                "poll budget", "still running", "resource exhausted"))
+            credential_fault = any(mark in reason_low for mark in (
+                "credential", "username", "kaggle_key", "unauthorized",
+                "http error 401", "http error 403", "forbidden"))
+            message = "Kaggle primary: " + (reason or status or "unknown")
+            if quota_wait or (status == "waiting" and not credential_fault):
+                out = _waiting("WAITING_FOR_FREE_GPU",
+                               message + " — Kaggle GPU quota/queue wait; HF route disabled")
+            else:
+                out = _blocked(message + " — Kaggle API/credentials fix required; HF route disabled")
             if kaggle_file:
                 out["artifact"] = os.path.basename(kaggle_file)
                 out["file"] = kaggle_file
             out["route"] = "ace-step-kaggle"
             out["attempts"] = attempts
             return out
-        attempts.append("Kaggle nahi bana — HuggingFace backup chal raha hai")
+        attempts.append("Kaggle nahi bana — HuggingFace backup allowed by route=auto")
 
     order = [n for n in ("official", "fallback")
              if (n == "official" and available["hf_official"])
@@ -550,8 +596,8 @@ def _run_song(item, out_dir, env):
             attempts.append(f"{name}: invalid result {repr(job)[:160]}")
             continue
         attempts.append(f"{name}: {job.get('status')}")
-        if job.get("status") == "audio-ready" and \
-                rf.is_audio_file(job.get("audio_file") or ""):
+        if job.get("status") == "audio-ready" and _nonempty_audio_artifact(
+                job.get("audio_file")):
             return _audio_done(job["audio_file"], f"ace-step-{name}",
                                f"ACE {name} backup route, {len(lines)} line lyrics")
         err = job.get("error") or job.get("status") or "anjaan fail"
@@ -662,9 +708,8 @@ def _run_image(item, out_dir, env):
                          f"{_dt.date.today().isoformat()}")
             _seed = int(_hl2.sha256(
                 _seed_src.encode()).hexdigest()[:8], 16) % 100000
-            data = fn(gen_images.scene_prompt(str(prompt)),
-                      w=width,
-                      h=height, seed=_seed)
+            scene = gen_images.scene_prompt(str(prompt))
+            data = fn(scene, w=width, h=height, seed=_seed)
 
             # Validate data type
             if not isinstance(data, (bytes, bytearray)):
@@ -707,7 +752,25 @@ def _run_image(item, out_dir, env):
 
             with open(path, "wb") as f:
                 f.write(data)
-            return _done(path, os.path.basename(path), {"route": name})
+            _source_bytes = bytes(data)
+            _source_sha = hashlib.sha256(_source_bytes).hexdigest()
+            _prompt_sha = hashlib.sha256(scene.encode("utf-8")).hexdigest()
+            if name == "cloudflare":
+                _model = str(getattr(gen_images, "_last_cf_model", "") or "")
+            else:
+                _model = str(gen_images._route_provenance_model(name, fn) or "")
+            if not _model.strip() or _model.strip().lower() == "unknown":
+                raise RuntimeError("provider model provenance unavailable")
+            _route_proof = {
+                "version": 1, "verified": True, "source": "generated",
+                "route": name, "model": _model[:160],
+                "source_sha256": _source_sha, "source_bytes": len(_source_bytes),
+                "source_width": w_img, "source_height": h_img,
+                "prompt_sha256": _prompt_sha, "seed": _seed,
+            }
+            return _done(path, os.path.basename(path), {
+                "route": name, "image_route": name, "image_model": _model[:160],
+                "image_route_proof": _route_proof})
 
         except Exception as e:  # noqa: BLE001
             msg = redact(f"{name}: {e}")
@@ -726,12 +789,12 @@ _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _photo_caption_lines(item):
-    """Photo par lyrics ki linein, title nahi (nightly #25: app
-    photo job mein script khaali, post.lyrics khaali, backend sirf
-    lyrics_record/lyrics/script dekhta tha — item.lines aur
-    '|' wali lyrics chhoot gayi, caption title ban gaya).
-    Kram: lyrics_record > lyrics > lines > script > caption
-    (caption sirf multiline/'|' ho tab lyrics maano)."""
+    """Return true lyric lines, never promote an ordinary reel script.
+
+    Explicit lyrics fields are authoritative. A script is accepted only
+    when the job is unambiguously a song master/derivative; generic
+    photo_post scripts/topics must not become the on-image caption.
+    """
     def _split(val):
         if not isinstance(val, str):
             return []
@@ -740,23 +803,46 @@ def _photo_caption_lines(item):
 
     _lyr = item.get("lyrics_record")
     if isinstance(_lyr, dict) and isinstance(_lyr.get("lines"), list):
-        lines = [str(r.get("display_text") or r.get("text") or "").strip()
-                 for r in _lyr["lines"] if isinstance(r, dict)]
-        lines = [ln for ln in lines if ln]
+        lines = []
+        for row in _lyr["lines"]:
+            if isinstance(row, dict):
+                lines.extend(_split(row.get("display_text") or row.get("text")))
+            elif isinstance(row, str):
+                lines.extend(_split(row))
         if lines:
             return lines
+    elif isinstance(_lyr, list):
+        lines = []
+        for row in _lyr:
+            if isinstance(row, str):
+                lines.extend(_split(row))
+            elif isinstance(row, dict):
+                lines.extend(_split(row.get("display_text") or row.get("text")))
+        if lines:
+            return lines
+
     lines = _split(item.get("lyrics"))
     if lines:
         return lines
     if isinstance(item.get("lines"), list):
         lines = []
         for ln in item["lines"]:
-            lines.extend(_split(ln) if isinstance(ln, str) else [])
+            lines.extend(_split(ln) if isinstance(ln, str) else
+                         _split(ln.get("display_text") or ln.get("text"))
+                         if isinstance(ln, dict) else [])
         if lines:
             return lines
-    lines = _split(item.get("script"))
-    if lines:
-        return lines
+
+    _kinds = {
+        str(item.get(k) or "").strip().lower()
+        for k in ("kind", "generation_kind", "reel_kind")
+    }
+    _is_song = bool(_kinds & {"song", "song_reel", "song_master"})
+    if _is_song:
+        lines = _split(item.get("script"))
+        if lines:
+            return lines
+
     cap = item.get("caption")
     if isinstance(cap, str) and ("\n" in cap or "|" in cap):
         return _split(cap)
@@ -823,6 +909,58 @@ def _run_photo_post(item, out_dir, env):
     if not isinstance(photo_path, str) or not photo_path:
         return _blocked("photo_post image done par file missing")
 
+    import gen_images
+    image_route = img.get("image_route") or img.get("route")
+    image_model = img.get("image_model")
+    source_proof = img.get("image_route_proof")
+    if (image_route not in ("cloudflare", "zhipu")
+            or image_route not in gen_images.PHOTO_QUALITY_ROUTES):
+        return _blocked("photo_post provider proof missing/route not allowed")
+    if not isinstance(image_model, str) or not image_model.strip():
+        return _blocked("photo_post provider model proof missing")
+    if (not isinstance(source_proof, dict)
+            or source_proof.get("version") != 1
+            or source_proof.get("verified") is not True
+            or source_proof.get("source") != "generated"
+            or source_proof.get("route") != image_route
+            or source_proof.get("model") != image_model):
+        return _blocked("photo_post provider provenance malformed")
+    for _key in ("source_sha256", "prompt_sha256"):
+        _value = source_proof.get(_key)
+        if not isinstance(_value, str) or not _HEX64_RE.fullmatch(_value):
+            return _blocked("photo_post provider provenance hash malformed")
+    _expected_prompt_sha = hashlib.sha256(
+        gen_images.scene_prompt(str(prompt)).encode("utf-8")).hexdigest()
+    if source_proof.get("prompt_sha256") != _expected_prompt_sha:
+        return _blocked("photo_post prompt/provider proof mismatch")
+    try:
+        with open(photo_path, "rb") as _source_file:
+            _source_raw = _source_file.read()
+        _source_digest = hashlib.sha256(_source_raw).hexdigest()
+        from PIL import Image as _SourceImage
+        with _SourceImage.open(photo_path) as _source_image:
+            _source_image.load()
+            _actual_source_w, _actual_source_h = _source_image.size
+        _source_bytes = source_proof.get("source_bytes")
+        _source_w = source_proof.get("source_width")
+        _source_h = source_proof.get("source_height")
+        _seed = source_proof.get("seed")
+        if (source_proof["source_sha256"] != _source_digest
+                or isinstance(_source_bytes, bool)
+                or not isinstance(_source_bytes, int)
+                or _source_bytes <= 0 or _source_bytes != len(_source_raw)
+                or isinstance(_source_w, bool)
+                or not isinstance(_source_w, int)
+                or _source_w < 512 or _source_w != _actual_source_w
+                or isinstance(_source_h, bool)
+                or not isinstance(_source_h, int)
+                or _source_h < 512 or _source_h != _actual_source_h
+                or isinstance(_seed, bool) or not isinstance(_seed, int)
+                or _seed < 0):
+            return _blocked("photo_post source file/provenance mismatch")
+    except Exception:
+        return _blocked("photo_post source proof read/decode failed")
+
     import channel_formats
     rendered = channel_formats.render_photo_post(
         photo_path=photo_path, caption=caption, channel=channel,
@@ -837,11 +975,42 @@ def _run_photo_post(item, out_dir, env):
         return _blocked("photo_post novelty_hash galat/missing — done band")
     if not isinstance(out_path, str) or not out_path:
         return _blocked("photo_post output_path missing — done band")
+    try:
+        with open(out_path, "rb") as _final_file:
+            _final_data = _final_file.read()
+        _final_sha = hashlib.sha256(_final_data).hexdigest()
+        _final_bytes = len(_final_data)
+        from PIL import Image as _PILImage
+        with _PILImage.open(out_path) as _final_image:
+            _final_image.load()
+            _final_width, _final_height = _final_image.size
+    except Exception:
+        return _blocked("photo_post final proof read failed")
+    _expected_dimensions = tuple(channel_formats.PHOTO_POST_DIMENSIONS)
+    if (_final_sha != novelty or _final_bytes <= 0
+            or (_final_width, _final_height) != _expected_dimensions):
+        return _blocked("photo_post final bytes/hash/dimensions mismatch")
+    _caption_lines = rendered.get("caption_lines") or []
+    if (not isinstance(_caption_lines, list) or not _caption_lines
+            or len(_caption_lines) > 4):
+        return _blocked("photo_post lyric/caption line proof malformed")
+    _route_proof = {
+        **source_proof,
+        "version": 1, "verified": True, "source": "generated",
+        "route": image_route, "model": image_model,
+        "final_sha256": _final_sha, "final_bytes": _final_bytes,
+        "final_width": _final_width, "final_height": _final_height,
+        "caption_line_count": len(_caption_lines),
+        "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+    }
     return _done(out_path, os.path.basename(out_path),
                  {"novelty_hash": novelty, "route": "photo_post",
+                  "image_route": image_route, "image_model": image_model,
+                  "image_route_proof": _route_proof,
                   "dry_run": True,
                   "dimensions": rendered.get("dimensions"),
-                  "contrast_ratio": rendered.get("contrast_ratio")})
+                  "contrast_ratio": rendered.get("contrast_ratio"),
+                  "caption_lines": _caption_lines})
 
 
 # ---------------- thumbnail: FLUX bg + Pillow text ----------------

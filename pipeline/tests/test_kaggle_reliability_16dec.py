@@ -190,7 +190,11 @@ class KaggleReliability(unittest.TestCase):
         src = open(os.path.join(os.path.dirname(__file__), "..",
                                 "generation_jobs.py"),
                    encoding="utf-8").read()
-        self.assertIn("kres['error']", src)
+        self.assertTrue(
+            "kres['error']" in src
+            or 'kres["error"]' in src
+            or "kres.get(\"error\")" in src
+            or "kres.get('error')" in src)
 
 
 class ManifestInitFail(unittest.TestCase):

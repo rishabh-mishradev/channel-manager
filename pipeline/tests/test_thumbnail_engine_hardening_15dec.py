@@ -72,6 +72,18 @@ class TestThumbnailEngine(unittest.TestCase):
             except Exception as e:
                 self.fail(f"Devanagari ZWJ should pass but raised: {e}")
 
+    def test_devanagari_uses_real_script_font_not_dejavu(self):
+        paths = te.FONT_CANDIDATES["devanagari"]
+        self.assertFalse(any("DejaVuSans" in path for path in paths))
+        self.assertTrue(any("NotoSansDevanagari-Regular.ttf" in path
+                            for path in paths))
+        font_path = te._font_path("दिल्ली की रात")
+        self.assertIsNotNone(font_path)
+        from PIL import ImageFont
+        font = ImageFont.truetype(font_path, 48)
+        self.assertNotEqual(bytes(font.getmask("क")),
+                            bytes(font.getmask("\\U0010FFFF")))
+
     # --- A+bg_image raises ---
     def test_A_with_bg_image_raises(self):
         with self._mock_brand(self.brand_snap):

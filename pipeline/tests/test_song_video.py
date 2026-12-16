@@ -42,5 +42,5 @@ st2["posts"]=[{"id":tid,"generation_status":"blocked"}]
 assert nr.ensure_reel_job(st2,{"ENSURE_REEL_JOB":"true"},force=True)["seeded"] is True
 # workflow ACE skip sirf done/quota par
 wf=open(os.path.join(os.path.dirname(__file__),"..","..",".github","workflows","nightly.yml"),encoding="utf-8").read()
-assert '"quota" in str(j.get("error")' in wf and 'ACE_ROUTE="auto"' in wf
+assert '"quota" in str(j.get("error")' in wf and 'ACE_ROUTE="kaggle"' in wf
 print("run10-fix PASS")

@@ -50,7 +50,9 @@ MANIFEST = {
                  "learning_key": "performanceLearning",
                  "source": "pipeline/phase_df.py"},
     "quota": {  # free routes; khatm = wait, paid kabhi nahi
-        "song": ["kaggle", "hf_zerogpu"],
+        # 16 Dec 2026: HF ZeroGPU pool exhausted. Re-enable only after
+        # verified quota reset; current selectable free route is Kaggle.
+        "song": ["kaggle"],
         "image": ["cloudflare_flux", "zhipu"],
         "script": ["groq", "gemini", "nvidia", "local"],
         "voice": ["edge_tts"],
