@@ -187,6 +187,7 @@ def reserve(
     now_iso: str,
     ttl_seconds: int = 3600,
     lease_owner: str = "nightly",
+    derivative_of: str = "",
 ) -> Dict[str, Any]:
     # Validate channel
     if channel not in ("snap", "editing", "ramtech"):
@@ -253,7 +254,7 @@ def reserve(
     # karta hai (novelty_integration), active ho toh block sahi hai.
     # Weak dim (visual/topic/metadata) akela takraav nahi.
     for r in reservations:
-        if r.get("channel") == channel and r.get("job_id") != job_id and _safe_is_active(r, now_dt):
+        if r.get("channel") == channel and r.get("job_id") != job_id and str(r.get("job_id") or "") != str(derivative_of or "") and _safe_is_active(r, now_dt):
             other_strong = _strong_values(r.get("candidate_fingerprint"))
             shared = [d for d, v in cand_strong.items()
                       if other_strong.get(d) == v]

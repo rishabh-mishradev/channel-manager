@@ -35,10 +35,14 @@ orig_img, orig_render = gj._run_image, None
 import channel_formats
 orig_render = channel_formats.render_photo_post
 gj._run_image = lambda item, out, env: {"generation_status": "done", "file": "/tmp/x.jpg"}
-channel_formats.render_photo_post = lambda **kw: (
-    captured.update(kw) or {"status": "ok", "output_path": "/tmp/y.jpg",
+def _fake_render(**kw):
+    captured.update(kw)
+    with open("/tmp/y.jpg", "wb") as f:
+        f.write(b"\xff\xd8\xff" + b"x" * 2048)
+    return {"status": "ok", "output_path": "/tmp/y.jpg",
                             "novelty_hash": "a" * 64, "dimensions": [1080, 1350],
-                            "contrast_ratio": 5.0})
+            "contrast_ratio": 5.0}
+channel_formats.render_photo_post = _fake_render
 try:
     r = gj._run_photo_post(
         {"channel": "snap", "title": "Gaana reel", "kind": "photo_post",

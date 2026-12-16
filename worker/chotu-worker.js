@@ -158,7 +158,7 @@ async function verifyOwner(request, env) {
   // auth_network par girta tha — origin pakka karke chalao.
   let origin;
   try {
-    origin = new URL(env.SUPABASE_URL).origin;
+    origin = new URL(String(env.SUPABASE_URL).trim()).origin;
   } catch {
     return { error_code: "auth_config_url", status: 503 };
   }
@@ -169,7 +169,7 @@ async function verifyOwner(request, env) {
       try {
         r = await fetch(origin + "/auth/v1/user", {
           method: "GET",
-          headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: auth },
+          headers: { apikey: String(env.SUPABASE_ANON_KEY).trim(), Authorization: auth.trim() },
           redirect: "error",
           signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
         });
@@ -180,13 +180,19 @@ async function verifyOwner(request, env) {
         if (attempt < 2) await new Promise((res) => setTimeout(res, 400 * (attempt + 1)));
       }
     }
-    if (lastErr) throw lastErr;
+    if (lastErr) {
+      const nm = lastErr && lastErr.name ? String(lastErr.name) : "Error";
+      return { error_code: nm === "TimeoutError" ? "auth_network_timeout"
+                            : "auth_network_" + nm.toLowerCase(), status: 503 };
+    }
     if (!r.ok) {
       // Supabase ne token/anon-key jodi reject ki: token expire, ya
       // worker ka SUPABASE_ANON_KEY dusre project ka hai.
       return { error_code: "auth_supabase_reject_" + r.status, status: 401 };
     }
-    const data = await readJsonCapped(r);
+    let data;
+    try { data = await readJsonCapped(r); }
+    catch { return { error_code: "auth_bad_response", status: 503 }; }
     const email = data?.email;
     if (typeof email !== "string") {
       return { error_code: "auth_no_email", status: 401 };

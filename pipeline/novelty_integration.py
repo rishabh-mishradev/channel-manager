@@ -303,7 +303,7 @@ _BLOCK_VERDICT = {
 }
 
 
-def near_duplicate_check(candidate_bag, state, channel):
+def near_duplicate_check(candidate_bag, state, channel, exclude_job_ids=()):
     if not isinstance(state, dict) or not isinstance(candidate_bag, dict):
         return dict(_BLOCK_VERDICT)
     if not isinstance(channel, str) or not channel.strip():
@@ -360,9 +360,14 @@ def near_duplicate_check(candidate_bag, state, channel):
     legacy_match = False
     dim_scores = {"script": 0.0, "hook": 0.0}
 
+    _exclude = {str(x) for x in (exclude_job_ids or ()) if x}
     for e in last60:
         if not isinstance(e, dict):
             return dict(_BLOCK_VERDICT)
+        # Wahi job / wahi post ka derivative apne hi record se
+        # duplicate nahi hai (nightly #23 jad).
+        if str(e.get("job_id") or "") in _exclude:
+            continue
         e_fp = e.get("_fp")
         e_script_h = []
         e_hook_h = []
@@ -587,8 +592,25 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
     # near-duplicate skip; dusre job ka duplicate ab bhi blocked.
     _g0 = gate_res if isinstance(gate_res, dict) else {}
     _matched0 = str(_g0.get("matched_creative_id") or "")
-    _self_match = bool(_matched0 and _matched0 in
-                       (str(job_id), str(master_id or "")))
+    # Jad (nightly #23): ledger creative_id random uuid hai, gate
+    # matched_creative_id mein wahi deta tha — job_id se kabhi
+    # milta hi nahi tha, same-job retry har baar blocked. Asal
+    # pehchan matched_job_id hai. Photo/song ek hi post ke
+    # derivative hain: matched job ka post_id item ke post_id
+    # se mile toh woh bhi apna hi record hai, duplicate nahi.
+    _matched_job = str(_g0.get("matched_job_id") or "")
+    _same_post = False
+    _item_post = str(item.get("post_id") or "")
+    if _matched_job and _item_post:
+        for _cont in ("generation_jobs", "posts"):
+            for _it in state.get(_cont) or []:
+                if isinstance(_it, dict) and str(_it.get("id") or "") == _matched_job:
+                    _same_post = str(_it.get("post_id") or _it.get("id") or "") == _item_post
+                    break
+    _self_match = bool(
+        (_matched_job and _matched_job in (str(job_id), str(master_id or "")))
+        or (_matched0 and _matched0 in (str(job_id), str(master_id or "")))
+        or _same_post)
     if not isinstance(gate_res, dict) or not gate_res.get("ok", False):
         if not _self_match:
             return {"ok": False, "status": _g0.get("status", "blocked"),
@@ -602,7 +624,8 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
                     "gate": gate_res}
 
     # ---------- near-duplicate check ----------
-    nd = {"allowed": True} if _self_match else near_duplicate_check(cand, state, channel)
+    nd = {"allowed": True} if _self_match else near_duplicate_check(
+        cand, state, channel, exclude_job_ids=(job_id, _matched_job if _same_post else ""))
     if not nd.get("allowed", False):
         return {"ok": False, "status": nd.get("verdict", "blocked"),
                 "verdict": nd.get("verdict"), "message": nd.get("reasons", []),
@@ -614,9 +637,15 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
             from novelty_registry import strip_canon_fp as _strip_canon
         except ImportError:
             from .novelty_registry import strip_canon_fp as _strip_canon
-        res = _get_lifecycle_reserve()(state, channel, job_id,
-                                       _strip_canon(cand.get("_fp")), now_iso,
-                                       ttl_seconds=ttl_seconds)
+        try:
+            res = _get_lifecycle_reserve()(
+                state, channel, job_id, _strip_canon(cand.get("_fp")),
+                now_iso, ttl_seconds=ttl_seconds,
+                derivative_of=_matched_job if _self_match else "")
+        except TypeError:
+            res = _get_lifecycle_reserve()(state, channel, job_id,
+                                           _strip_canon(cand.get("_fp")), now_iso,
+                                           ttl_seconds=ttl_seconds)
     except Exception as e:
         return {"ok": False, "status": "blocked", "verdict": "error",
                 "message": "reserve failed"}

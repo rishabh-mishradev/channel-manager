@@ -604,6 +604,7 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
                 "reason_code": "EXACT_DUPLICATE",
                 "reason_detail": "legacy signature match",
                 "matched_creative_id": e.get("creative_id") or e.get("job_id"),
+                "matched_job_id": e.get("job_id"),
                 "similarity": 1.0, "dimension_scores": {},
                 "missing_dimensions": [],
                 "reasons": ["legacy signature match"],
@@ -622,6 +623,7 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
                     "reason_code": "EXACT_DUPLICATE",
                     "reason_detail": "legacy signature match",
                     "matched_creative_id": e.get("creative_id") or e.get("job_id"),
+                "matched_job_id": e.get("job_id"),
                     "similarity": 1.0,
                     "dimension_scores": {},
                     "missing_dimensions": [d for d in WEIGHTS if not _dim_available(filled["_fp"].get(d + "_fingerprint"))],
@@ -643,6 +645,7 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
         hist_for_sim["master_id"] = e.get("master_id")
         hist_for_sim["kind"] = e.get("kind")
         v = novelty_verdict(cand_for_sim, hist_for_sim, channel=channel)
+        v.setdefault("matched_job_id", e.get("job_id"))
         if not v["allowed"]:
             best = v
             break
@@ -659,6 +662,7 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
             "allowed_as_new_master": best.get("allowed_as_new_master", False),
             "candidate_id": filled["candidate_id"],
             "matched_creative_id": best.get("matched_creative_id"),
+            "matched_job_id": best.get("matched_job_id"),
             "reason_code": best["reason_code"],
             "dimension_scores": best.get("dimension_scores", {}),
             "missing_dimensions": best.get("missing_dimensions", []),
