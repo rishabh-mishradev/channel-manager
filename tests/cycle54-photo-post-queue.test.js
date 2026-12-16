@@ -63,7 +63,7 @@ setup({id:"p3record",channel:"snap",title:"Lyrics photo",caption:"",
  lyrics_record:{lines:[{display_text:"pehli lyric"},{display_text:"doosri lyric"}]},
  status:"IDEA"});
 job=queueGeneration("p3record","photo_post");
-ok(job&&job.lyrics==="pehli lyric\ndूसरी lyric"&&job.lines.length===2,
+ok(job&&job.lyrics==="pehli lyric\ndoosri lyric"&&job.lines.length===2,
  "lyrics_record display lines photo job mein aayi");
 
 /* 4: caption >500 roka; title fallback >500 bhi roka */
