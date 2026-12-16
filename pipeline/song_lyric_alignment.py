@@ -71,16 +71,29 @@ def _phonetic_fold(w: str) -> str:
     # Chhote shabd ke pakke roop: wah/woh ek hi hai
     if w == "wah":
         return "wo"
+    if w == "doo":
+        return "do"
+    # Aakhir wala ey/ay ek roop: kartey/karte, mujhey/mujhe,
+    # sitaray/sitare — roman mein ye aam spelling hai
+    if len(w) > 3 and (w.endswith("ey") or w.endswith("ay")):
+        w = w[:-2] + "e"
+    w = w.replace("oye", "oi")  # koye/koi ek roop
+    if len(w) >= 6 and w.endswith("iye"):
+        w = w[:-3] + "i"  # chahiye/chahi ek roop
+    elif len(w) >= 6 and w.endswith("ie"):
+        w = w[:-1]  # chahie/chahi ek roop
     if w == "ham" or w.startswith("ham"):
         w = "hum" + w[3:]  # hum/ham, humne/hamne ek roop
     # Awaaz ke aam badal: ph/f, z/j, v/w, q/k, ck/k
     w = w.replace("ph", "f").replace("z", "j").replace("v", "w")
     w = w.replace("q", "k").replace("ck", "k")
+    w = w.replace("zya", "ja").replace("jya", "ja")  # zyada/jada
     # Gyaan wala jny (Devanagari conjunct) aur gy ek roop
     w = w.replace("jny", "gy")
     # Mahapran (aspirate) ek roop: kh/k, gh/g, bh/b, dh/d,
     # th/t, jh/j, chh/ch, sh/s — Whisper kabhi h gira deta
     # hai, kabhi jod deta hai (gham/gam, khushi/kusi)
+    w = w.replace("chch", "ch")  # achchhaa/achha ek roop
     w = w.replace("chh", "ch").replace("sh", "s")
     for _asp, _plain in (("kh", "k"), ("gh", "g"), ("bh", "b"),
                          ("dh", "d"), ("th", "t"), ("jh", "j")):
@@ -109,11 +122,13 @@ def _phonetic_fold(w: str) -> str:
     # main/mein, hai/hain — ya->ia se pehle, warna
     # aaya/gaya ka aia ae ban kar bigad jata hai
     w = w.replace("ein", "en")
-    w = w.replace("au", "o").replace("ai", "e").replace("ea", "e")
+    w = w.replace("au", "o").replace("ou", "o")  # shouk/shok
+    w = w.replace("ai", "e").replace("ea", "e")
     w = w.replace("ya", "ia")  # kya/kia, pyaar/pyar
     w = re.sub(r"(.)\1+", r"\1", w)  # kiya/kiia -> kia
     # Anusvara wala n s se pehle girao: hasta/hansataa
     w = re.sub(r"n(?=s)", "", w)
+    w = re.sub(r"(?<=[aeiou])n(?=h)", "", w)  # baanhon/baahon, nhi bacha rahe
     if w.endswith("y"):
         w = w[:-1] + "i"  # meri/mery ek roop
     # Beech wala schwa girao (do baar: samajh/samjh,
@@ -121,6 +136,13 @@ def _phonetic_fold(w: str) -> str:
     for _ in range(2):
         w = re.sub(r"([bcdfghjklmnpqrstvwxz])a(?=[bcdfghjklmnpqrstvwxz])",
                    r"\1", w)
+    # Dohra akshar phir ek: usase/usse, sunanaa/sunna —
+    # Devanagari schwa girne ke baad dohra banta hai
+    w = re.sub(r"(.)\1+", r"\1", w)
+    # Aakhir wala h pehle girao: hoonh/hoon, haih/hai,
+    # kyunh/kyun — warna n wala niyam lagta hi nahi
+    if len(w) > 2 and w.endswith("h"):
+        w = w[:-1]
     # Aakhir wala n girao: hoon/hu, mein/men, nahin/nahi
     if len(w) > 2 and w.endswith("n"):
         w = w[:-1]
