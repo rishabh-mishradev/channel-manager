@@ -21,9 +21,9 @@ const sandbox={console,setTimeout,clearTimeout,Date,JSON,Math,Promise,URL,AbortC
 sandbox.window=sandbox;sandbox.globalThis=sandbox;
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,"..","app.js"),"utf8")
  +"\n;renderAll=()=>{};"
- +"\n;globalThis.__t={mediaPlayerHTML,setDb:v=>{db=v;}};",
+ +"\n;globalThis.__t={mediaPlayerHTML,photoLyricsHTML,imageRouteProofReady,setDb:v=>{db=v;}};",
  sandbox,{filename:"app.js"});
-const {mediaPlayerHTML,setDb}=sandbox.__t;
+const {mediaPlayerHTML,photoLyricsHTML,imageRouteProofReady,setDb}=sandbox.__t;
 
 let n=0; const ok=(c,name)=>{assert.ok(c,name);console.log("PASS "+name);n++;};
 setDb({posts:[],generation_jobs:[]});
@@ -38,4 +38,19 @@ let h4=mediaPlayerHTML({id:"p4",media_url:"https://x.example/file.bin"});
 ok(/Media kholo/.test(h4)&&!/<img/.test(h4),"unknown type par link fallback");
 let h5=mediaPlayerHTML({id:"p5"});
 ok(/Media abhi nahi aaya/.test(h5),"media na ho toh khaali haal");
+const proof={version:1,verified:true,source:"generated",route:"cloudflare",model:"flux-test",
+ source_sha256:"a".repeat(64),source_bytes:12000,source_width:900,source_height:1200,
+ prompt_sha256:"b".repeat(64),seed:42,final_sha256:"c".repeat(64),final_bytes:54321,
+ final_width:1080,final_height:1350,caption_line_count:2,created_at:"2026-12-16T00:00:00Z"};
+let lyricHtml=photoLyricsHTML({generation_kind:"photo_post",image_route_proof:proof,
+ photo_caption_lines:["Pehli asli lyric","Doosri asli lyric"]});
+ok(/Pehli asli lyric/.test(lyricHtml)&&/Doosri asli lyric/.test(lyricHtml),
+ "Approval mein renderer ki exact lyric lines dikhti hain");
+lyricHtml=photoLyricsHTML({generation_kind:"photo_post",image_route_proof:proof,
+ photo_caption_lines:["Badli hui line"]});
+ok(/Approval blocked/.test(lyricHtml),"proof count mismatch par Approval roka");
+ok(!imageRouteProofReady({generation_kind:"photo_post",image_route:"cloudflare",
+ image_model:"flux-test",image_route_proof:proof,media_sha256:"sha256-"+"c".repeat(64),
+ asset_sha256:"sha256-"+"c".repeat(64),media_bytes:54321,photo_caption_lines:["Badli hui line"]}),
+ "mismatch par Approve button bhi blocked");
 console.log(n+"/"+n+" pass");

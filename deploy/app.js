@@ -215,6 +215,16 @@ function cleanImageRouteProof(v){
   final_width:v.final_width,final_height:v.final_height,
   caption_line_count:v.caption_line_count,created_at:v.created_at};
 }
+function cleanPhotoCaptionLines(v){
+ if(!Array.isArray(v)||v.length<1||v.length>4)return [];
+ const out=[];
+ for(const line of v){
+  if(typeof line!=="string")return [];
+  const clean=line.trim(); if(!clean||clean.length>500)return [];
+  out.push(clean);
+ }
+ return out;
+}
 function cleanApprovalRecords(v){ if(!v||typeof v!=="object"||Array.isArray(v))return {};
  const out={}; for(const [k,r] of Object.entries(v)){
   if(!/^[a-z]+:(youtube|instagram)$/.test(k))continue;
@@ -454,6 +464,8 @@ function _cleanPost(x){
  image_route:_cleanFpStr(x.image_route),image_model:_cleanFpStr(x.image_model),
  image_route_proof:(typeof cleanImageRouteProof === "function" ?
   cleanImageRouteProof(x.image_route_proof) : null),
+ photo_caption_lines:(typeof cleanPhotoCaptionLines === "function" ?
+  cleanPhotoCaptionLines(x.photo_caption_lines) : []),
  /* Cycle94: fingerprint-bound field migrate mein udte the — asset_id/
     metadata_sha256/thumbnail_sha256/kind/youtube_privacy/privacy/
     visibility/thumbnail_path approvalFingerprint + python twins dono
@@ -818,6 +830,8 @@ function migrate(d){
     image_route:_cleanFpStr(j.image_route),image_model:_cleanFpStr(j.image_model),
     image_route_proof:(typeof cleanImageRouteProof === "function" ?
       cleanImageRouteProof(j.image_route_proof) : null),
+    photo_caption_lines:(typeof cleanPhotoCaptionLines === "function" ?
+      cleanPhotoCaptionLines(j.photo_caption_lines) : []),
     generation_lifecycle:_cleanFpStr(j.generation_lifecycle),
     started_at:_cleanFpStr(j.started_at),finished_at:_cleanFpStr(j.finished_at),
     route:_cleanFpStr(j.route),generation_note:_cleanFpStr(j.generation_note),
@@ -1271,9 +1285,11 @@ function imageRouteProofReady(p){
  if(!isGeneratedPhotoPost(p))return true;
  const proof=cleanImageRouteProof(p.image_route_proof);
  const media=mediaShaHex(p);
+ const lines=cleanPhotoCaptionLines(p.photo_caption_lines);
  return !!proof&&p.image_route===proof.route&&p.image_model===proof.model&&
   !!media&&media===proof.final_sha256&&
-  Number.isSafeInteger(p.media_bytes)&&p.media_bytes===proof.final_bytes;
+  Number.isSafeInteger(p.media_bytes)&&p.media_bytes===proof.final_bytes&&
+  lines.length===proof.caption_line_count;
 }
 function imageRouteProofHTML(p){
  if(!isGeneratedPhotoPost(p))return "";
@@ -1284,6 +1300,14 @@ function imageRouteProofHTML(p){
   "<br>Source SHA-256: "+esc(q.source_sha256)+" · "+q.source_width+"×"+q.source_height+" · "+q.source_bytes+
   " bytes<br>Final lyric-photo SHA-256: "+esc(q.final_sha256)+" · "+q.final_width+"×"+q.final_height+
   " · "+q.final_bytes+" bytes · "+q.caption_line_count+" caption/lyric lines</div>";
+}
+function photoLyricsHTML(p){
+ if(!isGeneratedPhotoPost(p))return "";
+ const proof=cleanImageRouteProof(p.image_route_proof);
+ const lines=cleanPhotoCaptionLines(p.photo_caption_lines);
+ if(!proof||lines.length!==proof.caption_line_count)
+  return '<div class="meta text-red">Photo lyric proof missing/mismatch — Approval blocked.</div>';
+ return '<div class="meta">Image mein lyrics:<br>'+lines.map(esc).join("<br>")+"</div>";
 }
 function refreshApprovalStatus(p){ const fp=approvalFingerprint(p);
  const recs=p.approval_records||{}; const dests=postDestinations(p);
@@ -1325,6 +1349,7 @@ function renderApproval(){
  ${humanMetaHTML(p)}
  ${mediaPlayerHTML(p)}
  ${imageRouteProofHTML(p)}
+ ${photoLyricsHTML(p)}
  ${songPackageHTML(p)}
  <div class="mt-8">${rightsTag(p.rights)}</div>
  <div class="meta">Approve matlab sirf haan (approved) — post yahan se nahi hoga, posting backend karega. POSTED tabhi dikhega jab backend posted_url/posted_at dega.</div>

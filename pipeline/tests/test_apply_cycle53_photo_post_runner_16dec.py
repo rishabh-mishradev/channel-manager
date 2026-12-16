@@ -12,6 +12,12 @@ import tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import generation_jobs as gj
 
+# Windows runners can deny Python's profile TEMP despite the repository being
+# writable.  Keep this rendering integration test self-contained and clean
+# its per-run children through TemporaryDirectory rather than using %TEMP%.
+TEST_WORKDIR = os.path.join(os.path.dirname(__file__), ".work-photo-render")
+os.makedirs(TEST_WORKDIR, exist_ok=True)
+
 fails = []
 
 
@@ -70,7 +76,7 @@ base = {"kind": "photo_post", "channel": "ramtech",
         "caption": "College ki asal kahani",
         "image_prompt": "students outside a college building, daylight"}
 
-with tempfile.TemporaryDirectory() as td:
+with tempfile.TemporaryDirectory(dir=TEST_WORKDIR) as td:
     # validation pehle: galat channel par image nahi chalegi
     gj._run_image = fake_image_ok
     calls["image"] = 0
@@ -209,7 +215,7 @@ gen_images._last_cf_model = "cf-test-model"
 # The earlier title/lyrics tests inject fake_image_ok. Restore the production
 # runner before asserting the actual configured provider router.
 gj._run_image = orig_image
-with tempfile.TemporaryDirectory() as td:
+with tempfile.TemporaryDirectory(dir=TEST_WORKDIR) as td:
     image_result = gj._run_image(
         {"id": "provider-proof", "image_prompt": "street documentary photo"},
         td, {"CLOUDFLARE_ACCOUNT_ID": "test-account",
@@ -239,7 +245,7 @@ else:
 # Apply writer: only a complete provider/final-media proof can reach READY.
 # Use deterministic provider fixture after real-router integration test.
 gj._run_image = fake_image_ok
-with tempfile.TemporaryDirectory() as td:
+with tempfile.TemporaryDirectory(dir=TEST_WORKDIR) as td:
     photo_ready = gj._run_photo_post(
         {**base, "id": "photo-proof-1"}, td, {})
     proof = dict(photo_ready.get("image_route_proof") or {})
@@ -260,6 +266,7 @@ with tempfile.TemporaryDirectory() as td:
         "approval_pending": {"status": "pending", "probe_ok": True},
         "image_route": "cloudflare", "image_model": "test-photo-model",
         "image_route_proof": proof,
+        "caption_lines": photo_ready.get("caption_lines"),
     }
     chk("photo final proof binds actual rendered JPEG",
         photo_ready.get("generation_status") == "done"
@@ -271,7 +278,8 @@ with tempfile.TemporaryDirectory() as td:
     post = state["posts"][0]
     chk("valid photo provider proof reaches READY",
         post.get("status") == "READY" and post.get("image_route") == "cloudflare"
-        and post.get("image_route_proof", {}).get("final_sha256") == final_sha, post)
+        and post.get("image_route_proof", {}).get("final_sha256") == final_sha
+        and post.get("photo_caption_lines") == photo_ready.get("caption_lines"), post)
     bad_state = {
         "posts": [{"id": "photo-proof-2", "channel": "ramtech",
                    "status": "MAKING", "generation_kind": "photo_post"}],

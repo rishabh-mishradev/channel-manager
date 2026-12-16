@@ -2117,6 +2117,32 @@ def _photo_route_proof_ok(result):
             and isinstance(created_at, str) and bool(created_at.strip()))
 
 
+def _photo_caption_lines_ok(result):
+    """Return only the exact lyric overlay reported by the renderer.
+
+    The route proof binds the final file and its number of overlay lines,
+    so a title or ordinary script cannot be presented as image lyrics.
+    """
+    if not isinstance(result, dict):
+        return None
+    lines = result.get("caption_lines")
+    proof = result.get("image_route_proof")
+    if not isinstance(lines, list) or not isinstance(proof, dict):
+        return None
+    if len(lines) < 1 or len(lines) > 4 or \
+            proof.get("caption_line_count") != len(lines):
+        return None
+    clean = []
+    for line in lines:
+        if not isinstance(line, str):
+            return None
+        line = line.strip()
+        if not line or len(line) > 500:
+            return None
+        clean.append(line)
+    return clean
+
+
 def apply_job_result(state, job_id, result, now=None):
     """Job ka nateeja usi jagah wapas likho jahan se utha tha, aur jude
     hue dusre hisse par bhi: job chala toh job + uska post (post_id),
@@ -2187,9 +2213,11 @@ def apply_job_result(state, job_id, result, now=None):
             if _result_kind:
                 break
     _photo_route_ok = True
+    _photo_caption_lines = None
     if status == "done" and _result_kind in ("photo_post", "photo-post"):
         _photo_route_ok = _photo_route_proof_ok(result)
-        if not _photo_route_ok:
+        _photo_caption_lines = _photo_caption_lines_ok(result)
+        if not _photo_route_ok or not _photo_caption_lines:
             status = "blocked"
             result = dict(result)
             result["generation_status"] = "blocked"
@@ -2332,9 +2360,10 @@ def apply_job_result(state, job_id, result, now=None):
                      "bucket", "path", "rights", "probe_ok",
                      "remote_verified", "status", "created_at")}
             if _result_kind in ("photo_post", "photo-post"):
-                for _field in ("image_route", "image_model", "image_route_proof"):
+                for _field in ("image_route", "image_model", "image_route_proof",
+                               "photo_caption_lines"):
                     item.pop(_field, None)
-                if status == "done" and _photo_route_ok:
+                if status == "done" and _photo_route_ok and _photo_caption_lines:
                     _pr = result["image_route_proof"]
                     item["image_route"] = result["image_route"]
                     item["image_model"] = result["image_model"]
@@ -2345,6 +2374,7 @@ def apply_job_result(state, job_id, result, now=None):
                             "source_height", "prompt_sha256", "seed",
                             "final_sha256", "final_bytes", "final_width",
                             "final_height", "caption_line_count", "created_at")}
+                    item["photo_caption_lines"] = list(_photo_caption_lines)
             item["generation_error"] = _safe_json_string(
                 result.get("generation_error") or "", 2000)
             if not result.get("_keep_generated_at"):

@@ -62,12 +62,29 @@ ss.apply_job_result(st, "p1", {
     "media_bytes": 54321, "remote_verified": True,
     "approval_pending": {"status": "pending", "probe_ok": True},
     "image_route": "cloudflare", "image_model": "test-photo-model",
-    "image_route_proof": photo_proof})
+    "image_route_proof": photo_proof,
+    "caption_lines": ["Pehli asli lyric", "Doosri asli lyric"]})
 chk("verified photo route proof -> READY",
     st["posts"][0]["status"] == "READY"
     and st["posts"][0].get("image_route") == "cloudflare"
-    and st["posts"][0].get("image_route_proof", {}).get("final_sha256") == "b" * 64,
+    and st["posts"][0].get("image_route_proof", {}).get("final_sha256") == "b" * 64
+    and st["posts"][0].get("photo_caption_lines") == ["Pehli asli lyric", "Doosri asli lyric"],
     st)
+
+# Renderer proof says two overlay lines; one line must not silently reach Approval.
+st = ready_state("photo_post")
+ss.apply_job_result(st, "p1", {
+    "generation_status": "done", "kind": "photo_post",
+    "media_url": "https://example.com/a.jpg",
+    "media_sha256": "sha256-" + "b" * 64,
+    "media_bytes": 54321, "remote_verified": True,
+    "approval_pending": {"status": "pending", "probe_ok": True},
+    "image_route": "cloudflare", "image_model": "test-photo-model",
+    "image_route_proof": photo_proof,
+    "caption_lines": ["Sirf ek line"]})
+chk("photo lyric count mismatch blocked",
+    st["posts"][0]["generation_status"] == "blocked"
+    and st["posts"][0].get("status") != "READY", st)
 
 # thumbnail done + media_url -> READY nahi
 st = ready_state("thumbnail")

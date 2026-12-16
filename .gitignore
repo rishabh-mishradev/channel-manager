@@ -27,6 +27,7 @@ secrets*.yml
 *.swo
 *.tmp
 *.temp
+pipeline/tests/.work-photo-render/
 *.orig
 *.rej
 *.db
