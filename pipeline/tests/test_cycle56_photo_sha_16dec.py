@@ -30,7 +30,24 @@ def fake_image_ok(item, out_dir, env):
             img.paste(((x * 7) % 200, (y * 5) % 200, 120),
                       (x, y, x + 15, y + 15))
     img.save(p, "JPEG")
-    return gj._done(p, "src.jpg", {"route": "fake"})
+    with open(p, "rb") as fh:
+        raw = fh.read()
+    import gen_images
+    prompt = str(item.get("image_prompt") or item.get("prompt")
+                 or item.get("topic") or item.get("title") or "")
+    proof = {
+        "version": 1, "verified": True, "source": "generated",
+        "route": "cloudflare", "model": "test-photo-model",
+        "source_sha256": hashlib.sha256(raw).hexdigest(),
+        "source_bytes": len(raw), "source_width": 900,
+        "source_height": 1100,
+        "prompt_sha256": hashlib.sha256(
+            gen_images.scene_prompt(prompt).encode("utf-8")).hexdigest(),
+        "seed": 42,
+    }
+    return gj._done(p, "src.jpg", {
+        "route": "cloudflare", "image_route": "cloudflare",
+        "image_model": "test-photo-model", "image_route_proof": proof})
 
 
 base = {"kind": "photo_post", "channel": "ramtech", "id": "pp-sha1",

@@ -127,7 +127,7 @@ with tempfile.TemporaryDirectory() as d:
                                     "problems": ["silent track"],
                                     "duration": 4}
         item = {"id": "s1", "channel": "snap",
-                "lyrics": "\\n".join([
+                "lyrics": "\n".join([
                     "Abhi shok ke liye likhta hu",
                     "Kabhi jarurat ban jayegi",
                     "Aaj lafzon mein bayaan karta hoon",
