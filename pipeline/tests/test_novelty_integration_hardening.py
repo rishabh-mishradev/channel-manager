@@ -45,6 +45,54 @@ class T(unittest.TestCase):
         self.assertFalse(N.reserve_before_generation("x", {}, "snap", "j", "2026-12-15T00:00:00Z")["ok"])
         self.assertFalse(N.commit_after_generation("x", "r", 1, "a"*64,
             "2026-12-15T00:00:00Z", "snap", "j", {})["ok"])
+    def test_song_master_ignores_photo_derivative_but_not_other_song(self):
+        import novelty_registry as R
+        script = "yeh nayi kahani raat ke baad subah tak chalegi"
+        item = {
+            "id": "snap-song-2026-W51",
+            "post_id": "snap-song-2026-W51",
+            "channel": "snap",
+            "generation_kind": "song_reel",
+            "reel_kind": "song",
+            "script": script,
+            "lyrics": script,
+            "hook_line": "raat ke baad subah",
+            "topic": "ek nayi kahani",
+        }
+        derivative_state = {
+            "noveltyLedger": [{
+                "channel": "snap", "job_id": "photo-master-derivative",
+                "post_id": "snap-song-2026-W51", "kind": "photo_post",
+                "script_sig": R._sig(script),
+            }],
+            "noveltyReservations": [],
+            "generation_jobs": [{
+                "id": "snap-song-2026-W51",
+                "post_id": "snap-song-2026-W51",
+                "generation_status": "queued",
+            }],
+        }
+        bag = N.build_candidate(item, "snap")
+        self.assertEqual(bag.get("kind"), "song_reel")
+        allowed = N.reserve_before_generation(
+            derivative_state, item, "snap", "snap-song-2026-W51",
+            "2026-12-16T12:00:00Z")
+        self.assertTrue(allowed["ok"], allowed)
+
+        # Exact same lyrics from a different song master remain blocked.
+        duplicate_state = {
+            "noveltyLedger": [{
+                "channel": "snap", "job_id": "prior-song",
+                "kind": "song", "script_sig": R._sig(script),
+            }],
+            "noveltyReservations": [],
+        }
+        blocked = N.reserve_before_generation(
+            duplicate_state, item, "snap", "different-song-job",
+            "2026-12-16T12:00:00Z")
+        self.assertFalse(blocked["ok"], blocked)
+        self.assertIn("legacy signature", str(blocked).lower())
+
     def test_ramtech(self):
         self.assertFalse(N.ramtech_ledger_check("x", topic="hi")["ok"])
         st = {}
