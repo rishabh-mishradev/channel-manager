@@ -89,6 +89,33 @@ def _safe_env_value(env, key):
     return None
 
 
+def _groq_error_detail(err, key):
+    """HTTPError ki asal wajah (error.message/type/code) saaf karke do.
+    Pehle sirf code number rehta tha, body phenk diya jata tha — 403 par
+    pata hi nahi chalta tha permission hai, model hai ya account rok.
+    Key kabhi nahi dikhegi, lambai seemit rahegi."""
+    try:
+        raw = err.read(4096)
+    except Exception:
+        raw = b""
+    detail = ""
+    if raw:
+        try:
+            body = json.loads(raw.decode("utf-8", "replace"))
+            e = body.get("error") if isinstance(body, dict) else None
+            if isinstance(e, dict):
+                parts = [str(e.get(k) or "") for k in ("type", "code", "message")]
+                detail = ": ".join(p for p in parts if p and p != "None")
+            elif isinstance(e, str):
+                detail = e
+        except Exception:
+            detail = raw.decode("utf-8", "replace")
+    detail = _UNSAFE_CHARS.sub(" ", detail)
+    detail = re.sub(r"\s+", " ", detail).strip()
+    detail = _scrub(detail, key)
+    return detail[:300]
+
+
 def _resolve_groq_key(env):
     """Validate GROQ_API_KEY. Returns (key_or_None, error_str)."""
     val = _env_get(env, "GROQ_API_KEY")
@@ -316,7 +343,12 @@ def _groq_words(path, env, opener=None):
                  ).encode() + data
         body += f"\r\n--{boundary}--\r\n".encode()
         headers = {"Authorization": f"Bearer {key}",
-                   "Content-Type": f"multipart/form-data; boundary={boundary}"}
+                   "Content-Type": f"multipart/form-data; boundary={boundary}",
+                   # Python-urllib default UA Cloudflare par 403 kha sakta
+                   # hai (api.groq.com ke peeche Cloudflare hai) — asal
+                   # pehchan bhejo, chhupao mat.
+                   "User-Agent": "channel-manager/1.0",
+                   "Accept": "application/json"}
         if opener is not None:
             d = opener(GROQ_URL, body, headers)
         else:
@@ -330,8 +362,24 @@ def _groq_words(path, env, opener=None):
                 except ValueError:
                     raise ValueError("invalid JSON response")
     except urllib.error.HTTPError as e:
-        # include code only, never body/key
-        return None, f"Groq Whisper HTTP {e.code} (quota/key jaancho)"
+        # Asal wajah body se, key scrub karke — sirf code se jad nahi milti.
+        detail = _groq_error_detail(e, key)
+        # Turbo model par permission/model rok ho toh ek baar
+        # whisper-large-v3 se koshish — dono free tier model hain.
+        if (e.code in (400, 403) and model_val == GROQ_MODEL
+                and not _safe_env_value(env, "_WHISPER_MODEL_RETRIED")):
+            env2 = dict(env) if isinstance(env, Mapping) else {}
+            env2["WHISPER_MODEL"] = "whisper-large-v3"
+            env2["_WHISPER_MODEL_RETRIED"] = "1"
+            result, err2 = _groq_words(path, env2, opener=opener)
+            if result is not None:
+                return result, None
+            return None, (f"Groq Whisper HTTP {e.code}: {detail or 'wajah nahi mili'}"
+                          f" | whisper-large-v3 bhi fail: {err2}")[:400]
+        hint = {401: "key galat/revoke", 403: "permission/model/account rok",
+                429: "quota/rate limit"}.get(e.code, "Groq taraf se rok")
+        return None, (f"Groq Whisper HTTP {e.code} ({hint}): "
+                      f"{detail or 'wajah body mein nahi mili'}")[:400]
     except Exception as e:
         # scrub any possible key leak from exception message
         msg = _scrub(str(e), key)
