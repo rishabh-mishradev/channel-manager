@@ -85,6 +85,18 @@ class TestEmptyStatus(unittest.TestCase):
         self.assertEqual(info["status"], "error")
         self.assertEqual(info["detail"], "GPU quota khatm")
 
+    def test_no_failure_message_generic_fields_are_still_queued(self):
+        # Wrapper message/error without the Kaggle failureMessage field
+        # is not proof of a terminal kernel failure: keep polling.
+        info = ka.kernel_status_detail(
+            dict(ENV),
+            opener=lambda *a, **k: MockResponse(
+                b'{"message":"status not ready","error":"not final"}'),
+            version=9)
+        self.assertEqual(info["status"], "queued")
+        self.assertTrue(info["inferred_default"])
+        self.assertEqual(info["detail"], "")
+
     def test_explicit_status_unchanged(self):
         for raw, want in [(b'{"status": "QUEUED"}', "queued"),
                           (b'{"status": 0}', "queued"),
@@ -110,8 +122,12 @@ class TestEmptyStatus(unittest.TestCase):
         # default) -> {} phir -> RUNNING -> COMPLETE -> output
         # -> audio-ready. Push ek hi baar, gaana rukna nahi chahiye.
         state = {"status_i": 0, "push": 0}
-        statuses = [b"{}", b"{}", b'{"status": "RUNNING"}',
-                    b'{"status": "COMPLETE"}']
+        statuses = [
+            b"{}",
+            b'{"message":"status not ready","error":"not final"}',
+            b'{"status": "RUNNING"}',
+            b'{"status": "COMPLETE"}',
+        ]
 
         def opener(req, **kw):
             url = req.full_url
@@ -140,6 +156,7 @@ class TestEmptyStatus(unittest.TestCase):
         self.assertEqual(result["status"], "audio-ready")
         self.assertEqual(result["kernel_version"], 9)
         self.assertEqual(state["push"], 1)
+        self.assertEqual(state["status_i"], 4)
 
 
 if __name__ == "__main__":
