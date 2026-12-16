@@ -426,6 +426,7 @@ function _cleanPost(x){
  media_url:_cleanMediaUrlField(x.media_url),video_url:_cleanMediaUrlField(x.video_url),audio_url:_cleanMediaUrlField(x.audio_url),
  media_bucket:cleanBucket(x.media_bucket),media_path:cleanObjectPath(x.media_path),media_expires_at:_cleanFpStr(x.media_expires_at),
  thumbnail_url:_cleanMediaUrlField(x.thumbnail_url),generation_status:_cleanFpStr(x.generation_status),
+ image_route:_cleanFpStr(x.image_route),media_note:_cleanFpStr(x.media_note),photo_caption:_cleanFpStr(x.photo_caption),
  generation_error:_cleanFpStr(x.generation_error),generation_artifact:_cleanFpStr(x.generation_artifact),
  generation_kind:_cleanFpStr(x.generation_kind),generation_lifecycle:_cleanFpStr(x.generation_lifecycle),
  /* Cycle94: fingerprint-bound field migrate mein udte the — asset_id/
@@ -785,7 +786,8 @@ function migrate(d){
     source:_cleanFpStr(j.source),media_url:_cleanMediaUrlField(j.media_url),
     media_bucket:cleanBucket(j.media_bucket),media_path:cleanObjectPath(j.media_path),media_expires_at:_cleanFpStr(j.media_expires_at),
     video_url:_cleanMediaUrlField(j.video_url),audio_url:_cleanMediaUrlField(j.audio_url),
-    thumbnail_url:_cleanMediaUrlField(j.thumbnail_url),lyrics:_cleanFpStr(j.lyrics),
+    thumbnail_url:_cleanMediaUrlField(j.thumbnail_url),image_route:_cleanFpStr(j.image_route),
+    media_note:_cleanFpStr(j.media_note),photo_caption:_cleanFpStr(j.photo_caption),lyrics:_cleanFpStr(j.lyrics),
     lines:_cleanJobLines(j.lines),
     reel_kind:_cleanFpStr(j.reel_kind),thumbnail_title:_cleanFpStr(j.thumbnail_title),
     image_prompt:_cleanFpStr(j.image_prompt),topic:_cleanFpStr(j.topic),
@@ -1225,7 +1227,7 @@ function renderApproval(){
  document.getElementById("approvalList").innerHTML = list.length ? list.map(p=>`
  <div class="item"><h3>${esc(p.title)}</h3>
  <div class="meta">${metaHead(p)}<br>
- Script: ${esc(p.script||"—")}<br>Description: ${esc(p.description||"—")}<br>Caption: ${esc(p.caption||"—")}<br>Music: ${esc(p.musicSource||"—")}${p.generation_status?`<br>Generation: <b>${esc(genLifecycle(p,p)||p.generation_status)}</b>${p.generation_error?" — "+esc(p.generation_error):""}`:""}</div>
+ Script: ${esc(p.script||"—")}<br>Description: ${esc(p.description||"—")}<br>Caption: ${esc(p.caption||"—")}<br>${p.photo_caption?`Photo caption: ${esc(p.photo_caption)}<br>`:""}${p.image_route?`Photo source: ${esc(p.image_route)}<br>`:""}Music: ${esc(p.musicSource||"—")}${p.generation_status?`<br>Generation: <b>${esc(genLifecycle(p,p)||p.generation_status)}</b>${p.generation_error?" — "+esc(p.generation_error):""}`:""}</div>
  ${humanMetaHTML(p)}
  ${mediaPlayerHTML(p)}
  ${songPackageHTML(p)}
