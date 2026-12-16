@@ -291,7 +291,7 @@ def _legacy_match(filled, entry):
 # alag post_id se thi, song commit record gate par legacy signature
 # match blocked). Asal master duplicate scan mein aage pakda jayega.
 _DERIVATIVE_KINDS = {"photo_post", "thumbnail", "image"}
-_MASTER_KINDS = {"song", "song_reel", "reel", "video", "long_video"}
+_MASTER_KINDS = {"song", "song_reel", "song_master", "reel", "video", "long_video"}
 
 
 def _derivative_legacy_skip(kind, entry, fields):
