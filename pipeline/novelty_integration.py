@@ -609,7 +609,9 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
     # se mile toh woh bhi apna hi record hai, duplicate nahi.
     _matched_job = str(_g0.get("matched_job_id") or "")
     _same_post = False
-    _item_post = str(item.get("post_id") or "")
+    # The weekly song master id is its post identity on old rows;
+    # only use it as fallback when no explicit post_id is persisted.
+    _item_post = str(item.get("post_id") or item.get("id") or "")
     if _matched_job and _item_post:
         for _cont in ("generation_jobs", "posts"):
             for _it in state.get(_cont) or []:
