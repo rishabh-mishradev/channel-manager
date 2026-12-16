@@ -222,7 +222,7 @@ class TestAceSongJob(unittest.TestCase):
                "KAGGLE_USERNAME": "testuser", "KAGGLE_KEY": "testkey123",
                "HF_TOKEN": "must-not-be-used"}
         with tempfile.TemporaryDirectory() as td:
-            with patch.object(kaggle_api, "configured", return_value=True), \\
+            with patch.object(kaggle_api, "configured", return_value=True), \
                  patch.object(kaggle_api, "run_song_job", return_value={
                      "status": "error",
                      "error": "Kaggle API: HTTP Error 429: quota rate limit"}):
