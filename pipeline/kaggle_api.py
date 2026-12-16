@@ -466,11 +466,21 @@ def kernel_status_detail(env, opener=None, version=None):
                     _rpc_payload(env, version=version), opener=opener)
     if not isinstance(out, dict):
         raise RuntimeError("Kaggle status response dict nahi hai")
-    detail = ""
-    for key in ("failureMessage", "failure_message", "message", "error"):
+    # Kaggle's proto3 RPC omits default enum QUEUED=0 and the empty
+    # failureMessage field. Only failureMessage is authoritative when
+    # status itself is absent; generic wrapper message/error fields must
+    # not turn an otherwise pollable response into a terminal failure.
+    failure_detail = ""
+    for key in ("failureMessage", "failure_message"):
         val = out.get(key)
         if isinstance(val, str) and val.strip():
-            detail = _redact(_cap_text(val.strip(), 500), env)
+            failure_detail = _redact(_cap_text(val.strip(), 500), env)
+            break
+    diagnostic_detail = ""
+    for key in ("message", "error"):
+        val = out.get(key)
+        if isinstance(val, str) and val.strip():
+            diagnostic_detail = _redact(_cap_text(val.strip(), 500), env)
             break
     raw_status = out.get("status")
     inferred_default = False
@@ -486,17 +496,16 @@ def kernel_status_detail(env, opener=None, version=None):
         # Enum naam kabhi KernelWorkerStatus.COMPLETE roop mein
         status = status.rsplit(".", 1)[-1]
     if not status:
-        # Proto3 JSON default value gayab kar deta hai: QUEUED=0
-        # aur failureMessage="" ho toh poora response {} aata hai
-        # (16 Dec live: push versionNumber=9 success, phir status
-        # response khaali — code ne fail maan liya, gaana wahi
-        # ruk gaya). Khaali status = QUEUED, poll jaari rakho;
-        # poll budget hi seema hai, alag cap nahi — asal QUEUED
-        # GPU intezaar mein lamba chal sakta hai, cap lagaya toh
-        # wahi dhoka phir hoga. failureMessage akela aaye toh
-        # woh asal fail hai, queued nahi.
+        # Missing status + missing failureMessage is proto3 default
+        # QUEUED, even if a generic message/error field exists. Keep
+        # polling until an explicit status or a real failureMessage.
         inferred_default = True
-        status = "error" if detail else "queued"
+        status = "error" if failure_detail else "queued"
+        detail = failure_detail
+    else:
+        # For explicit terminal statuses preserve the best provider
+        # diagnostic, preferring the structured failureMessage.
+        detail = failure_detail or diagnostic_detail
     if status not in _KNOWN_STATUSES:
         raise RuntimeError(f"unknown Kaggle status: {_cap_text(status)}")
     if status == "cancel_acknowledged":

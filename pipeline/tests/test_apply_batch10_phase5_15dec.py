@@ -44,17 +44,19 @@ class Batch10(unittest.TestCase):
         finally:
             gj.ACE_SUBMITTERS.clear(); gj.ACE_SUBMITTERS.update(old)
 
-    def test_explicit_route_kaggle_zero(self):
+    def test_explicit_hf_route_is_blocked_before_any_provider_call(self):
         import kaggle_api
         old=dict(gj.ACE_SUBMITTERS); oldk=kaggle_api.run_song_job; calls=[]
         gj.ACE_SUBMITTERS["official"]=lambda p,o,e: calls.append("official") or {"status":"error","error":"down"}
+        gj.ACE_SUBMITTERS["fallback"]=lambda p,o,e: calls.append("fallback") or {"status":"error","error":"down"}
         kaggle_api.run_song_job=lambda *a,**k: calls.append("kaggle") or {"status":"error"}
         try:
             with tempfile.TemporaryDirectory() as d:
                 r=gj._run_song({"id":"x","lyrics":["मोहब्बत"]},d,
                                {"HF_TOKEN":"t","ACE_ROUTE":"official"})
-            self.assertEqual(calls,["official"])
-            self.assertEqual(r["generation_status"],"WAITING_FOR_FREE_GPU")
+            self.assertEqual(calls,[])
+            self.assertEqual(r["generation_status"],"blocked")
+            self.assertIn("HF ZeroGPU route disabled",r["generation_error"])
         finally:
             gj.ACE_SUBMITTERS.clear(); gj.ACE_SUBMITTERS.update(old)
             kaggle_api.run_song_job=oldk

@@ -73,8 +73,20 @@ def test_waiting_auto_requeue_band_quota_map():
     assert state["generation_jobs"][0]["generation_status"] == "WAITING_FOR_FREE_GPU"
     assert state["posts"][0]["generation_status"] == "WAITING_FOR_FREE_QUOTA"
     s = read("pipeline/generation_jobs.py")
-    assert 'quota_hit = True' in s
-    assert '"WAITING_FOR_FREE_QUOTA" if quota_hit' in s
+    # The song path is now structurally Kaggle-only. The old assertions
+    # depended on the removed HF fallback loop's quota_hit variable.
+    song = s.split("def _run_song(", 1)[1].split("\ndef _run_image(", 1)[0]
+    assert 'requested_route = str(env.get("ACE_ROUTE") or "kaggle")' in song
+    assert 'if requested_route == "auto":' in song
+    assert 'requested_route = "kaggle"' in song
+    assert 'requested_route in ("official", "fallback")' in song
+    assert '"hf_official": False' in song
+    assert '"hf_fallback_spaces": False' in song
+    assert "ACE_SUBMITTERS[name]" not in song
+    assert "for name in order" not in song
+    assert 'if quota_wait or (status == "waiting" and not credential_fault)' in song
+    assert '"WAITING_FOR_FREE_GPU"' in song
+    assert 'HF route disabled' in song
 
 def test_ci_totals():
     y = read(".github/workflows/tests.yml")

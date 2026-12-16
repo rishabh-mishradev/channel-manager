@@ -426,34 +426,34 @@ def _run_song(item, out_dir, env):
     payload = rf.ace_payload(
         lines, bpm=item.get("bpm"), duration=item.get("duration"),
         style=item.get("style") or item.get("ace_style"), env=env)
-    # HF ZeroGPU quota exhausted (16 Dec): no configured route or
-    # legacy "auto" value may silently fall through to Hugging Face.
-    # A direct caller with no ACE_ROUTE is Kaggle-only by default.
-    route = str(env.get("ACE_ROUTE") or "kaggle").strip().lower()
-    if route == "auto":
-        route = "kaggle"
-    if route not in ("kaggle", "official", "fallback"):
-        return _blocked(f"ACE_ROUTE samajh nahi aaya: {route!r} — "
-                        "kaggle/official/fallback mein se do")
-    hf_ok = bool(env.get("HF_TOKEN")) or env.get("ACE_ANONYMOUS") == "true"
-    # Explicit HF routes remain technically available for later use, but
-    # neither an unset route nor legacy "auto" can spend ZeroGPU quota.
+    # Hard Kaggle-only policy while HF ZeroGPU quota is unavailable.
+    # Legacy "auto" is normalized to Kaggle. Explicit HF routes fail closed;
+    # no HF token is read and no Hugging Face submitter is reachable.
+    requested_route = str(env.get("ACE_ROUTE") or "kaggle").strip().lower()
+    if requested_route == "auto":
+        requested_route = "kaggle"
+    if requested_route in ("official", "fallback"):
+        out = _blocked(
+            "HF ZeroGPU route disabled: Channel Manager is Kaggle-only; "
+            "set ACE_ROUTE=kaggle")
+        out["route"] = "ace-step-kaggle-only"
+        return out
+    if requested_route != "kaggle":
+        return _blocked(
+            f"ACE_ROUTE samajh nahi aaya: {requested_route!r} "
+            "— is waqt sirf kaggle allowed hai")
+    route = "kaggle"
     available = {
-        "kaggle": route == "kaggle",
-        "hf_official": hf_ok and route == "official",
-        "hf_fallback_spaces": hf_ok and route == "fallback",
+        "kaggle": True,
+        "hf_official": False,
+        "hf_fallback_spaces": False,
     }
     routed = song_factory.song_provider_route(available)
     attempts = []
-    if not hf_ok:
-        attempts.append("HF_TOKEN nahi — HF backup band, Kaggle pehle chalega"
-                        if route in ("auto", "kaggle") else
-                        "HF_TOKEN nahi aur route explicit HF hai")
     if routed.get("status") != "proceed":
         return _waiting(routed.get("final_state") or "WAITING_FOR_FREE_GPU",
-                        "ACE provider uplabdh nahi: "
-                        + " | ".join(attempts + [routed.get("reason") or ""]))
-
+                        "Kaggle provider uplabdh nahi: "
+                        + str(routed.get("reason") or ""))
     def _audio_done(path, route_name, note):
         try:
             from song_audio_quality import inspect_song_audio
@@ -547,76 +547,33 @@ def _run_song(item, out_dir, env):
                                f"Kaggle API gaana (primary), {len(lines)} line"), ""
         return None, _kaggle_jobs_file(item, payload, out_dir) or ""
 
+    # Exactly one Kaggle attempt. A failed/queued Kaggle result is surfaced
+    # as WAITING/BLOCKED; there is deliberately no HF submitter loop.
     kaggle_file = ""
-    if route in ("auto", "kaggle"):
-        done, kaggle_file = _try_kaggle()
-        if done is not None:
-            return done
-        if route == "kaggle":
-            status = str(kaggle_result.get("status") or "").lower()
-            reason = str(kaggle_result.get("error") or
-                         kaggle_result.get("detail") or "").strip()
-            reason_low = reason.lower()
-            quota_wait = any(mark in reason_low for mark in (
-                "quota", "rate limit", "too many requests", "http error 429",
-                "gpu unavailable", "no gpu available", "gpu limit",
-                "poll budget", "still running", "resource exhausted"))
-            credential_fault = any(mark in reason_low for mark in (
-                "credential", "username", "kaggle_key", "unauthorized",
-                "http error 401", "http error 403", "forbidden"))
-            message = "Kaggle primary: " + (reason or status or "unknown")
-            if quota_wait or (status == "waiting" and not credential_fault):
-                out = _waiting("WAITING_FOR_FREE_GPU",
-                               message + " — Kaggle GPU quota/queue wait; HF route disabled")
-            else:
-                out = _blocked(message + " — Kaggle API/credentials fix required; HF route disabled")
-            if kaggle_file:
-                out["artifact"] = os.path.basename(kaggle_file)
-                out["file"] = kaggle_file
-            out["route"] = "ace-step-kaggle"
-            out["attempts"] = attempts
-            return out
-        attempts.append("Kaggle nahi bana — HuggingFace backup allowed by route=auto")
-
-    order = [n for n in ("official", "fallback")
-             if (n == "official" and available["hf_official"])
-             or (n == "fallback" and available["hf_fallback_spaces"])]
-    for name in order:
-        try:
-            job = ACE_SUBMITTERS[name](payload, out_dir, env)
-        except Exception as e:
-            attempts.append(f"{name}: exception: {str(e)[:160]}")
-            if song_factory.classify_song_failure(str(e)) == \
-                    "WAITING_FOR_FREE_QUOTA":
-                quota_hit = True
-                attempts.append("quota khatm — fallback nahi chalaya")
-                break
-            continue
-        if not isinstance(job, dict):
-            attempts.append(f"{name}: invalid result {repr(job)[:160]}")
-            continue
-        attempts.append(f"{name}: {job.get('status')}")
-        if job.get("status") == "audio-ready" and _nonempty_audio_artifact(
-                job.get("audio_file")):
-            return _audio_done(job["audio_file"], f"ace-step-{name}",
-                               f"ACE {name} backup route, {len(lines)} line lyrics")
-        err = job.get("error") or job.get("status") or "anjaan fail"
-        attempts[-1] += f" ({str(err)[:160]})"
-        if song_factory.classify_song_failure(str(err)) == \
-                "WAITING_FOR_FREE_QUOTA":
-            quota_hit = True
-            attempts.append("quota khatm — fallback nahi chalaya")
-            break
-
-    out = _waiting("WAITING_FOR_FREE_QUOTA" if quota_hit else "WAITING_FOR_FREE_GPU",
-                   "ACE-Step fail (Kaggle pehle, HF backup): "
-                   + " | ".join(attempts)
-                   + ("; jobs file artifact mein surakshit hai"
-                      if kaggle_file else ""))
+    done, kaggle_file = _try_kaggle()
+    if done is not None:
+        return done
+    status = str(kaggle_result.get("status") or "").lower()
+    reason = str(kaggle_result.get("error") or
+                 kaggle_result.get("detail") or "").strip()
+    reason_low = reason.lower()
+    quota_wait = any(mark in reason_low for mark in (
+        "quota", "rate limit", "too many requests", "http error 429",
+        "gpu unavailable", "no gpu available", "gpu limit",
+        "poll budget", "still running", "resource exhausted"))
+    credential_fault = any(mark in reason_low for mark in (
+        "credential", "username", "kaggle_key", "unauthorized",
+        "http error 401", "http error 403", "forbidden"))
+    message = "Kaggle primary: " + (reason or status or "unknown")
+    if quota_wait or (status == "waiting" and not credential_fault):
+        out = _waiting("WAITING_FOR_FREE_GPU",
+                       message + " — Kaggle GPU quota/queue wait; HF route disabled")
+    else:
+        out = _blocked(message + " — Kaggle API/credentials fix required; HF route disabled")
     if kaggle_file:
         out["artifact"] = os.path.basename(kaggle_file)
         out["file"] = kaggle_file
-    out["route"] = "ace-step-" + route
+    out["route"] = "ace-step-kaggle"
     out["attempts"] = attempts
     return out
 

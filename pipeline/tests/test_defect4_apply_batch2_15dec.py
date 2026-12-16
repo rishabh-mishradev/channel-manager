@@ -108,24 +108,15 @@ with tempfile.TemporaryDirectory() as d:
     summary = gj.run_queued_jobs({}, d)
     check("run_queued env None ok", summary == [])
 
-    # _run_song: silent ACE audio par blocked, fallback/Kaggle nahi
+    # Explicit HF routes are disabled: a stale config cannot spend
+    # ZeroGPU quota, and it must not silently submit to any provider.
     calls = []
     old = dict(gj.ACE_SUBMITTERS)
-    old_probe = mp.probe_audio
     try:
-        def fake_official(payload, out_dir, env):
-            calls.append("official")
-            return {"status": "audio-ready", "audio_file": silent_mp3}
-
-        def fake_fallback(payload, out_dir, env):
-            calls.append("fallback")
-            return {"status": "audio-ready", "audio_file": loud}
-
-        gj.ACE_SUBMITTERS.update({"official": fake_official,
-                                  "fallback": fake_fallback})
-        mp.probe_audio = lambda p: {"ok": False,
-                                    "problems": ["silent track"],
-                                    "duration": 4}
+        gj.ACE_SUBMITTERS.update({
+            "official": lambda *a, **k: calls.append("official"),
+            "fallback": lambda *a, **k: calls.append("fallback"),
+        })
         item = {"id": "s1", "channel": "snap",
                 "lyrics": "\n".join([
                     "Abhi shok ke liye likhta hu",
@@ -133,18 +124,16 @@ with tempfile.TemporaryDirectory() as d:
                     "Aaj lafzon mein bayaan karta hoon",
                     "Kal yehi mohabbat ban jayegi",
                 ])}
-        # This test intentionally exercises the explicit HF official route;
-        # the default/legacy auto route is Kaggle-only.
         res = gj._run_song(item, d, {"HF_TOKEN": "test-only",
                                      "ACE_ENABLED": "true",
                                      "ACE_ROUTE": "official"})
-        check("run_song silent blocked no fallback",
+        check("run_song explicit HF route fail-closed",
               res["generation_status"] == "blocked"
-              and calls == ["official"])
+              and "HF ZeroGPU route disabled" in res["generation_error"]
+              and calls == [])
     finally:
         gj.ACE_SUBMITTERS.clear()
         gj.ACE_SUBMITTERS.update(old)
-        mp.probe_audio = old_probe
 
 print(f"TOTAL {PASS} pass {FAIL} fail")
 sys.exit(1 if FAIL else 0)

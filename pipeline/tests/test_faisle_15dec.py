@@ -21,18 +21,21 @@ def test_framewala_quota():
     assert not cm.posting_allowed("2026-12-15", {"POSTING_ENABLED": "true"})[0]
 
 def test_kaggle_only_until_zero_gpu_reset():
-    # Provider preference is retained for a future verified quota reset,
-    # but the active manifest and runtime default expose Kaggle only.
+    # Provider preference remains historical metadata only. Runtime
+    # hard-disables HF submitters until an explicit owner-approved change.
     assert song_factory.SONG_PROVIDER_ORDER == (
         "kaggle", "hf_official", "hf_fallback_spaces")
     assert cm.MANIFEST["quota"]["song"] == ["kaggle"]
     src = open(os.path.join(ROOT, "pipeline/generation_jobs.py"),
                encoding="utf-8").read()
     assert 'or "kaggle").strip().lower()' in src
-    assert 'if route == "auto":\n        route = "kaggle"' in src
-    assert '"kaggle": route == "kaggle"' in src
-    assert '"hf_official": hf_ok and route == "official"' in src
-    # The scheduled and manual workflow cannot spend HF ZeroGPU quota.
+    assert 'if requested_route == "auto":' in src
+    assert 'requested_route = "kaggle"' in src
+    assert 'requested_route in ("official", "fallback")' in src
+    assert '"hf_official": False' in src
+    assert '"hf_fallback_spaces": False' in src
+    assert "no HF submitter loop" in src
+    # Scheduled and manual workflows cannot spend HF ZeroGPU quota.
     nightly = open(os.path.join(ROOT, ".github/workflows/nightly.yml"),
                    encoding="utf-8").read()
     assert 'ACE_ROUTE: "kaggle"' in nightly
