@@ -167,6 +167,39 @@ class TestOutputRpc(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             ka.download_output(dict(ENV), opener=opener)
 
+    def test_empty_output_exposes_notebook_log_and_pins_version(self):
+        state = {"output_i": 0}
+        notebook_log = (
+            "Cell In[5], line 12\\n"
+            "RuntimeError: ACE model checkpoint download failed")
+        def opener(req, **kw):
+            url = req.full_url
+            if url.endswith("/kernels/push"):
+                return MockResponse(b'{"versionNumber": 12, "error": ""}')
+            if "GetKernelSessionStatus" in url:
+                body = json.loads(req.data.decode())
+                self.assertEqual(body["versionLabel"], "v12")
+                return MockResponse(b'{"status": "COMPLETE"}')
+            if "ListKernelSessionOutput" in url:
+                body = json.loads(req.data.decode())
+                self.assertEqual(body["versionLabel"], "v12")
+                state["output_i"] += 1
+                return MockResponse(json.dumps({
+                    "files": [], "log": notebook_log
+                }).encode())
+            raise AssertionError("unexpected request: " + url)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = ka.run_song_job(
+                {"id": "ace-song"}, os.path.join(tmp, "out"),
+                env=dict(ENV), opener=opener, sleep=lambda s: None,
+                poll_seconds=60, max_seconds=2400)
+        self.assertEqual(result["status"], "error")
+        self.assertIn("0 files scan", result["error"])
+        self.assertIn("RuntimeError: ACE model checkpoint download failed",
+                      result["error"])
+        self.assertEqual(state["output_i"], 2)  # read-only retries only
+
     def test_run_song_job_poora_rpc_chakkar(self):
         # Push v8 -> status RUNNING -> COMPLETE -> output list ->
         # signed ace_out.zip -> audio-ready. Ek bhi GET status nahi.
@@ -185,6 +218,8 @@ class TestOutputRpc(unittest.TestCase):
                 state["status_i"] += 1
                 return MockResponse(statuses[i])
             if "ListKernelSessionOutput" in url:
+                body = json.loads(req.data.decode())
+                self.assertEqual(body["versionLabel"], "v8")
                 return MockResponse(json.dumps({"files": [{
                     "fileName": "ace_out.zip",
                     "url": "https://storage.googleapis.com/b/ace_out.zip"}]}).encode())
