@@ -21,7 +21,7 @@
 # Chalu karna ho toh Rishabh ke final OK ke baad hi POSTING_ENABLED=true.
 #
 # HARDENING (15 Dec 2026):
-# - workflow_dispatch sirf main branch se (ref guard).
+# - workflow_dispatch main ya exact generation-proof QA branch se (ref guard).
 # - Artifact allowlist: sirf media ext (mp4/mp3/wav/jpg/png/json;
 #   ace-out mein mp4/mp3/wav/json) — poori directory nahi.
 # - nightly-pack if-no-files-found=error (schedule bina pack green nahi).
@@ -80,10 +80,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Guard — dispatch sirf main branch se
-        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+      - name: Guard — dispatch main ya generation-proof QA branch se
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/fix/generation-proof-16dec-main'
         run: |
-          echo "::error::workflow_dispatch sirf main branch se chalta hai (current: ${{ github.ref }})"
+          echo "::error::workflow_dispatch sirf main ya fix/generation-proof-16dec-main se chalta hai (current: ${{ github.ref }})"
           exit 1
 
       - uses: actions/setup-python@v6
@@ -146,22 +146,22 @@ jobs:
           PYEOF
 
       - name: Nightly chakkar (pack + queued job + Supabase sync)
-        # Song budget hisaab: Kaggle poll 2400s + HF official 420s +
-        # fallback 3 Space x 180s = 3360s = 56m; baaki queued jobs
-        # ke liye jagah mila kar 70m. Pehle 25m tha — Kaggle poll
+        # Song budget hisaab: Kaggle-only poll max 2400s (40m) +
+        # audio QA/Whisper/photo derivatives/render + baaki queued jobs
+        # ke liye jagah mila kar 70m. HF/Spaces fallback disabled.
         # (default 2700s) beech mein kill ho jaata tha, MP3 download
         # hi nahi hota tha.
         timeout-minutes: 70
         env:
           POSTING_ENABLED: "false"
           POSTING_NOT_BEFORE: "2026-12-17"
-          # Song job asal raasta: Kaggle pehle, HF official backup,
-          # phir fallback Spaces; quota khatm par fallback band
-          # (code mein gate). Ek raat ek gaana.
+          # Rishabh 16 Dec: Kaggle-only while HF ZeroGPU exhausted.
+          # No automatic HF/Spaces fallback and no quota-burning retries.
+          # Exact Kaggle API failure remains visible in job summary.
           # ACE_ENABLED bina HF dono route dry-run the (network hi
           # nahi) — 16 Dec jad, ab pakka true.
           ACE_ENABLED: "true"
-          ACE_ROUTE: "auto"
+          ACE_ROUTE: "kaggle"
           ACE_SONGS_PER_NIGHT: "1"
           # Dispatch lyrics: weekly song seed + _run_song dono yahi
           # padhte hain. Schedule par khaali — queued job ke apne
@@ -200,7 +200,6 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
           # Kaggle gaana system khud chalata hai (kaggle_api) —
           # ek baar Kaggle API token bana kar ye do secret dalo.
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
@@ -339,7 +338,6 @@ jobs:
           ACE_TIMEOUT: "420"
           ACE_FALLBACK_TIMEOUT: "180"
           KAGGLE_POLL_MAX_SECONDS: "2400"
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
         run: |
@@ -435,16 +433,16 @@ jobs:
           if lyrics and not songs:
               # Main step ne song try hi nahi kiya (seed/queue nahi) par
               # lyrics diye gaye hain — asal generation yahi chalao, poora
-              # env ke saath (Kaggle pehle, HF backup). Song job summary
-              # mein ho toh dobara nahi: dugna Kaggle/HF quota band.
+              # Kaggle only: HF ZeroGPU quota exhausted. Never call HF.
+              # Song job summary mein ho toh dobara nahi; single attempt only.
               print("Summary mein song job nahi, par dispatch lyrics "
-                    "mile — ACE generation yahi chal raha hai "
-                    "(Kaggle pehle, HF backup).", flush=True)
+                    "mile — ACE generation Kaggle-only mode mein "
+                    "(HF route disabled).", flush=True)
               sys.path.insert(0, "pipeline")
               import generation_jobs as gj
               import reel_factory as rf
               lines = rf.current_lyrics(env=os.environ)
-              env = dict(os.environ, ACE_ROUTE="auto",
+              env = dict(os.environ, ACE_ROUTE="kaggle",
                          ACE_ENABLED="true")
               job = gj._run_song(
                   {"id": "ace-nightly", "lyrics": lines},

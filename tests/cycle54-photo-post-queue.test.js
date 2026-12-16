@@ -49,6 +49,23 @@ setup({id:"p3",channel:"snap",title:"  ",caption:" ",script:"script hai",status:
 ok(queueGeneration("p3","photo_post")===null&&getDb().generation_jobs.length===0,
  "khaali caption/title roka, script caption nahi bani");
 
+/* 3b: song master script ko sirf identified song derivative mein lyrics maano. */
+setup({id:"p3song",channel:"snap",title:"Song photo",caption:"",
+ script:"line one|line two",generation_kind:"song_reel",reel_kind:"song",status:"IDEA"});
+job=queueGeneration("p3song","photo_post");
+ok(job&&job.lyrics==="line one\nline two"&&job.lines.length===2,
+ "identified song master lyrics photo job mein copy hue");
+ok(job&&job.script==="","song narration/script alag photo caption field mein nahi gaya");
+
+/* Explicit lyrics_record ko generic script se pehle use karo. */
+setup({id:"p3record",channel:"snap",title:"Lyrics photo",caption:"",
+ script:"ordinary reel narration",
+ lyrics_record:{lines:[{display_text:"pehli lyric"},{display_text:"doosri lyric"}]},
+ status:"IDEA"});
+job=queueGeneration("p3record","photo_post");
+ok(job&&job.lyrics==="pehli lyric\ndoosri lyric"&&job.lines.length===2,
+ "lyrics_record display lines photo job mein aayi");
+
 /* 4: caption >500 roka; title fallback >500 bhi roka */
 setup({id:"p4",channel:"snap",title:"T",caption:"x".repeat(501),status:"IDEA"});
 ok(queueGeneration("p4","photo_post")===null,"caption >500 roka");

@@ -66,8 +66,27 @@ with tempfile.TemporaryDirectory() as td:
         for x in range(900):
             px[x, y] = (x % 200 + 30, y % 180 + 40, (x + y) % 160 + 50)
     img.save(src, "JPEG")
-    gj._run_image = lambda item, out_dir, env: {
-        "generation_status": "done", "file": src}
+    import hashlib
+    import gen_images
+    def _fake_image(item, out_dir, env):
+        with open(src, "rb") as fh:
+            raw = fh.read()
+        prompt = str(item.get("image_prompt") or item.get("prompt")
+                     or item.get("topic") or item.get("title") or "")
+        proof = {
+            "version": 1, "verified": True, "source": "generated",
+            "route": "cloudflare", "model": "test-photo-model",
+            "source_sha256": hashlib.sha256(raw).hexdigest(),
+            "source_bytes": len(raw), "source_width": 900,
+            "source_height": 1200,
+            "prompt_sha256": hashlib.sha256(
+                gen_images.scene_prompt(prompt).encode("utf-8")).hexdigest(),
+            "seed": 42,
+        }
+        return {"generation_status": "done", "file": src,
+                "route": "cloudflare", "image_route": "cloudflare",
+                "image_model": "test-photo-model", "image_route_proof": proof}
+    gj._run_image = _fake_image
     try:
         res = gj._run_photo_post(
             {"id": "dawn1", "channel": "editing",

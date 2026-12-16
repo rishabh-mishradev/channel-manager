@@ -346,7 +346,11 @@ test("evidence bahut bada -> chhod diya note, broken JSON nahi", async () => {
     if (entry.url.includes("nvidia.com")) return jsonResponse(nvidiaOk());
     return new Response(null, { status: 404 });
   });
-  const bigEvidence = Object.fromEntries(Array.from({length:30},(_,i)=>["k"+i,"x".repeat(700)]));
+  // Deep-enough payload remains >8KB even after the bounded 20-key /
+  // 200-char fallback sanitizer. A flat payload would legitimately shrink
+  // below the new 8KB cap and must not be discarded.
+  const bigEvidence = { sections: Array.from({length:10},(_,i)=>
+    Object.fromEntries(Array.from({length:10},(_,j)=>["k"+j,"x".repeat(100)]))) };
   const req = makeRequest({ headers: { Authorization: "Bearer token" }, body: JSON.stringify({ question: "hi", evidence: bigEvidence }) });
   const res = await worker.fetch(req, env);
   assert.equal(res.status, 200);
@@ -559,6 +563,40 @@ test("Hindi sawal kaam karta hai", async () => {
   assert.ok(prompt.includes("मेरा चैनल"), "Hindi sawal prompt mein hona chahiye");
 });
 
+
+test("Chotu hard questions get pointwise evidence-first instructions", async () => {
+  const env = makeEnv();
+  const calls = setupMock(async (entry) => {
+    if (entry.url.includes("/auth/v1/user")) return jsonResponse(defaultSupabaseUser(env.CHOTU_OWNER_EMAIL));
+    if (entry.url.includes("groq.com")) return jsonResponse(groqOk("Point-wise jawab"));
+    return new Response(null, { status: 404 });
+  });
+  const req = makeRequest({
+    headers: { Authorization: "Bearer token" },
+    body: JSON.stringify({
+      question: "Mera MP4 Approval mein kyun nahi aaya?",
+      evidence: {
+        stuckJobs: [{ id: "snap-song-2026-W51", channel: "snap",
+          generation_status: "blocked",
+          generation_error: "Kaggle API: HTTP Error 403: Forbidden",
+          artifact: "ace-kaggle-jobs.json" }],
+        generationByStatus: { blocked: 1 },
+      },
+    }),
+  });
+  const res = await worker.fetch(req, env);
+  assert.equal(res.status, 200);
+  const groq = calls.find(c => c.url.includes("groq.com"));
+  const prompt = getOpenAICompatPrompt(groq);
+  assert.ok(prompt.includes("1) Seedha nateeja"));
+  assert.ok(prompt.includes("2) Saboot/logic"));
+  assert.ok(prompt.includes("3) Agle kadam"));
+  assert.ok(prompt.includes("actual job id"));
+  assert.ok(prompt.includes("HTTP Error 403"));
+  assert.ok(prompt.includes("Thumbnail, seed, prompt"));
+  assert.ok(prompt.includes("Publishing 17 December 2026 IST se pehle band hai"));
+  assert.ok(prompt.includes("explicit final OK"));
+});
 
 // ---------- batch22 apply-lane extra kinare ----------
 test("evidence password plain value -> REDACTED", async () => {

@@ -4,6 +4,7 @@ code mein, Muse 6 sudhaar ke saath — caption sirf caption->title
 validation image generation se pehle, asal wajah barkarar,
 channel_formats sibling import, novelty_hash extra se done mein.
 Chalao: python3 pipeline/tests/test_apply_cycle53_photo_post_runner_16dec.py"""
+import hashlib
 import os
 import sys
 import tempfile
@@ -41,7 +42,23 @@ def fake_image_ok(item, out_dir, env):
         for y in range(0, 1100, 30):
             img.paste(((x * 7) % 200, (y * 5) % 200, 120), (x, y, x + 15, y + 15))
     img.save(p, "JPEG")
-    return gj._done(p, "src.jpg", {"route": "fake"})
+    with open(p, "rb") as f:
+        raw = f.read()
+    prompt = str(item.get("image_prompt") or item.get("prompt")
+                 or item.get("topic") or item.get("title") or "")
+    proof = {
+        "version": 1, "verified": True, "source": "generated",
+        "route": "cloudflare", "model": "test-photo-model",
+        "source_sha256": hashlib.sha256(raw).hexdigest(),
+        "source_bytes": len(raw), "source_width": 900,
+        "source_height": 1100,
+        "prompt_sha256": hashlib.sha256(
+            __import__("gen_images").scene_prompt(prompt).encode("utf-8")).hexdigest(),
+        "seed": 42,
+    }
+    return gj._done(p, "src.jpg", {
+        "route": "cloudflare", "image_route": "cloudflare",
+        "image_model": "test-photo-model", "image_route_proof": proof})
 
 
 def fake_image_fail(item, out_dir, env):
@@ -86,6 +103,47 @@ with tempfile.TemporaryDirectory() as td:
     chk("dry_run True", r.get("dry_run") is True, r)
     chk("output file asal hai", os.path.isfile(r.get("file") or ""), r)
 
+    # Explicit lyrics_record must override title and appear in rendered QA.
+    lyric_lines = ["Aaj teri yaad aayi", "Raat bhar sitare jagmagaye"]
+    r_lyrics = gj._run_photo_post(
+        {**base, "lyrics_record": {"lines": [
+            {"display_text": lyric_lines[0]},
+            {"display_text": lyric_lines[1]},
+        ]}}, td, {})
+    chk("lyrics_record overlay done",
+        r_lyrics["generation_status"] == "done"
+        and r_lyrics.get("caption_lines") == lyric_lines, r_lyrics)
+    _proof = r_lyrics.get("image_route_proof") or {}
+    chk("photo route proves Cloudflare provider",
+        r_lyrics.get("image_route") == "cloudflare"
+        and _proof.get("route") == "cloudflare"
+        and _proof.get("model") == "test-photo-model", r_lyrics)
+    chk("photo route proof binds final file SHA/bytes",
+        _proof.get("final_sha256") == r_lyrics.get("novelty_hash")
+        and _proof.get("final_bytes") == os.path.getsize(r_lyrics.get("file") or "")
+        and (_proof.get("final_width"), _proof.get("final_height")) == (1080, 1350),
+        _proof)
+
+    # Hindi lyrics must use a Devanagari-capable font, never DejaVu tofu.
+    import channel_formats as cf
+    hindi_paths = cf._PHOTO_POST_FONTS["devanagari"]
+    chk("photo Devanagari font excludes DejaVu",
+        not any("DejaVuSans" in path for path in hindi_paths))
+    hindi_font = cf._caption_font("दिल्ली की रात", 48)
+    chk("photo Devanagari font loaded",
+        hindi_font is not None
+        and "DejaVuSans" not in str(getattr(hindi_font, "path", "")),
+        getattr(hindi_font, "path", None))
+
+    # Old/list-shaped lyrics_record payload is supported as well.
+    list_dir = os.path.join(td, "list-fixture")
+    os.makedirs(list_dir)
+    r_list = gj._run_photo_post(
+        {**base, "lyrics_record": lyric_lines}, list_dir, {})
+    chk("lyrics list overlay done",
+        r_list["generation_status"] == "done"
+        and r_list.get("caption_lines") == lyric_lines, r_list)
+
     # duplicate: wahi seen_hash dobara -> render reject, asal wajah
     r2 = gj._run_photo_post(
         {**base, "_photo_post_seen_hashes": [r["novelty_hash"]]},
@@ -123,6 +181,124 @@ with tempfile.TemporaryDirectory() as td:
     r = gj.run_job({**base, "id": "pp1"}, sub, env={})
     chk("run_job photo_post done", r["generation_status"] == "done"
         and r.get("kind") == "photo_post", r)
+
+# Test the real image runner against stubbed providers: Cloudflare provenance
+# is recorded and draft-only Pollinations is never called.
+import gen_images
+from PIL import Image
+import io
+old_routes = gen_images.ROUTES
+old_cf_model = getattr(gen_images, "_last_cf_model", None)
+provider_calls = {"cloudflare": 0, "pollinations": 0}
+def _mock_cloudflare(scene, w, h, seed):
+    provider_calls["cloudflare"] += 1
+    image = Image.new("RGB", (w, h), (35, 70, 110))
+    for x in range(0, w, 32):
+        for y in range(0, h, 32):
+            image.paste(((x * 3) % 255, (y * 5) % 255, 125),
+                        (x, y, min(x + 16, w), min(y + 16, h)))
+    buf = io.BytesIO()
+    image.save(buf, "JPEG", quality=92)
+    return buf.getvalue()
+def _mock_pollinations(*args, **kwargs):
+    provider_calls["pollinations"] += 1
+    raise AssertionError("draft provider must not be called")
+gen_images.ROUTES = [("cloudflare", _mock_cloudflare),
+                     ("pollinations", _mock_pollinations)]
+gen_images._last_cf_model = "cf-test-model"
+# The earlier title/lyrics tests inject fake_image_ok. Restore the production
+# runner before asserting the actual configured provider router.
+gj._run_image = orig_image
+with tempfile.TemporaryDirectory() as td:
+    image_result = gj._run_image(
+        {"id": "provider-proof", "image_prompt": "street documentary photo"},
+        td, {"CLOUDFLARE_ACCOUNT_ID": "test-account",
+             "CLOUDFLARE_API_TOKEN": "test-token"})
+    _ip = image_result.get("image_route_proof") or {}
+    chk("real image runner records provider and model",
+        image_result.get("generation_status") == "done"
+        and image_result.get("image_route") == "cloudflare"
+        and image_result.get("image_model") == "cf-test-model", image_result)
+    chk("real image runner source SHA binds exact bytes",
+        _ip.get("source_sha256") == hashlib.sha256(
+            open(image_result.get("file") or "", "rb").read()).hexdigest()
+        and _ip.get("source_bytes") == os.path.getsize(
+            image_result.get("file") or ""), _ip)
+    chk("draft provider route is never called",
+        provider_calls == {"cloudflare": 1, "pollinations": 0},
+        provider_calls)
+gen_images.ROUTES = old_routes
+if old_cf_model is None:
+    try:
+        del gen_images._last_cf_model
+    except AttributeError:
+        pass
+else:
+    gen_images._last_cf_model = old_cf_model
+
+# Apply writer: only a complete provider/final-media proof can reach READY.
+# Use deterministic provider fixture after real-router integration test.
+gj._run_image = fake_image_ok
+with tempfile.TemporaryDirectory() as td:
+    photo_ready = gj._run_photo_post(
+        {**base, "id": "photo-proof-1"}, td, {})
+    proof = dict(photo_ready.get("image_route_proof") or {})
+    final_sha = proof.get("final_sha256", "")
+    final_bytes = proof.get("final_bytes", 0)
+    import supabase_sync
+    state = {
+        "posts": [{"id": "photo-proof-1", "channel": "ramtech",
+                   "status": "MAKING", "generation_kind": "photo_post"}],
+        "generation_jobs": [{"id": "photo-proof-1", "post_id": "photo-proof-1",
+                             "generation_kind": "photo_post", "status": "running"}],
+    }
+    result = {
+        "kind": "photo_post", "generation_status": "done",
+        "media_url": "https://media.example/photo.jpg",
+        "media_sha256": "sha256-" + final_sha,
+        "media_bytes": final_bytes, "remote_verified": True,
+        "approval_pending": {"status": "pending", "probe_ok": True},
+        "image_route": "cloudflare", "image_model": "test-photo-model",
+        "image_route_proof": proof,
+    }
+    chk("photo final proof binds actual rendered JPEG",
+        photo_ready.get("generation_status") == "done"
+        and os.path.isfile(photo_ready.get("file") or "")
+        and proof.get("final_sha256") == photo_ready.get("novelty_hash")
+        and proof.get("final_width") == 1080
+        and proof.get("final_height") == 1350, photo_ready)
+    supabase_sync.apply_job_result(state, "photo-proof-1", result)
+    post = state["posts"][0]
+    chk("valid photo provider proof reaches READY",
+        post.get("status") == "READY" and post.get("image_route") == "cloudflare"
+        and post.get("image_route_proof", {}).get("final_sha256") == final_sha, post)
+    bad_state = {
+        "posts": [{"id": "photo-proof-2", "channel": "ramtech",
+                   "status": "MAKING", "generation_kind": "photo_post"}],
+        "generation_jobs": [{"id": "photo-proof-2", "post_id": "photo-proof-2",
+                             "generation_kind": "photo_post", "status": "running"}],
+    }
+    bad = dict(result)
+    bad["image_route"] = "pollinations"
+    bad_proof = dict(proof)
+    bad_proof["route"] = "pollinations"
+    bad["image_route_proof"] = bad_proof
+    supabase_sync.apply_job_result(bad_state, "photo-proof-2", bad)
+    chk("draft provider cannot enter READY",
+        bad_state["posts"][0].get("status") != "READY"
+        and bad_state["posts"][0].get("generation_status") == "blocked",
+        bad_state["posts"][0])
+
+# Approval UI only displays a usable provider proof; deploy copy stays equal.
+_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+with open(os.path.join(_root, "app.js"), encoding="utf-8") as f:
+    _app = f.read()
+with open(os.path.join(_root, "deploy", "app.js"), encoding="utf-8") as f:
+    _deploy_app = f.read()
+chk("Approval UI enforces and displays provider proof",
+    "imageRouteProofReady" in _app and "imageRouteProofHTML" in _app
+    and "image_route_proof" in _app)
+chk("deploy/app.js mirrors app.js", _app == _deploy_app)
 
 gj._run_image = orig_image
 print(f"\n{len(fails)} fail" if fails else "\nSAB PASS")
