@@ -153,6 +153,7 @@ def test_default_route_is_kaggle_only():
     # Generation job never receives HF_TOKEN; no accidental ZeroGPU call.
     step = get_step(wf, "ACE-Step generation")
     assert "HF_TOKEN" not in (step.get("env") or {})
+    assert step["env"]["KAGGLE_POLL_MAX_SECONDS"] == "2400"
 
 
 def test_only_workflow_dispatch():
