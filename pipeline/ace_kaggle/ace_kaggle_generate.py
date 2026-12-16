@@ -428,9 +428,47 @@ def _init_ok(result):
     return bool(result)
 
 
+def _write_manifest(out_dir, manifest):
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, "manifest.json"), "w",
+              encoding="utf-8") as f:
+        json.dump(manifest, f, ensure_ascii=False, indent=2)
+
+
 def generate(jobs, out_dir, repo_dir, audio_format="wav"):
     """Asal generation. Model pehli baar ~9-10GB download hoga (public,
     bina token). Har take alag folder + manifest.json mein sach status."""
+    # Manifest SHURU mein hi likho: pehle manifest sirf pehle job ke
+    # baad banta tha — model download/init fail ho toh manifest hi
+    # nahi, notebook cell crash, kernel error, aur asal wajah kahin
+    # dikhti hi nahi thi (16 Dec: "kaggle: error", jad gayab). Ab
+    # har fail par wajah manifest mein milegi.
+    manifest = {"route": "kaggle/colab ACE-Step-1.5 local GPU",
+                "model": "acestep-v15-turbo", "status": "running",
+                "jobs": [{"id": j["id"], "status": "running"}
+                         for j in jobs]}
+    try:
+        _write_manifest(out_dir, manifest)
+    except Exception:
+        pass  # manifest na bane toh bhi generation roko mat
+    try:
+        return _generate_inner(jobs, out_dir, repo_dir, audio_format,
+                               manifest)
+    except Exception as e:
+        manifest["status"] = "error"
+        manifest["error"] = f"{type(e).__name__}: {e}"[:800]
+        for entry in manifest["jobs"]:
+            if entry.get("status") == "running":
+                entry["status"] = "error"
+                entry["error"] = manifest["error"]
+        try:
+            _write_manifest(out_dir, manifest)
+        except Exception:
+            pass
+        raise
+
+
+def _generate_inner(jobs, out_dir, repo_dir, audio_format, manifest):
     info = check_env()
     if not info["gpu"]:
         raise RuntimeError("GPU nahi mila — generation shuru hi nahi "
@@ -478,9 +516,8 @@ def generate(jobs, out_dir, repo_dir, audio_format="wav"):
               "thinking band, DiT-only chalega")
         llm = None
     os.makedirs(out_dir, exist_ok=True)
-    manifest = {"route": "kaggle/colab ACE-Step-1.5 local GPU",
-                "model": "acestep-v15-turbo", "lm_model": lm if llm else None,
-                "thinking_actual": bool(llm), "jobs": []}
+    manifest.update(lm_model=lm if llm else None,
+                    thinking_actual=bool(llm), jobs=[])
     for job in jobs:
         t0 = time.time()
         entry = {"id": job["id"], "status": "error"}
@@ -515,9 +552,11 @@ def generate(jobs, out_dir, repo_dir, audio_format="wav"):
                          seconds=round(time.time() - t0, 1))
         manifest["jobs"].append(entry)
         print(json.dumps(entry, ensure_ascii=False))
-        with open(os.path.join(out_dir, "manifest.json"), "w",
-                  encoding="utf-8") as f:
-            json.dump(manifest, f, ensure_ascii=False, indent=2)
+        _write_manifest(out_dir, manifest)
+    manifest["status"] = ("audio-ready" if manifest["jobs"] and all(
+        j.get("status") == "audio-ready" for j in manifest["jobs"])
+        else "error")
+    _write_manifest(out_dir, manifest)
     return manifest
 
 
