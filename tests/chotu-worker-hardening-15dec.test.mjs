@@ -346,7 +346,11 @@ test("evidence bahut bada -> chhod diya note, broken JSON nahi", async () => {
     if (entry.url.includes("nvidia.com")) return jsonResponse(nvidiaOk());
     return new Response(null, { status: 404 });
   });
-  const bigEvidence = Object.fromEntries(Array.from({length:30},(_,i)=>["k"+i,"x".repeat(700)]));
+  // Deep-enough payload remains >8KB even after the bounded 20-key /
+  // 200-char fallback sanitizer. A flat payload would legitimately shrink
+  // below the new 8KB cap and must not be discarded.
+  const bigEvidence = { sections: Array.from({length:10},(_,i)=>
+    Object.fromEntries(Array.from({length:10},(_,j)=>["k"+j,"x".repeat(100)]))) };
   const req = makeRequest({ headers: { Authorization: "Bearer token" }, body: JSON.stringify({ question: "hi", evidence: bigEvidence }) });
   const res = await worker.fetch(req, env);
   assert.equal(res.status, 200);
