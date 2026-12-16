@@ -714,12 +714,19 @@ def run(env=None, pack=None, client=None, runners=None,
     # par. Bina flag sirf plan summary mein aayega, kuch delete nahi.
     try:
         import storage_cleanup as _sc
-        _execute = _env_get(env, "STORAGE_CLEANUP_EXECUTE") == "1"
+        _execute = _env_get(env, "STORAGE_CLEANUP_EXECUTE") != "0"  # default ON, =0 band
         summary["storage_cleanup"] = _sc.run_cleanup(
             state, getattr(client, "delete_media", None),
             execute=_execute)
     except Exception as e:  # noqa: BLE001
         summary["storage_cleanup"] = {"error": type(e).__name__}
+    # Competitor system (16 Dec): har channel apne 10 competitor
+    # khud dhunde/badle  list owner nahi dega.
+    try:
+        import competitor_engine as _ce
+        summary["competitors"] = _ce.update_competitors(state, env=env)
+    except Exception as e:  # noqa: BLE001
+        summary["competitors"] = {"error": type(e).__name__}
     try:
         summary["song_reel_seed"] = ensure_song_reel_job(state, env)
     except Exception as e:  # noqa: BLE001

@@ -2201,6 +2201,21 @@ def apply_job_result(state, job_id, result, now=None):
                         "song_master_id"),
                     "publishing_permission": False,
                     "registered": result["song_package"].get("registered")}
+            # Photo route saboot har photo ke saath (16 Dec)
+            for _pf in ("photo_route", "photo_model", "photo_sha256"):
+                if result.get(_pf):
+                    item[_pf] = _safe_json_string(result[_pf], 200)
+            for _pf in ("photo_bytes", "photo_width", "photo_height"):
+                _pv = result.get(_pf)
+                if isinstance(_pv, int) and not isinstance(_pv, bool) and _pv >= 0:
+                    item[_pf] = _pv
+            if isinstance(result.get("photo_attempts"), list):
+                item["photo_attempts"] = [
+                    {"route": _safe_json_string(a.get("route"), 50),
+                     "try": a.get("try"), "ok": a.get("ok") is True,
+                     "error": _safe_json_string(a.get("error"), 160)}
+                    for a in result["photo_attempts"][:12]
+                    if isinstance(a, dict)]
             if result.get("audio_sha256"):
                 item["audio_sha256"] = _safe_json_string(
                     result["audio_sha256"], 200)

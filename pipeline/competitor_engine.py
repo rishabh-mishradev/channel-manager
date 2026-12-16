@@ -1,0 +1,275 @@
+# pipeline/competitor_engine.py
+"""Competitor system — khud dhunde, khud badle (Rishabh order 16 Dec).
+
+List Rishabh nahi dega. Har channel apne 10 competitor khud chunta hai:
+- YouTube Data API official raasta hi (search.list niche query se
+  channelId, channels.list se subscriber/view/video ginati).
+  Scraping/bot scroll BAN hai.
+- Level band apne size se banta hai: zero par chhote-par-active
+  channel (50..50,000 subs), jaise-jaise apna channel badhe band
+  upar uthta hai aur bade competitor judte hain.
+- Jinse aage nikal gaye (apne subs AUR views dono >= competitor)
+  ya jo 180 din se inactive hain, woh hat-te hain.
+- Quota: search.list 100 unit/query, roz max 2 query/channel
+  (3 channel = 600 unit), channels.list 1 unit/50 channel.
+  YouTube free quota 10,000 unit/roz — iske andar aaram se.
+- Instagram competitor ki official API nahi hai (dusre ke account
+  ke share/like official raaste se nahi milte) — IG taraf sirf apne
+  account ke insights + Rishabh ke save kiye link chalte hain.
+  Ye seema chhupayi nahi gayi hai.
+State record: state["competitors"][channel] = [ {channel_id, title,
+subscribers, views, videos, views_per_video, score, added_at,
+last_seen_at, reason} ] — nightly upsert mein persist hota hai.
+"""
+import datetime
+import json
+import math
+import os
+import urllib.parse
+import urllib.request
+
+CHANNELS = ("snap", "ramtech", "editing")
+MAX_COMPETITORS = 10
+MAX_QUERIES_PER_CHANNEL = 2
+SEARCH_QUOTA_COST = 100
+CHANNELS_QUOTA_COST = 1
+INACTIVE_DAYS = 180
+TIMEOUT = 30
+MAX_BODY = 1_000_000
+
+# Niche queries — channel ke kaam se, kisi naam ki list nahi.
+NICHE_QUERIES = {
+    "snap": ("hindi shayari shorts", "hindi comedy relatable shorts"),
+    "ramtech": ("hindi tech tips small business", "website banaye hindi"),
+    "editing": ("photo editing before after hindi", "mobile photo edit tutorial hindi"),
+}
+
+SEARCH_URL = "https://www.googleapis.com/youtube/v3/search"
+CHANNELS_URL = "https://www.googleapis.com/youtube/v3/channels"
+
+
+def _api_key(env=None):
+    env = os.environ if env is None else env
+    for name in ("YOUTUBE_API_KEY", "YT_API_KEY"):
+        v = env.get(name)
+        if isinstance(v, str) and v.strip():
+            return v.strip()
+    return ""
+
+
+def level_band(own_subs):
+    """Apne size ke hisaab se competitor band (subs min, max).
+    Zero par bhi band hai — chhote active channel hi pehle
+    competitor hain, crore-subs wale nahi."""
+    try:
+        own = max(0, int(own_subs or 0))
+    except (TypeError, ValueError):
+        own = 0
+    lo = max(50, int(own * 0.3))
+    hi = max(50_000, own * 30)
+    return lo, hi
+
+
+def _num(v):
+    try:
+        n = int(str(v).replace(",", ""))
+        return n if n >= 0 else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def score_candidate(cand, own_subs):
+    """Score: views/video (asal taakat), subs band ke andar stretch
+    (apne se thoda bada = seekhne layak), activity. Band ke bahar
+    bahut bada/chhota score ghata hai, zero nahi — band khaali ho
+    toh bhi kuch mile."""
+    subs = _num(cand.get("subscribers"))
+    views = _num(cand.get("views"))
+    videos = max(1, _num(cand.get("videos")))
+    vpv = views / videos
+    lo, hi = level_band(own_subs)
+    score = math.log10(vpv + 1) * 40.0
+    # Stretch: apne se 3x-10x bada sabse achha competitor
+    own = max(100, int(own_subs or 0))
+    ratio = subs / own
+    if 1.0 <= ratio <= 10.0:
+        score += 30.0
+    elif 0.3 <= ratio < 1.0:
+        score += 18.0
+    elif 10.0 < ratio <= 100.0:
+        score += 12.0
+    if subs < lo:
+        score -= 10.0
+    if subs > hi:
+        score -= 15.0
+    return round(score, 2)
+
+
+def is_surpassed(comp, own_subs, own_views):
+    """Jisse aage nikal gaye: apne subs AUR views dono >=."""
+    return (_num(own_subs) >= _num(comp.get("subscribers"))
+            and _num(own_views) >= _num(comp.get("views"))
+            and _num(comp.get("subscribers")) > 0)
+
+
+def select_competitors(existing, candidates, own_subs, own_views,
+                       now=None, limit=MAX_COMPETITORS):
+    """10 competitor chuno: purane jo ab bhi layak hain bachein,
+    surpassed/inactive hatein, naye bade juden. Band ke sab
+    surpass ho jayein toh band khud upar khulta hai (candidates
+    mein bade aate hi woh jeetenge kyunki purane hat chuke)."""
+    if now is None:
+        now = datetime.datetime.now(datetime.timezone.utc)
+    by_id = {}
+    for c in (candidates or []):
+        if isinstance(c, dict) and c.get("channel_id"):
+            by_id[str(c["channel_id"])] = dict(c)
+    kept = []
+    dropped = []
+    for old in (existing or []):
+        if not isinstance(old, dict) or not old.get("channel_id"):
+            continue
+        cid = str(old["channel_id"])
+        fresh = by_id.get(cid, old)  # nayi ginati mile toh wahi
+        merged = {**old, **fresh}
+        if is_surpassed(merged, own_subs, own_views):
+            dropped.append({"channel_id": cid, "reason": "surpassed"})
+            continue
+        last = merged.get("last_upload_at") or merged.get("last_seen_at")
+        try:
+            last_dt = datetime.datetime.fromisoformat(
+                str(last).replace("Z", "+00:00"))
+            if last_dt.tzinfo is None:
+                last_dt = last_dt.replace(tzinfo=datetime.timezone.utc)
+            if (now - last_dt).days > INACTIVE_DAYS and cid not in by_id:
+                dropped.append({"channel_id": cid, "reason": "inactive"})
+                continue
+        except (TypeError, ValueError):
+            pass
+        merged["score"] = score_candidate(merged, own_subs)
+        merged["last_seen_at"] = now.isoformat(timespec="seconds")
+        kept.append(merged)
+    kept_ids = {str(k["channel_id"]) for k in kept}
+    fresh_pool = []
+    for cid, c in by_id.items():
+        if cid in kept_ids:
+            continue
+        if is_surpassed(c, own_subs, own_views):
+            continue
+        c = dict(c)
+        c["score"] = score_candidate(c, own_subs)
+        c["added_at"] = now.isoformat(timespec="seconds")
+        c["last_seen_at"] = now.isoformat(timespec="seconds")
+        c["reason"] = "auto_discovered"
+        fresh_pool.append(c)
+    fresh_pool.sort(key=lambda x: -x["score"])
+    selected = kept + fresh_pool[:max(0, limit - len(kept))]
+    # Limit se zyada purane hon toh kamzor hatein
+    if len(selected) > limit:
+        selected.sort(key=lambda x: -x.get("score", 0))
+        dropped += [{"channel_id": str(s["channel_id"]),
+                     "reason": "weakest"} for s in selected[limit:]]
+        selected = selected[:limit]
+    selected.sort(key=lambda x: -x.get("score", 0))
+    return {"competitors": selected, "dropped": dropped}
+
+
+def _get_json(url, opener=None):
+    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+    open_fn = opener or urllib.request.urlopen
+    with open_fn(req, timeout=TIMEOUT) as resp:
+        body = resp.read(MAX_BODY + 1)
+    if len(body) > MAX_BODY:
+        raise RuntimeError("response bahut bada")
+    return json.loads(body.decode("utf-8"))
+
+
+def discover_candidates(channel, env=None, opener=None,
+                        queries=None):
+    """Niche search se candidate channel + unki ginati.
+    Wapas (candidates, quota_units, error). Key na ho toh saaf
+    error, jhootha candidate kabhi nahi."""
+    key = _api_key(env)
+    if not key:
+        return [], 0, "YOUTUBE_API_KEY nahi hai"
+    qs = list(queries or NICHE_QUERIES.get(channel, ()))[:MAX_QUERIES_PER_CHANNEL]
+    quota = 0
+    channel_ids = []
+    since = (datetime.datetime.now(datetime.timezone.utc)
+             - datetime.timedelta(days=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for q in qs:
+        params = urllib.parse.urlencode({
+            "part": "snippet", "type": "video", "q": q,
+            "order": "viewCount", "publishedAfter": since,
+            "regionCode": "IN", "maxResults": 25, "key": key})
+        data = _get_json(f"{SEARCH_URL}?{params}", opener)
+        quota += SEARCH_QUOTA_COST
+        for item in data.get("items") or []:
+            cid = ((item.get("snippet") or {}).get("channelId") or "")
+            if cid and cid not in channel_ids:
+                channel_ids.append(cid)
+    candidates = []
+    for i in range(0, len(channel_ids), 50):
+        batch = channel_ids[i:i + 50]
+        params = urllib.parse.urlencode({
+            "part": "snippet,statistics", "id": ",".join(batch),
+            "key": key})
+        data = _get_json(f"{CHANNELS_URL}?{params}", opener)
+        quota += CHANNELS_QUOTA_COST
+        for item in data.get("items") or []:
+            stats = item.get("statistics") or {}
+            if stats.get("hiddenSubscriberCount"):
+                continue
+            subs = _num(stats.get("subscriberCount"))
+            views = _num(stats.get("viewCount"))
+            videos = _num(stats.get("videoCount"))
+            candidates.append({
+                "channel_id": item.get("id"),
+                "title": str((item.get("snippet") or {}).get("title") or "")[:120],
+                "subscribers": subs, "views": views, "videos": videos,
+                "views_per_video": round(views / max(1, videos), 1),
+                "platform": "youtube",
+            })
+    return candidates, quota, ""
+
+
+def own_metrics(state, channel):
+    """Apne channel ki ginati state se (analytics sync bharta hai).
+    Na mile toh 0 — zero level band tab bhi kaam karta hai."""
+    own = ((state.get("channel_metrics") or {}).get(channel) or {})
+    return _num(own.get("subscribers")), _num(own.get("views"))
+
+
+def update_competitors(state, env=None, opener=None, now=None):
+    """Nightly entry: teeno channel ke 10-10 competitor taaza karo.
+    Ek channel fail ho toh baaki chalein, purani list bachi rahe."""
+    if not isinstance(state, dict):
+        return {"error": "state dict nahi"}
+    comp = state.setdefault("competitors", {})
+    summary = {"channels": {}, "quota_units": 0}
+    for channel in CHANNELS:
+        own_subs, own_views = own_metrics(state, channel)
+        try:
+            candidates, quota, err = discover_candidates(
+                channel, env=env, opener=opener)
+        except Exception as e:  # noqa: BLE001
+            candidates, quota, err = [], 0, type(e).__name__
+        summary["quota_units"] += quota
+        if err and not candidates:
+            summary["channels"][channel] = {
+                "kept": len(comp.get(channel) or []), "error": err}
+            continue
+        result = select_competitors(
+            comp.get(channel) or [], candidates, own_subs, own_views,
+            now=now)
+        comp[channel] = result["competitors"]
+        summary["channels"][channel] = {
+            "count": len(result["competitors"]),
+            "dropped": result["dropped"],
+            "own_subs": own_subs,
+            "band": level_band(own_subs),
+        }
+    state["competitors_updated_at"] = (
+        now or datetime.datetime.now(datetime.timezone.utc)
+    ).isoformat(timespec="seconds")
+    return summary

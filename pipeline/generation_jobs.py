@@ -641,6 +641,7 @@ def _run_image(item, out_dir, env):
         return text
 
     errors = []
+    attempts = []
     for name, fn in gen_images.ROUTES:
         if name not in gen_images.PHOTO_QUALITY_ROUTES:
             continue
@@ -650,7 +651,11 @@ def _run_image(item, out_dir, env):
         if name == "zhipu" and not has_zhipu:
             continue
 
-        try:
+        # Failure zero ki koshish (Rishabh 16 Dec): transient fail
+        # par wahi route 3 try exponential backoff (2s,4s) se,
+        # phir agla quality route. Draft route kabhi nahi.
+        for _try in range(3):
+          try:
             # Seed fixed 42 tha: wahi prompt dobara = wahi photo =
             # novelty duplicate par photo_post har rerun blocked
             # (dawn/dusk #18). Seed job+prompt+din se banta hai —
@@ -707,13 +712,36 @@ def _run_image(item, out_dir, env):
 
             with open(path, "wb") as f:
                 f.write(data)
-            return _done(path, os.path.basename(path), {"route": name})
+            # Route saboot har photo ke saath (Rishabh 16 Dec)
+            import hashlib as _hl3
+            _model = (getattr(gen_images, "_last_cf_model", "")
+                      if name == "cloudflare" else
+                      gen_images._route_provenance_model(name, fn))
+            attempts.append({"route": name, "try": _try + 1, "ok": True})
+            return _done(path, os.path.basename(path), {
+                "route": name, "photo_route": name,
+                "photo_model": str(_model or "unknown"),
+                "photo_sha256": _hl3.sha256(bytes(data)).hexdigest(),
+                "photo_bytes": len(data),
+                "photo_width": w_img, "photo_height": h_img,
+                "photo_attempts": attempts})
 
-        except Exception as e:  # noqa: BLE001
-            msg = redact(f"{name}: {e}")
+          except Exception as e:  # noqa: BLE001
+            msg = redact(f"{name} try{_try + 1}: {e}")
             if len(msg) > 300:
                 msg = msg[:300] + "..."
             errors.append(msg)
+            attempts.append({"route": name, "try": _try + 1,
+                             "ok": False, "error": msg[:160]})
+            if _try < 2:
+                import time as _time
+                _sleep = env.get("PHOTO_RETRY_SLEEP_SECONDS")
+                try:
+                    _delay = float(_sleep) if _sleep is not None else 2.0 * (2 ** _try)
+                except (TypeError, ValueError):
+                    _delay = 2.0 * (2 ** _try)
+                if _delay > 0:
+                    _time.sleep(min(_delay, 30.0))
 
     if errors:
         return _blocked("photo route fail: " + " | ".join(errors))

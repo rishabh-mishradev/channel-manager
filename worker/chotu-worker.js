@@ -12,11 +12,11 @@ const MAX_BODY = 32768;
 const MAX_ANSWER = 8000;
 const MAX_EVIDENCE_DEPTH = 5;
 const MAX_EVIDENCE_KEYS = 50;
-const MAX_EVIDENCE_STRING = 500;
-const MAX_EVIDENCE_TOTAL = 4000;
+const MAX_EVIDENCE_STRING = 800;
+const MAX_EVIDENCE_TOTAL = 8000;
 const RATE_LIMIT_PER_MINUTE = 20;
 const AUTH_TIMEOUT_MS = 10000;
-const PROVIDER_TIMEOUT_MS = 20000;
+const PROVIDER_TIMEOUT_MS = 30000;
 
 const SECRET_PATTERNS = [
   /gsk_[A-Za-z0-9_-]+/g,
@@ -219,7 +219,7 @@ async function openAICompat(url, key, model, prompt) {
   const r = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
-    body: JSON.stringify({ model, messages: [{ role: "user", content: prompt }], max_tokens: 2000 }),
+    body: JSON.stringify({ model, messages: [{ role: "user", content: prompt }], max_tokens: 3000 }),
     redirect: "manual",
     signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
   });

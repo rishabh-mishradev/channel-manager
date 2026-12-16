@@ -3610,7 +3610,7 @@ function chotuEvidence(){
   if(!job||typeof job!=="object") continue;
   const st=String(job.generation_status||job.status||"").toLowerCase().slice(0,30);
   if(st) genByStatus[st]=(genByStatus[st]||0)+1;
-  if(["blocked","failed","waiting","queued"].includes(st)&&stuckJobs.length<6){
+  if(["blocked","failed","waiting","queued"].includes(st)&&stuckJobs.length<10){
    stuckJobs.push({channel:scrubEvidenceText(job.channel).slice(0,20),
     kind:scrubEvidenceText(job.generation_kind||job.kind).slice(0,20),
     title:scrubEvidenceText(job.title).slice(0,60),status:st,
