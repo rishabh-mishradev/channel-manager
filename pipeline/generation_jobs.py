@@ -891,6 +891,12 @@ def _flux_bg(prompt, out_dir, env, seed=42):
     return None, "FLUX route fail: " + " | ".join(errors)
 
 
+def _valid_thumbnail_line_count(value):
+    """Accept only real integer thumbnail line counts from one to four."""
+    return (isinstance(value, int) and not isinstance(value, bool)
+            and 1 <= value <= 4)
+
+
 def _run_thumbnail(item, out_dir, env):
     import os, supabase_sync
     channel = item.get('channel')
@@ -984,8 +990,8 @@ def _run_thumbnail(item, out_dir, env):
             return _blocked(f"{v}: font_size chhota/galat")
         ln = var.get('lines')
         n_lines = len(ln) if isinstance(ln, list) else ln
-        if isinstance(n_lines, bool) or not isinstance(n_lines, int) or not (1 <= n_lines <= 3):
-            return _blocked(f"{v}: lines 1-3 nahi hain")
+        if not _valid_thumbnail_line_count(n_lines):
+            return _blocked(f"{v}: lines 1-4 nahi hain")
         html_p = var.get('html') or var.get('html_path')
         if not isinstance(html_p, str) or not os.path.isfile(html_p) or os.path.getsize(html_p) == 0:
             return _blocked(f"{v}: html artifact missing")
