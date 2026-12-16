@@ -728,7 +728,7 @@ def _photo_caption_lines(item):
     def _split(val):
         if not isinstance(val, str):
             return []
-        return [ln.strip() for ln in val.replace("|", "\\n").splitlines()
+        return [ln.strip() for ln in val.replace("|", "\n").splitlines()
                 if ln.strip()]
 
     _lyr = item.get("lyrics_record")
@@ -774,7 +774,7 @@ def _photo_caption_lines(item):
             return lines
 
     cap = item.get("caption")
-    if isinstance(cap, str) and ("\\n" in cap or "|" in cap):
+    if isinstance(cap, str) and ("\n" in cap or "|" in cap):
         return _split(cap)
     return []
 
