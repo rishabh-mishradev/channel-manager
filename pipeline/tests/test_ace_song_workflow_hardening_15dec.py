@@ -149,6 +149,7 @@ def test_default_route_is_kaggle_only():
     raw = raw_workflow()
     assert 'route != "kaggle"' in raw
     assert "HF ZeroGPU routes are disabled" in raw
+    assert 'elif job is None and route == "kaggle"' in raw
     assert 'ACE_ROUTE: ${{ inputs.route }}' in raw
     # Generation job never receives HF_TOKEN; no accidental ZeroGPU call.
     step = get_step(wf, "ACE-Step generation")
