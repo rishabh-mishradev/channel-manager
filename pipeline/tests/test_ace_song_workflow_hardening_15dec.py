@@ -140,6 +140,21 @@ def test_concurrency_group():
     assert wf["concurrency"]["group"] == "ace-song"
     assert wf["concurrency"]["cancel-in-progress"] is False
 
+def test_default_route_is_kaggle_only():
+    wf = load_workflow()
+    inputs = wf["on"]["workflow_dispatch"]["inputs"]
+    route = inputs["route"]
+    assert route["default"] == "kaggle"
+    assert route["options"] == ["kaggle"]
+    raw = raw_workflow()
+    assert 'route != "kaggle"' in raw
+    assert "HF ZeroGPU routes are disabled" in raw
+    assert 'ACE_ROUTE: ${{ inputs.route }}' in raw
+    # Generation job never receives HF_TOKEN; no accidental ZeroGPU call.
+    step = get_step(wf, "ACE-Step generation")
+    assert "HF_TOKEN" not in (step.get("env") or {})
+
+
 def test_only_workflow_dispatch():
     wf = load_workflow()
     assert list(wf["on"].keys()) == ["workflow_dispatch"]
