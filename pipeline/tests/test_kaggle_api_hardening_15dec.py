@@ -370,6 +370,29 @@ class TestPushKernel(unittest.TestCase):
         out = ka.push_kernel(env, {"id": 1}, opener=opener)
         self.assertEqual(out["id"], 123)
 
+    def test_success_accepts_live_version_number_nullable_shape(self):
+        env = make_env()
+        payload = {
+            "versionNumberNullable": 7,
+            "ref": "/code/testuser/channel-manager-ace-song",
+            "url": "https://www.kaggle.com/code/testuser/channel-manager-ace-song",
+            "versionNumber": 7,
+            "hasVersionNumber": True,
+            "error": "",
+        }
+        opener = MockOpener([("POST", "/kernels/push",
+                              json.dumps(payload).encode())])
+        out = ka.push_kernel(env, {"id": 1}, opener=opener)
+        self.assertEqual(out["versionNumberNullable"], 7)
+        self.assertEqual(out["versionNumber"], 7)
+
+    def test_invalid_zero_version_number_still_rejected(self):
+        env = make_env()
+        opener = MockOpener([("POST", "/kernels/push",
+                              b'{"versionNumberNullable": 0, "error": ""}')])
+        with self.assertRaises(RuntimeError):
+            ka.push_kernel(env, {"id": 1}, opener=opener)
+
     def test_error_redacts_base64_auth(self):
         env = make_env(username="testuser", key="supersecret")
         raw = f"testuser:supersecret".encode()
