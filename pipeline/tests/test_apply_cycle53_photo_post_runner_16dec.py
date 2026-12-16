@@ -93,6 +93,17 @@ with tempfile.TemporaryDirectory() as td:
         r_lyrics["generation_status"] == "done"
         and r_lyrics.get("caption_lines") == lyric_lines, r_lyrics)
 
+    # Hindi overlay must use a Devanagari-capable font, never DejaVu tofu.
+    import channel_formats as cf
+    self_fonts = cf._PHOTO_POST_FONTS["devanagari"]
+    chk("photo Devanagari font excludes DejaVu",
+        not any("DejaVuSans" in path for path in self_fonts))
+    hindi_font = cf._caption_font("दिल्ली की रात", 48)
+    chk("photo Devanagari font loaded",
+        hindi_font is not None
+        and "DejaVuSans" not in str(getattr(hindi_font, "path", "")),
+        getattr(hindi_font, "path", None))
+
     # Legacy/list-shaped canonical lyric payload is supported too.
     r_list = gj._run_photo_post(
         {**base, "lyrics_record": lyric_lines}, td, {})
