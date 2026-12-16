@@ -992,11 +992,30 @@ function queueGeneration(postId,kind,opts){ opts=opts||{};
  const post=(db.posts||[]).find(p=>p.id===postId); if(!post) return null;
  const reason=formatViolation(post.channel,post);
  if(reason){ toast("Roka gaya: "+reason); return null; }
- /* Cycle54 apply (Mercury draft + Muse sudhaar, 16 Dec): photo_post
-    caption sirf caption -> title (script/topic kabhi nahi), backend
-    500 seema app par bhi; throw nahi, toast + return null. */
+ /* Photo Post: only explicit lyrics fields are accepted as lyrics.
+    An ordinary reel script is narration, never an image caption. */
+ let lyrics=String(opts.lyrics||post.lyrics||"").trim();
+ const _songKindValues=[post.kind,post.generation_kind,post.reel_kind,post.type]
+  .map(x=>String(x||"").trim().toLowerCase());
+ const _isSongPost=_songKindValues.some(x=>
+  ["song","song_reel","song_master","song_video","gaana"].includes(x));
+ if(kind==="photo_post"&&!lyrics){
+  const _record=post.lyrics_record&&Array.isArray(post.lyrics_record.lines)
+   ?post.lyrics_record.lines.map(x=>typeof x==="string"?x:
+      (x&&typeof x==="object"?(x.display_text||x.text||""):""))
+      .filter(Boolean).join("\n"):"";
+  const _storedLines=Array.isArray(post.lines)?post.lines
+   .filter(x=>typeof x==="string"&&x.trim()):[];
+  if(_record.trim()) lyrics=_record.trim().replace(/\|/g,"\n");
+  else if(_storedLines.length) lyrics=_storedLines.join("\n");
+  else if(_isSongPost){
+   const _s=String(post.script||"").trim();
+   if(_s&&!/^Generation queue mein hai/.test(_s))
+    lyrics=_s.replace(/\|/g,"\n");
+  }
+ }
  if(kind==="photo_post"){
-  const cap=String(post.lyrics||"").trim()||String(post.script||"").trim()||String(post.caption||"").trim()||String(post.title||"").trim();
+  const cap=lyrics||String(post.caption||"").trim()||String(post.title||"").trim();
   if(!cap){ toast("Photo Post roka gaya: caption ya title zaroori hai"); return null; }
   if(cap.length>500){ toast("Photo Post roka gaya: caption bahut lamba hai (>500)"); return null; } }
  db.generation_jobs=Array.isArray(db.generation_jobs)?db.generation_jobs:[];
@@ -1007,13 +1026,6 @@ function queueGeneration(postId,kind,opts){ opts=opts||{};
  const active=_mine.find(j=>["Queued","Running","Rendered","WaitingFreeGPU","WaitingFreeQuota","WaitingForLyrics","WaitingForVocalReview","WaitingForLyricAlignment"].includes(genLifecycle(j,post)))
   ||(opts.regenerate===true?null:_mine.find(j=>["Uploaded","Generated","Ready"].includes(genLifecycle(j,post))));
  if(active){ toast("Ye kaam pehle se "+genLifecycle(active,post)+" hai — duplicate job nahi banaya"); return active; }
- let lyrics=String(opts.lyrics||post.lyrics||"").trim();
- /* Photo par lyrics aayein, title nahi (nightly #25): post.lyrics
-    khaali hon toh post.script ki linein ('|' bhi) lyrics hain. */
- if(kind==="photo_post"&&!lyrics){
-   const _s=String(post.script||"").trim();
-   if(_s&&!/^Generation queue mein hai/.test(_s))
-     lyrics=_s.replace(/\|/g,"\n"); }
  if((kind==="song"||kind==="song_reel")&&!lyrics){
    const script=String(post.script||"").trim();
    if(script.split(/\n/).filter(Boolean).length>=2) lyrics=script;
