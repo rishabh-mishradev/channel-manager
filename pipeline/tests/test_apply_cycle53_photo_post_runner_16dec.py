@@ -86,6 +86,24 @@ with tempfile.TemporaryDirectory() as td:
     chk("dry_run True", r.get("dry_run") is True, r)
     chk("output file asal hai", os.path.isfile(r.get("file") or ""), r)
 
+    # Explicit lyrics_record must override title and appear in rendered QA.
+    lyric_lines = ["Aaj teri yaad aayi", "Raat bhar sitare jagmagaye"]
+    r_lyrics = gj._run_photo_post(
+        {**base, "lyrics_record": {"lines": [
+            {"display_text": lyric_lines[0]},
+            {"display_text": lyric_lines[1]},
+        ]}}, td, {})
+    chk("lyrics_record overlay done",
+        r_lyrics["generation_status"] == "done"
+        and r_lyrics.get("caption_lines") == lyric_lines, r_lyrics)
+
+    # Old/list-shaped lyrics_record payload is supported as well.
+    r_list = gj._run_photo_post(
+        {**base, "lyrics_record": lyric_lines}, td, {})
+    chk("lyrics list overlay done",
+        r_list["generation_status"] == "done"
+        and r_list.get("caption_lines") == lyric_lines, r_list)
+
     # duplicate: wahi seen_hash dobara -> render reject, asal wajah
     r2 = gj._run_photo_post(
         {**base, "_photo_post_seen_hashes": [r["novelty_hash"]]},
