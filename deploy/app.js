@@ -1055,6 +1055,31 @@ function queueGeneration(postId,kind,opts){ opts=opts||{};
  const active=_mine.find(j=>["Queued","Running","Rendered","WaitingFreeGPU","WaitingFreeQuota","WaitingForLyrics","WaitingForVocalReview","WaitingForLyricAlignment"].includes(genLifecycle(j,post)))
   ||(opts.regenerate===true?null:_mine.find(j=>["Uploaded","Generated","Ready"].includes(genLifecycle(j,post))));
  if(active){ toast("Ye kaam pehle se "+genLifecycle(active,post)+" hai — duplicate job nahi banaya"); return active; }
+
+ /* Duplicate blocked dedup (16 Dec): Blocked/QAFailed active nahi tha,
+    isliye dobara queue har baar naya blocked job banata tha. Ab sabse
+    naya blocked job hi reuse/reset hoga, purane duplicate blocked
+    hatenge, purana error last_error mein bachega (Mercury audit). */
+ const _blocked=_mine.filter(j=>["Blocked","QAFailed"].includes(genLifecycle(j,post)));
+ if(_blocked.length){
+  const job=_blocked[_blocked.length-1];
+  const _drop=new Set(_blocked.slice(0,-1).map(j=>j.id));
+  if(_drop.size) db.generation_jobs=db.generation_jobs.filter(j=>!_drop.has(j.id));
+  job.last_error=job.generation_error||job.last_error||"";
+  job.generation_status="queued"; job.status="queued";
+  job.generation_lifecycle="queued"; job.generation_error="";
+  job.requested_at=new Date().toISOString();
+  if(opts.lyrics) { job.lyrics=String(opts.lyrics).trim();
+   job.lines=job.lyrics.split(/\n/).map(x=>x.trim()).filter(Boolean); }
+  post.generation_status="queued"; post.generation_lifecycle="queued";
+  post.generation_kind=kind; post.requested_at=job.requested_at;
+  post.generation_error="";
+  if(["IDEA","SCRIPT","READY"].includes(post.status)) post.status="MAKING";
+  save(); renderAll();
+  try{ if(typeof authCfg==="function"&&authCfg()&&authCfg().access_token
+    &&typeof syncNow==="function") syncNow(); }catch{}
+  toast("Blocked job hi dobara queue mein gaya - duplicate job nahi banaya");
+  return job; }
  if((kind==="song"||kind==="song_reel")&&!lyrics){
    const script=String(post.script||"").trim();
    if(script.split(/\n/).filter(Boolean).length>=2) lyrics=script;

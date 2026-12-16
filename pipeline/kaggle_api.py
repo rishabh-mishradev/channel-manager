@@ -36,7 +36,12 @@ KERNEL_SLUG = "channel-manager-ace-song"
 STATUS_RPC_PATH = "/kernels.KernelsApiService/GetKernelSessionStatus"
 OUTPUT_RPC_PATH = "/kernels.KernelsApiService/ListKernelSessionOutput"
 # Signed output URL sirf in hosts se, bina Authorization header ke.
-_SIGNED_URL_HOSTS = ("storage.googleapis.com",)
+# 16 Dec live: gaana 17 min chala, output signed URL host
+# www.kaggleusercontent.com tha — allowlist mein na hone se download
+# ruka, gaana haath se gaya. Exact host hi joda hai, wildcard nahi
+# (Mercury audit: *.kaggleusercontent.com zyada khula hoga).
+_SIGNED_URL_HOSTS = ("storage.googleapis.com",
+                     "www.kaggleusercontent.com")
 # Output mein model/cache ki sainkadon files hoti hain (16 Dec live:
 # gaana queued->running gaya, phir 200-file cap par fail). Cap sirf
 # WANTED files (ace_out.zip/manifest/audio) par hai, kul list par
@@ -527,7 +532,12 @@ def _download_signed(url, opener=None):
         raise RuntimeError("output file url khaali hai")
     parsed = urllib.parse.urlparse(url)
     host = (parsed.hostname or "").lower()
-    if parsed.scheme != "https" or not (
+    try:
+        port = parsed.port
+    except ValueError:
+        port = -1
+    if parsed.scheme != "https" or parsed.username or parsed.password \
+            or port not in (None, 443) or not (
             host in _SIGNED_URL_HOSTS or host.endswith(".kaggle.com")
             or host == "kaggle.com"):
         raise RuntimeError(
