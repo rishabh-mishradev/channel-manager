@@ -2144,6 +2144,11 @@ def apply_job_result(state, job_id, result, now=None):
                 item["status"] = status     # app ka dusra naam bhi wahi haal
             if result.get("media_url"):
                 item["media_url"] = _safe_json_string(result["media_url"], 2000)
+            # Photo Approval provenance is first-class persisted data.
+            for _f in ("image_route", "photo_caption", "media_note"):
+                _v = result.get(_f)
+                if isinstance(_v, str) and _v.strip():
+                    item[_f] = _safe_json_string(_v, 600)
             for _f in ("media_bucket", "media_path", "media_expires_at"):
                 if result.get(_f):
                     item[_f] = _safe_json_string(result[_f], 2000)
