@@ -88,6 +88,7 @@ generation_artifact, generated_at. Saath mein post ke analysisNote
 mein ek line bhi, taaki haal har jagah dikhe.
 """
 import copy
+import collections.abc
 import datetime
 import hashlib
 import ipaddress
