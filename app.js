@@ -192,6 +192,29 @@ function seed(){
 }
 
 /* Purana v1 data mile toh leads/papaLeads hata kar sirf channel data rakho */
+/* Generated photo ka route/source/final-file proof strict shape mein preserve hoga. */
+function cleanImageRouteProof(v){
+ if(!v||typeof v!=="object"||Array.isArray(v))return null;
+ const hex=x=>typeof x==="string"&&/^[0-9a-f]{64}$/.test(x);
+ const pos=x=>Number.isSafeInteger(x)&&x>0;
+ if(v.version!==1||v.verified!==true||v.source!=="generated"||
+  !["cloudflare","zhipu"].includes(v.route)||
+  typeof v.model!=="string"||!v.model.trim()||
+  !hex(v.source_sha256)||!hex(v.prompt_sha256)||!hex(v.final_sha256)||
+  !pos(v.source_bytes)||!pos(v.source_width)||v.source_width<512||
+  !pos(v.source_height)||v.source_height<512||
+  !pos(v.final_bytes)||v.final_width!==1080||v.final_height!==1350||
+  !Number.isSafeInteger(v.caption_line_count)||v.caption_line_count<1||
+  v.caption_line_count>4||!Number.isSafeInteger(v.seed)||v.seed<0||
+  typeof v.created_at!=="string"||!v.created_at.trim())return null;
+ return {version:1,verified:true,source:"generated",route:v.route,
+  model:v.model.slice(0,160),source_sha256:v.source_sha256,
+  source_bytes:v.source_bytes,source_width:v.source_width,
+  source_height:v.source_height,prompt_sha256:v.prompt_sha256,seed:v.seed,
+  final_sha256:v.final_sha256,final_bytes:v.final_bytes,
+  final_width:v.final_width,final_height:v.final_height,
+  caption_line_count:v.caption_line_count,created_at:v.created_at};
+}
 function cleanApprovalRecords(v){ if(!v||typeof v!=="object"||Array.isArray(v))return {};
  const out={}; for(const [k,r] of Object.entries(v)){
   if(!/^[a-z]+:(youtube|instagram)$/.test(k))continue;
@@ -428,6 +451,8 @@ function _cleanPost(x){
  thumbnail_url:_cleanMediaUrlField(x.thumbnail_url),generation_status:_cleanFpStr(x.generation_status),
  generation_error:_cleanFpStr(x.generation_error),generation_artifact:_cleanFpStr(x.generation_artifact),
  generation_kind:_cleanFpStr(x.generation_kind),generation_lifecycle:_cleanFpStr(x.generation_lifecycle),
+ image_route:_cleanFpStr(x.image_route),image_model:_cleanFpStr(x.image_model),
+ image_route_proof:cleanImageRouteProof(x.image_route_proof),
  /* Cycle94: fingerprint-bound field migrate mein udte the — asset_id/
     metadata_sha256/thumbnail_sha256/kind/youtube_privacy/privacy/
     visibility/thumbnail_path approvalFingerprint + python twins dono
@@ -789,6 +814,8 @@ function migrate(d){
     lines:_cleanJobLines(j.lines),
     reel_kind:_cleanFpStr(j.reel_kind),thumbnail_title:_cleanFpStr(j.thumbnail_title),
     image_prompt:_cleanFpStr(j.image_prompt),topic:_cleanFpStr(j.topic),
+    image_route:_cleanFpStr(j.image_route),image_model:_cleanFpStr(j.image_model),
+    image_route_proof:cleanImageRouteProof(j.image_route_proof),
     generation_lifecycle:_cleanFpStr(j.generation_lifecycle),
     started_at:_cleanFpStr(j.started_at),finished_at:_cleanFpStr(j.finished_at),
     route:_cleanFpStr(j.route),generation_note:_cleanFpStr(j.generation_note),
@@ -1209,8 +1236,31 @@ function destinationRowsHTML(p){ const fp=approvalFingerprint(p); const recs=p.a
   return `<div class="meta">${esc(pl)}: <b>${esc(haal)}</b>
    <button class="btn small" ${p.rights==="red"?"disabled":""} type="button" data-action="approveDestination" data-id="${esc(p.id)}" data-arg="${esc(pl)}">Approve ${esc(pl)}</button>
    <button class="btn danger small" type="button" data-action="rejectDestination" data-id="${esc(p.id)}" data-arg="${esc(pl)}">Roko ${esc(pl)}</button></div>`; }).join(""); }
+function isGeneratedPhotoPost(p){
+ return !!p&&(p.generation_kind==="photo_post"||p.generation_kind==="photo-post"||
+              p.kind==="photo_post"||p.kind==="photo-post");
+}
+function imageRouteProofReady(p){
+ if(!isGeneratedPhotoPost(p))return true;
+ const proof=cleanImageRouteProof(p.image_route_proof);
+ const media=mediaShaHex(p);
+ return !!proof&&p.image_route===proof.route&&p.image_model===proof.model&&
+  !!media&&media==="sha256-"+proof.final_sha256&&
+  Number.isSafeInteger(p.media_bytes)&&p.media_bytes===proof.final_bytes;
+}
+function imageRouteProofHTML(p){
+ if(!isGeneratedPhotoPost(p))return "";
+ if(!imageRouteProofReady(p))
+  return "<div class=\\"meta text-red\\">Photo provider proof missing/mismatch — Approval blocked; Cloudflare/Zhipu source + final SHA chahiye.</div>";
+ const q=cleanImageRouteProof(p.image_route_proof);
+ return "<div class=\\"meta\\">Photo provider: <b>"+esc(q.route)+"</b> · Model: "+esc(q.model)+
+  "<br>Source SHA-256: "+esc(q.source_sha256)+" · "+q.source_width+"×"+q.source_height+" · "+q.source_bytes+
+  " bytes<br>Final lyric-photo SHA-256: "+esc(q.final_sha256)+" · "+q.final_width+"×"+q.final_height+
+  " · "+q.final_bytes+" bytes · "+q.caption_line_count+" caption/lyric lines</div>";
+}
 function refreshApprovalStatus(p){ const fp=approvalFingerprint(p);
  const recs=p.approval_records||{}; const dests=postDestinations(p);
+ if(!imageRouteProofReady(p)){p.status="READY";p.approval_status="";return false;}
  const all=dests.length&&dests.every(pl=>{ const r=recs[p.channel+":"+pl];
   return r&&r.approved===true&&r.fingerprint===fp; });
  if(all&&fp){ p.status="APPROVED"; p.approval_status="approved";
@@ -1220,6 +1270,7 @@ function refreshApprovalStatus(p){ const fp=approvalFingerprint(p);
  p.status="READY"; p.approval_status=""; return false; }
 window.approveDestination=(id,platform)=>{ const p=db.posts.find(x=>x.id===id); if(!p)return;
  if(p.rights==="red"){toast("Rights red hai, post band hai");return;}
+ if(!imageRouteProofReady(p)){toast("Photo Approval blocked — Cloudflare/Zhipu source aur final-file proof incomplete hai.");return;}
  if(isHumanPost(p)&&!humanPreviewUrl(p)){toast("Apni video ka preview is session mein nahi hai — wahi file phir chuno, dekh kar hi approve hoga");return;}
  if(!postDestinations(p).includes(platform)){toast("Destination galat hai");return;}
  const fp=approvalFingerprint(p);
@@ -1246,6 +1297,7 @@ function renderApproval(){
  Script: ${esc(p.script||"—")}<br>Description: ${esc(p.description||"—")}<br>Caption: ${esc(p.caption||"—")}<br>Music: ${esc(p.musicSource||"—")}${p.generation_status?`<br>Generation: <b>${esc(genLifecycle(p,p)||p.generation_status)}</b>${p.generation_error?" — "+esc(p.generation_error):""}`:""}</div>
  ${humanMetaHTML(p)}
  ${mediaPlayerHTML(p)}
+ ${imageRouteProofHTML(p)}
  ${songPackageHTML(p)}
  <div class="mt-8">${rightsTag(p.rights)}</div>
  <div class="meta">Approve matlab sirf haan (approved) — post yahan se nahi hoga, posting backend karega. POSTED tabhi dikhega jab backend posted_url/posted_at dega.</div>
@@ -1405,6 +1457,7 @@ function approvalStale(p){ const raw=p&&p.approval_fingerprint;
  if(!stored) return false;
  return approvalFingerprint(p)!==stored; }
 function markApproved(p){ const fp=approvalFingerprint(p);
+ if(!imageRouteProofReady(p))return false;
  if(isHumanPost(p)&&!humanPreviewUrl(p))return false;
  if(!hasMedia(p)||!fp||!songPackageReady(p))return false;
  /* SEV-3/MED-8: pehle wala fingerprint badla ho toh chup-chaap re-approve nahi */
