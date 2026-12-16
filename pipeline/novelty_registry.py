@@ -660,7 +660,12 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
             continue
         if (self_post_id
                 and _entry_post_id(state, e) == str(self_post_id)
-                and _is_cross_kind_derivative(kind, e.get("kind"))):
+                and (_is_cross_kind_derivative(kind, e.get("kind"))
+                     # Legacy rows used the post's stable id as the job id.
+                     # Permit that exact id-only resume, but not a fresh j2
+                     # job merely because it points at the same post.
+                     or (self_job_id
+                         and str(self_job_id) == str(self_post_id)))):
             continue
         _lm_fields = _legacy_match_fields(filled, e)
         if _lm_fields and _derivative_legacy_skip(kind, e, _lm_fields):
