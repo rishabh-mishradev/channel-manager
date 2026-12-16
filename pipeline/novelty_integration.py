@@ -372,10 +372,12 @@ def near_duplicate_check(candidate_bag, state, channel, exclude_job_ids=()):
         # Derivative entry (photo/thumbnail) master candidate ko
         # near-duplicate par bhi block nahi karegi (nightly #25);
         # asal master duplicate scan mein aage pakda jayega.
-        if str(e.get("kind") or "") in ("photo_post", "thumbnail",
-                                        "image") and str(
-                candidate_bag.get("kind") or "") in (
-                "song", "song_reel", "reel", "video", "long_video"):
+        _entry_kind = str(e.get("kind") or "").strip().lower()
+        _candidate_kind = str(candidate_bag.get("kind") or "").strip().lower()
+        if _entry_kind in ("photo_post", "thumbnail", "image") and \
+                _candidate_kind in (
+                    "song", "song_reel", "song_master", "song_video",
+                    "gaana", "gaana_video", "reel", "video", "long_video"):
             continue
         e_fp = e.get("_fp")
         e_script_h = []
@@ -607,23 +609,14 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
     # Jad (nightly #23): ledger creative_id random uuid hai, gate
     # matched_creative_id mein wahi deta tha — job_id se kabhi
     # milta hi nahi tha, same-job retry har baar blocked. Asal
-    # pehchan matched_job_id hai. Photo/song ek hi post ke
-    # derivative hain: matched job ka post_id item ke post_id
-    # se mile toh woh bhi apna hi record hai, duplicate nahi.
+    # pehchan matched_job_id hai. Same post_id akela self-match nahi:
+    # usi post ka doosra master render duplicate gate se guzrega.
+    # Photo/song derivative exemption sirf kind-pair ke zariye
+    # near_duplicate_check mein hota hai, blanket post-id bypass nahi.
     _matched_job = str(_g0.get("matched_job_id") or "")
-    _same_post = False
-    # Older queued song jobs identify their post by the stable job id.
-    _item_post = str(item.get("post_id") or item.get("id") or "")
-    if _matched_job and _item_post:
-        for _cont in ("generation_jobs", "posts"):
-            for _it in state.get(_cont) or []:
-                if isinstance(_it, dict) and str(_it.get("id") or "") == _matched_job:
-                    _same_post = str(_it.get("post_id") or _it.get("id") or "") == _item_post
-                    break
     _self_match = bool(
         (_matched_job and _matched_job in (str(job_id), str(master_id or "")))
-        or (_matched0 and _matched0 in (str(job_id), str(master_id or "")))
-        or _same_post)
+        or (_matched0 and _matched0 in (str(job_id), str(master_id or ""))))
     if not isinstance(gate_res, dict) or not gate_res.get("ok", False):
         if not _self_match:
             return {"ok": False, "status": _g0.get("status", "blocked"),
@@ -637,21 +630,11 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
                     "gate": gate_res}
 
     # ---------- near-duplicate check ----------
-    _same_post_jobs = [job_id]
-    if _item_post:
-        # Legacy mirrored photo/song derivatives can lack a state-row
-        # mirror; a persisted ledger post_id remains the exact identity.
-        for _entry in state.get("noveltyLedger") or []:
-            if (isinstance(_entry, dict)
-                    and _entry.get("channel") == channel
-                    and str(_entry.get("post_id") or "") == _item_post
-                    and _entry.get("job_id")):
-                _same_post_jobs.append(str(_entry["job_id"]))
-        for _cont in ("generation_jobs", "posts"):
-            for _it in state.get(_cont) or []:
-                if isinstance(_it, dict) and str(
-                        _it.get("post_id") or _it.get("id") or "") == _item_post:
-                    _same_post_jobs.append(str(_it.get("id") or ""))
+    _same_post_jobs = [str(job_id)]
+    if master_id:
+        _same_post_jobs.append(str(master_id))
+    # Never exclude a prior master merely because post_id matches.
+    # Derivative kinds are filtered explicitly inside near_duplicate_check.
     nd = {"allowed": True} if _self_match else near_duplicate_check(
         cand, state, channel, exclude_job_ids=tuple(_same_post_jobs))
     if not nd.get("allowed", False):
