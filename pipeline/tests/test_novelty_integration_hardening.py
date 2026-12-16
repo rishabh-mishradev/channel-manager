@@ -45,6 +45,31 @@ class T(unittest.TestCase):
         self.assertFalse(N.reserve_before_generation("x", {}, "snap", "j", "2026-12-15T00:00:00Z")["ok"])
         self.assertFalse(N.commit_after_generation("x", "r", 1, "a"*64,
             "2026-12-15T00:00:00Z", "snap", "j", {})["ok"])
+    def test_legacy_id_only_same_post_retry_does_not_match_its_own_ledger(self):
+        import novelty_registry as R
+        script = "same post ka naya visual caption nahin"
+        hook = "ek alag visual hook"
+        state = {"noveltyLedger": [], "noveltyReservations": [],
+                 "noveltyEvents": []}
+        recorded = R.record(
+            state, "snap", job_id="photo-old", post_id="photo-stable-id",
+            script=script, hook=hook, kind="photo_post")
+        self.assertTrue(recorded["ok"], recorded)
+
+        # Old queued rows sometimes store only id, not post_id. The exact
+        # stable id is enough to resume the same job; unrelated posts block.
+        same = N.reserve_before_generation(
+            state, {"id": "photo-stable-id", "kind": "photo_post",
+                    "script": script, "hook_line": hook},
+            "snap", "photo-stable-id", "2026-12-16T12:00:00Z")
+        self.assertTrue(same["ok"], same)
+
+        other = N.reserve_before_generation(
+            state, {"id": "photo-other-id", "kind": "photo_post",
+                    "script": script, "hook_line": hook},
+            "snap", "photo-other-id", "2026-12-16T12:00:00Z")
+        self.assertFalse(other["ok"], other)
+
     def test_ramtech(self):
         self.assertFalse(N.ramtech_ledger_check("x", topic="hi")["ok"])
         st = {}
