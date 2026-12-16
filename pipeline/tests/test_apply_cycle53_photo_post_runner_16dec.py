@@ -114,13 +114,15 @@ with tempfile.TemporaryDirectory() as td:
         getattr(hindi_font, "path", None))
 
     # Old/list-shaped lyrics_record payload is supported as well.
+    # New words => new rendered pixels; exact repeats remain blocked.
+    list_lyrics = ["Subah ne dastak di", "Nayi kahani ban gayi"]
     lyrics_list_dir = os.path.join(td, "lyrics-list")
     os.makedirs(lyrics_list_dir)
     r_list = gj._run_photo_post(
-        {**base, "lyrics_record": lyric_lines}, lyrics_list_dir, {})
+        {**base, "lyrics_record": list_lyrics}, lyrics_list_dir, {})
     chk("lyrics list overlay done",
         r_list["generation_status"] == "done"
-        and r_list.get("caption_lines") == lyric_lines, r_list)
+        and r_list.get("caption_lines") == list_lyrics, r_list)
 
     # duplicate: wahi seen_hash dobara -> render reject, asal wajah
     r2_dir = os.path.join(td, "duplicate-different-caption")
