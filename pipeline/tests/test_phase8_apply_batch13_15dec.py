@@ -54,8 +54,15 @@ nightly_pack.collect = lambda: [{"source": "youtube-data-api",
 os.environ.pop("RESEARCH_LOOP_ENABLED", None)
 pack = nightly_pack.build_pack(history=[], hook_history={},
                                analytics={"rows": []}, use_llm=False)
-check("flag OFF default", pack["analyticsLearning"]["enabled"] is False
+check("flag default ON (pure local, quota zero)",
+      pack["analyticsLearning"]["enabled"] is True
+      and set(pack["researchBriefs"]) == {"snap", "ramtech", "editing"})
+os.environ["RESEARCH_LOOP_ENABLED"] = "0"
+pack = nightly_pack.build_pack(history=[], hook_history={},
+                               analytics={"rows": []}, use_llm=False)
+check("flag =0 par band", pack["analyticsLearning"]["enabled"] is False
       and pack["researchBriefs"] == {})
+os.environ.pop("RESEARCH_LOOP_ENABLED", None)
 os.environ["RESEARCH_LOOP_ENABLED"] = "1"
 try:
     arows = [{"id": str(i), "channel": "snap", "platform": "youtube",

@@ -36,6 +36,7 @@ Semantic hardening (security):
 - Har bade pack hisse par cap + note.
 """
 import datetime
+import inspect
 import json
 import math
 import os
@@ -47,7 +48,7 @@ from analytics_api import pull_all, winner_flop
 from comment_dm_engine import nightly_reply_drafts
 from dynamic_prompt_engine import generate
 from hook_rotation import next_hook
-from official_trends import collect
+from official_trends import collect, rank_trending
 from checklist_ops import ops_report
 
 USAGE_NAMES = {"groq": "Groq", "gemini": "Gemini", "nvidia-nemotron": "NVIDIA"}
@@ -378,13 +379,43 @@ def _cap_list(items, cap, label, notes):
     return items
 
 
+def _state_competitor_ids(state):
+    """State ke auto-discovered competitor ids (channel-wise) ->
+    (ids cap 30, id->channel map). Pehli raat state khaali ho toh
+    ([], {}) — nakli id kabhi nahi banti, collect env-watchlist par
+    hi chalega."""
+    ids, id_channel = [], {}
+    comp = state.get("competitors") if isinstance(state, dict) else None
+    if not isinstance(comp, dict):
+        return ids, id_channel
+    for ch in ("snap", "ramtech", "editing"):
+        rows = comp.get(ch)
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            cid = row.get("channel_id") if isinstance(row, dict) else None
+            if not isinstance(cid, str) or not cid.strip():
+                continue
+            cid = cid.strip()
+            if cid in id_channel:
+                continue
+            id_channel[cid] = ch
+            ids.append(cid)
+            if len(ids) >= 30:
+                return ids, id_channel
+    return ids, id_channel
+
+
 def _research_loop(rows, trends, today, competitors=None):
-    """Phase 8: RESEARCH_LOOP_ENABLED=1 par hi dashboard + research
-    briefs; default OFF — prompt/topic par koi asar nahi, sirf
-    metadata. publishing_permission hamesha False."""
-    if os.environ.get("RESEARCH_LOOP_ENABLED") != "1":
+    """Phase 8: dashboard + research briefs default CHALU,
+    RESEARCH_LOOP_ENABLED=0 par band (opt-out). Dono module pure
+    local hain — network/LLM quota zero, workflow mein pehle se
+    =1 tha; exception par error dict, generation kabhi nahi
+    rukti. Derived topic isse alag seedha topic->script jata hai.
+    publishing_permission hamesha False."""
+    if os.environ.get("RESEARCH_LOOP_ENABLED") == "0":
         return {"enabled": False,
-                "note": "RESEARCH_LOOP_ENABLED=1 par chalega; abhi band",
+                "note": "RESEARCH_LOOP_ENABLED=0 par band hai",
                 "publishing_permission": False}, {}
     try:
         import analytics_learning
@@ -531,16 +562,28 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
     now_utc = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
     # Generation-first (16 Dec): trending PEHLE, prompt baad mein.
-    # Pehle collect() prompts ke baad chalta tha — trending sirf pack
-    # mein padta tha, script hamesha fixed TOPICS se banta tha.
-    # Ab default topic ki jagah usi niche ki sabse zyada dekhi gayi
-    # trending video ka title topic banta hai (copy nahi — dynamic
-    # engine us par apna script banata hai, dedupe history ke saath).
-    # Explicit topics diye hon toh wahi rahenge (test/owner override).
+    # Wiring fix (17 Dec): topic verbatim trending/competitor title
+    # NAHI banta — rank_trending velocity kram mein candidate deta
+    # hai aur derived_topic (apna angle) hi topic bankar script tak
+    # jata hai. State ke auto-discovered competitor ids collect()
+    # ko jate hain (playlistItems 1 unit/channel, cap 30) taaki
+    # competitor ki taaza video bhi usi channel ke pool mein aaye.
+    # Explicit topics diye hon toh wahi rahenge (test/owner override),
+    # par trendCandidates pack mein phir bhi dikhenge.
+    _comp_ids, _comp_channel = _state_competitor_ids(state)
     trends = []
     trends_error = None
     try:
-        t = collect()
+        # Purane test stub collect() bina argument ke hote hain —
+        # signature jaanch kar ek hi call, double quota kabhi nahi.
+        try:
+            _params = inspect.signature(collect).parameters
+            _takes_ids = "competitor_ids" in _params or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD
+                for p in _params.values())
+        except (TypeError, ValueError):
+            _takes_ids = False
+        t = collect(competitor_ids=_comp_ids) if _takes_ids else collect()
         if not isinstance(t, list):
             trends_error = _GENERIC_ERR
             trends = []
@@ -549,31 +592,49 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
     except Exception:
         trends_error = _GENERIC_ERR
         trends = []
-    if _topics_default:
-        # Seen topic trending se bhi dobara nahi aayega (16 Dec):
-        # istemal ho chuka vishay chhod kar agla candidate.
+    # Seen topic trending se bhi dobara nahi aayega: used keys
+    # rank_trending ko jate hain, chuna hua derived topic bhi
+    # used mein judta hai taaki do channel ek hi topic na lein.
+    try:
+        import weekly_queue as _wq_seen
+        _used_keys = _wq_seen.used_topic_keys(state) \
+            if isinstance(state, dict) else set()
+    except Exception:
+        _used_keys = set()
+    trend_candidates = {}
+    for ch in topics:
+        pool = []
+        for r in trends:
+            if not isinstance(r, dict) or r.get("error"):
+                continue
+            if r.get("niche_channel") == ch:
+                pool.append(r)
+            elif r.get("source") == "youtube-playlist-items" \
+                    and _comp_channel.get(r.get("channel_id")) == ch:
+                row = dict(r)
+                row["niche_channel"] = ch
+                pool.append(row)
         try:
-            import weekly_queue as _wq_seen
-            _used_keys = _wq_seen.used_topic_keys(state) \
-                if isinstance(state, dict) else set()
+            ranked = rank_trending(pool, channel=ch,
+                                   used_keys=_used_keys,
+                                   today=today_date, limit=5)
         except Exception:
-            _used_keys = set()
-        for ch in topics:
-            cands = [r for r in trends if isinstance(r, dict)
-                     and r.get("niche_channel") == ch
-                     and not r.get("error")
-                     and isinstance(r.get("topic"), str)
-                     and _valid_topic(r["topic"].strip()[:200])
-                     and " ".join(r["topic"].strip().lower().split())
-                     not in _used_keys]
-            if cands:
-                cands.sort(key=lambda r: r.get("views")
-                           if isinstance(r.get("views"), (int, float))
-                           and not isinstance(r.get("views"), bool)
-                           else -1, reverse=True)
-                topics[ch] = cands[0]["topic"].strip()[:200]
+            ranked = []
+        if not isinstance(ranked, list):
+            ranked = []
+        trend_candidates[ch] = [c for c in ranked
+                                if isinstance(c, dict)][:5]
+        if not _topics_default:
+            continue
+        for cand in trend_candidates[ch]:
+            derived = cand.get("derived_topic")
+            if isinstance(derived, str) and _valid_topic(derived.strip()):
+                topics[ch] = derived.strip()[:200]
+                _used_keys.add(" ".join(topics[ch].lower().split()))
                 notes[f"trendTopic_{ch}"] = (
-                    "trending title se topic (niche query, views kram)")
+                    "derived topic (rank_trending velocity kram, "
+                    "title copy nahi)")
+                break
 
     prompts = []
     hooks = {}
@@ -755,17 +816,34 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
         _watch_ids = competitor_watchlist_ids()
     except Exception:
         _watch_ids = []
+    _watch_total = len(set(_watch_ids) | set(_comp_ids))
 
     pack = {
         "built": now_utc,
         "trends": trends,
         "competitorWatchlist": competitor_watchlist,
         "competitorWatchlistNote": (
-            f"{len(_watch_ids)} competitor channel, playlistItems.list "
-            "1 unit/channel (search.list ke 100 ki jagah)"
-            if _watch_ids else
-            "COMPETITOR_CHANNEL_IDS env set nahi — watchlist band, "
-            "koi quota nahi jala"),
+            f"{_watch_total} competitor channel (env "
+            f"{len(_watch_ids)} + state auto-discovered "
+            f"{len(_comp_ids)}), playlistItems.list 1 unit/channel "
+            "(search.list ke 100 ki jagah)"
+            if _watch_total else
+            "competitor id nahi mila (env/state dono khaali) — "
+            "watchlist band, koi quota nahi jala"),
+        "trendCandidates": trend_candidates,
+        # Wiring visibility (17 Dec): ye summary state mein persist
+        # hote the par app/log tak dikhte nahi the — pack se app
+        # learning card tak jayenge (scrub neeche hota hai).
+        "competitorsSummary": (
+            state.get("competitors_summary")
+            if isinstance(state, dict)
+            and isinstance(state.get("competitors_summary"), dict)
+            else {}),
+        "weeklyQueueSummary": (
+            state.get("weeklyQueueSummary")
+            if isinstance(state, dict)
+            and isinstance(state.get("weeklyQueueSummary"), dict)
+            else {}),
         "prompts": prompts,
         "usedTopics": [dict(channel=ch, topic=topics[ch])
                        for ch in sorted(topics)],

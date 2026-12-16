@@ -1675,7 +1675,12 @@ function learningCard(state) {
   const al = _learnObj(s.nightlyAnalyticsLearning);
   const rb = _learnObj(s.nightlyResearchBriefs);
   const briefKeys = rb ? ["snap", "ramtech", "editing"].filter(k => _learnObj(rb[k])) : [];
-  if (!al && !briefKeys.length) return "";
+  /* Wiring visibility (17 Dec): competitors_summary +
+     weeklyQueueSummary state/pack se read-only — approve/post
+     button kabhi nahi, missing number par "data nahi". */
+  const cs = _learnObj(s.competitors_summary) || _learnObj(s.nightlyCompetitorsSummary);
+  const wq = _learnObj(s.weeklyQueueSummary) || _learnObj(s.nightlyWeeklyQueueSummary);
+  if (!al && !briefKeys.length && !cs && !wq) return "";
   let h = `<div class="card"><h3>Seekh aur sudhaar (backend)</h3>`;
   if (al) {
     if (al.enabled === false) h += `<div class="meta">${esc(al.note || "Research loop abhi band hai.")}</div>`;
@@ -1684,6 +1689,22 @@ function learningCard(state) {
     else h += `<div class="meta">Learning data abhi nahi aaya.</div>`;
   }
   h += briefKeys.map(k => learningBriefHTML(k, rb[k])).join("");
+  if (cs) {
+    h += `<div class="meta"><b>Competitor haal</b>${cs.updated_at ? " \u00b7 " + esc(cs.updated_at) : ""} \u00b7 quota ${_learnNumText(cs.quota_units)} unit</div>`;
+    const chans = _learnObj(cs.channels) || {};
+    h += ["snap", "ramtech", "editing"].filter(k => _learnObj(chans[k])).map(k => {
+      const e = chans[k];
+      const name = (CHANNELS[k] && CHANNELS[k].name) || k;
+      return `<div class="meta">${esc(name)}: competitor ${_learnNumText(e.count)} \u00b7 haal ${esc(e.status || "data nahi")} \u00b7 naye ${_learnNumText(e.added)} \u00b7 quota ${_learnNumText(e.quota_units)} unit${e.error ? " \u00b7 " + esc(e.error) : ""}</div>`;
+    }).join("");
+  }
+  if (wq) {
+    const slots = (Array.isArray(wq.today_slots) ? wq.today_slots : []).filter(x => typeof x === "string" && x);
+    h += `<div class="meta"><b>Weekly queue</b>${wq.date_ist ? " \u00b7 " + esc(wq.date_ist) : ""}${wq.weekday ? " " + esc(wq.weekday) : ""} \u00b7 aaj ${slots.length ? esc(slots.join(", ")) : "data nahi"} \u00b7 kul ${_learnNumText(wq.today_total_videos)} video</div>`;
+    const week = _learnObj(wq.week) || {};
+    h += Object.keys(week).filter(k => k !== "__proto__" && k !== "constructor" && _learnObj(week[k])).slice(0, 8).map(k =>
+      `<div class="meta">${esc(k)}: hafte ka target ${_learnNumText(week[k].target)} \u00b7 maujood ${_learnNumText(week[k].existing)}</div>`).join("");
+  }
   h += `<div class="meta">Ye sirf idea hai — posting isse kabhi nahi khulti.</div></div>`;
   return h;
 }
@@ -2128,6 +2149,8 @@ document.getElementById("nightlyPackFile").addEventListener("change",async e=>{
  if(pack.posting&&typeof pack.posting==="object"&&!Array.isArray(pack.posting)) db.nightlyPosting=pack.posting;
  if(pack.analyticsLearning&&typeof pack.analyticsLearning==="object"&&!Array.isArray(pack.analyticsLearning)&&typeof pack.analyticsLearning.enabled==="boolean") db.nightlyAnalyticsLearning=pack.analyticsLearning;
  if(pack.researchBriefs&&typeof pack.researchBriefs==="object"&&!Array.isArray(pack.researchBriefs)&&Object.keys(pack.researchBriefs).every(k=>["snap","ramtech","editing"].includes(k)&&pack.researchBriefs[k]&&typeof pack.researchBriefs[k]==="object"&&!Array.isArray(pack.researchBriefs[k]))) db.nightlyResearchBriefs=pack.researchBriefs;
+ if(pack.competitorsSummary&&typeof pack.competitorsSummary==="object"&&!Array.isArray(pack.competitorsSummary)) db.nightlyCompetitorsSummary=pack.competitorsSummary;
+ if(pack.weeklyQueueSummary&&typeof pack.weeklyQueueSummary==="object"&&!Array.isArray(pack.weeklyQueueSummary)) db.nightlyWeeklyQueueSummary=pack.weeklyQueueSummary;
  if(pack.built) db.nightlyPackBuilt=pack.built;
  const aiHit=applyNightlyAIAnswers(pack);
  if(pack.usage){ db.usage=db.usage||{}; for(const [n,u] of Object.entries(pack.usage)){ const cur=db.usage[n]||{calls:0,last:""}; cur.calls=(cur.calls||0)+(u.calls||0); if(u.last&&u.last>cur.last)cur.last=u.last; db.usage[n]=cur; } }

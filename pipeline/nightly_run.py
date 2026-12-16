@@ -1396,6 +1396,21 @@ def run(env=None, pack=None, client=None, runners=None,
             summary["supabase"]["rebase_notes"] = _up.get("rebase_notes") or []
     except Exception as e:  # noqa: BLE001
         summary["supabase"] = {"synced": False, "error": type(e).__name__}
+    # Wiring visibility (17 Dec): competitors/weekly summary state
+    # mein persist hote the par summary log mein weekly wala dikhta
+    # hi nahi tha — dono taaza state se log mein bhi aayein.
+    if isinstance(state, dict):
+        summary["competitors_summary"] = _scrub_recursive(
+            state.get("competitors_summary")
+            if isinstance(state.get("competitors_summary"), dict)
+            else {})
+        summary["weekly_queue_summary"] = _scrub_recursive(
+            state.get("weeklyQueueSummary")
+            if isinstance(state.get("weeklyQueueSummary"), dict)
+            else {})
+    summary["trend_candidates"] = _scrub_recursive(
+        pack.get("trendCandidates")
+        if isinstance(pack.get("trendCandidates"), dict) else {})
     summary["gate"] = gate_verdict(summary)
     _write(pack_path, pack)
     _write(summary_path, summary)
