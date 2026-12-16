@@ -867,6 +867,75 @@ def _provider_quota_gate(state, env):
     return decisions
 
 
+WAITING_STATUSES = (
+    "waiting", "waiting_for_free_quota", "waiting_for_free_gpu",
+    "waiting_for_lyrics", "waiting_for_vocal_review",
+    "waiting_for_lyric_alignment", "qa_failed")
+
+
+def gate_verdict(summary, event="schedule"):
+    """Nightly gate ka ek sach: waiting job = intezaar, fail nahi.
+
+    Pehle ek waiting song (vocal/alignment/quota) poore run ko laal
+    kar deta tha, chahe baaki generation aage badhi ho. Ab:
+    - koi done job hai -> pass (waiting saath mein chal sakta hai)
+    - sirf waiting/queued hai -> pass + warning (agla run chalega)
+    - photo-only done hai -> MP4 saboot lazmi nahi
+    - blocked hi blocked, kuch done/waiting nahi -> fail
+    - summary hi nahi/error -> fail
+    Wapas {exit_code, verdict, wajah, mp4_required, song_waiting}.
+    """
+    if not isinstance(summary, dict) or summary.get("error"):
+        return {"exit_code": 1, "verdict": "fail",
+                "wajah": "nightly summary/error — asal fail",
+                "mp4_required": False, "song_waiting": False}
+    jobs = [j for j in summary.get("generation_jobs") or []
+            if isinstance(j, dict)]
+    def _st(j):
+        return str(j.get("generation_status") or "").strip().lower()
+    done = [j for j in jobs if _st(j) in ("done", "rendered")]
+    waiting = [j for j in jobs if _st(j) in WAITING_STATUSES
+               or _st(j).startswith("waiting")
+               or str(j.get("song_wait_status") or "").strip()]
+    blocked = [j for j in jobs if _st(j) == "blocked"]
+    queued = [j for j in jobs if _st(j) == "queued"]
+    mp4_done = [j for j in done
+                if str(j.get("artifact") or "").lower().endswith(".mp4")
+                or (isinstance(j.get("song_outputs"), dict)
+                    and j["song_outputs"].get("long"))]
+    song_waiting = any(
+        str(j.get("kind") or "") in ("song", "song_reel", "song_master")
+        or j.get("song_wait_status") for j in waiting)
+    if done:
+        return {"exit_code": 0, "verdict": "pass",
+                "wajah": (f"{len(done)} done, {len(waiting)} waiting, "
+                          f"{len(blocked)} blocked — generation aage "
+                          "badhi, waiting agle run mein chalega"),
+                "mp4_required": bool(mp4_done),
+                "song_waiting": song_waiting}
+    if waiting or queued:
+        return {"exit_code": 0, "verdict": "waiting",
+                "wajah": (f"koi done nahi par {len(waiting)} waiting/"
+                          f"{len(queued)} queued hai — intezaar fail "
+                          "nahi, agla run chalega"),
+                "mp4_required": False, "song_waiting": song_waiting}
+    if blocked:
+        return {"exit_code": 1, "verdict": "fail",
+                "wajah": f"sirf {len(blocked)} blocked job, kuch aage "
+                         "nahi badha — asal wajah job error mein hai",
+                "mp4_required": False, "song_waiting": False}
+    # Koi job hi nahi: dispatch par saboot maanga gaya tha toh fail,
+    # schedule par khaali raat laal nahi.
+    if event == "workflow_dispatch":
+        return {"exit_code": 1, "verdict": "fail",
+                "wajah": "dispatch run mein koi generation job nahi — "
+                         "saboot nahi bana",
+                "mp4_required": False, "song_waiting": False}
+    return {"exit_code": 0, "verdict": "waiting",
+            "wajah": "koi job queue nahi thi — khaali raat, fail nahi",
+            "mp4_required": False, "song_waiting": False}
+
+
 def run(env=None, pack=None, client=None, runners=None,
         out_dir="output/generation", pack_path="nightly-pack.json",
         summary_path="nightly-summary.json", thumbnail_runner=None):
@@ -1327,6 +1396,7 @@ def run(env=None, pack=None, client=None, runners=None,
             summary["supabase"]["rebase_notes"] = _up.get("rebase_notes") or []
     except Exception as e:  # noqa: BLE001
         summary["supabase"] = {"synced": False, "error": type(e).__name__}
+    summary["gate"] = gate_verdict(summary)
     _write(pack_path, pack)
     _write(summary_path, summary)
     return summary

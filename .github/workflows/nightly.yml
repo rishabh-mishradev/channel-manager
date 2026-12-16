@@ -272,6 +272,22 @@ jobs:
                         "koi done job nahi, gaana/video quota reset "
                         "par banega")
                   sys.exit(0)
+              # Waiting (vocal/alignment/photo) = intezaar, fail
+              # nahi — ek waiting job poora run laal na kare.
+              _gate = _s.get("gate") or {}
+              if _gate.get("verdict") in ("waiting", "pass") and \
+                      not _gate.get("mp4_required"):
+                  print("::warning::MP4 probe skip — gate: "
+                        + str(_gate.get("wajah") or "waiting"))
+                  sys.exit(0)
+              _waiting = [j for j in _jobs if isinstance(j, dict)
+                          and (str(j.get("generation_status") or "")
+                               .lower().startswith("waiting")
+                               or j.get("song_wait_status"))]
+              if not _done and _waiting:
+                  print("::warning::MP4 probe skip — job waiting "
+                        "hai, agla run chalega")
+                  sys.exit(0)
               print("::error::dispatch run par MP4 probe fail — saboot nahi")
               sys.exit(1)
           # Schedule par tolerate sirf tab jab koi job done/rendered nahi
@@ -287,6 +303,11 @@ jobs:
                   if j.get("generation_status") in ("done", "rendered")]
           if not done:
               print("Koi done/rendered job nahi — schedule probe skipped")
+              sys.exit(0)
+          _gate = s.get("gate") or {}
+          if _gate and not _gate.get("mp4_required"):
+              print("MP4 saboot lazmi nahi (photo-only/waiting) — "
+                    "probe skipped: " + str(_gate.get("wajah") or ""))
               sys.exit(0)
           print("::error::probe failed with done generation jobs present")
           sys.exit(1)
@@ -428,6 +449,15 @@ jobs:
               print("::warning::ACE quota khatm — gaana is run mein nahi "
                     "ban sakta, asal wajah upar song job ki line mein hai. "
                     "Quota reset par agla run chalega.")
+              raise SystemExit(0)
+          waiting_songs = [j for j in songs
+                           if str(j.get("generation_status") or "")
+                           .lower().startswith("waiting")
+                           or j.get("song_wait_status")]
+          if waiting_songs:
+              print("::warning::ACE gaana waiting hai (vocal/"
+                    "alignment/quota) — intezaar fail nahi, agla "
+                    "run chalega. Wajah upar song job line mein hai.")
               raise SystemExit(0)
           lyrics = (os.environ.get("ACE_LYRICS") or "").strip()
           if lyrics and not songs:

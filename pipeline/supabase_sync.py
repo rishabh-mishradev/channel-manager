@@ -2138,14 +2138,22 @@ def find_queued_jobs(state):
         # blocked purane). Retryable wajah + seema ke andar ek
         # baar phir queue; seema paar blocked hi rahega.
         if (job.get("generation_status") == "blocked"
-                and str(job.get("generation_kind") or "")
+                and str(job.get("generation_kind") or job.get("kind") or "")
                 in ("photo_post", "photo-post")
                 and _safe_counter(job.get("retry_count"))
                 < MAX_STALE_REQUEUE
                 and any(k in str(job.get("generation_error") or "")
                         .lower() for k in (
                             "contrast", "image fail", "image lane",
-                            "api key", "key nahi", "render fail"))):
+                            "api key", "key nahi", "render fail",
+                            # Jad-fix ke baad ye wajahen bhi retryable
+                            # hain — pehle novelty-commit/provider-
+                            # proof par blocked photo hamesha mari
+                            # rehti thi, fix ke baad bhi nahi chalti.
+                            "novelty commit", "provider proof",
+                            "provenance", "embedded evidence",
+                            "photo_post image", "upload fail",
+                            "duplicate photo"))):
             job["retry_count"] = _safe_counter(
                 job.get("retry_count")) + 1
             job["generation_status"] = "queued"
@@ -2206,6 +2214,39 @@ def find_queued_jobs(state):
             continue
         if post.get("generation_status") == "running":
             _handle_stale_running(post)
+        # Post-container photo bhi wahi retry payegi jo job ko
+        # milti hai — pehle post par blocked photo kabhi dobara
+        # queue hi nahi hoti thi.
+        if (post.get("generation_status") == "blocked"
+                and str(post.get("generation_kind")
+                        or post.get("kind") or "")
+                in ("photo_post", "photo-post")
+                and _safe_counter(post.get("retry_count"))
+                < MAX_STALE_REQUEUE
+                and any(k in str(post.get("generation_error") or "")
+                        .lower() for k in (
+                            "contrast", "image fail", "render fail",
+                            "novelty commit", "provider proof",
+                            "provenance", "embedded evidence",
+                            "photo_post image", "upload fail",
+                            "duplicate photo", "key nahi"))):
+            post["retry_count"] = _safe_counter(
+                post.get("retry_count")) + 1
+            post["generation_status"] = "queued"
+            post["generation_lifecycle"] = "queued"
+            post["generation_error"] = (
+                "purana blocked photo_post fix ke baad dobara queue")
+        if post.get("generation_status") == "rendered":
+            if _safe_counter(post.get("retry_count")) \
+                    < MAX_STALE_REQUEUE:
+                post["generation_status"] = "queued"
+                post["generation_lifecycle"] = "queued"
+            else:
+                post["generation_status"] = "blocked"
+                post["generation_lifecycle"] = "blocked"
+                post["generation_error"] = (
+                    "bahut baar retry hua — ab block, "
+                    "manual intervention chahiye")
         # WAITING_* post bhi auto-requeue nahi hoga (upar wala niyam).
         if post.get("generation_status") != "queued":
             continue
@@ -2452,8 +2493,9 @@ def apply_job_result(state, job_id, result, now=None):
                         ("platform", "kind", "aspect", "width",
                          "height", "artifact", "bytes",
                          "duration_sec", "sha256", "asset_id",
-                         "media_url", "media_path", "upload_status",
-                         "ok", "probe")}
+                         "media_url", "media_path", "media_bucket",
+                         "upload_status", "remote_verified",
+                         "remote_size", "ok", "probe")}
                     for k, v in result["song_outputs"].items()
                     if isinstance(v, dict) and v.get("artifact")}
             if result.get("song_wait_status"):
@@ -2533,7 +2575,8 @@ def apply_job_result(state, job_id, result, now=None):
                     k: _ap.get(k) for k in
                     ("job_id", "channel", "kind", "sha256", "bytes",
                      "bucket", "path", "rights", "probe_ok",
-                     "remote_verified", "status", "created_at")}
+                     "remote_verified", "package_ready",
+                     "status", "created_at")}
             if _result_kind in ("photo_post", "photo-post"):
                 for _field in ("image_route", "image_model", "image_route_proof",
                                "photo_caption_lines"):
@@ -2580,8 +2623,22 @@ def apply_job_result(state, job_id, result, now=None):
                 if _kind in ("reel", "song", "template", ""):
                     _probe_ok = (isinstance(_ap, dict)
                                  and _ap.get("probe_ok") is True)
+                _so = result.get("song_outputs")
+                _pkg_ok = True
+                if isinstance(_so, dict) and _so.get("long"):
+                    # Package adhoora (MP3/long upload ya remote
+                    # verify nahi) toh READY nahi — Approval mein
+                    # toota player dikhna jhootha saboot hai.
+                    _pkg_ok = all(
+                        isinstance(_so.get(_k), dict)
+                        and _so[_k].get("media_url")
+                        and _so[_k].get("upload_status") == "uploaded"
+                        and _so[_k].get("remote_verified") is True
+                        for _k in ("teaser", "long", "mp3"))
+                    item["package_ready"] = _pkg_ok
                 _proof_ok = (result.get("remote_verified") is True
                              and _sha_ok and _bytes_ok and _probe_ok
+                             and _pkg_ok
                              and (_kind not in ("photo_post", "photo-post")
                                   or _photo_route_ok)
                              and not (isinstance(_ap, dict)
@@ -2701,6 +2758,44 @@ def renew_signed_urls(state, signer, now=None, within_hours=48):
                                    "error": "renewed URL unsafe"})
                     continue
                 item["media_url"] = new_url
+                # Song package ke long/MP3 signed URL bhi 7 din mein
+                # expire hote hain — pehle sirf primary renew hota
+                # tha, Approval mein long/MP3 player mar jata tha.
+                _so_r = item.get("song_outputs")
+                if isinstance(_so_r, dict):
+                    for _o in _so_r.values():
+                        if not isinstance(_o, dict):
+                            continue
+                        _ob = _o.get("media_bucket") \
+                            if isinstance(_o.get("media_bucket"), str) \
+                            else ""
+                        _op = _o.get("media_path") \
+                            if isinstance(_o.get("media_path"), str) \
+                            else ""
+                        if not (_safe_path_component(_ob)
+                                and "/" not in _ob) \
+                                or not _safe_path_component(_op):
+                            continue
+                        if (_ob, _op) == key:
+                            _o["media_url"] = new_url
+                            continue
+                        if (_ob, _op) not in cache:
+                            try:
+                                cache[(_ob, _op)] = signer(_ob, _op) or {}
+                            except Exception as e:  # noqa: BLE001
+                                cache[(_ob, _op)] = {
+                                    "error": _safe_json_string(str(e), 200)}
+                        _og = cache[(_ob, _op)]
+                        if isinstance(_og, dict) and isinstance(
+                                _og.get("url"), str) and _og["url"].startswith(
+                                "https://") and _validate_url_host(_og["url"]):
+                            _o["media_url"] = _og["url"]
+                            renewed += 1
+                        else:
+                            failed.append({
+                                "id": item.get("id"),
+                                "error": "song output signed URL "
+                                         "renew fail"})
                 # Kind wala player field bhi wahi purana signed URL
                 # rakhta tha — use bhi badlo warna player expire hoga.
                 for _f in ("video_url", "audio_url", "thumbnail_url"):

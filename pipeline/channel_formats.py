@@ -696,9 +696,27 @@ def render_photo_post(photo_path, caption, channel, output_dir,
         return _photo_post_rejected("duplicate photo post (novelty gate)")
     out_path = os.path.join(output_dir,
                             f"photo_post_{novelty_hash[:16]}.jpg")
-    if os.path.islink(out_path) or os.path.exists(out_path):
+    if os.path.islink(out_path):
         return _photo_post_rejected(
             "duplicate photo post (output pehle se maujood hai)")
+    if os.path.exists(out_path):
+        # Apna hi pichhla render (upload fail ke baad retry):
+        # bytes ekdum wahi hon toh idempotent ok — pehle retry
+        # hamesha "duplicate" par blocked ho jati thi. Alag bytes
+        # = asal takraav, reject barkarar. seen_hashes wala
+        # duplicate gate upar pehle hi lag chuka hai.
+        try:
+            with open(out_path, "rb") as _ef:
+                _existing = _ef.read()
+        except OSError:
+            _existing = None
+        if _existing != rendered:
+            return _photo_post_rejected(
+                "duplicate photo post (output pehle se maujood hai)")
+        return {"status": "ok", "reason": None, "output_path": out_path,
+                "dimensions": PHOTO_POST_DIMENSIONS,
+                "contrast_ratio": contrast, "novelty_hash": novelty_hash,
+                "caption_lines": lines, "dry_run": True}
     try:
         fd, tmp_path = tempfile.mkstemp(dir=output_dir,
                                         prefix=".photo_post_",

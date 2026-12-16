@@ -867,8 +867,15 @@ def _run_image(item, out_dir, env):
                 # novelty gate par rukega.
                 import datetime as _dt
                 import hashlib as _hl2
+                # Retry/requeue par wahi seed = wahi photo = novelty
+                # duplicate par hamesha blocked. retry_count + try
+                # seed mein hai — nayi koshish, nayi photo.
+                _rc = item.get("retry_count")
+                _rc = _rc if isinstance(_rc, int) and not isinstance(
+                    _rc, bool) and _rc >= 0 else 0
                 _seed_src = (f"{item.get('id')}|{prompt}|"
-                             f"{_dt.date.today().isoformat()}")
+                             f"{_dt.date.today().isoformat()}|"
+                             f"r{_rc}|t{_try}")
                 _seed = int(_hl2.sha256(
                     _seed_src.encode()).hexdigest()[:8], 16) % 100000
                 scene = gen_images.scene_prompt(str(prompt))
@@ -922,6 +929,12 @@ def _run_image(item, out_dir, env):
                     _model = str(getattr(gen_images, "_last_cf_model", "") or "")
                 else:
                     _model = str(gen_images._route_provenance_model(name, fn) or "")
+                # Jad: zhipu fn par _provenance_model/_MODEL hai hi
+                # nahi, isliye model hamesha "unknown" aata tha aur
+                # asal Zhipu photo proof par blocked ho jati thi.
+                # Model naam gen_images.zhipu ke asal request se hai.
+                if not _model.strip() or _model.strip().lower() == "unknown":
+                    _model = {"zhipu": "cogview-3-flash"}.get(name, _model)
                 if not _model.strip() or _model.strip().lower() == "unknown":
                     raise RuntimeError("provider model provenance unavailable")
                 _route_proof = {
@@ -1046,7 +1059,10 @@ def _run_photo_post(item, out_dir, env):
     # (nightly #25 bhi title aaya — jad _photo_caption_lines mein).
     _lines = _photo_caption_lines(item)
     if _lines:
-        caption = "\n".join(_lines)
+        # Photo par 4 line ki seema hai; 6-8 line ke gaane ki
+        # photo poori blocked hoti thi. Pehli 4 (hook) line andar,
+        # baaki gaane ke video mein hain hi.
+        caption = "\n".join(_lines[:4])
     for field in (() if caption else ("caption", "title")):
         val = item.get(field)
         if val is None:
@@ -1146,6 +1162,19 @@ def _run_photo_post(item, out_dir, env):
     rendered = channel_formats.render_photo_post(
         photo_path=photo_path, caption=caption, channel=channel,
         output_dir=out_dir, source_prompt=prompt, seen_hashes=list(seen))
+    # Lambi line 4-line safe zone mein na aaye toh kam line se
+    # dobara render (gate wahi, sirf caption chhota) — ek lambi
+    # line poori photo na roke.
+    _cap_lines = [ln for ln in caption.split("\n") if ln.strip()]
+    while (isinstance(rendered, dict)
+           and rendered.get("status") != "ok"
+           and "4 line" in str(rendered.get("reason") or "")
+           and len(_cap_lines) > 1):
+        _cap_lines = _cap_lines[:max(1, len(_cap_lines) // 2)]
+        rendered = channel_formats.render_photo_post(
+            photo_path=photo_path, caption="\n".join(_cap_lines),
+            channel=channel, output_dir=out_dir,
+            source_prompt=prompt, seen_hashes=list(seen))
     if not isinstance(rendered, dict) or rendered.get("status") != "ok":
         wajah = (rendered.get("reason") if isinstance(rendered, dict)
                  else None) or "render reject"
@@ -2248,6 +2277,62 @@ _DEFAULT_RUNNERS = {"song": _run_song, "image": _run_image,
                     "photo_post": _run_photo_post}
 
 
+def _package_ready(result):
+    """Song package Approval-ready tabhi jab teaser+long+MP3 teeno
+    upload + remote-verified hon. Song na ho toh primary file hi
+    package hai (done+media_url par caller bulata hai)."""
+    outs = result.get("song_outputs") if isinstance(result, dict) else None
+    if not isinstance(outs, dict) or not outs.get("long"):
+        return True
+    for key in ("teaser", "long", "mp3"):
+        o = outs.get(key)
+        if not isinstance(o, dict) or not o.get("media_url") \
+                or o.get("upload_status") != "uploaded" \
+                or o.get("remote_verified") is not True:
+            return False
+    return True
+
+
+def _upload_with_retry(uploader, fpath, object_path, bucket, env,
+                       attempts=3):
+    """Transient upload fail par poora gaana/photo dobara generate
+    karna quota jalana hai — wahi file 3 baar upload try karo.
+    Quota/429 par retry nahi (intezaar, bill nahi)."""
+    import inspect as _insp
+    import time as _time
+    try:
+        _params = _insp.signature(uploader).parameters
+        _kw = ("bucket" in _params or any(
+            v.kind == _insp.Parameter.VAR_KEYWORD
+            for v in _params.values()))
+    except (TypeError, ValueError):
+        _kw = False
+    up = {"error": "upload try nahi hua"}
+    for _try in range(max(1, attempts)):
+        try:
+            up = (uploader(fpath, object_path, bucket=bucket)
+                  if _kw else uploader(fpath, object_path))
+        except Exception as e:  # noqa: BLE001
+            up = {"error": supabase_sync.redact(str(e), env)}
+        if not isinstance(up, dict):
+            up = {"error": "uploader non-dict return"}
+        if isinstance(up.get("url"), str) and up["url"].startswith(
+                "https://"):
+            return up
+        _err = str(up.get("error") or "")
+        if _quota_error(_err) or "429" in _err:
+            return up
+        if _try + 1 < attempts:
+            try:
+                _delay = float((env or {}).get(
+                    "UPLOAD_RETRY_SLEEP_SECONDS", 1.0 * (_try + 1)))
+            except (TypeError, ValueError):
+                _delay = 1.0
+            if _delay > 0:
+                _time.sleep(min(_delay, 10.0))
+    return up
+
+
 def run_job(item, out_dir, env=None, runners=None, uploader=None):
     kind = None
     if not isinstance(item, dict):
@@ -2367,6 +2452,10 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
             if not (_head.startswith(b"\x89PNG\r\n\x1a\n")
                     or _head.startswith(b"\xff\xd8\xff")):
                 _gate_problems = ["image magic PNG/JPG nahi hai"]
+            else:
+                # Approval record mein probe_ok jhootha False na
+                # jaye — image gate asal mein pass hua hai.
+                result["probe"] = {"ok": True, "kind": "image-magic"}
     except Exception as _ge:
         _gate_problems = [f"common gate crash: {_ge}"]
     if _gate_problems:
@@ -2415,17 +2504,8 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
             _bucket = "media-test" if _prefix == "test" else None
             result["media_bucket"] = _bucket or ""
             result["media_path"] = object_path
-            try:
-                import inspect as _insp
-                _params = _insp.signature(uploader).parameters
-                if "bucket" in _params or any(
-                        v.kind == _insp.Parameter.VAR_KEYWORD
-                        for v in _params.values()):
-                    up = uploader(fpath, object_path, bucket=_bucket)
-                else:
-                    up = uploader(fpath, object_path)
-            except Exception as e:
-                up = {"error": supabase_sync.redact(str(e), env)}
+            up = _upload_with_retry(uploader, fpath, object_path,
+                                    _bucket, env)
             if not isinstance(up, dict):
                 up = {"error": "uploader non-dict return"}
 
@@ -2450,7 +2530,10 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
                 if field:
                     result[field] = url
                 result["media_note"] = up.get("note") or ""
-                result["remote_verified"] = up.get("remote_verified") is True
+                result["remote_verified"] = (
+                    up.get("remote_verified") is True
+                    or (isinstance(up.get("remote_size"), int)
+                        and up["remote_size"] == os.path.getsize(fpath)))
                 if isinstance(up.get("remote_size"), int):
                     result["remote_size"] = up["remote_size"]
             else:
@@ -2477,7 +2560,16 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
     if (result.get("generation_status") == "done" and uploader is not None
             and callable(uploader)):
         _outs = result.get("song_outputs")
-        if isinstance(_outs, dict) and _outs.get("long"):
+        _mp3_missing = isinstance(_outs, dict) and bool(
+            _outs.get("long")) and not _outs.get("mp3")
+        if _mp3_missing:
+            result["generation_status"] = "rendered"
+            result["upload_status"] = "failed"
+            result["generation_error"] = (
+                "gaana MP3 derivative gayab hai — package adhoora, "
+                "retry hoga")
+        if isinstance(_outs, dict) and _outs.get("long") \
+                and not _mp3_missing:
             for _key in ("teaser", "long", "mp3"):
                 _orig = _outs.get(_key)
                 if isinstance(_orig, dict):
@@ -2493,38 +2585,53 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
                 if _key == "teaser" and result.get("media_url"):
                     _o["media_url"] = result["media_url"]
                     _o["media_path"] = result.get("media_path") or ""
+                    _o["media_bucket"] = result.get("media_bucket") or ""
+                    _o["remote_verified"] = \
+                        result.get("remote_verified") is True
+                    if isinstance(result.get("remote_size"), int):
+                        _o["remote_size"] = result["remote_size"]
                     _o["upload_status"] = "uploaded"
                 else:
                     _f = _o.get("file")
                     if not isinstance(_f, str) or not _f:
-                        if _key == "long":
-                            result["generation_status"] = "rendered"
-                            result["upload_status"] = "failed"
-                            result["generation_error"] = "gaana long MP4 me file nahi hai"
+                        # MP3/long/teaser teeno lazmi — pehle mp3
+                        # gayab ho toh bhi done/READY ho jata tha aur
+                        # Approval mein MP3 bajta hi nahi tha.
+                        result["generation_status"] = "rendered"
+                        result["upload_status"] = "failed"
+                        result["generation_error"] = (
+                            f"gaana {_key} me file nahi hai — "
+                            "package adhoora, retry hoga")
+                        _o["upload_status"] = "failed"
                     else:
                         _path = f"{_prefix}/{_seg}/{os.path.basename(_f)}"
-                        try:
-                            import inspect as _insp2
-                            _p2 = _insp2.signature(uploader).parameters
-                            if "bucket" in _p2 or any(
-                                    v.kind == _insp2.Parameter.VAR_KEYWORD
-                                    for v in _p2.values()):
-                                _up = uploader(
-                                    _f, _path,
-                                    bucket=("media-test"
-                                            if _prefix == "test"
-                                            else None))
-                            else:
-                                _up = uploader(_f, _path)
-                        except Exception as e:
-                            _up = {"error": supabase_sync.redact(str(e), env)}
+                        _up = _upload_with_retry(
+                            uploader, _f, _path,
+                            "media-test" if _prefix == "test" else None,
+                            env)
                         if not isinstance(_up, dict):
                             _up = {"error": "uploader non-dict return"}
                         _url = _up.get("url")
+                        # Remote read-back mismatch par URL sach nahi
+                        # (primary wala niyam song_outputs par bhi).
+                        if _up.get("remote_verified") is False or (
+                                isinstance(_up.get("remote_size"), int)
+                                and _up["remote_size"] != os.path.getsize(_f)):
+                            _up = {"error": "remote read-back size "
+                                            "mismatch — bucket file "
+                                            "local se nahi mili"}
+                            _url = None
                         if isinstance(_url, str) and re.fullmatch(r'https://[^\s]+', _url):
                             _o["media_url"] = _url
                             _o["media_bucket"] = _up.get("bucket") or ""
                             _o["media_path"] = _up.get("object_path") or _path
+                            _o["remote_verified"] = (
+                                _up.get("remote_verified") is True
+                                or (isinstance(_up.get("remote_size"), int)
+                                    and _up["remote_size"]
+                                    == os.path.getsize(_f)))
+                            if isinstance(_up.get("remote_size"), int):
+                                _o["remote_size"] = _up["remote_size"]
                             _o["upload_status"] = "uploaded"
                         else:
                             _o["upload_status"] = "failed"
@@ -2567,6 +2674,7 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
             "probe_ok": (result.get("probe") or {}).get("ok") is True
             if isinstance(result.get("probe"), dict) else False,
             "remote_verified": result.get("remote_verified") is True,
+            "package_ready": _package_ready(result),
             "status": "pending",
             "created_at": datetime.datetime.now(
                 datetime.timezone.utc).isoformat()}
@@ -2803,7 +2911,9 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             inner = {}
             for kk in ("platform", "kind", "aspect", "width", "height",
                        "artifact", "bytes", "duration_sec", "sha256",
-                       "asset_id", "media_url", "upload_status", "ok"):
+                       "asset_id", "media_url", "upload_status", "ok",
+                       "remote_verified", "remote_size", "media_bucket",
+                       "media_path"):
                 val = v.get(kk)
                 if kk == "media_url":
                     val = _safe_url(val)
@@ -3511,6 +3621,20 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                             ch, str(cid), _nov_res.get("candidate"),
                             candidate_kwargs=_nov_cand,
                             post_id=str(item.get("post_id") or cid))
+                        if not (isinstance(_commit, dict)
+                                and _commit.get("ok") is True):
+                            # Commit idempotent hai (same sha =
+                            # duplicate ok, record duplicate ok) —
+                            # ek transient fail par asal photo/
+                            # gaana blocked na ho, ek baar aur.
+                            _commit = _ni2.commit_after_generation(
+                                state, _nov_res.get("reservation_id"),
+                                _nov_res.get("lease_version"), _csha,
+                                datetime.datetime.now(
+                                    datetime.timezone.utc).isoformat(),
+                                ch, str(cid), _nov_res.get("candidate"),
+                                candidate_kwargs=_nov_cand,
+                                post_id=str(item.get("post_id") or cid))
                         if not (isinstance(_commit, dict)
                                 and _commit.get("ok") is True):
                             result["generation_status"] = "blocked"

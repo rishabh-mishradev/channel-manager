@@ -125,11 +125,15 @@ summary = gj.run_queued_jobs(state, os.path.join(tmp, "queue"),
                              env={}, uploader=uploader)
 assert summary[0]["generation_status"] == "done", summary
 so = summary[0]["song_outputs"]
-assert set(so) == {"long", "teaser"}, so
+# MP3 derivative (17 Dec) package ka teesra hissa hai — Approval
+# mein MP3 bajna lazmi, isliye summary mein mp3 bhi pakka.
+assert set(so) == {"long", "teaser", "mp3"}, so
+assert so["mp3"]["media_url"].endswith("-gaana.mp3"), so
+assert so["mp3"]["remote_verified"] is True, so
 assert so["long"]["sha256"] != so["teaser"]["sha256"]
 assert so["long"]["media_url"].endswith("-long.mp4")
 assert so["teaser"]["media_url"].endswith("-teaser.mp4")
-assert len(uploads) == 2, uploads
+assert len(uploads) == 3, uploads  # teaser+long+mp3
 reg = state.get("assetRegistry") or []
 types = sorted(e.get("content_type") for e in reg)
 # Batch16: injected backgrounds visual asset bankar linkage se
@@ -145,5 +149,5 @@ assert post["song_outputs"]["teaser"]["duration_sec"] <= 30.5
 assert "file" not in post["song_outputs"]["long"]  # local path state mein nahi
 assert so["long"]["asset_id"] and so["teaser"]["asset_id"]
 assert so["long"]["asset_id"] != so["teaser"]["asset_id"]
-print("queue wiring PASS (dono upload + dono asset + READY)")
+print("queue wiring PASS (teaser+long+mp3 upload + asset + READY)")
 print("song-two-mp4 PASS")
