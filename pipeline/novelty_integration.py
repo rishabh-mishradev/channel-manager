@@ -639,6 +639,7 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
         # their persisted ledger post_id is still authoritative.
         for _entry in state.get("noveltyLedger") or []:
             if (isinstance(_entry, dict)
+                    and _entry.get("channel") == channel
                     and str(_entry.get("post_id") or "") == _item_post
                     and _entry.get("job_id")):
                 _same_post_jobs.append(str(_entry["job_id"]))
