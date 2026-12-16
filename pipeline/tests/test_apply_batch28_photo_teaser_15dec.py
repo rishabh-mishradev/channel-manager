@@ -108,8 +108,10 @@ chk("lamba caption truncate nahi, reject", rl["status"] == "rejected"
 white = os.path.join(tmp, "white.jpg")
 Image.new("RGB", (800, 1000), (255, 255, 255)).save(white)
 rw = cf.render_photo_post(white, "Safed par safed", "editing", out2)
-chk("contrast scrim ke baad bhi kam -> reject",
-    rw["status"] == "rejected" and "contrast" in rw["reason"], str(rw))
+# Nightly #17: badhti scrim se safed photo bhi asal naap par
+# contrast >=4.5 pass karegi, reject nahi (gate wahi, jhootha nahi).
+chk("safed photo badhti scrim se contrast pass",
+    rw["status"] == "ok" and rw["contrast_ratio"] >= 4.5, str(rw))
 grey = os.path.join(tmp, "grey.jpg")
 Image.new("RGB", (800, 1000), (160, 160, 160)).save(grey)
 rg = cf.render_photo_post(grey, "Scrim wala caption", "editing", out2)

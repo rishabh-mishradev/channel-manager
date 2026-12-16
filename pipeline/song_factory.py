@@ -418,6 +418,38 @@ def _normalize_status(status) -> str:
     return status.strip().lower()
 
 
+def _norm_lyric_lines(lines):
+    """Wahi lyrics, alag likhawat (space/case/aakhri viram) = wahi gaana.
+    Exact sha alag hone par bhi normalized barabar ho toh takraav nahi
+    (nightly #17: wahi lyrics | format mein phir aaye, purana job
+    alag samajh kar CONFLICT de raha tha)."""
+    out = []
+    for ln in lines or []:
+        if not isinstance(ln, str):
+            continue
+        t = " ".join(ln.strip().lower().split()).strip(" ,.;:!?|")
+        if t:
+            out.append(t)
+    return out
+
+
+def _existing_lyric_lines(item):
+    if not isinstance(item, dict):
+        return []
+    lr = item.get("lyrics_record")
+    if isinstance(lr, dict) and isinstance(lr.get("lines"), list):
+        got = [r.get("display_text") for r in lr["lines"]
+               if isinstance(r, dict) and r.get("display_text")]
+        if got:
+            return got
+    if isinstance(item.get("lines"), list) and item["lines"]:
+        return [x for x in item["lines"] if isinstance(x, str)]
+    for k in ("lyrics", "script"):
+        if isinstance(item.get(k), str) and item[k].strip():
+            return item[k].replace("|", "\n").splitlines()
+    return []
+
+
 def ensure_weekly_song_job(state, lyrics_record=None, moment=None) -> dict:
     """Seed (at most) one weekly song job; posts/generation_jobs LISTS hain.
     Missing lyrics -> WAITING_FOR_LYRICS, state untouched. Same week same
@@ -465,9 +497,16 @@ def ensure_weekly_song_job(state, lyrics_record=None, moment=None) -> dict:
         post_sha = post.get("lyrics_id")
         job_sha = job.get("lyrics_id")
         if post_sha != job_sha:
-            return {"id": week_id, "seeded": False, "status": "CONFLICT",
-                    "wajah": "posts and generation_jobs disagree on lyrics_id",
-                    "job": None}
+            _prov = _norm_lyric_lines(
+                [r.get("display_text") for r in lyrics_record.get("lines", [])
+                 if isinstance(r, dict)])
+            _both_same = (_norm_lyric_lines(_existing_lyric_lines(post))
+                          == _norm_lyric_lines(_existing_lyric_lines(job))
+                          == _prov and bool(_prov))
+            if not _both_same and provided_sha not in (post_sha, job_sha):
+                return {"id": week_id, "seeded": False, "status": "CONFLICT",
+                        "wajah": "posts and generation_jobs disagree on lyrics_id",
+                        "job": None}
         post_st = _normalize_status(post.get("generation_status"))
         job_st = _normalize_status(job.get("generation_status"))
         if post_st != job_st:
@@ -493,15 +532,30 @@ def ensure_weekly_song_job(state, lyrics_record=None, moment=None) -> dict:
 
     if existing is not None:
         ex_sha = existing.get("lyrics_id")
-        if not isinstance(ex_sha, str) or not _SHA_RE.fullmatch(ex_sha):
-            return {"id": week_id, "seeded": False, "status": "CONFLICT",
-                    "wajah": "existing entry has invalid lyrics_id", "job": None}
-        if ex_sha != provided_sha:
-            return {"id": week_id, "seeded": False, "status": "CONFLICT",
-                    "wajah": "existing entry has different lyrics_id",
-                    "existing_job": existing, "provided_lyrics_id": provided_sha}
-
         st = mirror_status or _normalize_status(existing.get("generation_status"))
+        if ex_sha != provided_sha:
+            _prov = _norm_lyric_lines(
+                [r.get("display_text") for r in lyrics_record.get("lines", [])
+                 if isinstance(r, dict)])
+            _exist = _norm_lyric_lines(_existing_lyric_lines(existing))
+            _same = bool(_prov) and _prov == _exist
+            _retryable = st in ("blocked", "waiting", "failed", "qa_failed")
+            if not _same and not _retryable:
+                # Done/queued/running gaana alag lyrics se kabhi
+                # overwrite nahi. Blocked/waiting (kabhi bana hi nahi)
+                # purana job naye diye lyrics lekar aage badhega —
+                # run takraav par rukega nahi (nightly #17).
+                return {"id": week_id, "seeded": False, "status": "CONFLICT",
+                        "wajah": "existing entry has different lyrics_id",
+                        "existing_job": existing,
+                        "provided_lyrics_id": provided_sha}
+            if _same and st in ("done", "queued", "running", "rendered"):
+                return {"id": week_id, "seeded": False, "status": "EXISTS",
+                        "job": existing}
+            # same-normalized ya blocked-adopt: neeche retry raasta
+            # lyrics_id/record taaza karke queued karega.
+            if st not in ("blocked", "waiting", "failed", "qa_failed"):
+                st = "blocked"
 
         if (st in ("done", "queued", "running", "rendered")
                 or st.startswith("waiting_for_")):

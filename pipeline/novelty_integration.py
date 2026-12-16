@@ -519,7 +519,7 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
         pass
     try:
         _terminal = {"blocked", "done", "failed", "published",
-                     "GENERATED", "RELEASED", "EXPIRED"}
+                     "waiting", "generated", "released", "expired"}
         _job_status = {}
         for _cont in ("generation_jobs", "posts"):
             _items = state.get(_cont)
@@ -528,7 +528,7 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
                     if isinstance(_it, dict) and _it.get("id"):
                         _job_status[str(_it["id"])] = str(
                             _it.get("generation_status")
-                            or _it.get("status") or "")
+                            or _it.get("status") or "").strip().lower()
         _reservs0 = state.get("noveltyReservations")
         if isinstance(_reservs0, list):
             for _r in _reservs0:

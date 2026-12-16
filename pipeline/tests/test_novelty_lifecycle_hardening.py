@@ -373,11 +373,26 @@ class TestNoveltyLifecycle(unittest.TestCase):
         self.assertEqual(state["noveltyReservations"][0]["status"], "EXPIRED")
 
     def test_reserve_conflict_different_job(self):
+        # Naya adopted vyavhaar (16 Dec): wahi creative naya job id
+        # lekar aaye toh reservation saunp do, run mat roko.
+        # Hissa mile par fingerprint alag ho toh ab bhi block.
         state = {}
         res1 = L.reserve(state, "snap", "job1", self.fp, self.now)
+        # Turant dusra job = takraav (concurrency ek hi jeetega);
+        # 10 min se purani atki reservation adopted hogi.
         res2 = L.reserve(state, "snap", "job2", self.fp, self.now)
         self.assertFalse(res2["ok"])
-        self.assertEqual(res2["verdict"], "NOVELTY_RESERVED_CONFLICT")
+        import datetime as _dt
+        _later = (_dt.datetime.fromisoformat(
+            self.now.replace("Z", "+00:00"))
+            + _dt.timedelta(minutes=30)).isoformat()
+        res2 = L.reserve(state, "snap", "job2", self.fp, _later)
+        self.assertTrue(res2["ok"] and res2.get("adopted"))
+        fp2 = dict(self.fp)
+        fp2["title_fingerprint"] = {"value": "alag999"}
+        res3 = L.reserve(state, "snap", "job3", fp2, _later)
+        self.assertFalse(res3["ok"])
+        self.assertEqual(res3["verdict"], "NOVELTY_RESERVED_CONFLICT")
 
     def test_state_keys_added_on_success(self):
         state = {}

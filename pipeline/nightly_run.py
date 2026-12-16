@@ -720,7 +720,12 @@ def run(env=None, pack=None, client=None, runners=None,
             execute=_execute)
     except Exception as e:  # noqa: BLE001
         summary["storage_cleanup"] = {"error": type(e).__name__}
-    summary["song_reel_seed"] = ensure_song_reel_job(state, env)
+    try:
+        summary["song_reel_seed"] = ensure_song_reel_job(state, env)
+    except Exception as e:  # noqa: BLE001
+        # Ek seed fail se poora run nahi rukega — jo ban sakta hai bane.
+        summary["song_reel_seed"] = {"seeded": False,
+                                     "error": type(e).__name__}
     try:
         import ramtech_p0 as _rp
         ramp = _rp.weekly_seed(state)

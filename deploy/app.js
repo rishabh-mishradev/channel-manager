@@ -3598,11 +3598,20 @@ function aiRouterAsk(question){
  ki haan ke bina nahi hoga — tab tak ye rasta flag/URL ke bina band hai. */
  const ctrl=(typeof AbortController!=="undefined")?new AbortController():null;
  const timer=ctrl?setTimeout(()=>ctrl.abort(),20000):null;
- const _auth=(typeof authCfg==="function"&&authCfg()&&authCfg().access_token)?authCfg().access_token:"";
- fetch(cfg.url,{method:"POST",headers:{"Content-Type":"application/json",...(_auth?{Authorization:"Bearer "+_auth}:{})},
- body:JSON.stringify({question,source:"channel-manager-chotu",evidence:chotuEvidence()}),
- ...(ctrl?{signal:ctrl.signal}:{})})
- .then(r=>{ if(!r.ok) throw new Error("backend "+r.status); return r.json(); })
+ /* Chotu 401 jad (16 Dec): purana access_token seedha ja raha tha,
+   expire hote hi worker 401 deta tha. Sync jaisa raasta: pehle
+   ensureToken se taaza token, 401 aaye toh ek baar force-refresh
+   karke wahi sawal dobara. */
+ const _askBackend=async(force)=>{
+  const _auth=(typeof ensureToken==="function")?await ensureToken(force)
+   :((typeof authCfg==="function"&&authCfg()&&authCfg().access_token)?authCfg().access_token:"");
+  const r=await fetch(cfg.url,{method:"POST",headers:{"Content-Type":"application/json",...(_auth?{Authorization:"Bearer "+_auth}:{})},
+   body:JSON.stringify({question,source:"channel-manager-chotu",evidence:chotuEvidence()}),
+   ...(ctrl?{signal:ctrl.signal}:{})});
+  if(r.status===401&&!force) return _askBackend(true);
+  if(!r.ok) throw new Error("backend "+r.status);
+  return r.json(); };
+ _askBackend(false)
  .then(data=>{
  if(timer) clearTimeout(timer);
  const ans=String(data.answer||data.reply||"").trim();

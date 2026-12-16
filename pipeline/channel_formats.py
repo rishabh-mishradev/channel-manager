@@ -562,12 +562,20 @@ def render_photo_post(photo_path, caption, channel, output_dir,
                PHOTO_POST_DIMENSIONS[0] - _PHOTO_POST_MARGIN_X + pad, box_y1)
         contrast = _white_text_contrast(img, box)
         if contrast < _PHOTO_POST_CONTRAST_MIN:
+            # Ek halki scrim (0.45) bright photo par kaafi nahi thi
+            # (nightly #17: contrast 3.8 par asal photo ruk gayi).
+            # Asli crop se badhti scrim lagao, har baar naapo — gate
+            # wahi 4.5 rahega, jhootha pass nahi, photo Approval
+            # tak jayegi jab text asal mein padhne layak ho.
+            _orig = img.crop(box)
             scrim = Image.new("RGB", (box[2] - box[0], box[3] - box[1]),
                               (0, 0, 0))
-            img.paste(Image.blend(img.crop(box), scrim,
-                                  _PHOTO_POST_SCRIM_ALPHA),
-                      (box[0], box[1]))
-            contrast = _white_text_contrast(img, box)
+            for _alpha in (_PHOTO_POST_SCRIM_ALPHA, 0.6, 0.75, 0.88):
+                img.paste(Image.blend(_orig, scrim, _alpha),
+                          (box[0], box[1]))
+                contrast = _white_text_contrast(img, box)
+                if contrast >= _PHOTO_POST_CONTRAST_MIN:
+                    break
             if contrast < _PHOTO_POST_CONTRAST_MIN:
                 return _photo_post_rejected(
                     f"contrast scrim ke baad bhi kam hai: {contrast}")

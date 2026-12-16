@@ -205,15 +205,37 @@ def reserve(
             if other_vals == cand_vals:
                 # Duplicate with same fingerprint values -> ok
                 return {"ok": True, "duplicate": True, "reservation": r}
-            else:
-                return _blocked("NOVELTY_RESERVED_CONFLICT", "active reservation with different fingerprint values")
+            # Wahi job retry par fingerprint badla (lyrics format/
+            # script sudhra) toh purani reservation usi job ki hai —
+            # taaza fingerprint lekar aage badho, run mat roko
+            # (nightly #17 reservation takraav phir). Dusre job ka
+            # hissa mile toh neeche ab bhi block hai.
+            try:
+                _age = (now_dt - _parse_iso(
+                    r.get("created_at"))).total_seconds()
+            except Exception:
+                _age = None
+            if _age is None or _age < 600:
+                return _blocked("NOVELTY_RESERVED_CONFLICT",
+                                "active reservation with different "
+                                "fingerprint values")
+            r["candidate_fingerprint"] = copy.deepcopy(candidate_fp)
+            return {"ok": True, "duplicate": True, "adopted": True,
+                    "reservation": r}
 
     # Conflict: same channel, different job, shared available fingerprint value
     for r in reservations:
         if r.get("channel") == channel and r.get("job_id") != job_id and _safe_is_active(r, now_dt):
             other_vals = _available_values(r.get("candidate_fingerprint"))
             if cand_vals & other_vals:
-                if cand_vals == other_vals:
+                _age = None
+                try:
+                    _age = (now_dt - _parse_iso(
+                        r.get("created_at"))).total_seconds()
+                except Exception:
+                    _age = None
+                if cand_vals == other_vals and _age is not None \
+                        and _age >= 600:
                     # Wahi creative dobara queue hua (naya job id, wahi
                     # fingerprint — maslan gaana waiting ke baad phir
                     # queue). Purani reservation 6h TTL tak atki rehti

@@ -84,9 +84,23 @@ def t_reservation_conflict_release():
     # same job retry idempotent
     r1b = ni.reserve_before_generation(st, item, "snap", "a1", NOW)
     assert r1b["ok"] and r1b.get("already"), r1b
-    # dusra job same candidate band
+    # dusra job same candidate: adopted vyavhaar (16 Dec) — wahi
+    # creative reservation saunp kar chalega, duplicate nahi banega.
+    # Alag script (hissa milta) ab bhi band hai.
+    # turant dusra job band (concurrency), 30 min purani atki
+    # reservation adopted
     r2 = ni.reserve_before_generation(st, item, "snap", "a2", NOW)
     assert not r2["ok"], r2
+    import datetime as _dt
+    _later = (_dt.datetime.fromisoformat(NOW.replace("Z", "+00:00"))
+              + _dt.timedelta(minutes=30)).isoformat()
+    r2 = ni.reserve_before_generation(st, item, "snap", "a2", _later)
+    assert r2["ok"], r2
+    r2b = ni.reserve_before_generation(
+        st, dict(item, script="hostel ki raat aur maggi ki kahani "
+                              "doston ke saath bilkul alag ant"),
+        "snap", "a2b", _later)
+    assert not r2b["ok"], r2b
     # release ke baad dusra job chal sakta hai (ledger mein record nahi)
     rel = ni.release_on_failure(st, r1["reservation_id"], "failed", NOW)
     assert rel["ok"], rel
