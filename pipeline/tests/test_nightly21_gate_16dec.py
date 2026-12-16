@@ -34,7 +34,7 @@ captured = {}
 orig_img, orig_render = gj._run_image, None
 import channel_formats
 orig_render = channel_formats.render_photo_post
-gj._run_image = lambda item, out, env: {"generation_status": "done", "file": "/tmp/x.jpg"}
+gj._run_image = lambda item, out, env: {"generation_status": "done", "file": "/tmp/x.jpg", "route": "cloudflare"}
 def _fake_render(**kw):
     captured.update(kw)
     with open("/tmp/y.jpg", "wb") as f:
@@ -50,6 +50,8 @@ try:
         "/tmp", {})
     assert "Abhi shok" in captured["caption"], captured
     assert r["generation_status"] == "done", r
+    assert r["image_route"] == "cloudflare", r
+    assert r["photo_caption"] == "Abhi shok ke liye likhta hu\nKabhi jarurat ban jayegi", r
 finally:
     gj._run_image = orig_img
     channel_formats.render_photo_post = orig_render
