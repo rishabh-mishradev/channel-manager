@@ -206,6 +206,9 @@ def _mock_pollinations(*args, **kwargs):
 gen_images.ROUTES = [("cloudflare", _mock_cloudflare),
                      ("pollinations", _mock_pollinations)]
 gen_images._last_cf_model = "cf-test-model"
+# The earlier title/lyrics tests inject fake_image_ok. Restore the production
+# runner before asserting the actual configured provider router.
+gj._run_image = orig_image
 with tempfile.TemporaryDirectory() as td:
     image_result = gj._run_image(
         {"id": "provider-proof", "image_prompt": "street documentary photo"},

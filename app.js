@@ -452,7 +452,8 @@ function _cleanPost(x){
  generation_error:_cleanFpStr(x.generation_error),generation_artifact:_cleanFpStr(x.generation_artifact),
  generation_kind:_cleanFpStr(x.generation_kind),generation_lifecycle:_cleanFpStr(x.generation_lifecycle),
  image_route:_cleanFpStr(x.image_route),image_model:_cleanFpStr(x.image_model),
- image_route_proof:cleanImageRouteProof(x.image_route_proof),
+ image_route_proof:(typeof cleanImageRouteProof === "function" ?
+  cleanImageRouteProof(x.image_route_proof) : null),
  /* Cycle94: fingerprint-bound field migrate mein udte the — asset_id/
     metadata_sha256/thumbnail_sha256/kind/youtube_privacy/privacy/
     visibility/thumbnail_path approvalFingerprint + python twins dono
@@ -815,7 +816,8 @@ function migrate(d){
     reel_kind:_cleanFpStr(j.reel_kind),thumbnail_title:_cleanFpStr(j.thumbnail_title),
     image_prompt:_cleanFpStr(j.image_prompt),topic:_cleanFpStr(j.topic),
     image_route:_cleanFpStr(j.image_route),image_model:_cleanFpStr(j.image_model),
-    image_route_proof:cleanImageRouteProof(j.image_route_proof),
+    image_route_proof:(typeof cleanImageRouteProof === "function" ?
+      cleanImageRouteProof(j.image_route_proof) : null),
     generation_lifecycle:_cleanFpStr(j.generation_lifecycle),
     started_at:_cleanFpStr(j.started_at),finished_at:_cleanFpStr(j.finished_at),
     route:_cleanFpStr(j.route),generation_note:_cleanFpStr(j.generation_note),
