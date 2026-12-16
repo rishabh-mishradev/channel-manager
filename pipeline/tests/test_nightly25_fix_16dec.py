@@ -77,6 +77,35 @@ def test_kaggle_only_failure_diagnostics():
         assert official.call_count == 0 and fallback.call_count == 0
         assert os.path.isfile(os.path.join(td, "ace-kaggle-jobs.json"))
 
+    # Legacy auto/unset routes with an HF token must still be Kaggle-only.
+    for safe_env in (
+        {"ACE_ENABLED": "true", "HF_TOKEN": "hf_never-use-zero-gpu"},
+        {"ACE_ENABLED": "true", "ACE_ROUTE": "auto",
+         "HF_TOKEN": "hf_never-use-zero-gpu"},
+    ):
+        safe_env.update({"KAGGLE_USERNAME": "testuser",
+                         "KAGGLE_KEY": "testkey123"})
+        with tempfile.TemporaryDirectory() as td:
+            official = Mock(side_effect=AssertionError("HF official called"))
+            fallback = Mock(side_effect=AssertionError("HF fallback called"))
+            with patch("song_factory.canonical_lyrics_record",
+                       return_value=lyric_record), \\
+                 patch("reel_factory.ace_payload", return_value=payload), \\
+                 patch.object(kaggle_api, "configured", return_value=True), \\
+                 patch.object(kaggle_api, "run_song_job", return_value={
+                     "status": "error",
+                     "error": "Kaggle API: HTTP Error 403: Forbidden",
+                 }), \\
+                 patch.dict(gj.ACE_SUBMITTERS, {
+                     "official": official, "fallback": fallback,
+                 }):
+                result = gj._run_song(
+                    {"id": "snap-song-safe-default", "title": TITLE,
+                     "lines": LYR_LINES}, td, safe_env)
+            assert result["route"] == "ace-step-kaggle", result
+            assert result["generation_status"] == "blocked", result
+            assert official.call_count == 0 and fallback.call_count == 0
+
     # A real quota/queue signal becomes WAITING, not a false failure.
     with tempfile.TemporaryDirectory() as td:
         official = Mock(side_effect=AssertionError("HF official called"))
