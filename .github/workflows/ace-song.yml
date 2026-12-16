@@ -3,8 +3,8 @@
 # Posting ismein hai hi nahi — audio sirf artifact mein milega.
 # Chalane ka ek kadam: GitHub repo > Actions > ace-song > Run workflow,
 # phir run ke neeche "ace-song" artifact download karo.
-# Faisla 15 Dec 2026: Kaggle pehle (primary), HuggingFace backup.
-# auto = Kaggle fail/na ho toh HF official, phir HF fallback Spaces.
+# Default route Kaggle-only while HF ZeroGPU quota is exhausted.
+# HF routes remain explicit manual choices; never used by default.
 #
 # Hardening (15 Dec 2026):
 # - Lyrics cap: max 40 lines, 8000 total chars — early fail, payload banne se pehle.
@@ -36,9 +36,9 @@ on:
         required: false
         default: ""
       route:
-        description: "auto = Kaggle pehle, HF backup; kaggle/official/fallback = sirf wahi"
+        description: "kaggle = Kaggle-only (HF ZeroGPU ko call nahi karega); official/fallback sirf quota reset/explicit approval ke baad"
         required: false
-        default: "auto"
+        default: "kaggle"
         type: choice
         options: ["auto", "kaggle", "official", "fallback"]
 # Ek samay par ek hi run — do run saath chale toh quota dugna jalta hai.
