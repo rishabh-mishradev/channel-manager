@@ -719,39 +719,62 @@ _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _photo_caption_lines(item):
-    """Photo par lyrics ki linein, title nahi (nightly #25: app
-    photo job mein script khaali, post.lyrics khaali, backend sirf
-    lyrics_record/lyrics/script dekhta tha — item.lines aur
-    '|' wali lyrics chhoot gayi, caption title ban gaya).
-    Kram: lyrics_record > lyrics > lines > script > caption
-    (caption sirf multiline/'|' ho tab lyrics maano)."""
+    """Return true lyric lines, never promote an ordinary reel script.
+
+    Explicit lyrics fields are authoritative. A script is accepted only
+    when the job is unambiguously a song master/derivative; generic
+    photo_post scripts/topics must not become the on-image caption.
+    """
     def _split(val):
         if not isinstance(val, str):
             return []
-        return [ln.strip() for ln in val.replace("|", "\n").splitlines()
+        return [ln.strip() for ln in val.replace("|", "\\n").splitlines()
                 if ln.strip()]
 
     _lyr = item.get("lyrics_record")
     if isinstance(_lyr, dict) and isinstance(_lyr.get("lines"), list):
-        lines = [str(r.get("display_text") or r.get("text") or "").strip()
-                 for r in _lyr["lines"] if isinstance(r, dict)]
-        lines = [ln for ln in lines if ln]
+        lines = []
+        for row in _lyr["lines"]:
+            if isinstance(row, dict):
+                lines.extend(_split(row.get("display_text") or row.get("text")))
+            elif isinstance(row, str):
+                lines.extend(_split(row))
         if lines:
             return lines
+    elif isinstance(_lyr, list):
+        lines = []
+        for row in _lyr:
+            if isinstance(row, str):
+                lines.extend(_split(row))
+            elif isinstance(row, dict):
+                lines.extend(_split(row.get("display_text") or row.get("text")))
+        if lines:
+            return lines
+
     lines = _split(item.get("lyrics"))
     if lines:
         return lines
     if isinstance(item.get("lines"), list):
         lines = []
         for ln in item["lines"]:
-            lines.extend(_split(ln) if isinstance(ln, str) else [])
+            lines.extend(_split(ln) if isinstance(ln, str) else
+                         _split(ln.get("display_text") or ln.get("text"))
+                         if isinstance(ln, dict) else [])
         if lines:
             return lines
-    lines = _split(item.get("script"))
-    if lines:
-        return lines
+
+    _kinds = {
+        str(item.get(k) or "").strip().lower()
+        for k in ("kind", "generation_kind", "reel_kind")
+    }
+    _is_song = bool(_kinds & {"song", "song_reel", "song_master"})
+    if _is_song:
+        lines = _split(item.get("script"))
+        if lines:
+            return lines
+
     cap = item.get("caption")
-    if isinstance(cap, str) and ("\n" in cap or "|" in cap):
+    if isinstance(cap, str) and ("\\n" in cap or "|" in cap):
         return _split(cap)
     return []
 
@@ -834,7 +857,8 @@ def _run_photo_post(item, out_dir, env):
                  {"novelty_hash": novelty, "route": "photo_post",
                   "dry_run": True,
                   "dimensions": rendered.get("dimensions"),
-                  "contrast_ratio": rendered.get("contrast_ratio")})
+                  "contrast_ratio": rendered.get("contrast_ratio"),
+                  "caption_lines": rendered.get("caption_lines") or []})
 
 
 # ---------------- thumbnail: FLUX bg + Pillow text ----------------
