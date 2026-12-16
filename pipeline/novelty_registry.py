@@ -294,6 +294,15 @@ _DERIVATIVE_KINDS = {"photo_post", "thumbnail", "image"}
 _MASTER_KINDS = {"song", "song_reel", "song_master", "reel", "video", "long_video"}
 
 
+def _is_cross_kind_derivative(candidate_kind, entry_kind):
+    """True only for master<->visual derivative pairs; same-kind jobs
+    with the same post_id are still duplicate candidates, not retries."""
+    ck = str(candidate_kind or "")
+    ek = str(entry_kind or "")
+    return ((ck in _MASTER_KINDS and ek in _DERIVATIVE_KINDS)
+            or (ck in _DERIVATIVE_KINDS and ek in _MASTER_KINDS))
+
+
 def _derivative_legacy_skip(kind, entry, fields):
     ekind = str(entry.get("kind") or "")
     if ekind in _DERIVATIVE_KINDS and str(kind or "") in _MASTER_KINDS:
@@ -649,7 +658,9 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
         # Dusre post ka duplicate ab bhi blocked.
         if self_job_id and str(e.get("job_id") or "") == str(self_job_id):
             continue
-        if self_post_id and _entry_post_id(state, e) == str(self_post_id):
+        if (self_post_id
+                and _entry_post_id(state, e) == str(self_post_id)
+                and _is_cross_kind_derivative(kind, e.get("kind"))):
             continue
         _lm_fields = _legacy_match_fields(filled, e)
         if _lm_fields and _derivative_legacy_skip(kind, e, _lm_fields):
