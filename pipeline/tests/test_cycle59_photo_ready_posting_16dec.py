@@ -34,7 +34,12 @@ def ready_state(kind):
 st = ready_state("photo_post")
 ss.apply_job_result(st, "p1", {"generation_status": "done",
                                "kind": "photo_post",
-                               "media_url": "https://example.com/a.jpg"})
+                               "media_url": "https://example.com/a.jpg",
+                               "media_sha256": "sha256-" + "b" * 64,
+                               "media_bytes": 54321,
+                               "remote_verified": True,
+                               "approval_pending": {"status": "pending",
+                                                    "probe_ok": True}})
 chk("photo_post done -> READY", st["posts"][0]["status"] == "READY", st)
 
 # thumbnail done + media_url -> READY nahi

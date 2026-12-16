@@ -730,7 +730,22 @@ def _run_photo_post(item, out_dir, env):
     if channel not in supabase_sync.CHANNEL_NAMES:
         return _blocked(f"photo_post channel galat/khaali: {channel!r}")
     caption = None
-    for field in ("caption", "title"):
+    # Lyrics hon toh photo par lyrics hi aayein, sirf title nahi
+    # (16 Dec photo proof: title aaya, lyrics nahi).
+    _lyr = item.get("lyrics_record")
+    _lines = []
+    if isinstance(_lyr, dict) and isinstance(_lyr.get("lines"), list):
+        _lines = [str(r.get("display_text") or "").strip()
+                  for r in _lyr["lines"] if isinstance(r, dict)]
+    if not any(_lines) and isinstance(item.get("lyrics"), str):
+        _lines = [ln.strip() for ln in item["lyrics"].splitlines()]
+    if not any(_lines) and isinstance(item.get("script"), str) \
+            and item.get("kind") in ("photo_post", "song", "song_reel"):
+        _lines = [ln.strip() for ln in item["script"].splitlines()]
+    _lines = [ln for ln in _lines if ln]
+    if _lines:
+        caption = "\n".join(_lines)
+    for field in (() if caption else ("caption", "title")):
         val = item.get(field)
         if val is None:
             continue
@@ -748,7 +763,7 @@ def _run_photo_post(item, out_dir, env):
     # kar deta tha (#18 dawn/dusk). Caption shabd-seema par chhota
     # karo ("…" ke saath) — renderer ka reject-contract barkarar,
     # generation nahi rukegi.
-    if len(caption) > 110:
+    if len(caption) > 110 and "\n" not in caption:
         caption = caption[:110].rsplit(" ", 1)[0].rstrip(" ,:;-") + "…"
     if "_photo_post_seen_hashes" in item:
         seen = item.get("_photo_post_seen_hashes")

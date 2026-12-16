@@ -15,7 +15,7 @@ const MAX_EVIDENCE_KEYS = 50;
 const MAX_EVIDENCE_STRING = 500;
 const MAX_EVIDENCE_TOTAL = 4000;
 const RATE_LIMIT_PER_MINUTE = 20;
-const AUTH_TIMEOUT_MS = 5000;
+const AUTH_TIMEOUT_MS = 10000;
 const PROVIDER_TIMEOUT_MS = 20000;
 
 const SECRET_PATTERNS = [
@@ -164,22 +164,22 @@ async function verifyOwner(request, env) {
   }
   try {
     let r;
-    try {
-      r = await fetch(origin + "/auth/v1/user", {
-        method: "GET",
-        headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: auth },
-        redirect: "error",
-        signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
-      });
-    } catch {
-      // Ek retry: pal-bhar network/timeout par 401 jhooth hai.
-      r = await fetch(origin + "/auth/v1/user", {
-        method: "GET",
-        headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: auth },
-        redirect: "error",
-        signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
-      });
+    let lastErr;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        r = await fetch(origin + "/auth/v1/user", {
+          method: "GET",
+          headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: auth },
+          signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
+        });
+        lastErr = null;
+        break;
+      } catch (e) {
+        lastErr = e;
+        if (attempt < 2) await new Promise((res) => setTimeout(res, 400 * (attempt + 1)));
+      }
     }
+    if (lastErr) throw lastErr;
     if (!r.ok) {
       // Supabase ne token/anon-key jodi reject ki: token expire, ya
       // worker ka SUPABASE_ANON_KEY dusre project ka hai.

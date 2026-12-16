@@ -581,8 +581,17 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
         return {"ok": False, "status": "blocked", "verdict": "error",
                 "message": "gate failed"}
     if not isinstance(gate_res, dict) or not gate_res.get("ok", False):
-        return {"ok": False, "status": "blocked", "verdict": "error",
-                "message": "gate returned non-ok"}
+        # Gate blocked verdict par bhi ok=False deta hai — asal wajah
+        # (duplicate/missing primary) log tak jaye, generic nahi.
+        # Wahi job apna hi purana record takraye toh retry aage jaye
+        # (nightly #21: song+photo isi par atke, Groq call hi nahi hua).
+        _g = gate_res if isinstance(gate_res, dict) else {}
+        _matched = str(_g.get("matched_creative_id") or "")
+        if not (_matched and _matched in (str(job_id), str(master_id or ""))):
+            return {"ok": False, "status": _g.get("status", "blocked"),
+                    "verdict": _g.get("verdict", "error"),
+                    "message": _g.get("wajah") or _g.get("reason_detail")
+                    or "gate returned non-ok", "gate": _g}
     if not gate_res.get("allowed", False):
         if not (master_id and gate_res.get("allowed_as_derivative")):
             return {"ok": False, "status": gate_res.get("status", "blocked"),

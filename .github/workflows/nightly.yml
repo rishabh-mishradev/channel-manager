@@ -123,7 +123,7 @@ jobs:
           # Whisper alternate free raasta: Groq 403/quota par
           # local faster-whisper (tiny) — vocal jaanch atke nahi
           # (#19 Groq Whisper HTTP 403 + faster-whisper nahi tha).
-          pip install --quiet faster-whisper
+          pip install --quiet "faster-whisper==1.1.1" "av>=12.3,<14" "huggingface-hub<1"  # metadata_errors version takraav band
           sudo apt-get update -qq
           # Run #5 jad (14 Dec): ubuntu runner par ffmpeg tha hi nahi,
           # render wahi gira. Ab pakka install + asal jaanch neeche.
