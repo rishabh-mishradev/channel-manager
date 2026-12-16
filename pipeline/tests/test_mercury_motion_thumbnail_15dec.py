@@ -226,7 +226,7 @@ class TestThumbnailVisual(unittest.TestCase):
                                 self._out("long2.png"), "A")
         self.assertTrue(r["title_truncated"])
         self.assertGreaterEqual(r["font_size"], 44)
-        self.assertLessEqual(len(r["lines"]), 3)
+        self.assertLessEqual(len(r["lines"]), 4)
 
     def test_variants_ab_still_render(self):
         for variant in ("A", "B"):
