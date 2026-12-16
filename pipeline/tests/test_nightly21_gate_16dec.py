@@ -81,7 +81,7 @@ with tempfile.TemporaryDirectory() as td:
     try:
         r = gj._run_photo_post(
             {"channel": "snap", "title": "Gaana reel", "kind": "photo_post",
-             "lyrics": "Abhi shok ke liye likhta hu\\nKabhi jarurat ban jayegi"},
+             "lyrics": "Abhi shok ke liye likhta hu\nKabhi jarurat ban jayegi"},
             td, {})
         assert "Abhi shok" in captured["caption"], captured
         assert r["generation_status"] == "done", r

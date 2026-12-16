@@ -1245,15 +1245,15 @@ function imageRouteProofReady(p){
  const proof=cleanImageRouteProof(p.image_route_proof);
  const media=mediaShaHex(p);
  return !!proof&&p.image_route===proof.route&&p.image_model===proof.model&&
-  !!media&&media==="sha256-"+proof.final_sha256&&
+  !!media&&media===proof.final_sha256&&
   Number.isSafeInteger(p.media_bytes)&&p.media_bytes===proof.final_bytes;
 }
 function imageRouteProofHTML(p){
  if(!isGeneratedPhotoPost(p))return "";
  if(!imageRouteProofReady(p))
-  return "<div class=\\"meta text-red\\">Photo provider proof missing/mismatch — Approval blocked; Cloudflare/Zhipu source + final SHA chahiye.</div>";
+  return "<div class=\"meta text-red\">Photo provider proof missing/mismatch — Approval blocked; Cloudflare/Zhipu source + final SHA chahiye.</div>";
  const q=cleanImageRouteProof(p.image_route_proof);
- return "<div class=\\"meta\\">Photo provider: <b>"+esc(q.route)+"</b> · Model: "+esc(q.model)+
+ return "<div class=\"meta\">Photo provider: <b>"+esc(q.route)+"</b> · Model: "+esc(q.model)+
   "<br>Source SHA-256: "+esc(q.source_sha256)+" · "+q.source_width+"×"+q.source_height+" · "+q.source_bytes+
   " bytes<br>Final lyric-photo SHA-256: "+esc(q.final_sha256)+" · "+q.final_width+"×"+q.final_height+
   " · "+q.final_bytes+" bytes · "+q.caption_line_count+" caption/lyric lines</div>";
