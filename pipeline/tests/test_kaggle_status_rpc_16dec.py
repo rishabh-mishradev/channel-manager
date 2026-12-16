@@ -198,7 +198,7 @@ class TestOutputRpc(unittest.TestCase):
         self.assertIn("0 files scan", result["error"])
         self.assertIn("RuntimeError: ACE model checkpoint download failed",
                       result["error"])
-        self.assertEqual(state["output_i"], 2)  # read-only retries only
+        self.assertEqual(state["output_i"], 3)  # bounded read-only retry attempts only
 
     def test_run_song_job_poora_rpc_chakkar(self):
         # Push v8 -> status RUNNING -> COMPLETE -> output list ->
