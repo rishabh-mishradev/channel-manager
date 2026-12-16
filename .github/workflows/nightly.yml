@@ -258,7 +258,7 @@ jobs:
       - name: ACE-Step song (SnapBakchod lyrics)
         # Sirf haath se Run workflow par — roz schedule par wahi gaana
         # dobara bana kar HF quota jalana band (14 Dec sudhaar).
-        if: github.event_name == 'workflow_dispatch'
+        if: always() && github.event_name == 'workflow_dispatch'
         timeout-minutes: 18
         env:
           ACE_TIMEOUT: "1200"

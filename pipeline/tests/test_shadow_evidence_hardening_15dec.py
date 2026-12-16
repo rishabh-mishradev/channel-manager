@@ -41,7 +41,7 @@ class ShadowEvidenceHardening(unittest.TestCase):
         for i in range(7):
             c.append(_ev(i, verdict="PARTIAL", repeats=5, posting=2))
         items = _distinct_items()
-        ok = E.evaluate_pass_fail(c, {"short": 20, "long_song": 1},
+        ok = E.evaluate_pass_fail(c, {"short": 19, "long_song": 1},
                                   0, 0, items)
         self.assertEqual(ok["verdict"], "FAIL")
         self.assertFalse(ok["ready_for_owner_final_ok"])
@@ -130,7 +130,7 @@ class ShadowEvidenceHardening(unittest.TestCase):
         c = _chain_7()
         c.blocks[0]["payload"]["repeat"] = "5"
         items = _distinct_items()
-        ok = E.evaluate_pass_fail(c, {"short": 20, "long_song": 1},
+        ok = E.evaluate_pass_fail(c, {"short": 19, "long_song": 1},
                                   0, 0, items)
         self.assertEqual(ok["verdict"], "FAIL")
         self.assertTrue(any("non-int" in p for p in ok["problems"]))
@@ -220,7 +220,7 @@ class ShadowEvidenceHardening(unittest.TestCase):
 
     def test_evaluate_empty_approval_fails(self):
         c = _chain_7()
-        ok = E.evaluate_pass_fail(c, {"short": 20, "long_song": 1},
+        ok = E.evaluate_pass_fail(c, {"short": 19, "long_song": 1},
                                   0, 0, [])
         self.assertEqual(ok["verdict"], "FAIL")
         self.assertTrue(any("khali" in p for p in ok["problems"]))
@@ -229,7 +229,7 @@ class ShadowEvidenceHardening(unittest.TestCase):
         c = _chain_7()
         items = [{"status": "READY", "player_checked": True,
                   "fingerprint": format(i, "064x")} for i in range(21)]
-        ok = E.evaluate_pass_fail(c, {"short": 20, "long_song": 1},
+        ok = E.evaluate_pass_fail(c, {"short": 19, "long_song": 1},
                                   0, 0, items)
         self.assertEqual(ok["verdict"], "PASS")
 
@@ -237,7 +237,7 @@ class ShadowEvidenceHardening(unittest.TestCase):
         c = _chain_7()
         items = [{"status": "ready", "player_checked": True,
                   "fingerprint": _sha()} for _ in range(21)]
-        ok = E.evaluate_pass_fail(c, {"short": 20, "long_song": 1},
+        ok = E.evaluate_pass_fail(c, {"short": 19, "long_song": 1},
                                   0, 0, items)
         self.assertEqual(ok["verdict"], "FAIL")
         self.assertTrue(any("duplicate" in p for p in ok["problems"]))
@@ -260,7 +260,7 @@ class ShadowEvidenceHardening(unittest.TestCase):
             c.append(_ev(i, verdict="PARTIAL",
                          proofs={"ready": 3, "checked": 2, "missing": 1}))
         items = _distinct_items()
-        ok = E.evaluate_pass_fail(c, {"short": 20, "long_song": 1},
+        ok = E.evaluate_pass_fail(c, {"short": 19, "long_song": 1},
                                   0, 0, items)
         self.assertEqual(ok["verdict"], "FAIL")
         self.assertTrue(any("checked" in p for p in ok["problems"]))
@@ -339,7 +339,7 @@ class ShadowEvidenceHardening(unittest.TestCase):
         self.assertFalse(E.check_approval_proof(
             {"player_checked": True, "fingerprint": "xyz"})[0])
         items = _distinct_items()
-        ok = E.evaluate_pass_fail(c, {"short": 20, "long_song": 1},
+        ok = E.evaluate_pass_fail(c, {"short": 19, "long_song": 1},
                                   0, 0, items)
         self.assertEqual(ok["verdict"], "PASS")
         self.assertTrue(ok["ready_for_owner_final_ok"])
@@ -347,13 +347,13 @@ class ShadowEvidenceHardening(unittest.TestCase):
         bad = E.evaluate_pass_fail(c, {"short": 140, "long_song": 7},
                                    0, 0, items)
         self.assertEqual(bad["verdict"], "FAIL")
-        bad2 = E.evaluate_pass_fail(c, {"short": 20, "long_song": 1},
+        bad2 = E.evaluate_pass_fail(c, {"short": 19, "long_song": 1},
                                     1, 0, items)
         self.assertEqual(bad2["verdict"], "FAIL")
-        bad3 = E.evaluate_pass_fail(c, {"short": 20, "long_song": 1},
+        bad3 = E.evaluate_pass_fail(c, {"short": 19, "long_song": 1},
                                     0, 1, items)
         self.assertEqual(bad3["verdict"], "FAIL")
-        bad4 = E.evaluate_pass_fail(c, {"short": 20, "long_song": 1},
+        bad4 = E.evaluate_pass_fail(c, {"short": 19, "long_song": 1},
                                     0, 0, [{"status": "ready"}])
         self.assertEqual(bad4["verdict"], "FAIL")
         self.assertIn("Posting attempts: 0", E.daily_report(c.blocks[0]))

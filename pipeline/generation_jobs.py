@@ -886,7 +886,7 @@ def _run_thumbnail(item, out_dir, env):
                 if require_flux:
                     return _blocked('FLUX thumbnail maanga tha par bg nahi bana: ' + bg_note)
         else:
-            bg_note = f"{supabase_sync.CHANNEL_NAMES[channel]} par AI background asal screenshot bolkar nahi chalega — bg_path mein asal screenshot do toh variant C usi par banega, warna concept demo label wala visual chalega"
+            bg_note = f"{supabase_sync.CHANNEL_NAMES[channel]} par AI background niyam se band hai, asal screenshot bolkar nahi chalega — bg_path mein asal screenshot do toh variant C usi par banega, warna concept demo label wala visual chalega"
     
     os.makedirs(out_dir, exist_ok=True)
     
@@ -1624,9 +1624,12 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
         r["kind"] = kind
         return r
     if env is not None and not isinstance(env, dict):
-        r = _blocked("env dict/None hona chahiye")
-        r["kind"] = kind
-        return r
+        if hasattr(env, "keys"):
+            env = dict(env)
+        else:
+            r = _blocked("env dict/None hona chahiye")
+            r["kind"] = kind
+            return r
     if runners is not None and not isinstance(runners, dict):
         r = _blocked("runners dict/None hona chahiye")
         r["kind"] = kind
@@ -2092,7 +2095,11 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
         state = {}
     if env is None:
         env = dict(os.environ)  # purana contract: env na mile toh asal env
-    elif not isinstance(env, dict):
+    elif isinstance(env, dict):
+        pass
+    elif hasattr(env, "keys"):  # os.environ Mapping hai, dict nahi —
+        env = dict(env)          # pehle env={} ho jata tha, saari key gayab
+    else:
         env = {}
     ALLOWED = {"done", "blocked", "queued", "waiting", "failed", "rendered",
                "running", "uploaded", "WAITING_FOR_FREE_GPU",

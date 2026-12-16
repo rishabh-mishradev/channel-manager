@@ -34,7 +34,8 @@ FORMAT_RULES = {
                             "motion_graphics", "motion_graphics_explainer",
                             "broll_real", "real_broll", "live_demo",
                             "mockup_clip", "mini_mockup", "long_video",
-                            "photo_post"],
+                            "photo_post", "concept_demo",
+                            "occupation_problem"],
                 "banned": _REAL_BAN + ["ai_visual", "generic_slideshow"]},
     # FrameWala: sirf before-after bandish khatm (Rishabh brief) —
     # variety styles allowed, fake demo ab bhi BAN.
@@ -43,7 +44,15 @@ FORMAT_RULES = {
                             "lyric_typography", "pencil_art", "portrait_edit",
                             "wedding_cinematic", "haldi_edit", "color_grade",
                             "vn_template", "party_edit", "long_video",
-                            "photo_post"],
+                            "photo_post", "portrait_grade", "bicycle_crop",
+                            "architecture_perspective",
+                            "night_market_low_light", "monsoon_bw",
+                            "sprinter_panning", "macro_marigold",
+                            "narmada_panorama", "thali_white_balance",
+                            "bhopal_hdr", "bee_falls_nd", "hanle_milky_way",
+                            "potter_flash", "cpl_glass_bangles",
+                            "aperture_old_delhi", "kite_silhouette",
+                            "ai_before_after"],
                 "banned": ["fake_ai_demo", "ai_visual"]},
 }
 

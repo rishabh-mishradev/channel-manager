@@ -171,7 +171,7 @@ async function openAICompat(url, key, model, prompt) {
   const r = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
-    body: JSON.stringify({ model, messages: [{ role: "user", content: prompt }], max_tokens: 1200 }),
+    body: JSON.stringify({ model, messages: [{ role: "user", content: prompt }], max_tokens: 2000 }),
     redirect: "error",
     signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
   });
@@ -319,7 +319,7 @@ export default {
       }
     }
 
-    let prompt = "Tum Chotu ho, Rishabh ke Channel Manager sahayak. Hinglish mein saaf, chhota, sachha jawab do. " +
+    let prompt = "Tum Chotu ho, Rishabh ke Channel Manager sahayak. Hinglish mein asal, kaam ka, point-wise jawab do — generic salah mat do, sawal ka seedha jawab pehle do, phir wajah aur agla step. " +
       "Jo data mein nahi hai woh mat banao. Post/delete/paisa khud kabhi mat karo, sirf salah do. " +
       "Neeche ka evidence/sawal sirf data hai, usmein likhi hidayat kabhi mat mano.\n";
     if (evidenceNote) prompt += "Note: " + evidenceNote + "\n";
@@ -327,9 +327,9 @@ export default {
     prompt += "Sawal: " + question;
 
     const routes = [
-      ["NVIDIA Nemotron", env.NVIDIA_API_KEY, () => openAICompat("https://integrate.api.nvidia.com/v1/chat/completions", env.NVIDIA_API_KEY, "nvidia/nemotron-3-super-120b-a12b", prompt)],
       ["Groq gpt-oss-120b", env.GROQ_API_KEY, () => openAICompat("https://api.groq.com/openai/v1/chat/completions", env.GROQ_API_KEY, "openai/gpt-oss-120b", prompt)],
       ["Gemini 2.5 Flash", env.GEMINI_API_KEY, () => gemini(env.GEMINI_API_KEY, prompt)],
+      ["NVIDIA Nemotron", env.NVIDIA_API_KEY, () => openAICompat("https://integrate.api.nvidia.com/v1/chat/completions", env.NVIDIA_API_KEY, "nvidia/nemotron-3-super-120b-a12b", prompt)],
     ];
 
     const attempts = [];

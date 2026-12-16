@@ -1475,11 +1475,17 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
             import gen_images
             prompt = ensure_real_photo_prompt(
                 f"real-life photograph for photo editing lesson: {topic}")
-            route = gen_images.generate(
-                prompt, ai_path,
-                seed=int(hashlib.sha256(
-                    _safe_id(job).encode("utf-8")).hexdigest()[:8], 16)
-                % gen_images.MAX_SEED)
+            try:
+                route = gen_images.generate(
+                    prompt, ai_path,
+                    seed=int(hashlib.sha256(
+                        _safe_id(job).encode("utf-8")).hexdigest()[:8], 16)
+                    % gen_images.MAX_SEED)
+            except Exception as exc:
+                raise ValueError(
+                    "FrameWala render blocked: actual before/after "
+                    "jodi nahi hai aur AI photo bhi nahi bani — "
+                    f"{exc}") from exc
         import gen_images as _gi
         if route not in _gi.PHOTO_QUALITY_ROUTES:
             raise ValueError(

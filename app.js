@@ -3465,7 +3465,9 @@ const aiBackendCfg=()=>{ try{ const raw=localStorage.getItem("mgmtAIBackend");
  if(raw===null||raw===undefined) return {url:CHOTU_BACKEND_DEFAULT};
  const p=JSON.parse(raw);
  if(!p||typeof p!=="object"||Array.isArray(p)) return {url:""};
- return {url:typeof p.url==="string"?p.url.trim():""}; }catch{ return {url:""}; } };
+ const u=typeof p.url==="string"?p.url.trim():"";
+ if(!u&&p.optout!==true) return {url:CHOTU_BACKEND_DEFAULT};
+ return {url:u}; }catch{ return {url:CHOTU_BACKEND_DEFAULT}; } };
 function validBackendUrl(u){
  if(typeof u!=="string"||!u.trim()) return false;
  try{ const x=new URL(u);
@@ -3592,7 +3594,7 @@ function renderAIBackendState(){
  form.addEventListener("submit",e=>{
  e.preventDefault(); const f=new FormData(e.target); const url=String(f.get("url")||"").trim();
  if(url&&!validBackendUrl(url)){ toast("Backend URL HTTPS hona chahiye (localhost chalega) — key yahan kabhi mat daalo"); return; }
- localStorage.setItem("mgmtAIBackend",JSON.stringify({url}));
+ localStorage.setItem("mgmtAIBackend",JSON.stringify(url?{url}:{url:"",optout:true}));
  renderAIBackendState(); renderAll();
  toast(url?"AI backend jud gaya — key backend mein hi rahegi":"AI backend hat gaya — sawal nightly queue mein jayenge");
  });

@@ -257,7 +257,7 @@ def _multipart_form(fields):
             v = v.replace("\r", " ").replace("\n", " ")
         parts.append(
             f"--{boundary}\r\n"
-            f"Content-Disposition: form-data; name={k!r}\r\n"
+            f'Content-Disposition: form-data; name="{k}"\r\n'
             f"\r\n{v}\r\n"
         )
     parts.append(f"--{boundary}--\r\n")
@@ -510,6 +510,46 @@ def _check_real_photo_image(data, prompt):
     return result
 
 
+def _cf_err_detail(exc):
+    """HTTP status + CF error code, secret bina — jad dikhe."""
+    code = getattr(exc, "code", None)
+    detail = f"http {code}" if code else type(exc).__name__
+    try:
+        body = exc.read().decode("utf-8", "replace")[:400]
+        m = re.search(r'"code"\s*:\s*(\d+)', body)
+        if m:
+            detail += f" cf-code {m.group(1)}"
+        m = re.search(r'"message"\s*:\s*"([^"]{1,120})"', body)
+        if m:
+            detail += " " + re.sub(r"[^A-Za-z0-9 _.:/-]", "", m.group(1))
+    except Exception:
+        pass
+    return detail
+
+
+def _crop_to_aspect(img, w, h):
+    """Square fallback ko maange aspect par center-crop (PIL)."""
+    try:
+        from PIL import Image
+        import io as _io
+        with Image.open(_io.BytesIO(img)) as im:
+            iw, ih = im.size
+            target = w / h
+            if abs(iw / ih - target) / target <= ASPECT_RATIO_TOLERANCE:
+                return img
+            if iw / ih > target:
+                nw = int(ih * target); x = (iw - nw) // 2
+                box = (x, 0, x + nw, ih)
+            else:
+                nh = int(iw / target); y = (ih - nh) // 2
+                box = (0, y, iw, y + nh)
+            out = _io.BytesIO()
+            im.convert("RGB").crop(box).save(out, "JPEG", quality=92)
+            return out.getvalue()
+    except Exception:
+        return img
+
+
 def cloudflare(prompt, w=768, h=1344, seed=42):
     """Asal photo route: FLUX.2 klein-4b with safe multipart + fallback."""
     global _last_cf_model
@@ -551,8 +591,7 @@ def cloudflare(prompt, w=768, h=1344, seed=42):
         return img
     except Exception:
         _last_cf_model = "flux-1-schnell"
-        payload = {"prompt": prompt, "steps": 8, "seed": seed,
-                   "width": w, "height": h}
+        payload = {"prompt": prompt, "steps": 8, "seed": seed}
         try:
             data = _post(
                 base + "@cf/black-forest-labs/flux-1-schnell",
@@ -562,11 +601,14 @@ def cloudflare(prompt, w=768, h=1344, seed=42):
             obj = _parse_json_object(data)
             img = _b64_strict(obj["result"]["image"])
             _check_image(img)
+            img = _crop_to_aspect(img, w, h)
             _check_geometry(img, w, h)
             _check_real_photo_image(img, prompt)
             return img
         except Exception as exc:
-            raise RuntimeError("cloudflare: primary and fallback failed") from exc
+            raise RuntimeError(
+                "cloudflare: primary and fallback failed "
+                f"({_cf_err_detail(exc)})") from exc
 
 
 def zhipu(prompt, w=768, h=1344, seed=42):
