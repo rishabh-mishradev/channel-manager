@@ -37,8 +37,13 @@ STATUS_RPC_PATH = "/kernels.KernelsApiService/GetKernelSessionStatus"
 OUTPUT_RPC_PATH = "/kernels.KernelsApiService/ListKernelSessionOutput"
 # Signed output URL sirf in hosts se, bina Authorization header ke.
 _SIGNED_URL_HOSTS = ("storage.googleapis.com",)
-_MAX_OUTPUT_FILES = 200
-_MAX_OUTPUT_PAGES = 10
+# Output mein model/cache ki sainkadon files hoti hain (16 Dec live:
+# gaana queued->running gaya, phir 200-file cap par fail). Cap sirf
+# WANTED files (ace_out.zip/manifest/audio) par hai, kul list par
+# nahi — selective scan, baaki ignore. Page cap metadata scan ki
+# seema hai.
+_MAX_WANTED_FILES = 20
+_MAX_OUTPUT_PAGES = 50
 NOTEBOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                         "ace_kaggle", "ace_kaggle.ipynb")
 
@@ -542,8 +547,17 @@ def download_output(env, opener=None, version=None):
     hard fail — aadha gaana ready kabhi nahi."""
     if not configured(env):
         raise RuntimeError("KAGGLE credentials set nahi hain")
-    files = []
+    # Selective scan: output mein model/cache ki sainkadon files
+    # hoti hain — kul count par cap fail gaana maar deta tha (16 Dec
+    # live). Sirf wanted collect karo, baaki ignore; ace_out.zip
+    # milte hi turant download, aage scan band.
+    wanted = []
+    seen = set()
+    skipped = 0
+    scanned = 0
+    overflow = False
     page_token = None
+    pages_done = False
     for _page in range(_MAX_OUTPUT_PAGES):
         payload = _rpc_payload(env, version=version,
                                page_token=page_token)
@@ -554,44 +568,60 @@ def download_output(env, opener=None, version=None):
         page_files = out.get("files") or []
         if not isinstance(page_files, list):
             raise RuntimeError("Kaggle output files list nahi hai")
-        files.extend(page_files)
-        if len(files) > _MAX_OUTPUT_FILES:
-            raise RuntimeError("output files bahut zyada hain — cap fail")
+        for item in page_files:
+            scanned += 1
+            if not isinstance(item, dict):
+                skipped += 1
+                continue
+            name = item.get("fileName") or item.get("file_name") or ""
+            url = item.get("url") or ""
+            if not isinstance(name, str) or not name or "\x00" in name:
+                skipped += 1
+                continue
+            norm = name.replace("\\", "/").lstrip("/")
+            is_ace = (norm == "ace_out.zip"
+                      or norm.endswith("/ace_out.zip"))
+            is_wanted = (is_ace or norm.endswith("manifest.json")
+                         or norm.lower().endswith((".wav", ".mp3")))
+            if not is_wanted:
+                skipped += 1
+                continue
+            if ".." in norm.split("/"):
+                raise RuntimeError(f"output fileName unsafe: {name!r}")
+            if is_ace:
+                # ace_out.zip hi poora packet hai (manifest+audio
+                # andar) — sirf wahi download, baaki quota bachaao.
+                print(f"[kaggle] output scan: {scanned} files, "
+                      f"{skipped} skip, ace_out.zip mila")
+                return _download_signed(url, opener=opener)
+            if norm in seen:
+                raise RuntimeError(f"duplicate output file: {norm!r}")
+            seen.add(norm)
+            if len(wanted) >= _MAX_WANTED_FILES:
+                # Wanted overflow par scan jaari — ace_out.zip aage
+                # mil sakta hai, wahi asal packet hai.
+                overflow = True
+                continue
+            wanted.append((norm, url))
         page_token = out.get("nextPageToken") or out.get("next_page_token")
         if not page_token:
+            pages_done = True
             break
-    else:
-        raise RuntimeError("output pagination cap khatm — hard fail")
-    entries = []
-    seen = set()
-    for item in files:
-        if not isinstance(item, dict):
-            raise RuntimeError("output file entry dict nahi hai")
-        name = item.get("fileName") or item.get("file_name") or ""
-        url = item.get("url") or ""
-        if not isinstance(name, str) or not name or "\x00" in name:
-            raise RuntimeError("output fileName galat hai")
-        norm = name.replace("\\", "/").lstrip("/")
-        if ".." in norm.split("/"):
-            raise RuntimeError(f"output fileName unsafe: {name!r}")
-        if norm in seen:
-            raise RuntimeError(f"duplicate output file: {norm!r}")
-        seen.add(norm)
-        entries.append((norm, url))
-    if not entries:
-        raise RuntimeError("Kaggle output mein koi file nahi")
-    # ace_out.zip hi poora packet hai (manifest+audio andar) —
-    # sirf wahi download karo, baaki quota/memory bachaao.
-    for norm, url in entries:
-        if norm == "ace_out.zip" or norm.endswith("/ace_out.zip"):
-            return _download_signed(url, opener=opener)
-    wanted = [(n, u) for n, u in entries
-              if n.endswith("manifest.json")
-              or n.lower().endswith((".wav", ".mp3"))]
+    print(f"[kaggle] output scan: {scanned} files, {skipped} skip, "
+          f"{len(wanted)} wanted")
+    if not wanted:
+        raise RuntimeError(
+            "Kaggle output mein ace_out.zip/manifest.json nahi "
+            f"({scanned} files scan, {skipped} skip"
+            + ("" if pages_done else ", pagination cap khatm") + ")")
+    if overflow:
+        raise RuntimeError(
+            f"wanted output files cap ({_MAX_WANTED_FILES}) se "
+            "zyada — hard fail")
     if not any(n.endswith("manifest.json") for n, _ in wanted):
         raise RuntimeError(
             "Kaggle output mein ace_out.zip/manifest.json nahi: "
-            + ", ".join(n for n, _ in entries[:10]))
+            + ", ".join(n for n, _ in wanted[:10]))
     buf = io.BytesIO()
     total = 0
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
