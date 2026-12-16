@@ -89,13 +89,13 @@ def test_kaggle_only_failure_diagnostics():
             official = Mock(side_effect=AssertionError("HF official called"))
             fallback = Mock(side_effect=AssertionError("HF fallback called"))
             with patch("song_factory.canonical_lyrics_record",
-                       return_value=lyric_record), \\
-                 patch("reel_factory.ace_payload", return_value=payload), \\
-                 patch.object(kaggle_api, "configured", return_value=True), \\
+                       return_value=lyric_record), \
+                 patch("reel_factory.ace_payload", return_value=payload), \
+                 patch.object(kaggle_api, "configured", return_value=True), \
                  patch.object(kaggle_api, "run_song_job", return_value={
                      "status": "error",
                      "error": "Kaggle API: HTTP Error 403: Forbidden",
-                 }), \\
+                 }), \
                  patch.dict(gj.ACE_SUBMITTERS, {
                      "official": official, "fallback": fallback,
                  }):
