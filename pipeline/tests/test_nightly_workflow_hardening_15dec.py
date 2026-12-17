@@ -90,7 +90,9 @@ class TestNightlyWorkflowHardening(unittest.TestCase):
 
     def test_probe_dispatch_strict_schedule_tolerant(self):
         probe = self._step_by_name("MP4 saboot")
-        self.assertNotIn("if", probe)  # schedule par bhi chalta hai
+        # 17 Dec chain-audit: main step fail ho tab bhi probe chale
+        # (if: always) — schedule + failure dono par saboot mile.
+        self.assertEqual(probe.get("if"), "always()")
         run = probe.get("run", "")
         self.assertIn("workflow_dispatch", run)
         self.assertIn("done", run)

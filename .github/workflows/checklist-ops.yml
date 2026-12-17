@@ -83,10 +83,16 @@ jobs:
               exit 1
             fi
           }
-          # Hamesha lazmi: meta_refresh jaanch asal mein inhi se chalti hai
-          for var in IG_TOKEN_SNAP IG_TOKEN_RAMTECH IG_TOKEN_EDITING META_TOKEN_ISSUED_AT; do
+          # Hamesha lazmi: IG token bina jaanch hi nahi hogi.
+          for var in IG_TOKEN_SNAP IG_TOKEN_RAMTECH IG_TOKEN_EDITING; do
             require "$var"
           done
+          # META_TOKEN_ISSUED_AT owner setup pending hai (17 Dec): missing
+          # par poora report band nahi hoga — warning, report chalega.
+          # Secret dalte hi umar jaanch apne aap sakht ho jayegi.
+          if [[ -z "${META_TOKEN_ISSUED_AT//[[:space:]]/}" ]]; then
+            echo "::warning::META_TOKEN_ISSUED_AT secret missing — token umar jaanch setup pending, report warning ke saath chalega"
+          fi
           if [[ "${CHECKLIST_ALLOW_NETWORK}" == "true" ]]; then
             for var in SUPABASE_URL SUPABASE_ANON_KEY; do require "$var"; done
           fi

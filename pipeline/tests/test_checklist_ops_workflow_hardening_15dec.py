@@ -52,8 +52,10 @@ class TestChecklistOpsWorkflowHardening(unittest.TestCase):
         # preflight mandatory sirf asal istemal wale; META_APP_* lazmi nahi
         preflight = text.split("Secret preflight")[1].split(
             "Checklist ops report")[0]
-        self.assertIn("IG_TOKEN_SNAP IG_TOKEN_RAMTECH IG_TOKEN_EDITING "
-                      "META_TOKEN_ISSUED_AT", preflight)
+        self.assertIn("IG_TOKEN_SNAP IG_TOKEN_RAMTECH IG_TOKEN_EDITING; do",
+                      preflight)
+        # 17 Dec: issued-date missing = warning, preflight laal nahi
+        self.assertIn("::warning::META_TOKEN_ISSUED_AT", preflight)
         self.assertNotIn("META_APP_SECRET", preflight)
         self.assertIn('CHECKLIST_ALLOW_NETWORK}" == "true"', preflight)
 
@@ -82,10 +84,31 @@ class TestChecklistOpsWorkflowHardening(unittest.TestCase):
             self.assertNotIn("subsystems", report)
             self.assertGreater(len(raw), 4000)  # truncate nahi
 
-    def test_meta_refresh_failure_exits_1(self):
+    def test_meta_refresh_missing_is_setup_warning(self):
+        # 17 Dec jad: secret missing par poora checklist laal + report
+        # artifact gayab. Ab warning, exit 0, report banta hai.
         proc = self._run_ops()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("meta_refresh: WARNING setup pending", proc.stdout)
+
+    def test_meta_refresh_malformed_exits_1(self):
+        proc = self._run_ops({"META_TOKEN_ISSUED_AT": "garbage-date"})
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         self.assertIn("meta_refresh: FAIL", proc.stdout)
+
+    def test_meta_mixed_malformed_not_setup_pending(self):
+        # Ek channel sahi, ek malformed, ek missing — setup pending
+        # nahi, asal fail. Mercury audit 17 Dec wala mixed case.
+        sys.path.insert(0, str(REPO_ROOT / "pipeline"))
+        import checklist_ops
+        env = {"IG_TOKEN_SNAP": "dummy-snap-token-123456",
+               "IG_TOKEN_RAMTECH": "dummy-ramtech-token-123456",
+               "IG_TOKEN_EDITING": "dummy-editing-token-123456",
+               "META_TOKEN_ISSUED_AT_SNAP": "2026-12-13",
+               "META_TOKEN_ISSUED_AT_RAMTECH": "garbage-date"}
+        st = checklist_ops.meta_refresh_status(env)
+        self.assertFalse(st.get("ok"))
+        self.assertFalse(st.get("setup_pending"))
 
     def test_disabled_show_skipped_pacing_not_exit_cause(self):
         proc = self._run_ops({"META_TOKEN_ISSUED_AT": "2026-12-13"})

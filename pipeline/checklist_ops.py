@@ -603,14 +603,24 @@ def meta_refresh_status(env=None):
                                 "expired": False,
                                 "wajah": "malformed channel row"}
         _rows = safe_rows
+        # 17 Dec: issued-date secret hi missing ho toh ye owner setup
+        # pending hai, asal fail nahi — report warning dega, laal nahi.
+        # Malformed/expired/duplicate ab bhi asal fail rahega.
+        _setup_pending = bool(_rows) and all(
+            r.get("ok") is True
+            or ("missing" in str(r.get("error") or "")
+                and "META_TOKEN_ISSUED_AT" in str(r.get("error") or ""))
+            for r in _rows.values())
         return {"ok": _cs.get("ok") is True,
+                "setup_pending": _setup_pending,
                 "due": any(r.get("due") for r in _rows.values()),
                 "expired": any(r.get("expired") for r in _rows.values()),
                 "channels": _rows}
     issued = env.get("META_TOKEN_ISSUED_AT")
     if not isinstance(issued, str) or not issued.strip():
-        return {"ok": False, "wajah": "META_TOKEN_ISSUED_AT missing — "
-                                      "refresh jaanch band"}
+        return {"ok": False, "setup_pending": True,
+                "wajah": "META_TOKEN_ISSUED_AT missing — "
+                         "owner setup pending, umar jaanch band"}
     issued = issued.strip()
     if "\r" in issued or "\n" in issued:
         return {"ok": False, "wajah": "META_TOKEN_ISSUED_AT CRLF — band"}
@@ -913,12 +923,18 @@ def main() -> int:
         if allow_network:
             exit_code = 1
 
-    # meta_refresh mandatory hai — koi env gate nahi.
+    # meta_refresh: malformed/expired asal fail; sirf issued-date
+    # secret missing = owner setup pending warning (17 Dec jad:
+    # checklist-ops #3 isi par laal hua, report artifact bhi nahi bana).
     mr = report.get("meta_refresh")
     mr = mr if isinstance(mr, dict) else {}
     if mr.get("ok"):
         lines.append(f"meta_refresh: OK expired={mr.get('expired')} "
                      f"due={mr.get('due')}")
+    elif mr.get("setup_pending") and not mr.get("expired"):
+        lines.append("meta_refresh: WARNING setup pending — "
+                     "META_TOKEN_ISSUED_AT secret dalo, "
+                     "tab umar jaanch chalegi")
     else:
         lines.append("meta_refresh: FAIL (mandatory)")
         exit_code = 1
