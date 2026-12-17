@@ -1666,7 +1666,10 @@ def _run_reel(item, out_dir, env):
         # ke aakhir mein) hamesha kat jaati thi, sirf generic
         # 'visual review missing' dikhta tha. Cap bada, wajah
         # neeche sabse pehle bhi rakhi hai.
-        return s[:1200]
+        # 17 Dec: 1200 bhi chhota tha — producer wajah akeli
+        # 2000 tak jaati hai, join cap usse bada rakho warna
+        # wajah phir kategi.
+        return s[:2800]
 
     def _safe_err(e):
         try:
@@ -1924,7 +1927,7 @@ def _run_reel(item, out_dir, env):
         _vr_err_early = job.get("visual_review_error")
         if isinstance(_vr_err_early, str) and _vr_err_early.strip():
             reasons.append("visual review producer fail: "
-                           + _vr_err_early.strip()[:600])
+                           + _vr_err_early.strip()[:rf.VISUAL_REVIEW_ERROR_MAX])
         if meta.get("status") != "preview-ready":
             reasons.append(f"status not preview-ready: {meta.get('status')!r}")
             reasons.extend(_song_render_errors)
@@ -1957,11 +1960,14 @@ def _run_reel(item, out_dir, env):
         _mq = meta.get("quality")
         if isinstance(_mq, dict) and isinstance(
                 _mq.get("reasons"), list):
-            reasons.extend(str(x) for x in _mq["reasons"] if x)
+            reasons.extend(
+                str(x) for x in _mq["reasons"] if x and not (
+                    _vr_err_early and str(x).startswith(
+                        "visual review producer fail:")))
         if reasons:
             reason = _safe_join(reasons, fallback="gaana video gate fail")
             out = _blocked("gaana video gate fail: " + reason)
-            out["visual_review_error"] = str(_vr_err or "")[:600]
+            out["visual_review_error"] = str(_vr_err or "")[:rf.VISUAL_REVIEW_ERROR_MAX]
             out["visual_reviews"] = job.get("visual_reviews") or []
             if isinstance(teaser, dict):
                 tf = teaser.get("file")
@@ -2174,7 +2180,7 @@ def _run_reel(item, out_dir, env):
             out["quality"] = q if isinstance(q, dict) else None
             out["visual_review_error"] = str(
                 meta.get("visual_review_error")
-                or job.get("visual_review_error") or "")[:400]
+                or job.get("visual_review_error") or "")[:rf.VISUAL_REVIEW_ERROR_MAX]
             out["visual_reviews"] = meta.get("visual_reviews") or []
         if isinstance(f, str) and f:
             out["file"] = f

@@ -3241,6 +3241,10 @@ def _visual_review_gate(bg_images, lines, kind, visual_reviews):
 # (quota guard); jo route ek baar HTTP/auth/quota par mare, baaki
 # lineon par woh route dobara nahi jalaya jata.
 _VISUAL_REVIEW_KINDS = ("song", "shayari", "bakchodi", "editing", "snap")
+# Producer wajah ka ek hi cap (17 Dec precise lane): ensure 2000
+# par caller/generation_jobs 400/600 par kaat dete the — 4 line x
+# 4 route ki wajah kat jaati thi, run phir andha. Sab jagah yahi.
+VISUAL_REVIEW_ERROR_MAX = 2000
 _FACE_STATUSES = ("not_present", "uncropped", "cropped", "missing",
                   "uncertain")
 _GEMINI_MODEL_RE = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -3668,7 +3672,7 @@ def ensure_visual_reviews(job, bg_images, lines, env=None, opener=None):
         job.pop("visual_review_error", None)
         return True
     job["visual_review_error"] = _scrub_secrets(
-        "; ".join(wajahs) or "visual review adhoora")[:2000]
+        "; ".join(wajahs) or "visual review adhoora")[:VISUAL_REVIEW_ERROR_MAX]
     return False
 
 
@@ -4334,7 +4338,7 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
             gate["ok"] = False
             gate["reasons"] = list(gate.get("reasons") or []) + [
                 "visual review producer fail: "
-                + _scrub_secrets(_vr_err)[:400]]
+                + _scrub_secrets(_vr_err)[:VISUAL_REVIEW_ERROR_MAX]]
 
         # Poori reel ek caption size + ek baseline (hilna band).
         job["_caption_size"] = caption_size_for(lines, job["kind"])

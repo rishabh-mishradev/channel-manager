@@ -1299,6 +1299,18 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
         visual_reviews=job.get("visual_reviews"),
         photo_manifest=(job.get("photo_manifest")
                         if job.get("photo_manifest") else None))
+    # Producer fail ki saaf wajah gate tak (17 Dec precise lane):
+    # reel_factory caller jodta tha, song gate nahi — sirf generic
+    # 'exact-image visual review missing' aata tha, asal route/HTTP
+    # wajah dab jaati thi. Gate fail-closed barkarar.
+    _vr_err = job.get("visual_review_error")
+    if isinstance(gate, dict) and isinstance(_vr_err, str) \
+            and _vr_err.strip():
+        gate = dict(gate)
+        gate["ok"] = False
+        gate["reasons"] = list(gate.get("reasons") or []) + [
+            "visual review producer fail: "
+            + rf._scrub_secrets(_vr_err)[:rf.VISUAL_REVIEW_ERROR_MAX]]
 
     # ── quality gate strictness ────────────────────────────────────────
     if not isinstance(gate, dict):

@@ -111,8 +111,8 @@ i_vr = src.find('"visual review producer fail: "')
 i_status = src.find('reasons.append(f"status not preview-ready')
 chk("producer wajah status se pehle (dabegi nahi)",
     0 < i_vr < i_status)
-chk("redact cap 1200 (300 par wajah kat-ti thi)",
-    "return s[:1200]" in src)
+chk("redact cap 2800 (1200 par bhi producer wajah kat-ti thi)",
+    "return s[:2800]" in src)
 
 print("FAIL" if fails else "ALL PASS", len(fails))
 sys.exit(1 if fails else 0)

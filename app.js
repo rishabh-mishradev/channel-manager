@@ -3718,6 +3718,24 @@ function validBackendUrl(u){
  return x.protocol==="https:"||((x.hostname==="localhost"||x.hostname==="127.0.0.1")&&x.protocol==="http:");
  }catch{ return false; }
 }
+/* Chotu 401 wajah saaf (17 Dec precise lane): worker error_code
+   deta tha par app sirf code dikhata tha — user ko pata nahi
+   chalta tha login expire hai, galat account hai ya email confirm
+   nahi. Har code ki saaf wajah + kya karna hai, 160 cap ke andar. */
+function chotuAuthWajah(code){
+ const map={
+  auth_no_token:"Login nahi mila — Settings mein dobara Cloud login karo.",
+  auth_no_email:"Login mein email nahi mila — Settings mein dobara Cloud login karo.",
+  auth_owner_mismatch:"Ye account owner wala nahi hai — sahi account se Cloud login karo.",
+  auth_unconfirmed:"Email confirm nahi hua hai — inbox se confirm karke dobara login karo."};
+ if(map[code]) return map[code];
+ const m=/^auth_supabase_reject_(\d+)$/.exec(String(code||""));
+ if(m){ const st=m[1];
+  if(st==="401") return "Login server ne token reject kiya (401) — Settings mein dobara Cloud login karo.";
+  if(st==="403") return "Login server ne mana kiya (403) — sahi account se Cloud login karo.";
+  if(st==="429") return "Login server par zyada koshish (429) — thodi der baad phir try karo.";
+  return "Login server ne reject kiya ("+st+") — Settings mein dobara Cloud login karo."; }
+ return ""; }
 function ansAIRouter(){
  const cfg=aiBackendCfg(), q=loadAIQueue();
  const pending=q.filter(x=>x.status!=="answered"), answered=q.filter(x=>x.status==="answered");
@@ -3850,7 +3868,8 @@ function aiRouterAsk(question){
    ...(ctrl?{signal:ctrl.signal}:{})});
   if(r.status===401&&!force) return _askBackend(true);
   if(!r.ok){ let _code=""; try{ const _d=await r.json(); _code=_d.error_code||_d.error||""; }catch{}
-   throw new Error("backend "+r.status+(_code?" ("+_code+")":"")); }
+   const _wajah=chotuAuthWajah(_code);
+   throw new Error("backend "+r.status+(_wajah?" — "+_wajah:(_code?" ("+_code+")":""))); }
   return r.json(); };
  _askBackend(false)
  .then(data=>{
