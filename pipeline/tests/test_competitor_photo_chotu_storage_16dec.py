@@ -324,7 +324,8 @@ class ChotuParamsTest(unittest.TestCase):
                    encoding="utf-8").read()
         self.assertIn("MAX_EVIDENCE_TOTAL = 8000", src)
         self.assertIn("PROVIDER_TIMEOUT_MS = 30000", src)
-        self.assertIn("max_tokens: 3000", src)
+        # mushkil sawal par 3000, aam par 1200 (Chotu advance 17 Dec)
+        self.assertIn("maxTokens: hard ? 3000 : 1200", src)
 
     def test_nightly_cleanup_default_on_competitor_wired(self):
         root = os.path.join(os.path.dirname(__file__), "..")

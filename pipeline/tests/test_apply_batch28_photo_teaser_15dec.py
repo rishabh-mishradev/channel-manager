@@ -61,9 +61,15 @@ chk("contrast >=4.5", r["contrast_ratio"] >= 4.5, str(r["contrast_ratio"]))
 chk("caption lines", r["caption_lines"] == ["College ki asal kahani"])
 chk("novelty hash hex64", len(r["novelty_hash"]) == 64)
 
+# apna hi pichhla render dobara (upload fail ke baad retry):
+# idempotent ok, wahi file/hash, nayi file nahi banti. Asal duplicate
+# gate seen_hashes hai — neeche r3 wahi jaanchta hai.
+_files_before = sorted(os.listdir(out))
 r2 = cf.render_photo_post(photo, "College ki asal kahani", "snap", out)
-chk("duplicate dusri baar reject", r2["status"] == "rejected"
-    and "duplicate" in r2["reason"], str(r2))
+chk("apna render dobara idempotent ok", r2["status"] == "ok"
+    and r2["output_path"] == r["output_path"]
+    and r2["novelty_hash"] == r["novelty_hash"]
+    and sorted(os.listdir(out)) == _files_before, str(r2))
 out2 = os.path.join(tmp, "out2")
 os.makedirs(out2)
 r3 = cf.render_photo_post(photo, "College ki asal kahani", "snap", out2,

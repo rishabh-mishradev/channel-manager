@@ -317,9 +317,13 @@ def main():
               and "bucket nahi hai" in jobs3[0]["media_note"])
 
     # seema se zyada job queued hi rehte hain, wajah ke saath
-    state4 = {"generationQueue": [
-        {"id": f"q{i}", "generation_kind": "image",
-         "generation_status": "queued", "title": "x"} for i in range(3)]}
+    # channel + noveltyLedger lazmi hain — khaali channel par snap
+    # fallback band hai aur ledger bina novelty gate fail-closed hai,
+    # job seema tak pahunchta hi nahi tha (test setup purana tha)
+    state4 = {"noveltyLedger": [], "generationQueue": [
+        {"id": f"q{i}", "generation_kind": "image", "channel": "snap",
+         "generation_status": "queued", "title": f"alag topic {i}",
+         "topic": f"alag topic {i}"} for i in range(3)]}
     with tempfile.TemporaryDirectory() as td:
         jobs4 = generation_jobs.run_queued_jobs(
             state4, td, env=dict(ENV, GENERATION_JOBS_LIMIT="1"))

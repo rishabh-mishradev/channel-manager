@@ -172,14 +172,21 @@ class TestLyricAlignment(_NoNetworkMixin, unittest.TestCase):
         self.assertAlmostEqual(r["lines"][1]["start"], 2.0)
 
     def test_missing_word_fail_closed(self):
+        # 17 Dec 2/3 niyam (b559fdc): line ke kam se kam 2/3 shabd
+        # milein toh pass — gaane ki shuruaat ke dabey shabd par poori
+        # jaanch nahi rukegi. 3 mein 1 missing = 2/3 mile, ALIGNED.
         lines = ["hello brave world"]
         words = [
             {"word": "hello", "start": 0.0, "end": 0.5},
             {"word": "world", "start": 1.0, "end": 1.5},
         ]
         r = align.align_reference_lyrics(lines, words, 10.0)
-        self.assertEqual(r["status"], "WAITING_FOR_LYRIC_ALIGNMENT")
-        self.assertTrue(any("unmatched" in p for p in r["problems"]))
+        self.assertEqual(r["status"], "ALIGNED")
+        # 2/3 se kam milein toh ab bhi fail-closed, wajah ke saath
+        r2 = align.align_reference_lyrics(
+            lines, [{"word": "hello", "start": 0.0, "end": 0.5}], 10.0)
+        self.assertEqual(r2["status"], "WAITING_FOR_LYRIC_ALIGNMENT")
+        self.assertTrue(any("unmatched" in p for p in r2["problems"]))
 
     def test_caption_crop(self):
         lines = ["one", "two", "three"]

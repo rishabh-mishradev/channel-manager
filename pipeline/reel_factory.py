@@ -3849,8 +3849,19 @@ def _overlay_pill(img, job, idx, total):
 
     d = ImageDraw.Draw(img, "RGBA")
     label = f"{channel_label}  ·  {kind_label}"
-    font = ImageFont.truetype(SANS, 40)
+    # Chauda fallback font (DejaVu — CI/nightly runner par Noto
+    # ExtraBold nahi hota) par label safe zone se bahar jaakar render
+    # crash karta tha. Font ghata kar fit karo, 28 se neeche nahi;
+    # phir bhi na fit ho toh neeche wala check fail-closed rahega.
+    from safe_zones import ZONES_9X16
+    _max_w = ZONES_9X16["safe"][2]
+    _size = 40
+    font = ImageFont.truetype(SANS, _size)
     tw = d.textlength(label, font=font)
+    while tw + 96 > _max_w and _size > 28:
+        _size -= 2
+        font = ImageFont.truetype(SANS, _size)
+        tw = d.textlength(label, font=font)
     pill = (SAFE["x0"], SAFE["y0"], tw + 96, 72)
     from safe_zones import check_box
     if not check_box(pill, "9x16")["ok"]:
