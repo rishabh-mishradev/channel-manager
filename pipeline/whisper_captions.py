@@ -27,12 +27,23 @@ Hardening (15 Dec):
   jaancha jata hai.
 - WHISPER_MODEL canonical strip + validate; _groq_words aur status dono
   ek jaise niyam use karte hain.
+
+Transcript cache (17 Dec): ek hi gaane par dobara transcription nahi.
+Audio ke sha256 + model/language/prompt/local-route ke hash se cache
+file banti hai — default audio ke paas `.whisper-cache/` mein,
+WHISPER_CACHE_DIR se artifact wali jagah bhi de sakte ho.
+WHISPER_CACHE=0 se band. Hit/miss/corrupt/store-fail ki wajah
+stderr log + result ke cache/cache_wajah mein milti hai. Cache
+kharab ho ya likhna fail ho toh asal transcription fallback barkarar
+hai; error kabhi cache nahi hota (agli baar phir koshish hogi).
 """
+import hashlib
 import json
 import math
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import urllib.error
 import urllib.request
@@ -478,6 +489,121 @@ def _local_words(path, env):
             "route": "faster-whisper-local", "model": model_name}, None
 
 
+# --- Transcript cache (17 Dec) -------------------------------------------
+_CACHE_VERSION = 1
+_CACHE_MAX_BYTES = 8 * 1024 * 1024
+
+
+def _cache_log(wajah):
+    print(f"[whisper-cache] {wajah}", file=sys.stderr, flush=True)
+
+
+def _cache_enabled(env):
+    val = _env_get(env, "WHISPER_CACHE")
+    return not (isinstance(val, str)
+                and val.strip().lower() in ("0", "false", "off", "no"))
+
+
+def _cache_dir(audio_path, env):
+    """Cache folder: WHISPER_CACHE_DIR warna audio ke paas .whisper-cache.
+    Symlink folder reject (personal file leak ka raasta na bane)."""
+    custom = _safe_env_value(env, "WHISPER_CACHE_DIR")
+    folder = custom or os.path.join(
+        os.path.dirname(os.path.abspath(audio_path)), ".whisper-cache")
+    if os.path.islink(folder):
+        return None, "cache folder symlink hai"
+    return folder, None
+
+
+def _cache_key(audio_path, env):
+    """Audio bytes + transcription-shartein (model/language/prompt/
+    local-route) ka hash. Prompt badle toh key badlegi — two-pass
+    spelling wala dusra pass purana bina-prompt transcript nahi uthayega."""
+    h = hashlib.sha256()
+    with open(audio_path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    model_val, _err = _resolve_groq_model(env)
+    shartein = {
+        "v": _CACHE_VERSION,
+        "audio_sha256": h.hexdigest(),
+        "model": model_val or str(_env_get(env, "WHISPER_MODEL")),
+        "language": _safe_env_value(env, "WHISPER_LANGUAGE") or "",
+        "prompt": _whisper_prompt(env) or "",
+        "local_first": _env_get(env, "WHISPER_LOCAL") == "1",
+        "local_model": _safe_env_value(env, "WHISPER_LOCAL_MODEL") or "",
+    }
+    key = hashlib.sha256(json.dumps(
+        shartein, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    return key
+
+
+def _cache_load(cache_path, key):
+    """(result, wajah) — hit par result, warna None + miss ki wajah.
+    Kharab/jhootha cache kabhi istemal nahi: hash, words, text sab
+    dobara jaanche jate hain."""
+    if os.path.islink(cache_path):
+        return None, "cache file symlink hai — istemal nahi"
+    if not os.path.isfile(cache_path):
+        return None, "cache file nahi mili (pehli baar hai)"
+    try:
+        if os.path.getsize(cache_path) > _CACHE_MAX_BYTES:
+            return None, "cache file seema se badi hai"
+        with open(cache_path, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception as e:
+        return None, f"cache file kharab hai ({type(e).__name__})"
+    if not isinstance(data, dict) or data.get("version") != _CACHE_VERSION:
+        return None, "cache version galat hai"
+    if data.get("key") != key:
+        return None, "cache hash audio/sharton se nahi milta"
+    words = _clean_words(data.get("words"))
+    if not words:
+        return None, "cache mein sahi shabd nahi hain"
+    text = data.get("text")
+    if not isinstance(text, str):
+        return None, "cache text galat hai"
+    text, text_err = _bound_text(text, words)
+    if text_err:
+        return None, "cache text aur words ka milan nahi hai"
+    route, model = data.get("route"), data.get("model")
+    if not (isinstance(route, str) and _SAFE_MODEL.match(route)
+            and isinstance(model, str) and _SAFE_MODEL.match(model)):
+        return None, "cache route/model galat hai"
+    return {"words": words, "text": text, "route": route,
+            "model": model}, "hash mil gaya"
+
+
+def _cache_store(cache_path, key, result):
+    """Atomic likho (aadhi file kabhi nahi). (ok, wajah)."""
+    if os.path.islink(cache_path):
+        return False, "cache file symlink hai — likha nahi"
+    folder = os.path.dirname(cache_path)
+    try:
+        os.makedirs(folder, exist_ok=True)
+        if os.path.islink(folder):
+            return False, "cache folder symlink hai — likha nahi"
+        payload = {"version": _CACHE_VERSION, "key": key,
+                   "words": result["words"], "text": result["text"],
+                   "route": result["route"], "model": result["model"]}
+        fd, tmp = tempfile.mkstemp(suffix=".tmp", prefix="whisper-",
+                                   dir=folder)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False)
+            os.replace(tmp, cache_path)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    except Exception as e:
+        return False, f"cache likhna fail ({type(e).__name__})"
+    return True, "transcript cache mein bach gaya"
+
+
 def transcribe_words(audio_path, env=None, opener=None):
     """Awaaz -> {words, text, route, model} ya {error: wajah}.
     Kram: WHISPER_LOCAL=1 ho toh local pehle, warna Groq pehle,
@@ -504,6 +630,30 @@ def transcribe_words(audio_path, env=None, opener=None):
     except OSError:
         return {"error": f"audio file nahi mili: {audio_path}"}
 
+    # Transcript cache: hash mile toh dobara transcription nahi.
+    cache_path = cache_key = None
+    cache_wajah = "WHISPER_CACHE band hai"
+    if _cache_enabled(env):
+        folder, folder_err = _cache_dir(audio_path, env)
+        if folder_err:
+            cache_wajah = folder_err
+        else:
+            try:
+                cache_key = _cache_key(audio_path, env)
+                cache_path = os.path.join(
+                    folder, f"whisper-{cache_key}.json")
+                hit, cache_wajah = _cache_load(cache_path, cache_key)
+            except Exception as e:
+                hit, cache_path = None, None
+                cache_wajah = f"cache hash fail ({type(e).__name__})"
+            if hit:
+                hit["cache"] = "hit"
+                hit["cache_wajah"] = cache_wajah
+                _cache_log(f"hit — {cache_wajah}, dobara transcription "
+                           f"nahi hui ({os.path.basename(cache_path)})")
+                return hit
+        _cache_log(f"miss — {cache_wajah}, transcription chalegi")
+
     kram = ([_local_words, _groq_words] if env.get("WHISPER_LOCAL") == "1"
             else [_groq_words, _local_words])
     wajah = []
@@ -515,8 +665,22 @@ def transcribe_words(audio_path, env=None, opener=None):
                 continue        # test stub sirf Groq raaste ke liye hai
             result, err = fn(audio_path, env)
         if result:
+            if cache_path:
+                ok, store_wajah = _cache_store(
+                    cache_path, cache_key, result)
+                result["cache"] = "miss-stored" if ok else "miss-store-fail"
+                result["cache_wajah"] = f"{cache_wajah}; {store_wajah}"
+                _cache_log(f"{result['cache']} — {store_wajah} "
+                           f"({os.path.basename(cache_path)})")
+            else:
+                # band hai toh "off", hash/folder fail hai toh alag naam —
+                # wajah jhoothi na lage (Mercury audit 17 Dec)
+                result["cache"] = ("off" if not _cache_enabled(env)
+                                   else "miss-no-store")
+                result["cache_wajah"] = cache_wajah
             return result
         wajah.append(err)
+    _cache_log("error cache nahi hua — agli baar phir koshish hogi")
     return {"error": "Whisper nahi chala — " + "; ".join(wajah)}
 
 
