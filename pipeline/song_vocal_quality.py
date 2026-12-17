@@ -447,18 +447,26 @@ def _lyric_match(expected_lines: List[str], words: List[Dict[str, Any]]) -> Dict
     # Jude/tute shabd bhi milen: Whisper "ban jayegi" ko
     # "banjayegi" ya "banja yegi" likh sakta hai — sahi
     # gaana is par na ruke.
+    # Jude/tute shabd ka milan sakht (alignment wala hi niyam):
+    # fold barabar + lambai lagbhag wahi, warna ek observed
+    # shabd do expected shabd nigal kar ginati phula deta tha
+    # (shok+ke == shok) aur vocal/alignment alag sach bolte the.
+    def _joined_match(_a, _b):
+        return (abs(len(_a) - len(_b)) <= 1
+                and _phonetic_fold(_a) == _phonetic_fold(_b))
+
     def _merge_match(_i, _j):
-        return _i + 1 < _n and _token_match(
+        return _i + 1 < _n and _joined_match(
             expected_words[_i] + expected_words[_i + 1],
             observed_words[_j])
 
     def _pair_match(_i, _j):
-        return _i + 1 < _n and _j + 1 < _m and _token_match(
+        return _i + 1 < _n and _j + 1 < _m and _joined_match(
             expected_words[_i] + expected_words[_i + 1],
             observed_words[_j] + observed_words[_j + 1])
 
     def _split_match(_i, _j):
-        return _j + 1 < _m and _token_match(
+        return _j + 1 < _m and _joined_match(
             expected_words[_i],
             observed_words[_j] + observed_words[_j + 1])
 

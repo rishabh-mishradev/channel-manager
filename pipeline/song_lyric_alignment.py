@@ -227,6 +227,105 @@ def _validate_audio_duration(audio_duration: Any) -> Optional[float]:
     return float(audio_duration)
 
 
+
+def _dp_assign(expected, observed):
+    """Vocal jaanch (_lyric_match) wala hi DP sequence milan.
+
+    Nightly #42 jad: vocal jaanch DP se 19/21 shabd mila leti thi,
+    alignment greedy + seemit window se dhundhta tha — pehli line
+    3/6 par atki, pointer aage badha hi nahi, baaki linein shuru
+    ke chhote window mein dhundhti rahin aur 0/4, 0/6, 0/5 aaya.
+    Ek hi gaana, do alag sach. Ab dono ek hi DP milan karte hain:
+    kram bana rehta hai, har observed shabd ek hi baar banta hai,
+    jude/tute shabd (banjayegi / banja yegi) bhi milte hain.
+    Galat gaana phir bhi rukta hai — per-line 2/3 niyam aur
+    vocal score 0.85 gate dono barkarar hain.
+    -> [(exp_idx, consume_exp, obs_idx, consume_obs), ...]
+    """
+    from functools import lru_cache
+
+    @lru_cache(maxsize=None)
+    def _eq(a, b):
+        return _token_eq(a, b)
+
+    @lru_cache(maxsize=None)
+    def _eq_joined(a, b):
+        # Jude/tute shabd ka milan sakht: fold bilkul barabar aur
+        # lambai lagbhag wahi. Warna edit-distance wala dheela
+        # milan ek observed shabd ko do expected shabd nigal
+        # deta tha (shok+ke == shok, jarurat+ban == jarurat) —
+        # ginati phool jaati thi, timing bhi galat bantti thi.
+        if abs(len(a) - len(b)) > 1:
+            return False
+        return _phonetic_fold(a) == _phonetic_fold(b)
+
+    n, m = len(expected), len(observed)
+
+    def _merge(i, j):
+        return i + 1 < n and _eq_joined(
+            expected[i] + expected[i + 1], observed[j])
+
+    def _pair(i, j):
+        return (i + 1 < n and j + 1 < m and _eq_joined(
+            expected[i] + expected[i + 1],
+            observed[j] + observed[j + 1]))
+
+    def _split(i, j):
+        return j + 1 < m and _eq_joined(
+            expected[i], observed[j] + observed[j + 1])
+
+    dp = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(n - 1, -1, -1):
+        for j in range(m - 1, -1, -1):
+            best = max(dp[i + 1][j], dp[i][j + 1])
+            if _eq(expected[i], observed[j]):
+                best = max(best, dp[i + 1][j + 1] + 1)
+            if _merge(i, j):
+                best = max(best, dp[i + 2][j + 1] + 2)
+            if _split(i, j):
+                best = max(best, dp[i + 1][j + 2] + 1)
+            if _pair(i, j):
+                best = max(best, dp[i + 2][j + 2] + 2)
+            dp[i][j] = best
+
+    out = []
+    i = j = 0
+    while i < n and j < m:
+        if _eq(expected[i], observed[j]) and \
+                dp[i][j] == dp[i + 1][j + 1] + 1 and not (
+                _merge(i, j) and dp[i][j] == dp[i + 2][j + 1] + 2
+                and dp[i + 1][j + 1] + 1 < dp[i][j]):
+            out.append((i, 1, j, 1))
+            i += 1
+            j += 1
+        elif _merge(i, j) and dp[i][j] == dp[i + 2][j + 1] + 2:
+            out.append((i, 2, j, 1))
+            i += 2
+            j += 1
+        elif _pair(i, j) and dp[i][j] == dp[i + 2][j + 2] + 2 and not (
+                _eq(expected[i], observed[j])
+                and dp[i][j] == dp[i + 1][j + 1] + 1):
+            out.append((i, 2, j, 2))
+            i += 2
+            j += 2
+        elif _split(i, j) and dp[i][j] == dp[i + 1][j + 2] + 1 and not (
+                _eq(expected[i], observed[j])
+                and dp[i][j] == dp[i + 1][j + 1] + 1):
+            out.append((i, 1, j, 2))
+            i += 1
+            j += 2
+        elif _eq(expected[i], observed[j]) and \
+                dp[i][j] == dp[i + 1][j + 1] + 1:
+            out.append((i, 1, j, 1))
+            i += 1
+            j += 1
+        elif dp[i + 1][j] >= dp[i][j + 1]:
+            i += 1
+        else:
+            j += 1
+    return out
+
+
 def align_reference_lyrics(
     lines: List[str], words: List[Dict[str, Any]], audio_duration: float
 ) -> Dict[str, Any]:
@@ -264,13 +363,35 @@ def align_reference_lyrics(
             problems.append("overlapping word timestamps")
             break
 
-    line_last_obs: Dict[str, int] = {}
-    ptr = 0
+    # Nightly #42: poora milan ek baar DP se (vocal jaanch wala
+    # hi sach), phir har line ki timing usi assignment se.
+    _tokens_per_line = [normalize_alignment_text(t).split()
+                        for t in lines]
+    _flat = []
+    _flat_pos = []
+    for _li, _toks in enumerate(_tokens_per_line):
+        for _ti2, _tok2 in enumerate(_toks):
+            _flat.append(_tok2)
+            _flat_pos.append((_li, _ti2))
+    _observed = [normalize_alignment_text(w.get("word", ""))
+                 for w in clean_words]
+    if len(_flat) * max(1, len(_observed)) > 4_000_000:
+        return _bad("alignment input too large")
+    _assign_by_line = {}
+    for _ei, _ce, _oj, _co in _dp_assign(_flat, _observed):
+        _li, _ti2 = _flat_pos[_ei]
+        # Jude shabd do line mein bante hon toh dono line ko
+        # apna hissa mile — timing observed span se bantti hai.
+        for _k in range(_ce):
+            _lj, _tj = _flat_pos[_ei + _k]
+            _assign_by_line.setdefault(_lj, {})[_tj] = (
+                _oj, _co, _k, _ce)
+
     out_lines = []
     saw_missing = False
 
     for idx, display_text in enumerate(lines):
-        tokens = normalize_alignment_text(display_text).split()
+        tokens = _tokens_per_line[idx]
         if not tokens:
             problems.append(f"line {idx} has no alignable words")
             out_lines.append(
@@ -284,83 +405,32 @@ def align_reference_lyrics(
             )
             continue
 
-        start_ptr = max(ptr, line_last_obs.get(display_text, -1) + 1)
-        p = start_ptr
         line_hits = []
         token_assign = {}
         missing_in_line = False
-        missing_count = 0
         missing_tokens = []
-        _ti = 0
-        while _ti < len(tokens):
-            tok = tokens[_ti]
-            found = None
-            _consume_tok = 1
-            _consume_obs = 1
-            # Talaash seemit window mein: shuruaat garbled ho toh
-            # shabd bahut aage ki repeat/chorus se uthakar poori
-            # chain derail na kare (17 Dec live jad). Window se
-            # aage ka match is line ka nahi — shabd missing gina
-            # jayega, aage ke shabd apni jagah milenge.
-            # Window baaki shabdon ke hisaab se: aam shabd (ban/ke)
-            # line mein gayab ho toh agli line wala wahi shabd
-            # uthakar chain derail na kare.
-            _window_end = min(len(clean_words),
-                              p + (len(tokens) - _ti) + 6)
-            for j in range(p, _window_end):
-                _obs = clean_words[j].get("word", "")
-                _obs2 = (clean_words[j + 1].get("word", "")
-                         if j + 1 < len(clean_words) else "")
-                if _token_eq(tok, _obs):
-                    found = j
-                    break
-                # Jude/tute shabd: "ban jayegi" Whisper par
-                # "banjayegi" ya "banja yegi" aa sakta hai —
-                # sahi gaana is par na ruke.
-                if _ti + 1 < len(tokens) and _token_eq(
-                        tok + tokens[_ti + 1], _obs):
-                    found, _consume_tok = j, 2
-                    break
-                if _obs2 and _token_eq(tok, _obs + _obs2):
-                    found, _consume_obs = j, 2
-                    break
-                if _ti + 1 < len(tokens) and _obs2 and _token_eq(
-                        tok + tokens[_ti + 1], _obs + _obs2):
-                    found, _consume_tok, _consume_obs = j, 2, 2
-                    break
-            if found is None:
-                # Shabd na mile toh wahi break mat karo: gaane ki
-                # shuruaat ke chhote shabd (abhi/liye jaise) ACE
-                # intro ke neeche dab jaate hain ya Whisper chhod
-                # deta hai, baaki line sahi hoti hai — break karne
-                # se mile hue shabd bhi ginne se reh jaate the aur
-                # vocal score 0.90 hone par bhi jaanch ruk jaati
-                # thi (17 Dec live jad, run #35-37). Missing gino,
-                # aage ke shabd dhoondhte raho; line ka faisla
-                # aakhir mein 2/3 mile-shabd niyam se hoga.
-                missing_count += 1
+        _line_assign = _assign_by_line.get(idx, {})
+        for _ti, tok in enumerate(tokens):
+            if _ti not in _line_assign:
                 missing_tokens.append(tok)
-                _ti += 1
                 continue
-            line_hits.extend(range(found, found + _consume_obs))
-            # Nightly #39 jad: producer observed shabdon ki list
-            # deta tha, render gate har expected shabd ki timing
-            # maangta tha — missing/jude shabd par ginati alag
-            # hokar ALIGNED gaana bhi gate par girta tha. Ab har
-            # expected token ki apni timing bandhti hai: jude
-            # observed ka samay do token mein bantta hai, tute
-            # observed ka samay judta hai.
-            _os = clean_words[found]["start"]
-            _oe = clean_words[found + _consume_obs - 1]["end"]
-            _conf = clean_words[found].get("confidence")
-            if _consume_tok == 2:
+            _oj, _co, _k, _ce = _line_assign[_ti]
+            for _h in range(_oj, _oj + _co):
+                if _h not in line_hits:
+                    line_hits.append(_h)
+            # Nightly #39 jad: har expected shabd ki apni timing
+            # bandhti hai — jude observed ka samay do token mein
+            # bantta hai, tute observed ka samay judta hai.
+            _os = clean_words[_oj]["start"]
+            _oe = clean_words[_oj + _co - 1]["end"]
+            _conf = clean_words[_oj].get("confidence")
+            if _ce == 2:
                 _mid = (_os + _oe) / 2.0
-                token_assign[_ti] = (_os, _mid, True, _conf)
-                token_assign[_ti + 1] = (_mid, _oe, True, _conf)
+                token_assign[_ti] = ((_os, _mid) if _k == 0
+                                     else (_mid, _oe)) + (True, _conf)
             else:
                 token_assign[_ti] = (_os, _oe, True, _conf)
-            p = found + _consume_obs
-            _ti += _consume_tok
+        missing_count = len(missing_tokens)
 
         # Line tabhi chalegi jab kam se kam 2/3 shabd asal mein
         # mile hon (6 shabd line mein 2 chhoot chalegi, 4 milein
@@ -458,8 +528,6 @@ def align_reference_lyrics(
                 "words": assigned_words,
             }
         )
-        line_last_obs[display_text] = last_idx
-        ptr = last_idx + 1
 
     # Independent word timestamp validation
     validation_problems = validate_word_timestamps({"lines": out_lines}, dur)
