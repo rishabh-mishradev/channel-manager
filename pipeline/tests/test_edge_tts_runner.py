@@ -1,7 +1,7 @@
 import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 # edge_tts/websockets na hon toh bhi source jaanch chalegi
-src = open(os.path.join(os.path.dirname(__file__), "..", "edge_tts_tunnel.py")).read()
+src = open(os.path.join(os.path.dirname(__file__), "..", "edge_tts_tunnel.py"), encoding="utf-8").read()
 assert "os.environ['https_proxy']" not in src, "proxy lazmi wala purana code"
 assert "proxy_url()" in src and "sock = tunnel() if proxy_url() else None" in src
 assert "TTS khaali" in src

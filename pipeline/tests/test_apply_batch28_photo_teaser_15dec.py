@@ -254,7 +254,7 @@ chk("teaser audio hook hisse se (880Hz seek saboot)",
 # --- posting taale band ---
 root = os.path.join(os.path.dirname(__file__), "..", "..")
 for wf in ("nightly.yml", "checklist-ops.yml"):
-    body = open(os.path.join(root, ".github/workflows", wf)).read()
+    body = open(os.path.join(root, ".github/workflows", wf), encoding="utf-8").read()
     chk(f"taale {wf}", 'POSTING_ENABLED: "false"' in body
         and 'POSTING_NOT_BEFORE: "2026-12-17"' in body)
 

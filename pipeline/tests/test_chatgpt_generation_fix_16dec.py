@@ -110,8 +110,8 @@ with tempfile.TemporaryDirectory() as td:
 
 # E: Chotu asal error (app.js + deploy ek jaise)
 root = os.path.join(os.path.dirname(__file__), "..", "..")
-a = open(os.path.join(root, "app.js")).read()
-b = open(os.path.join(root, "deploy", "app.js")).read()
+a = open(os.path.join(root, "app.js"), encoding="utf-8").read()
+b = open(os.path.join(root, "deploy", "app.js"), encoding="utf-8").read()
 assert a == b
 assert "generationBlockedList" in a and "asal error" in a
 

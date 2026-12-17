@@ -25,7 +25,7 @@ FIELDS = ["song_outputs", "song_package", "lyrics_record",
           "vocal_report", "alignment", "audio_report"]
 
 for label, rel in [("app.js", "app.js"), ("deploy/app.js", "deploy/app.js")]:
-    src = open(os.path.join(ROOT, rel)).read()
+    src = open(os.path.join(ROOT, rel), encoding="utf-8").read()
     for f in FIELDS:
         chk(f"{label} {f} !Array.isArray guard",
             f'!Array.isArray(x.{f})' in src
@@ -57,11 +57,11 @@ for label, rel in [("app.js", "app.js"), ("deploy/app.js", "deploy/app.js")]:
         ]
         for name, inp, want in cases:
             with tempfile.NamedTemporaryFile(
-                    "w", suffix=".js", delete=False) as tf:
+                    "w", suffix=".js", encoding="utf-8", delete=False) as tf:
                 tf.write(js)
                 path = tf.name
             r = subprocess.run(["node", path, json.dumps(inp)],
-                               capture_output=True, text=True)
+                               capture_output=True, text=True, encoding="utf-8")
             os.unlink(path)
             got = json.loads(r.stdout) if r.returncode == 0 else None
             chk(f"{label} {name}", got == want)

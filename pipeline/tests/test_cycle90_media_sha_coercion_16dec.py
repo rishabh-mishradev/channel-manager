@@ -64,17 +64,17 @@ console.log(JSON.stringify(out));
 
 
 def run_js(app_path):
-    src = open(app_path).read()
+    src = open(app_path, encoding="utf-8").read()
     extract = "\n".join(grab(src, n) for n in
                         ["sha256Hex", "mediaShaHex", "_approvalCanon",
                          "approvalFieldStr", "approvalFingerprint"])
     with tempfile.TemporaryDirectory() as td:
         ef = os.path.join(td, "extract.js")
         cf = os.path.join(td, "cases.js")
-        open(ef, "w").write(extract)
-        open(cf, "w").write(JS_CASES)
+        open(ef, "w", encoding="utf-8").write(extract)
+        open(cf, "w", encoding="utf-8").write(JS_CASES)
         r = subprocess.run(["node", cf, ef], capture_output=True,
-                           text=True, timeout=60)
+                           text=True, encoding="utf-8", timeout=60)
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout)
 

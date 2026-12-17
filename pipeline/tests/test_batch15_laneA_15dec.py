@@ -143,7 +143,7 @@ with tempfile.TemporaryDirectory() as td:
     check("long planner idempotent", r2["added"] == [] and len(lst["posts"]) == 16)
     check("long planner slot publishing band",
           all(p["publishing_permission"] is False for p in lst["posts"]))
-    src = open(os.path.join(os.path.dirname(__file__), "..", "nightly_run.py")).read()
+    src = open(os.path.join(os.path.dirname(__file__), "..", "nightly_run.py"), encoding="utf-8").read()
     check("nightly wiring weekly<long<first-upsert",
           src.index("apply_weekly_plan") < src.index("apply_monthly_long_plan")
           < src.index("_first_upsert, _first_upsert_meta = "
@@ -214,7 +214,7 @@ with tempfile.TemporaryDirectory() as td:
     rec = yti.issued_record("snap", cid, "SnapBakchod", scopes, now.isoformat())
     check("yt issued record token-free",
           "token" not in json.dumps(rec).lower().replace("yt_refresh_snap", ""), rec)
-    ysrc = open(os.path.join(os.path.dirname(__file__), "..", "youtube_auth.py")).read()
+    ysrc = open(os.path.join(os.path.dirname(__file__), "..", "youtube_auth.py"), encoding="utf-8").read()
     check("youtube_auth identity store se pehle",
           ysrc.index("fetch_my_channel") < ysrc.index("store_token(args.channel"))
 
@@ -301,7 +301,7 @@ with tempfile.TemporaryDirectory() as td:
         check("supabase mediaFingerprints malformed fail-closed", True)
 
     # posting locks default band (source sach, network zero pehle se)
-    psrc = open(os.path.join(os.path.dirname(__file__), "..", "posting.py")).read()
+    psrc = open(os.path.join(os.path.dirname(__file__), "..", "posting.py"), encoding="utf-8").read()
     check("posting lock default band", 'POSTING_ENABLED' in psrc
           and os.environ.get("POSTING_ENABLED") != "true")
 

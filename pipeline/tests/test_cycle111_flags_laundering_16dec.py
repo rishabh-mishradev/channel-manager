@@ -55,20 +55,20 @@ CASES = [
 ]
 
 for label, rel in [("app.js", "app.js"), ("deploy/app.js", "deploy/app.js")]:
-    src = open(os.path.join(ROOT, rel)).read()
+    src = open(os.path.join(ROOT, rel), encoding="utf-8").read()
     chk(f"{label} purana !! kill gaya", "kill:!!(d&&d.kill)" not in src)
     chk(f"{label} strict kill===true", "d.kill===true" in src)
     i = src.index("function sanitizeFlags(d)")
     fn = src[i:src.index("\n}\n", i) + 3]
     js = ("const FEATURES={animation:{},trend_tab:{}};\n" + fn +
           "\nconsole.log(JSON.stringify(sanitizeFlags(JSON.parse(process.argv[2]))));")
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as t:
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as t:
         t.write(js)
         path = t.name
     try:
         for name, given, want in CASES:
             out = subprocess.run(["node", path, json.dumps(given)],
-                                 capture_output=True, text=True)
+                                 capture_output=True, text=True, encoding="utf-8")
             got = json.loads(out.stdout) if out.returncode == 0 else None
             chk(f"{label} {name}", got == want)
     finally:

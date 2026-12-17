@@ -122,7 +122,7 @@ def test_value_not_in_output():
 
 def test_gitignore_covers_new_names():
     import fnmatch
-    pats = [l.strip() for l in (REPO_ROOT / ".gitignore").read_text().splitlines()
+    pats = [l.strip() for l in (REPO_ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
             if l.strip() and not l.startswith("#")]
     names = ["client_secret_123.json", "kaggle.json", ".kaggle/kaggle.json",
              "yt_refresh_token.txt", "my-token-backup.txt", "cookies.txt",

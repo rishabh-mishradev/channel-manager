@@ -64,7 +64,7 @@ console.log(JSON.stringify(out));
 
 
 def run_js(app_path):
-    src = open(app_path).read()
+    src = open(app_path, encoding="utf-8").read()
     eff = src[src.index("const EFFECT_COOLDOWN_WINDOW"):
               src.index("const PLATFORM_HI")]
     extract = HEAD + eff + "\n".join(
@@ -74,12 +74,12 @@ def run_js(app_path):
     with tempfile.TemporaryDirectory() as td:
         ef = os.path.join(td, "extract.js")
         cf = os.path.join(td, "cases.js")
-        open(ef, "w").write(extract)
-        open(cf, "w").write(
+        open(ef, "w", encoding="utf-8").write(extract)
+        open(cf, "w", encoding="utf-8").write(
             "const fs=require('fs');eval(fs.readFileSync(process.argv[2],'utf8'));\n"
             + CASES)
         r = subprocess.run(["node", cf, ef], capture_output=True,
-                           text=True, timeout=60)
+                           text=True, encoding="utf-8", timeout=60)
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout)
 

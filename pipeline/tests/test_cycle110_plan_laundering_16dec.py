@@ -53,7 +53,7 @@ CASES = [
 ]
 
 for label, rel in [("app.js", "app.js"), ("deploy/app.js", "deploy/app.js")]:
-    src = open(os.path.join(ROOT, rel)).read()
+    src = open(os.path.join(ROOT, rel), encoding="utf-8").read()
     chk(f"{label} purana plan spread gaya", "item.plan={...x.plan" not in src)
     chk(f"{label} plan !Array guard",
         'typeof x.plan==="object"&&!Array.isArray(x.plan)' in src)
@@ -61,13 +61,13 @@ for label, rel in [("app.js", "app.js"), ("deploy/app.js", "deploy/app.js")]:
     fn = src[i:src.index("\n}\n", i) + 3]
     js = ("const cleanId=v=>String(v||'');\n" + fn +
           "\nconsole.log(JSON.stringify(sanitizeQueue(JSON.parse(process.argv[2]))));")
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as t:
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as t:
         t.write(js)
         path = t.name
     try:
         for name, queue, want_plan in CASES:
             out = subprocess.run(["node", path, json.dumps(queue)],
-                                 capture_output=True, text=True)
+                                 capture_output=True, text=True, encoding="utf-8")
             got = json.loads(out.stdout) if out.returncode == 0 else []
             plan = got[0].get("plan") if got else "missing"
             chk(f"{label} {name}", plan == want_plan)

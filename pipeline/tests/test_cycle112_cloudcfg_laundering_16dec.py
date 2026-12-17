@@ -46,7 +46,7 @@ CASES = [
 ]
 
 for label, rel in [("app.js", "app.js"), ("deploy/app.js", "deploy/app.js")]:
-    src = open(os.path.join(ROOT, rel)).read()
+    src = open(os.path.join(ROOT, rel), encoding="utf-8").read()
     chk(f"{label} purana String-launder gaya",
         'String(s.url||"")' not in src and 'String(s.anon||"")' not in src)
     m = re.search(r"const DEFAULT_CLOUD=\{.*?\};\n.*?const cloudCfg=\(\)=>\{.*?\n return \{.*?\}; \};",
@@ -61,10 +61,10 @@ for label, rel in [("app.js", "app.js"), ("deploy/app.js", "deploy/app.js")]:
           "const cases=" + json.dumps([c[1] for c in CASES]) + ";\n"
           "for(const c of cases){ store=c===null?{}:{mgmtCloud:JSON.stringify(c)};"
           " console.log(JSON.stringify(cloudCfg())); }\n")
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as f:
         f.write(js)
         path = f.name
-    out = subprocess.run(["node", path], capture_output=True, text=True)
+    out = subprocess.run(["node", path], capture_output=True, text=True, encoding="utf-8")
     os.unlink(path)
     chk(f"{label} node chala", out.returncode == 0)
     lines = out.stdout.strip().splitlines()

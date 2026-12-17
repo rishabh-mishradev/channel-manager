@@ -81,7 +81,7 @@ chk("python dono list barabar",
     list(cm._APPROVAL_FIELDS) == list(ac.FIELDS_FOR_FINGERPRINT))
 root = os.path.join(os.path.dirname(__file__), "..", "..")
 for rel in ("app.js", os.path.join("deploy", "app.js")):
-    src = open(os.path.join(root, rel)).read()
+    src = open(os.path.join(root, rel), encoding="utf-8").read()
     chk(f"{rel} mein kind fields kram se",
         # Cycle80: kind ke baad privacy teeno field aaye, kram wahi.
         "p.format,p.generation_kind,p.kind,p.youtube_privacy,"

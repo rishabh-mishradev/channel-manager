@@ -98,7 +98,7 @@ chk("py gate malformed id par bhi id-list",
 
 srcs = {}
 for rel in ("app.js", "deploy/app.js"):
-    srcs[rel] = open(os.path.join(ROOT, rel)).read()
+    srcs[rel] = open(os.path.join(ROOT, rel), encoding="utf-8").read()
 chk("dono copy identical", srcs["app.js"] == srcs["deploy/app.js"])
 
 for rel, src in srcs.items():
@@ -113,10 +113,10 @@ for rel, src in srcs.items():
         ";\nconsole.log(JSON.stringify(cases.map(cs=>" \
         "casMergeIdList(cs[0],cs[1],cs[2],[],'posts')" \
         ".map(i=>[i.id,i.title,i.generation_status??null]))));"
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as f:
         f.write(js)
         path = f.name
-    out = subprocess.run(["node", path], capture_output=True, text=True)
+    out = subprocess.run(["node", path], capture_output=True, text=True, encoding="utf-8")
     os.unlink(path)
     got = json.loads(out.stdout) if out.returncode == 0 else None
     for (name, _b, _l, _f, want), g in zip(CASES, got or [None] * len(CASES)):

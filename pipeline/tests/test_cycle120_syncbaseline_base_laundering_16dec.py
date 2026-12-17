@@ -71,7 +71,7 @@ BASE_CASES = [
 ]
 
 for label, rel in [("app.js", "app.js"), ("deploy/app.js", "deploy/app.js")]:
-    src = open(os.path.join(ROOT, rel)).read()
+    src = open(os.path.join(ROOT, rel), encoding="utf-8").read()
     chk(f"{label} purana raw baseline parse gaya",
         'JSON.parse(localStorage.getItem("mgmtSyncBaseline"))||null'
         not in src)
@@ -112,11 +112,11 @@ for label, rel in [("app.js", "app.js"), ("deploy/app.js", "deploy/app.js")]:
           "const bs=SC.map(c=>{_stored={mgmtSyncBase:c};"
           "return loadSyncBase();});\n"
           "console.log(JSON.stringify({bl,bs}));\n")
-    with tempfile.NamedTemporaryFile("w", suffix=".js",
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8",
                                      delete=False) as f:
         f.write(js)
         path = f.name
-    out = subprocess.run(["node", path], capture_output=True, text=True)
+    out = subprocess.run(["node", path], capture_output=True, text=True, encoding="utf-8")
     os.unlink(path)
     chk(f"{label} node chala (crash nahi)", out.returncode == 0)
     if out.returncode != 0:

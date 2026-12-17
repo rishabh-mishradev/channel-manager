@@ -94,12 +94,12 @@ chk("thumbnail_path list ke ant mein",
     cm._APPROVAL_FIELDS[-1] == "thumbnail_path")
 root = os.path.join(os.path.dirname(__file__), "..", "..")
 for rel in ("app.js", os.path.join("deploy", "app.js")):
-    src = open(os.path.join(root, rel)).read()
+    src = open(os.path.join(root, rel), encoding="utf-8").read()
     chk(f"{rel} mein thumbnail_path kram se",
         "p.visibility,p.thumbnail_path,resolved.video" in src)
 chk("app.js deploy twin identical",
-    open(os.path.join(root, "app.js")).read()
-    == open(os.path.join(root, "deploy", "app.js")).read())
+    open(os.path.join(root, "app.js"), encoding="utf-8").read()
+    == open(os.path.join(root, "deploy", "app.js"), encoding="utf-8").read())
 
 # 2) thumbnail_path tamper par dono python fingerprint badle
 post = valid_post()

@@ -441,7 +441,7 @@ def main():
     # ---- workflow/schema static jaanch ----
     root = os.path.join(os.path.dirname(__file__), "..", "..")
     nightly_yml = open(os.path.join(
-        root, ".github/workflows/nightly.yml")).read()
+        root, ".github/workflows/nightly.yml"), encoding="utf-8").read()
     check("nightly mein dono taale band",
           'POSTING_ENABLED: "false"' in nightly_yml
           and 'POSTING_NOT_BEFORE: "2026-12-17"' in nightly_yml)
@@ -449,7 +449,7 @@ def main():
           "secrets.SUPABASE_SERVICE_ROLE_KEY" in nightly_yml
           and "secrets.SUPABASE_URL" in nightly_yml
           and "nightly_run.py" in nightly_yml)
-    schema = open(os.path.join(root, "schema.sql")).read()
+    schema = open(os.path.join(root, "schema.sql"), encoding="utf-8").read()
     check("schema: generation_jobs + RLS owner-only + idempotent",
           "create table if not exists public.generation_jobs" in schema
           and schema.count("enable row level security") >= 2

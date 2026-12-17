@@ -245,12 +245,12 @@ check("font asal load + voice validation", t_font_voice_validation)
 
 def t_ffmpeg_workflow_schema():
     root = os.path.join(os.path.dirname(__file__), "..", "..")
-    wf = open(os.path.join(root, ".github/workflows/nightly.yml")).read()
+    wf = open(os.path.join(root, ".github/workflows/nightly.yml"), encoding="utf-8").read()
     # Run #5 jad: runner par ffmpeg nahi tha — install + jaanch pakki
     assert "apt-get install -y -qq ffmpeg" in wf
     assert "ffmpeg -version" in wf and "ffprobe -version" in wf
     assert "libx264" in wf
-    schema = open(os.path.join(root, "schema.sql")).read()
+    schema = open(os.path.join(root, "schema.sql"), encoding="utf-8").read()
     for st in ("queued", "running", "rendered", "uploaded",
                "done", "blocked"):
         assert f"'{st}'" in schema, st

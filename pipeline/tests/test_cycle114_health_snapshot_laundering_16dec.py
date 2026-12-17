@@ -55,7 +55,7 @@ CASES = [
 ]
 
 for label, rel in [("app.js", "app.js"), ("deploy/app.js", "deploy/app.js")]:
-    src = open(os.path.join(ROOT, rel)).read()
+    src = open(os.path.join(ROOT, rel), encoding="utf-8").read()
     chk(f"{label} purana truthy-db gaya",
         "if(s&&s.db&&Array.isArray(s.fixes)) return s;" not in src)
     m = re.search(r"function loadHealthSnapshot\(\)\{.*?\n\}\n", src, re.S)
@@ -68,10 +68,10 @@ for label, rel in [("app.js", "app.js"), ("deploy/app.js", "deploy/app.js")]:
           "const CASES=" + json.dumps([c[1] for c in CASES]) + ";\n"
           "console.log(JSON.stringify(CASES.map(c=>"
           "{_stored=c;return loadHealthSnapshot();})));\n")
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as f:
         f.write(js)
         path = f.name
-    out = subprocess.run(["node", path], capture_output=True, text=True)
+    out = subprocess.run(["node", path], capture_output=True, text=True, encoding="utf-8")
     os.unlink(path)
     chk(f"{label} node chala", out.returncode == 0)
     if out.returncode != 0:

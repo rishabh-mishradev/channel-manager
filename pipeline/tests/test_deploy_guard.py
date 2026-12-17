@@ -1,6 +1,6 @@
 import os, sys
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
-wf = open(os.path.join(ROOT, ".github/workflows/deploy-pages.yml")).read()
+wf = open(os.path.join(ROOT, ".github/workflows/deploy-pages.yml"), encoding="utf-8").read()
 assert "pages/projects/channel-manager-rishabh" in wf, "token preflight gayab"
 assert "Cloudflare Pages > Edit" in wf, "saaf wajah gayab"
 # live saboot exact hash se hai (purana grep saboot jhootha hara deta tha)

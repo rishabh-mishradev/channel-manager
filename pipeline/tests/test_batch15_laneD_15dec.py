@@ -118,7 +118,7 @@ class MakeReelFontTests(_EnvGuard):
             with self.assertRaises(RuntimeError) as ctx:
                 mr.font(64, "some text")
             self.assertIn("No Latin font found", str(ctx.exception))
-        src = (PIPELINE_DIR / "make_reel.py").read_text()
+        src = (PIPELINE_DIR / "make_reel.py").read_text(encoding="utf-8")
         self.assertNotIn("load_default()", src.replace(
             "Never falls back to load_default()", ""))
 

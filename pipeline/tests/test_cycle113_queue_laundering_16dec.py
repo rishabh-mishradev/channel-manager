@@ -61,7 +61,7 @@ CASES = [
 ]
 
 for label, rel in [("app.js", "app.js"), ("deploy/app.js", "deploy/app.js")]:
-    src = open(os.path.join(ROOT, rel)).read()
+    src = open(os.path.join(ROOT, rel), encoding="utf-8").read()
     chk(f"{label} purana String-launder gaya",
         'String(x.text||"")' not in src and "ts:Number(x.ts)||0" not in src)
     m = re.search(r"function sanitizeQueue\(q\)\{.*?\n\}\n", src, re.S)
@@ -75,10 +75,10 @@ for label, rel in [("app.js", "app.js"), ("deploy/app.js", "deploy/app.js")]:
           + m.group(0) + "\n"
           "const CASES=[" + ",".join(c[1] for c in CASES) + "];\n"
           "console.log(JSON.stringify(CASES.map(c=>sanitizeQueue(c))));\n")
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as f:
         f.write(js)
         path = f.name
-    out = subprocess.run(["node", path], capture_output=True, text=True)
+    out = subprocess.run(["node", path], capture_output=True, text=True, encoding="utf-8")
     os.unlink(path)
     chk(f"{label} node chala", out.returncode == 0)
     if out.returncode != 0:

@@ -86,7 +86,7 @@ chk("privacy teeno field list ke ant mein kram se",
     == ["youtube_privacy", "privacy", "visibility"])
 root = os.path.join(os.path.dirname(__file__), "..", "..")
 for rel in ("app.js", os.path.join("deploy", "app.js")):
-    src = open(os.path.join(root, rel)).read()
+    src = open(os.path.join(root, rel), encoding="utf-8").read()
     chk(f"{rel} mein privacy fields kram se",
         "p.kind,p.youtube_privacy,p.privacy,p.visibility,"
         "p.thumbnail_path,resolved.video" in src)

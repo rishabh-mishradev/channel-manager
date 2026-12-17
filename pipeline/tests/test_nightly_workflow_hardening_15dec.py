@@ -27,7 +27,7 @@ WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "nightly.yml"
 class TestNightlyWorkflowHardening(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.wf = yaml.safe_load(WORKFLOW_PATH.read_text())
+        cls.wf = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
         cls.job = cls.wf["jobs"]["trends-and-prompts"]
         cls.steps = cls.job["steps"]
 
@@ -85,7 +85,7 @@ class TestNightlyWorkflowHardening(unittest.TestCase):
     def test_numpy_actually_pinned(self):
         # Gate tabhi sahi jab pin asal file mein ho — warna nightly band
         # (15 Dec apply shart). Version asal local env se liya gaya hai.
-        req = (REPO_ROOT / "requirements-render.txt").read_text()
+        req = (REPO_ROOT / "requirements-render.txt").read_text(encoding="utf-8")
         self.assertRegex(req, r"(?m)^numpy==[0-9]+\.[0-9]+\.[0-9]+")
 
     def test_probe_dispatch_strict_schedule_tolerant(self):
@@ -98,7 +98,7 @@ class TestNightlyWorkflowHardening(unittest.TestCase):
 
     def test_secret_names_preserved(self):
         import re
-        text = WORKFLOW_PATH.read_text()
+        text = WORKFLOW_PATH.read_text(encoding="utf-8")
         found = set(re.findall(r"secrets\.([A-Z0-9_]+)", text))
         expected = {
             "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY",

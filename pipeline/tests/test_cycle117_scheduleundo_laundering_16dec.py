@@ -70,7 +70,7 @@ CASES = [
 ]
 
 for label, rel in [("app.js", "app.js"), ("deploy/app.js", "deploy/app.js")]:
-    src = open(os.path.join(ROOT, rel)).read()
+    src = open(os.path.join(ROOT, rel), encoding="utf-8").read()
     chk(f"{label} purana raw loadScheduleUndo gaya",
         "if(u&&Array.isArray(u.changes)&&u.changes.length) return u;"
         not in src)
@@ -119,10 +119,10 @@ for label, rel in [("app.js", "app.js"), ("deploy/app.js", "deploy/app.js")]:
           "db.posts[0].scheduleTime,_stored];\n"
           "console.log(JSON.stringify({loads,r1,afterEvil,r2,"
           "afterUndo}));\n")
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as f:
         f.write(js)
         path = f.name
-    out = subprocess.run(["node", path], capture_output=True, text=True)
+    out = subprocess.run(["node", path], capture_output=True, text=True, encoding="utf-8")
     os.unlink(path)
     chk(f"{label} node chala (crash nahi)", out.returncode == 0)
     if out.returncode != 0:

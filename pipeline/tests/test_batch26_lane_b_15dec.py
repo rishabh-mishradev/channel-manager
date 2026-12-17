@@ -169,14 +169,14 @@ class NetlifyGuard(unittest.TestCase):
         self.assertIn("exit 1", text)       # build publish se pehle ruke
         self.assertIn('ignore = "true"', text)
         wf = open(os.path.join(
-            ROOT, ".github/workflows/deploy-pages.yml")).read()
+            ROOT, ".github/workflows/deploy-pages.yml"), encoding="utf-8").read()
         self.assertIn("wrangler@4 pages deploy deploy", wf)
         self.assertIn("netlify.toml", wf)   # allowlist/parity mein hai
 
     def test_archive_enabled_workflow_mein_band_hi(self):
         for wf_name in ("nightly.yml", "checklist-ops.yml"):
             wf = open(os.path.join(
-                ROOT, ".github/workflows", wf_name)).read()
+                ROOT, ".github/workflows", wf_name), encoding="utf-8").read()
             self.assertIn('ARCHIVE_ENABLED: "false"', wf)
             self.assertNotIn('ARCHIVE_ENABLED: "true"', wf)
 

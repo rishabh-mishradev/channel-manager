@@ -50,7 +50,7 @@ CASES = [
 
 srcs = {}
 for rel in ("app.js", "deploy/app.js"):
-    srcs[rel] = open(os.path.join(ROOT, rel)).read()
+    srcs[rel] = open(os.path.join(ROOT, rel), encoding="utf-8").read()
 chk("dono copy identical", srcs["app.js"] == srcs["deploy/app.js"])
 
 for rel, src in srcs.items():
@@ -60,10 +60,10 @@ for rel, src in srcs.items():
         continue
     js = m.group(0) + "\nconst cases=" + json.dumps([c[1] for c in CASES]) + \
         ";\nconsole.log(JSON.stringify(cases.map(t=>jwtSub(t))));"
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as f:
         f.write(js)
         path = f.name
-    out = subprocess.run(["node", path], capture_output=True, text=True)
+    out = subprocess.run(["node", path], capture_output=True, text=True, encoding="utf-8")
     os.unlink(path)
     got = json.loads(out.stdout) if out.returncode == 0 else None
     for (name, _t, want), g in zip(CASES, got or [None] * len(CASES)):

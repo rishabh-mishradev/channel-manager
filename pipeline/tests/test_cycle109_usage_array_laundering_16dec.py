@@ -21,7 +21,7 @@ def chk(name, cond):
 
 
 for label, rel in [("app.js", "app.js"), ("deploy/app.js", "deploy/app.js")]:
-    src = open(os.path.join(ROOT, rel)).read()
+    src = open(os.path.join(ROOT, rel), encoding="utf-8").read()
     chk(f"{label} health usage !Array guard",
         'if(!db.usage||typeof db.usage!=="object"||Array.isArray(db.usage))' in src)
     chk(f"{label} purana bina-guard health check gaya",
@@ -35,7 +35,7 @@ for label, rel in [("app.js", "app.js"), ("deploy/app.js", "deploy/app.js")]:
     js = ("let db=JSON.parse(process.argv[2]); const save=()=>{};\n" + fn +
           "\ncountUse('Groq');countUse('Groq');"
           "console.log(JSON.stringify(db.usage));")
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as t:
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as t:
         t.write(js)
         path = t.name
     try:
@@ -49,7 +49,7 @@ for label, rel in [("app.js", "app.js"), ("deploy/app.js", "deploy/app.js")]:
                 ("usage string -> {} se ginati",
                  {"usage": "kharab"}, 2)]:
             out = subprocess.run(["node", path, json.dumps(usage)],
-                                 capture_output=True, text=True)
+                                 capture_output=True, text=True, encoding="utf-8")
             got = json.loads(out.stdout) if out.returncode == 0 else {}
             chk(f"{label} {name}",
                 isinstance(got, dict)
