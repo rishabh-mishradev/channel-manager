@@ -331,7 +331,7 @@ class ChotuParamsTest(unittest.TestCase):
         root = os.path.join(os.path.dirname(__file__), "..")
         src = open(os.path.join(root, "nightly_run.py"),
                    encoding="utf-8").read()
-        self.assertIn('STORAGE_CLEANUP_EXECUTE") != "0"', src)
+        self.assertIn('STORAGE_CLEANUP_EXECUTE") == "1"', src)  # default OFF (audit 17 Dec)
         self.assertIn("competitor_engine", src)
         self.assertIn("update_competitors", src)
 

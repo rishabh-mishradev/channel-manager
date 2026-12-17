@@ -112,7 +112,7 @@ def run_js(app_path):
         "_cleanStatusField", "_cleanPlatformField", "_cleanScheduleDate", "_cleanScheduleTime",
         "_cleanShaField", "_cleanDestinations", "_cleanCounter", "_cleanNum", "_cleanPost", "safeMediaUrl",
         "sha256Hex", "mediaShaHex", "_approvalCanon", "approvalFieldStr",
-        "approvalFingerprint"])
+        "_fpUrl", "approvalFingerprint"])
     with tempfile.TemporaryDirectory() as td:
         ef = os.path.join(td, "extract.js")
         cf = os.path.join(td, "cases.js")

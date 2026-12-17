@@ -64,7 +64,7 @@ def run_js(app_path):
     src = open(app_path, encoding="utf-8").read()
     extract = "\n".join(grab(src, n) for n in
                         ["sha256Hex", "mediaShaHex", "_approvalCanon",
-                         "approvalFieldStr", "approvalFingerprint"])
+                         "approvalFieldStr", "_fpUrl", "approvalFingerprint"])
     with tempfile.TemporaryDirectory() as td:
         ef = os.path.join(td, "extract.js")
         cf = os.path.join(td, "cases.js")

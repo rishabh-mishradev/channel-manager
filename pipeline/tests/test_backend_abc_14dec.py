@@ -157,7 +157,7 @@ class TestAceSongJob(unittest.TestCase):
         gj.ACE_SUBMITTERS.update(self.old)
 
     def _fake(self, name, status="audio-ready", error=None):
-        def submit(payload, out_dir, env):
+        def submit(payload, out_dir, env, expected_version=None):
             self.calls.append((name, payload, dict(env)))
             os.makedirs(out_dir, exist_ok=True)
             if status == "audio-ready":
@@ -247,7 +247,7 @@ class TestAceSongJob(unittest.TestCase):
 
     def test_kaggle_html_audio_never_passes_qa(self):
         import kaggle_api
-        def bad_audio(job, out_dir, env=None):
+        def bad_audio(job, out_dir, env=None, expected_version=None):
             os.makedirs(out_dir, exist_ok=True)
             path = os.path.join(out_dir, "ace-song.mp3")
             with open(path, "wb") as f:

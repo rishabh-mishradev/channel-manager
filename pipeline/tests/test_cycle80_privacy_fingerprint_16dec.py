@@ -89,7 +89,7 @@ for rel in ("app.js", os.path.join("deploy", "app.js")):
     src = open(os.path.join(root, rel), encoding="utf-8").read()
     chk(f"{rel} mein privacy fields kram se",
         "p.kind,p.youtube_privacy,p.privacy,p.visibility,"
-        "p.thumbnail_path,resolved.video" in src)
+        "p.thumbnail_path,_fpUrl(resolved.video)" in src)
 
 # 2) har fallback field tamper par dono python fingerprint badle
 post = valid_post()
