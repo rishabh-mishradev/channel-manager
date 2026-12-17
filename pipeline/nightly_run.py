@@ -1089,6 +1089,86 @@ def gate_verdict(summary, event="schedule"):
     approval_ready = sum(1 for j in jobs if j.get("approval_pending"))
     preview_ready = sum(1 for j in jobs if j.get("preview_only")
                         and j.get("media_url"))
+    if summary.get("proof_bundle_required") is True:
+        missing = []
+
+        def _verified_photo_proof(job):
+            proof = job.get("photo_proof")
+            if not isinstance(proof, list) or not proof:
+                return False
+            for index, item in enumerate(proof):
+                if (not isinstance(item, dict)
+                        or isinstance(item.get("line_id"), bool)
+                        or item.get("line_id") != index
+                        or item.get("status") != "ready"
+                        or item.get("provider") != "cloudflare-workers-ai"
+                        or item.get("model") != "flux-2-klein-4b"
+                        or not re.fullmatch(
+                            r"[a-fA-F0-9]{64}",
+                            str(item.get("sha256") or ""))
+                        or not re.fullmatch(
+                            r"[a-fA-F0-9]{64}",
+                            str(item.get("prompt_sha256") or ""))):
+                    return False
+            return True
+
+        def _reviewable(job):
+            return (job.get("package_ready") is True
+                    and job.get("remote_verified") is True
+                    and job.get("approval_pending") is True
+                    and str(job.get("media_url") or "").startswith("https://"))
+
+        def _is_song_job(job):
+            kind = str(job.get("kind") or "").lower()
+            outputs = job.get("song_outputs")
+            return (kind in ("song", "song_reel", "song_master")
+                    or (isinstance(outputs, dict)
+                        and "long" in outputs))
+
+        reels = {
+            str(j.get("channel") or "").lower(): j
+            for j in done
+            if not _is_song_job(j)
+        }
+        for channel in ("snap", "editing", "ramtech"):
+            reel = reels.get(channel)
+            if reel is None or not _reviewable(reel):
+                missing.append(channel + " short not reviewable in Approval")
+                continue
+            if (channel == "snap"
+                    and not _verified_photo_proof(reel)):
+                missing.append(
+                    "Snap short missing verified per-line photo proof")
+
+        songs = [j for j in done if _is_song_job(j)]
+        song = next((j for j in songs if _reviewable(j)), None)
+        if song is None:
+            missing.append("song video package not reviewable in Approval")
+        else:
+            outputs = song.get("song_outputs")
+            for name in ("teaser", "long", "mp3"):
+                asset = outputs.get(name) if isinstance(outputs, dict) else None
+                if (not isinstance(asset, dict)
+                        or asset.get("upload_status") != "uploaded"
+                        or asset.get("remote_verified") is not True
+                        or not str(asset.get("media_url") or "").startswith(
+                            "https://")):
+                    missing.append("song " + name + " missing verified upload")
+            if not _verified_photo_proof(song):
+                missing.append("song missing verified per-line photo proof")
+        if missing:
+            return {"exit_code": 1, "verdict": "fail",
+                    "wajah": "proof bundle incomplete: " + "; ".join(missing),
+                    "mp4_required": False, "song_waiting": song_waiting,
+                    "approval_ready": approval_ready,
+                    "preview_ready": preview_ready}
+        return {"exit_code": 0, "verdict": "pass",
+                "wajah": "four-item proof bundle: three channel shorts + "
+                         "verified song teaser/long/MP3 and per-line photos; "
+                         "all remotely verified and Approval READY",
+                "mp4_required": True, "song_waiting": False,
+                "approval_ready": approval_ready,
+                "preview_ready": preview_ready}
     if done:
         return {"exit_code": 0, "verdict": "pass",
                 "wajah": (f"{len(done)} done, {len(waiting)} waiting, "
@@ -1627,6 +1707,9 @@ def run(env=None, pack=None, client=None, runners=None,
     summary["trend_candidates"] = _scrub_recursive(
         pack.get("trendCandidates")
         if isinstance(pack.get("trendCandidates"), dict) else {})
+    summary["proof_bundle_required"] = (
+        str(_env_get(env, "GENERATION_PROOF_BUNDLE") or "").lower()
+        in ("1", "true", "yes", "on"))
     summary["gate"] = gate_verdict(
         summary, event=str(_env_get(env, "GITHUB_EVENT_NAME") or "schedule"))
     _write(pack_path, pack)

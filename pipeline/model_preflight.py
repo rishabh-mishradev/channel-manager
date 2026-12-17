@@ -114,8 +114,7 @@ def run(env=None):
                      "status": "unverified", "wajah": "key nahi"}
                     for w in groq_wanted]
 
-    cf_wanted = ["@cf/black-forest-labs/flux-2-klein-4b",
-                 "@cf/black-forest-labs/flux-1-schnell"]
+    cf_wanted = ["@cf/black-forest-labs/flux-2-klein-4b"]
     _cf_token = key("CLOUDFLARE_API_TOKEN")
     if key("CLOUDFLARE_ACCOUNT_ID") and _cf_token:
         results += _check(

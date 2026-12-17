@@ -27,7 +27,9 @@ lines = ["ek ladka baarish mein", "dusri line ka scene"]
 def review(i, img, **over):
     base = {"line_id": i, "image_sha256": rf.photo_review_key(img),
             "subject_match": True, "photorealistic": True,
-            "face_status": "not_present", "detail_ok": True}
+            "face_status": "not_present", "detail_ok": True,
+            "anatomy_ok": True, "natural_appearance": True,
+            "text_free": True}
     base.update(over)
     return base
 
@@ -71,6 +73,8 @@ def opener_ok(req, timeout):
     seen.append(req)
     verdict = {"subject_match": True, "photorealistic": True,
                "face_status": "uncropped", "detail_ok": True,
+               "anatomy_ok": True, "natural_appearance": True,
+               "text_free": True,
                "image_sha256": "f" * 64}  # model hash spoof — ignore
     return json.dumps({"candidates": [{"content": {"parts": [
         {"text": json.dumps(verdict)}]}}]}).encode()
@@ -106,11 +110,14 @@ neg = rf.produce_visual_reviews(
     opener=opener_verdict({"subject_match": False,
                            "photorealistic": False,
                            "face_status": "cropped",
-                           "detail_ok": False}))
+                           "detail_ok": False,
+                           "anatomy_ok": False,
+                           "natural_appearance": False,
+                           "text_free": False}))
 chk("producer negative verdict wapas (gate wajah bolega)",
     neg is not None and neg[0]["subject_match"] is False)
 _, r = rf._visual_review_gate(bgs[:1], lines[:1], "song", neg)
-chk("negative verdict gate par fail", len(r) == 4)
+chk("negative verdict gate par fail", len(r) == 7)
 
 def opener_boom(req, timeout):
     raise OSError("network band (test)")

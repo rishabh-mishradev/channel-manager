@@ -1501,8 +1501,13 @@ def _flux_bg(prompt, out_dir, env, seed=42):
         if name == "cloudflare" and not has_cf:
             continue
         try:
+            if name == "cloudflare":
+                gen_images._last_cf_model = ""
             data = fn(gen_images.scene_prompt(prompt),
                       w=1280, h=720, seed=seed)
+            if name == "cloudflare" and \
+                    gen_images._last_cf_model != gen_images.CF_PHOTO_MODEL:
+                raise RuntimeError("Cloudflare FLUX.2 model proof missing")
             if not isinstance(data, (bytes, bytearray)):
                 raise RuntimeError(f"image data type unexpected: {type(data).__name__}")
             if len(data) < 5000:
@@ -1669,7 +1674,15 @@ def _run_thumbnail(item, out_dir, env):
     note = f"thumbnail {main} variant, kul {len(clean)} A/B/C artifact mein"
     if bg_note:
         note += "; " + bg_note
-    return _done(main_full_path, main_artifact, {'route': route, 'generation_note': note, 'thumbnail_variants': public_variants})
+    return _done(main_full_path, main_artifact, {
+        'route': route,
+        'generation_note': note,
+        'thumbnail_variants': public_variants,
+        'background_provider': ('cloudflare-workers-ai'
+                                if bg_route == 'cloudflare' else bg_route),
+        'background_model': (gen_images.CF_PHOTO_MODEL
+                             if bg_route == 'cloudflare' else ''),
+    })
 
 
 def make_prompt_thumbnail(prompt, out_dir, env=None, uploader=None):
@@ -3254,6 +3267,24 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             out[k] = inner
         return out
 
+    def _photo_proof_summary(manifest):
+        if not isinstance(manifest, list):
+            return []
+        proof = []
+        for entry in manifest:
+            if not isinstance(entry, dict):
+                proof.append({})
+                continue
+            proof.append({
+                "line_id": entry.get("line_id"),
+                "status": entry.get("status"),
+                "provider": entry.get("provider"),
+                "model": entry.get("model"),
+                "sha256": entry.get("sha256"),
+                "prompt_sha256": entry.get("prompt_sha256"),
+            })
+        return proof
+
     def _row(cid, container, kind, status, error="", channel=None,
              media_url="", thumb_url="", artifact="", route="",
              media_note="", song_outputs=None, note="", lifecycle=None,
@@ -3263,7 +3294,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
              vocal_qa=None, upload_status=None,
              package_ready=None, remote_verified=None,
              approval_pending=None, preview_only=None,
-             ready_blocked_wajah=""):
+             ready_blocked_wajah="", photo_proof=None):
         if song_outputs is None:
             song_outputs = {}
         if lifecycle is None:
@@ -3279,6 +3310,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             "error": _redact(error or ""),
             "media_note": _redact(media_note or ""),
             "song_outputs": song_outputs,
+            "photo_proof": photo_proof if isinstance(photo_proof, list) else [],
             "note": _redact(note or ""),
             # WP10: saboot summary tak — probe/quality/qa/flags/plan
             "probe": probe if isinstance(probe, dict) else None,
@@ -4070,7 +4102,9 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 approval_pending=result.get("approval_pending"),
                 preview_only=result.get("preview_only"),
                 ready_blocked_wajah=result.get(
-                    "ready_blocked_wajah") or ""))
+                    "ready_blocked_wajah") or "",
+                photo_proof=_photo_proof_summary(
+                    result.get("photo_manifest"))))
         except Exception as _outer_e:
             summary.append(_row("", "", None, "blocked",
                                 f"queue orchestrator entry fail: {_outer_e}"))

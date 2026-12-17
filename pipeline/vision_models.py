@@ -11,7 +11,7 @@ import nahi) taaki preflight bina render deps ke chale.
 GEMINI_REVIEW_MODEL_DEFAULT = "gemini-3.5-flash-lite"
 GEMINI_LITE_REVIEW_MODEL_DEFAULT = "gemini-3.8-flash"
 NVIDIA_VISION_MODEL_DEFAULT = "nvidia/nemotron-3.5-super-vl-120b-a12b"
-NVIDIA_LLAMA_VISION_MODEL_DEFAULT = "meta/llama-3.2-90b-vision-instruct"
+NVIDIA_LLAMA_VISION_MODEL_DEFAULT = "nvidia/nemotron-nano-12b-v2-vl"
 # Zhipu sirf free vision backup; paid model env se bhi kabhi nahi
 # (balance $0, no-card niyam) — naam yahan band hai.
 ZHIPU_VISION_MODEL = "glm-4.6v-flash"

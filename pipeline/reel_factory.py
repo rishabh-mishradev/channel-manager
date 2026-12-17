@@ -2126,11 +2126,14 @@ def _verify_cached_line_photo(line_path, route, allowed_routes):
     if route not in allowed_routes:
         return False, "route not photo-quality"
     ver = obj.get("version")
-    if isinstance(ver, bool) or ver != 1:
+    if isinstance(ver, bool) or ver != 2:
         return False, "sidecar version unsupported"
     if obj.get("route") != route:
         return False, "sidecar route mismatch"
-    if obj.get("source") not in ("generated", "legacy-route-file"):
+    if obj.get("provider") != "cloudflare-workers-ai" \
+            or obj.get("model") != "flux-2-klein-4b":
+        return False, "provider/model proof missing or not FLUX.2"
+    if obj.get("source") != "generated":
         return False, "sidecar source unknown"
     try:
         actual_sha = _file_sha256_hex(line_path)
@@ -2138,8 +2141,13 @@ def _verify_cached_line_photo(line_path, route, allowed_routes):
         return False, "photo unreadable"
     expected_sha = obj.get("sha256")
     if not isinstance(expected_sha, str) or \
+            not re.fullmatch(r"[a-fA-F0-9]{64}", expected_sha) or \
             expected_sha.lower() != actual_sha.lower():
         return False, "sha256 mismatch"
+    prompt_sha = obj.get("prompt_sha256")
+    if not isinstance(prompt_sha, str) or \
+            not re.fullmatch(r"[a-fA-F0-9]{64}", prompt_sha):
+        return False, "prompt proof missing"
     w, h = obj.get("width"), obj.get("height")
     if isinstance(w, bool) or isinstance(h, bool) or \
             not isinstance(w, int) or not isinstance(h, int) or \
@@ -2166,42 +2174,7 @@ def _verify_cached_line_photo(line_path, route, allowed_routes):
 
 
 def _backfill_cached_line_photo(line_path, route, allowed_routes):
-    import json as _json
-    import time as _time
-    from datetime import datetime as _dt, timezone as _tz
-    if route not in allowed_routes:
-        return False, "route not photo-quality"
-    sidecar_path = line_path + ".json"
-    if os.path.lexists(sidecar_path):
-        return False, "sidecar already exists"
-    try:
-        digest = _file_sha256_hex(line_path)
-        size = os.path.getsize(line_path)
-        iw, ih = _image_portrait_dims(line_path)
-    except Exception:
-        return False, "photo unreadable"
-    if not (iw < ih):
-        return False, "not portrait"
-    payload = {
-        "version": 1, "route": route, "model": "unknown",
-        "width": iw, "height": ih, "sha256": digest, "bytes": size,
-        "prompt_sha256": None, "seed": None,
-        "created_at": _dt.now(_tz.utc).isoformat(timespec="seconds"),
-        "source": "legacy-route-file",
-    }
-    tmp = sidecar_path + f".tmp.{os.getpid()}.{_time.time_ns()}"
-    try:
-        with open(tmp, "x", encoding="utf-8") as f:
-            _json.dump(payload, f, sort_keys=True, separators=(",", ":"))
-        os.replace(tmp, sidecar_path)
-    except Exception as exc:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        return False, ("sidecar backfill write fail: "
-                       + _scrub_secrets(str(exc))[:200])
-    return True, ""
+    return False, "legacy photo has no verifiable FLUX.2 proof; regenerate"
 
 
 def backgrounds(job, n_lines, out_dir, lines=None):
@@ -2312,7 +2285,7 @@ def backgrounds(job, n_lines, out_dir, lines=None):
                 missing_for_line = "cached line-photo route-unknown"
             else:
                 missing_for_line = f"cached route {route} not photo-quality"
-        elif not no_net:
+        if src is None and not no_net:
             try:
                 import gen_images
                 route = gen_images.generate(
@@ -2340,10 +2313,18 @@ def backgrounds(job, n_lines, out_dir, lines=None):
         if snap_mode and missing_for_line is None and src is None:
             missing_for_line = "photo unavailable"
         if snap_mode:
+            proof = (_read_provenance_sidecar(line_path + ".json")
+                     if src is not None else None)
             photo_manifest.append({
                 "line_id": i, "path": line_path, "route": line_route,
                 "status": "quota" if missing_for_line and _looks_like_quota(missing_for_line)
                           else ("missing" if missing_for_line else "ready"),
+                "provider": proof.get("provider")
+                if isinstance(proof, dict) else None,
+                "model": proof.get("model") if isinstance(proof, dict) else None,
+                "sha256": proof.get("sha256") if isinstance(proof, dict) else None,
+                "prompt_sha256": proof.get("prompt_sha256")
+                if isinstance(proof, dict) else None,
                 "prompt": prompt,
                 "line": line_text or ""})
         if snap_mode and missing_for_line is not None:
@@ -3203,6 +3184,12 @@ def _visual_review_gate(bg_images, lines, kind, visual_reviews):
             reasons.append(f"line {i}: face missing/cropped/uncertain")
         if review.get("detail_ok") is not True:
             reasons.append(f"line {i}: visual detail not verified")
+        if review.get("natural_appearance") is not True:
+            reasons.append(f"line {i}: natural face/skin appearance not verified")
+        if review.get("anatomy_ok") is not True:
+            reasons.append(f"line {i}: hand/face/limb anatomy not verified")
+        if review.get("text_free") is not True:
+            reasons.append(f"line {i}: generated text/banner/logo not verified absent")
         # Model ki apni wajah (producer route/reason) — fail par
         # Approval mein dikhe ki image mein asal mein kya tha.
         _vr_reason = review.get("reason")
@@ -3278,7 +3265,13 @@ def _vision_prompt(line, kind):
         '"subject_match" (true only if the image clearly shows the '
         'intended subject/scene), "photorealistic" (true only if it '
         "looks like a real-life photograph, not a painting, cartoon, "
-        '3D render or AI illustration), "face_status" (one of '
+        '3D render or AI illustration), "natural_appearance" (true '
+        "only if skin and faces have natural texture and are not "
+        'airbrushed or synthetic-looking), "anatomy_ok" (true only '
+        "if visible hands, fingers, faces and limbs are anatomically "
+        'plausible, with no fused/missing/extra fingers), "text_free" '
+        " (true only if there are no generated words, captions, text "
+        'bands, logos or watermarks), "face_status" (one of '
         '"not_present", "uncropped", "cropped", "missing", '
         '"uncertain" — uncropped only if every face is fully inside '
         'the frame), "detail_ok" (true only if the image is sharp '
@@ -3325,7 +3318,8 @@ def _parse_vision_verdict(text):
                 verdict = None
     if not isinstance(verdict, dict):
         return None
-    for field in ("subject_match", "photorealistic", "detail_ok"):
+    for field in ("subject_match", "photorealistic", "detail_ok",
+                  "natural_appearance", "anatomy_ok", "text_free"):
         v = verdict.get(field)
         if isinstance(v, str) and v.strip().lower() in ("true","false"):
             verdict[field] = v.strip().lower() == "true"
@@ -3340,6 +3334,9 @@ def _parse_vision_verdict(text):
     reason = verdict.get("reason")
     return {"subject_match": verdict["subject_match"],
             "photorealistic": verdict["photorealistic"],
+            "natural_appearance": verdict["natural_appearance"],
+            "anatomy_ok": verdict["anatomy_ok"],
+            "text_free": verdict["text_free"],
             "face_status": verdict["face_status"],
             "detail_ok": verdict["detail_ok"],
             "reason": (_scrub_secrets(reason)[:200]
@@ -3623,6 +3620,9 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
             if (verdict.get("subject_match") is True
                     and verdict.get("photorealistic") is True
                     and verdict.get("detail_ok") is True
+                    and verdict.get("natural_appearance") is True
+                    and verdict.get("anatomy_ok") is True
+                    and verdict.get("text_free") is True
                     and verdict.get("face_status") in
                     ("not_present", "uncropped")):
                 return review, ""
@@ -3760,11 +3760,12 @@ def ensure_visual_reviews(job, bg_images, lines, env=None, opener=None):
             # Legacy review (line field hi nahi) ek baar bachta
             # hai aur line stamp lag jata hai, taaki agla lyric
             # badlav pakda jaye; exact-image bandhan waisa hi.
-            if review.get("image_sha256") == key and \
-                    review.get("line") in (None, lines[lid]) and all(
-                    isinstance(review.get(f), bool) for f in
-                    ("subject_match", "photorealistic", "detail_ok")) \
-                    and review.get("face_status") in _FACE_STATUSES:
+            if (review.get("image_sha256") == key
+                    and review.get("line") in (None, lines[lid])
+                    and all(isinstance(review.get(f), bool) for f in
+                            ("subject_match", "photorealistic", "detail_ok",
+                             "natural_appearance", "anatomy_ok", "text_free"))
+                    and review.get("face_status") in _FACE_STATUSES):
                 kept[lid] = {**review, "line": lines[lid]}
     wajahs = []
     dead_routes = set()
@@ -3817,10 +3818,26 @@ def _photo_manifest_problems(photo_manifest, lines):
         route = entry.get("route")
         if not isinstance(route, str) or route not in PHOTO_QUALITY_ROUTES:
             reasons.append(f"line {i}: non-approved photo route")
+        if entry.get("provider") != "cloudflare-workers-ai" \
+                or entry.get("model") != "flux-2-klein-4b":
+            reasons.append(f"line {i}: Cloudflare FLUX.2 provider/model proof missing")
+        photo_sha = entry.get("sha256")
+        if not isinstance(photo_sha, str) or \
+                not re.fullmatch(r"[a-fA-F0-9]{64}", photo_sha):
+            reasons.append(f"line {i}: photo SHA-256 proof missing")
         prompt = entry.get("prompt")
         if not isinstance(prompt, str) or lines[i] not in prompt:
             reasons.append(f"line {i}: prompt does not include its exact lyric")
             continue
+        import gen_images as _gen_images
+        prompt_sha = entry.get("prompt_sha256")
+        expected_prompt_sha = hashlib.sha256(
+            _gen_images._subject_lock_prompt(prompt).encode("utf-8")
+        ).hexdigest()
+        if not isinstance(prompt_sha, str) or \
+                not re.fullmatch(r"[a-fA-F0-9]{64}", prompt_sha) or \
+                prompt_sha.lower() != expected_prompt_sha:
+            reasons.append(f"line {i}: exact prompt SHA-256 proof missing/mismatch")
         prompt_lower = prompt.lower()
         if ("real-life photograph of the exact subject" not in prompt_lower
                 or "same adult indian" not in prompt_lower

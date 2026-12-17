@@ -45,6 +45,7 @@ _last_pollinations = 0.0
 _dead_routes = {}  # route name -> timestamp when marked dead
 _opener = None
 _last_cf_model = "flux-2-klein-4b"
+CF_PHOTO_MODEL = "flux-2-klein-4b"
 
 _INVISIBLE_REJECT = {
     0x200B, 0x200E, 0x200F,
@@ -551,7 +552,7 @@ def _crop_to_aspect(img, w, h):
 
 
 def cloudflare(prompt, w=768, h=1344, seed=42):
-    """Asal photo route: FLUX.2 klein-4b with safe multipart + fallback."""
+    """Asal photo route: FLUX.2 klein-4b; no older-model fallback."""
     global _last_cf_model
     prompt = _validate_common(prompt, w, h, seed)
     acc = (os.environ.get("CLOUDFLARE_ACCOUNT_ID") or os.environ.get("CF_ACCOUNT_ID") or "").strip()
@@ -568,7 +569,7 @@ def cloudflare(prompt, w=768, h=1344, seed=42):
             [("prompt", prompt), ("width", str(w)),
              ("height", str(h)), ("seed", str(seed))]
         )
-        url = base + "@cf/black-forest-labs/flux-2-klein-4b"
+        url = base + "@cf/black-forest-labs/" + CF_PHOTO_MODEL
         data = _urlopen(
             url,
             data=body,
@@ -587,40 +588,14 @@ def cloudflare(prompt, w=768, h=1344, seed=42):
         _check_image(img)
         _check_geometry(img, w, h)
         _check_real_photo_image(img, prompt)
-        _last_cf_model = "flux-2-klein-4b"
+        _last_cf_model = CF_PHOTO_MODEL
         return img
     except Exception as primary_exc:
-        # Primary ki asal wajah chhupao mat — fallback bhi fail ho
-        # toh dono ka error log mein dikhe (16 Dec proof-fix).
         _primary_detail = _cf_err_detail(primary_exc)
-        # Gehri jaanch 17 Dec: auth/quota fail par flux-1 bhi wahi
-        # account/quota khayega — fallback sirf model-fail (404/
-        # quality) par, auth/quota par seedha wajah ke saath rukho.
-        if getattr(primary_exc, "code", None) in (401, 402, 403, 429):
-            raise RuntimeError(
-                "cloudflare: auth/quota fail, flux-1 fallback band "
-                f"(primary flux-2: {_primary_detail})"
-            ) from primary_exc
-        _last_cf_model = "flux-1-schnell"
-        payload = {"prompt": prompt, "steps": 8, "seed": seed}
-        try:
-            data = _post(
-                base + "@cf/black-forest-labs/flux-1-schnell",
-                payload,
-                headers=auth,
-            )
-            obj = _parse_json_object(data)
-            img = _b64_strict(obj["result"]["image"])
-            _check_image(img)
-            img = _crop_to_aspect(img, w, h)
-            _check_geometry(img, w, h)
-            _check_real_photo_image(img, prompt)
-            return img
-        except Exception as exc:
-            raise RuntimeError(
-                "cloudflare: primary and fallback failed "
-                f"(primary flux-2: {_primary_detail}; "
-                f"fallback flux-1: {_cf_err_detail(exc)})") from exc
+        _last_cf_model = CF_PHOTO_MODEL
+        raise RuntimeError(
+            f"cloudflare FLUX.2 {CF_PHOTO_MODEL} failed: "
+            f"{_primary_detail}; no older-model fallback") from primary_exc
 
 
 
@@ -828,8 +803,10 @@ def generate(prompt, out_path, seed=42):
                 model = _route_provenance_model(name, fn)
 
             _payload = {
-                "version": 1, "route": name,
+                "version": 2, "route": name,
                 "model": model,
+                "provider": ("cloudflare-workers-ai"
+                             if name == "cloudflare" else name),
                 "width": _w, "height": _h,
                 "sha256": _hl.sha256(data).hexdigest(),
                 "bytes": len(data),

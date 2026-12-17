@@ -176,19 +176,8 @@ def t_sidecar_verify():
         assert not ok and why == "sidecar missing"
         ok, why = rf._backfill_cached_line_photo(
             p, "cloudflare", {"cloudflare"})
-        assert ok, why
-        ok, why = rf._verify_cached_line_photo(
-            p, "cloudflare", {"cloudflare"})
-        assert ok, why
-        # sha tod do = hard fail, backfill overwrite nahi karega
-        with open(p, "ab") as f:
-            f.write(b"x")
-        ok, why = rf._verify_cached_line_photo(
-            p, "cloudflare", {"cloudflare"})
-        assert not ok
-        ok, why = rf._backfill_cached_line_photo(
-            p, "cloudflare", {"cloudflare"})
-        assert not ok
+        assert not ok and "regenerate" in why, why
+        assert not os.path.exists(p + ".json")
 
 
 def t_gen_images_sidecar():
@@ -218,7 +207,9 @@ def t_gen_images_sidecar():
             route = gen_images.generate("test prompt", out, seed=7)
             assert route == "cloudflare"
             side = json.load(open(out + ".json"))
-            assert side["version"] == 1 and side["route"] == "cloudflare"
+            assert side["version"] == 2 and side["route"] == "cloudflare"
+            assert side["provider"] == "cloudflare-workers-ai"
+            assert side["model"] == "flux-2-klein-4b"
             assert side["sha256"] == hashlib.sha256(data).hexdigest()
             assert side["source"] == "generated" and side["seed"] == 7
             assert open(out + ".route").read() == "cloudflare"

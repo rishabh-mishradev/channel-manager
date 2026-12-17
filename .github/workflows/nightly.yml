@@ -216,7 +216,9 @@ jobs:
           # Trending/research briefs bhi asal chalein (metadata;
           # publishing permission hamesha False).
           RESEARCH_LOOP_ENABLED: "1"
-          GENERATION_JOBS_LIMIT: "3"  # roz kul 3: Snap1+FrameWala1+RamTech1
+          # Manual proof run: Snap short + FrameWala + RamTech + song.
+          # Scheduled nights retain the three-channel cadence.
+          GENERATION_PROOF_BUNDLE: ${{ github.event_name == 'workflow_dispatch' }}
           # Haath se Run workflow = asal MP4 saboot: queue khaali ho
           # toh ek test-reel job seed hoga (din mein ek). Schedule
           # par band — roz quota nahi jalega.
@@ -262,7 +264,21 @@ jobs:
           # Remotion nightly mein band (GH minute + Chromium bhaari);
           # khaas motion-graphics local/haath se
           REMOTION_ENABLED: "false"
-        run: python pipeline/nightly_run.py
+        run: |
+          # Saturday India cadence includes one song as well as all three
+          # channel jobs. Dispatch always reserves the same four slots.
+          local_weekday=$(TZ=Asia/Kolkata date +%u)
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] || \
+             [ "$local_weekday" = "6" ]; then
+            export GENERATION_JOBS_LIMIT=4
+            export SNAP_JOBS_PER_NIGHT=2
+          else
+            export GENERATION_JOBS_LIMIT=3
+            export SNAP_JOBS_PER_NIGHT=1
+          fi
+          export EDITING_JOBS_PER_NIGHT=1
+          export RAMTECH_JOBS_PER_NIGHT=1
+          python pipeline/nightly_run.py
 
       # Saboot gate — ab HAR run par (schedule bhi): agar generation
       # jobs hue hain toh asal MP4 hona hi chahiye. Agar koi job nahi
