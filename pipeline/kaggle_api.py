@@ -1213,8 +1213,10 @@ def check_existing_kernel_output(job_id, out_dir, env=None, opener=None,
           f"{ver_note} — naya push nahi, quota nahi jalega",
           flush=True)
     waited = 0
+    _t0 = time.monotonic()
     try:
         while True:
+            waited = max(waited, time.monotonic() - _t0)
             info = _retry_readonly(
                 lambda: kernel_status_detail(
                     env, opener=opener, version=expected_version),
@@ -1279,7 +1281,7 @@ def check_existing_kernel_output(job_id, out_dir, env=None, opener=None,
 
 
 def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
-                 poll_seconds=60, max_seconds=2700):
+                 poll_seconds=60, max_seconds=2700, expected_version=None):
     """Poora chakkar khud: push -> poll -> download -> jaanch.
     45 minute hard seema (notebook timeout se mili hui)."""
     env = _env_or_default(env)
@@ -1363,7 +1365,7 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
         existing = check_existing_kernel_output(
             job.get("id"), out_dir, env=env, opener=opener,
             sleep=sleep, poll_seconds=poll_seconds,
-            max_seconds=max_seconds)
+            max_seconds=max_seconds, expected_version=expected_version)
         if existing.get("status") == "audio-ready":
             return existing
         if existing.get("existing_state") == "running_timeout":
@@ -1382,8 +1384,13 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
               f"poll har {poll_seconds:.0f}s, budget {max_seconds:.0f}s",
               flush=True)
         waited = 0
+        _t0 = time.monotonic()
         last_status, last_detail = "", ""
         while True:
+            # Wall-clock budget: status call ka samay bhi ginna hai,
+            # sirf sleep nahi (17 Dec gali: 2400s budget asal mein
+            # usse kahin zyada jata tha, step kill hota tha).
+            waited = max(waited, time.monotonic() - _t0)
             info = _retry_readonly(
                 lambda: kernel_status_detail(
                     env, opener=opener, version=kernel_version),
@@ -1438,6 +1445,7 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
                 if last_detail:
                     wajah += f" | detail={last_detail}"
                 return {"status": "error", "error": wajah,
+                        "existing_state": "running_timeout",
                         "kaggle_status": last_status,
                         "kernel_version": kernel_version}
             # Cap sleep to not exceed max_seconds
@@ -1457,3 +1465,4 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
     except Exception as e:
         msg = _redact(_cap_text(str(e)), env)
         return {"status": "error", "error": f"Kaggle API: {msg}"}
+

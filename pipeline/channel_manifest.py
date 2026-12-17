@@ -579,6 +579,17 @@ def _approval_field_safe(v, _depth=0):
     return False
 
 
+
+_SIGNED_URL_FIELDS = ("media_url", "video_url", "audio_url", "thumbnail_url")
+def _fp_url_value(field, v):
+    """Signed URL renewal approval stale karta tha (17 Dec gali):
+    /object/sign/ wale URL ka token query fingerprint se bahar —
+    bucket/path + media SHA hi pehchan hai, token nahi."""
+    if field in _SIGNED_URL_FIELDS and isinstance(v, str) \
+            and "/object/sign/" in v:
+        return v.split("?", 1)[0].split("#", 1)[0]
+    return v
+
 def approval_sha(post, media_bytes=None):
     """SHA-256 approval: metadata fields + exact media file ka SHA.
     Media bytes na hon toh post.asset_sha256 (registry wala) chahiye;
@@ -608,7 +619,7 @@ def approval_sha(post, media_bytes=None):
     h = hashlib.sha256()
     for k in _APPROVAL_FIELDS:
         val = post.get(k)
-        h.update(_canonical_value_str(val).encode("utf-8", "replace"))
+        h.update(_canonical_value_str(_fp_url_value(k, val)).encode("utf-8", "replace"))
         h.update(b"\0")
     ds = post.get("destinations")
     if ds is None:
@@ -889,3 +900,4 @@ def nightly_quota(env=None):
 
 def re_fullmatch_hex(s):
     return _re_fullmatch_hex(s)
+

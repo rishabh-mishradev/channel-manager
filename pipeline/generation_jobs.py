@@ -622,16 +622,27 @@ def _run_song(item, out_dir, env):
     try:
         record = song_factory.canonical_lyrics_record(
             lines, str(item.get("title") or "Gaana — Rishabh ke shabd"),
-            singing_lines=item.get("singing_lines"))
+            singing_lines=item.get("singing_lines"),
+            approved_word_map=item.get("pronunciation_approved"))
     except Exception as e:
         return _blocked(f"canonical lyrics fail: {e}"[:300])
     if record.get("status") == "needs-pronunciation-review":
         return _song_wait(
             "WAITING_FOR_LYRICS",
             "pronunciation review baaki hai — WAITING_FOR_LYRICS, "
-            "quota nahi jalega", env, {"lyrics_record": record})
+            "quota nahi jalega; anjaan shabd: "
+            + ", ".join(record.get("unknown_words") or [])
+            + " — app mein pronunciation_approved {shabd: devanagari} "
+            "bharte hi gaana chalega", env,
+            {"lyrics_record": record,
+             "unknown_words": record.get("unknown_words") or [],
+             "pronunciation_suggestions":
+                 record.get("pronunciation_suggestions") or {}})
+    _singing = [r.get("singing_text") for r in record.get("lines") or []
+                if isinstance(r, dict) and r.get("singing_text")]
     payload = rf.ace_payload(
-        lines, bpm=item.get("bpm"), duration=item.get("duration"),
+        _singing or lines, bpm=item.get("bpm"),
+        duration=item.get("duration"),
         style=item.get("style") or item.get("ace_style"), env=env)
     # Hard Kaggle-only policy while HF ZeroGPU quota is unavailable.
     # Legacy "auto" is normalized to Kaggle. Explicit HF routes fail closed;
@@ -722,8 +733,15 @@ def _run_song(item, out_dir, env):
                 "bpm": payload["bpm"], "duration": payload["duration"],
                 "vocal_language": payload.get("vocal_language", "hi"),
                 "seed": -1}
+        _kenv = dict(env)
+        _kver = item.get("kaggle_kernel_version")
+        if isinstance(_kver, int) and not isinstance(_kver, bool) and _kver > 0:
+            _kenv["KAGGLE_CHECK_EXISTING_FIRST"] = "1"
+        else:
+            _kver = None
         try:
-            kres = kaggle_api.run_song_job(kjob, out_dir, env=env)
+            kres = kaggle_api.run_song_job(
+                kjob, out_dir, env=_kenv, expected_version=_kver)
         except Exception as e:
             kres = {"status": "error",
                     "error": _kaggle_safe_detail(e, kaggle_api)}
@@ -782,6 +800,9 @@ def _run_song(item, out_dir, env):
         out["file"] = kaggle_file
     out["route"] = "ace-step-kaggle"
     out["attempts"] = attempts
+    _kv = kaggle_result.get("kernel_version")
+    if isinstance(_kv, int) and not isinstance(_kv, bool) and _kv > 0:
+        out["kaggle_kernel_version"] = _kv
     return out
 
 def _run_image(item, out_dir, env):
@@ -4871,3 +4892,4 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
                 + "_persist_failed"
         plans.append(entry)
     return plans
+

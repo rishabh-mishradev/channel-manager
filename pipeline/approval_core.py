@@ -299,6 +299,17 @@ def exact_file_fingerprint(path):
 # ---------------------------------------------------------------------------
 # 2. approval_fingerprint(post)
 # ---------------------------------------------------------------------------
+
+_SIGNED_URL_FIELDS = ("media_url", "video_url", "audio_url", "thumbnail_url")
+def _fp_url_value(field, v):
+    """Signed URL renewal approval stale karta tha (17 Dec gali):
+    /object/sign/ wale URL ka token query fingerprint se bahar —
+    bucket/path + media SHA hi pehchan hai, token nahi."""
+    if field in _SIGNED_URL_FIELDS and isinstance(v, str) \
+            and "/object/sign/" in v:
+        return v.split("?", 1)[0].split("#", 1)[0]
+    return v
+
 def approval_fingerprint(post):
     """App.js twin fingerprint.
 
@@ -380,7 +391,7 @@ def approval_fingerprint(post):
         if any(not isinstance(d, str) or "\x00" in d for d in _dests):
             return ""
 
-    base = "".join(_js_string(post.get(f)) + "\x00"
+    base = "".join(_js_string(_fp_url_value(f, post.get(f))) + "\x00"
                    for f in FIELDS_FOR_FINGERPRINT)
 
     # Cycle85 (16 Dec): list order barkarar (app.js JSON array twin);
@@ -874,3 +885,4 @@ def publish_ledger_view(state):
                          "attempts": attempts,
                          "posted_url": e.get("posted_url") or ""}
     return view
+

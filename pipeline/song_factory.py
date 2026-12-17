@@ -96,7 +96,30 @@ def _validate_text_field(value, field_name: str, max_len: int) -> None:
         raise ValueError(f"{field_name} exceeds maximum length {max_len}")
 
 
-def _line_pronunciation(line: str) -> tuple[list[str], bool]:
+_ROMAN_DEVA = [("chh","छ"),("kh","ख"),("gh","घ"),("ch","च"),("jh","झ"),
+    ("th","थ"),("dh","ध"),("ph","फ"),("bh","भ"),("sh","श"),("aa","ा"),
+    ("ee","ी"),("oo","ू"),("ai","ै"),("au","ौ"),("a",""),("i","ि"),
+    ("u","ु"),("e","े"),("o","ो"),("k","क"),("g","ग"),("j","ज"),("t","त"),
+    ("d","द"),("n","न"),("p","प"),("b","ब"),("m","म"),("y","य"),("r","र"),
+    ("l","ल"),("v","व"),("w","व"),("s","स"),("h","ह"),("z","ज़"),("f","फ़"),
+    ("q","क़"),("c","क"),("x","क्स")]
+def roman_suggestion(word):
+    """Anjaan Roman shabd ka Devanagari sujhav (owner approval ke liye,
+    khud approve nahi). Pehla akshar swar ho toh swar-akshar."""
+    w=word.lower(); out=""; i=0
+    _swar={"a":"अ","aa":"आ","i":"इ","ee":"ई","u":"उ","oo":"ऊ","e":"ए","ai":"ऐ","o":"ओ","au":"औ"}
+    while i<len(w):
+        hit=None
+        for k,v in _ROMAN_DEVA:
+            if w.startswith(k,i): hit=(k,v); break
+        if hit is None: i+=1; continue
+        k,v=hit
+        if not out and k in _swar: out+=_swar[k]
+        elif v: out+=v
+        i+=len(k)
+    return out
+
+def _line_pronunciation(line: str, approved=None):
     """Return (singing parts, needs_review) for one display line.
 
     Parts preserve every token of the original line, in order.
@@ -104,25 +127,28 @@ def _line_pronunciation(line: str) -> tuple[list[str], bool]:
     stripped = line.strip()
     key = stripped.lower()
     if key in LINE_PRONUNCIATION:
-        return [LINE_PRONUNCIATION[key]], False
+        return [LINE_PRONUNCIATION[key]], False, []
 
     parts: list[str] = []
     review = False
+    unknown: list[str] = []
+    approved = approved or {}
     for chunk in _TOKEN_RE.findall(line):
         if re.fullmatch(r"[A-Za-z]+", chunk):
             key = chunk.lower()
-            mapped = WORD_PRONUNCIATION.get(key)
+            mapped = WORD_PRONUNCIATION.get(key) or approved.get(key)
             if mapped is not None:
                 parts.append(mapped)
             else:
                 # Unknown Roman word → never silently guess, mark for review.
                 parts.append(chunk)
                 review = True
+                if key not in unknown: unknown.append(key)
         elif _is_devanagari_word(chunk):
             parts.append(chunk)  # Devanagari pronunciation is self-evident.
         else:
             parts.append(chunk)  # digits / punctuation / whitespace
-    return parts, review
+    return parts, review, unknown
 
 
 def canonical_lyrics_record(
@@ -131,6 +157,7 @@ def canonical_lyrics_record(
     author: str = "Rishabh",
     singing_lines=None,
     pronunciation_version: int = 1,
+    approved_word_map=None,
 ) -> dict:
     """Build the canonical lyrics record.
 
@@ -167,6 +194,19 @@ def canonical_lyrics_record(
             f"pronunciation_version must be between {MIN_VERSION} and {MAX_VERSION}"
         )
 
+    # Owner-approved pronunciation (app se): {roman: devanagari}.
+    # Galat shape fail-closed — nakli approval se gaana nahi chalega.
+    _approved = {}
+    if approved_word_map is not None:
+        if not isinstance(approved_word_map, dict):
+            raise ValueError("approved_word_map dict hona chahiye")
+        for _k, _v in approved_word_map.items():
+            if (not isinstance(_k, str) or not isinstance(_v, str)
+                    or not re.fullmatch(r"[A-Za-z]+", _k.strip())
+                    or not _DEVA_RE.search(_v) or re.search(r"[A-Za-z]", _v)
+                    or len(_v) > 60 or _CONTROL_RE.search(_v)):
+                raise ValueError(f"approved_word_map galat entry: {_k!r}")
+            _approved[_k.strip().lower()] = _v.strip()
     lines = list(display_lines)
     if not lines:
         raise ValueError("display_lines must not be empty")
@@ -214,6 +254,7 @@ def canonical_lyrics_record(
         singing_lines = [None] * len(lines)
 
     record_lines: list[dict] = []
+    _all_unknown: list[str] = []
     current_section = "verse"
     overall_review = False
 
@@ -240,7 +281,10 @@ def canonical_lyrics_record(
             )
             continue
 
-        parts, line_review = _line_pronunciation(display_line)
+        parts, line_review, _unknown = _line_pronunciation(
+            display_line, _approved)
+        for _w in _unknown:
+            if _w not in _all_unknown: _all_unknown.append(_w)
         if singing_lines[order] is not None:
             line_review = False
         if line_review:
@@ -299,6 +343,9 @@ def canonical_lyrics_record(
         "display_lyrics_sha256": display_sha,
         "singing_lyrics_sha256": singing_sha,
         "singing_source": singing_source,
+        "unknown_words": _all_unknown,
+        "pronunciation_suggestions": {
+            w: roman_suggestion(w) for w in _all_unknown},
         "status": (
             "approved-lyrics"
             if not overall_review
@@ -1074,3 +1121,4 @@ def song_structure_plan(target_duration_seconds, bpm=84, variant="full"):
                              for s in sections),
         "sections": sections,
     }
+

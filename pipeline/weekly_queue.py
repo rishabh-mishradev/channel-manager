@@ -868,6 +868,11 @@ def _generate_job(channel, kind, week_key, date_str, slot,
         "reel_kind": reel_kind,
         "kind": kind_field,                      # legacy compatibility
         "requested_at": date_str,                # IST date-string
+        "caption": (f"{topic} — concept demo" if channel == "ramtech"
+                    else str(topic)),
+        "description": str(topic),
+        "destinations": ["youtube", "instagram"],
+        "platform": "youtube",
         "week_key": week_key,
         "status": job_status,                    # legacy compatibility
         "generation_status": job_status,
@@ -1188,3 +1193,4 @@ def apply_weekly_plan(state, env=None, now=None):
         return added
     except Exception:
         return 0
+

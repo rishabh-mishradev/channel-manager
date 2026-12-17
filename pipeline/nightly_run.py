@@ -407,7 +407,9 @@ def ensure_song_reel_job(state, env):
                 "wajah": "song title contains invalid characters"}
     try:
         record = song_factory.canonical_lyrics_record(
-            lines, str(title))
+            lines, str(title),
+            approved_word_map=(state.get("pronunciation_approved")
+                               if isinstance(state, dict) else None))
     except Exception as e:  # noqa: BLE001
         return {"seeded": False, "id": week_id, "status": "blocked",
                 "wajah": f"canonical lyrics fail: {type(e).__name__}"[:300]}
@@ -415,7 +417,11 @@ def ensure_song_reel_job(state, env):
         return {"seeded": False, "id": week_id,
                 "status": _phase5_status("WAITING_FOR_LYRICS", env),
                 "song_wait_status": "WAITING_FOR_LYRICS",
-                "wajah": "pronunciation review baaki hai — gaana seed nahi"}
+                "wajah": "pronunciation review baaki hai — gaana seed "
+                         "nahi; anjaan shabd: "
+                         + ", ".join(record.get("unknown_words") or [])
+                         + " — app mein pronunciation_approved bharo",
+                "unknown_words": record.get("unknown_words") or []}
     result = song_factory.ensure_weekly_song_job(state, record)
     out = {"seeded": bool(result.get("seeded")), "id": week_id,
            "status": result.get("status")}
@@ -800,7 +806,8 @@ def ensure_reel_job(state, env, force=False):
                        "banegi; purani di hui shayari dobara nahi"),
             "seed_placeholder": True,
             "scheduled_weekday": _weekday,
-            "lines": None, "description": "", "caption": "",
+            "lines": None, "description": _topic, "caption": _topic,
+            "platform": "youtube",
             "source": "workflow_dispatch test", "rights": "yellow",
             "status": "MAKING", "generation_status": "queued",
             "generation_kind": "reel", "reel_kind": _kind,
@@ -1187,6 +1194,12 @@ def run(env=None, pack=None, client=None, runners=None,
     except Exception as e:  # noqa: BLE001
         summary["ramtech_weekly_seed"] = {"error": type(e).__name__}
     uploader = client.upload_media
+    try:
+        summary["auto_resume_waiting"] = supabase_sync.auto_resume_waiting(
+            state, env=env)
+    except Exception as e:  # noqa: BLE001
+        summary["auto_resume_waiting"] = {"resumed": [],
+                                          "error": type(e).__name__}
     summary["provider_quota_gate"] = _provider_quota_gate(state, env)
     try:
         jobs = generation_jobs.run_queued_jobs(
@@ -1493,4 +1506,5 @@ if __name__ == "__main__":
     print(json.dumps(result, ensure_ascii=False, indent=2))
     _gate = result.get("gate") if isinstance(result, dict) else None
     raise SystemExit(int((_gate or {}).get("exit_code") or 0))
+
 

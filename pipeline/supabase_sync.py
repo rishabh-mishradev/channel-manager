@@ -2138,6 +2138,52 @@ def resume_waiting(state, job_id, env=None):
                     "wajah": "job waiting mein nahi — duplicate resume band"}
     return {"ok": False, "resumed": False, "wajah": "job nahi mila"}
 
+def auto_resume_waiting(state, env=None, now=None, min_wait_hours=12):
+    """WAITING job khud resume (17 Dec gali: kabhi resume hi nahi
+    hota tha). Seema: sirf FREE_GPU/QUOTA, kam-se-kam min_wait_hours
+    purana (quota reset ka samay), provider chaabi pakki, resume
+    ginati <3. Lyrics/vocal/alignment wait owner ka hai, auto nahi."""
+    import datetime as _dt
+    if not isinstance(state, dict):
+        return {"resumed": []}
+    if not isinstance(now, _dt.datetime):
+        now = _dt.datetime.now(_dt.timezone.utc)
+    elif now.tzinfo is None:
+        now = now.replace(tzinfo=_dt.timezone.utc)
+    normalize_generation_jobs(state)
+    resumed = []
+    for container in JOB_CONTAINERS:
+        for job in state.get(container) or []:
+            if not isinstance(job, dict):
+                continue
+            if str(job.get("generation_status") or "").upper() not in (
+                    "WAITING_FOR_FREE_GPU", "WAITING_FOR_FREE_QUOTA"):
+                continue
+            if _safe_counter(job.get("resume_count")) >= 3:
+                continue
+            raw = str(job.get("waiting_since") or "")
+            try:
+                since = _dt.datetime.fromisoformat(
+                    raw.replace("Z", "+00:00"))
+                if since.tzinfo is None:
+                    since = since.replace(tzinfo=_dt.timezone.utc)
+            except ValueError:
+                continue  # samay anjaan = auto resume nahi
+            if (now - since).total_seconds() < min_wait_hours * 3600:
+                continue
+            if not _free_provider_ready(job, env):
+                continue
+            job["resume_count"] = _safe_counter(
+                job.get("resume_count")) + 1
+            job["generation_status"] = "queued"
+            job["generation_lifecycle"] = "queued"
+            job.pop("waiting_since", None)
+            job["generation_error"] = (
+                "WAITING se auto-resume (quota reset samay poora)")
+            resumed.append(_job_id(job.get("id")))
+    return {"resumed": [r for r in resumed if r]}
+
+
 def find_queued_jobs(state):
     """Queued kaam uthao: pehle generation_jobs (canonical), phir woh
     post jiska job nahi hai. Post + uska job dono queued hon toh kaam
@@ -2618,6 +2664,39 @@ def apply_job_result(state, job_id, result, now=None):
                     item["photo_caption_lines"] = list(_photo_caption_lines)
             item["generation_error"] = _safe_json_string(
                 result.get("generation_error") or "", 2000)
+            # 17 Dec gali: blocked apply par purana READY/media bacha
+            # rehta tha — Approval mein mara player + jhootha READY.
+            if status == "blocked":
+                for _mf in ("media_url", "video_url", "audio_url",
+                            "thumbnail_url", "media_expires_at"):
+                    item[_mf] = ""
+                item["thumbnail_sha256"] = ""
+                item["package_ready"] = False
+                item["remote_verified"] = False
+                item["upload_status"] = "failed"
+                item.pop("approval_pending", None)
+                if container == "posts" and item.get("status") in (
+                        "READY", "APPROVED"):
+                    item["status"] = "MAKING"
+            if status.startswith("WAITING_") or status == "QA_FAILED":
+                if not item.get("waiting_since"):
+                    item["waiting_since"] = _now_iso(now)
+            elif status in ("queued", "running", "done"):
+                item.pop("waiting_since", None)
+            _kv2 = result.get("kaggle_kernel_version")
+            if isinstance(_kv2, int) and not isinstance(_kv2, bool) and _kv2 > 0:
+                item["kaggle_kernel_version"] = _kv2
+            if isinstance(result.get("unknown_words"), list):
+                item["unknown_words"] = [
+                    _safe_json_string(w, 60)
+                    for w in result["unknown_words"][:40]
+                    if isinstance(w, str)]
+            if isinstance(result.get("pronunciation_suggestions"), dict):
+                item["pronunciation_suggestions"] = {
+                    _safe_json_string(k, 60): _safe_json_string(v, 60)
+                    for k, v in list(
+                        result["pronunciation_suggestions"].items())[:40]
+                    if isinstance(k, str) and isinstance(v, str)}
             if not result.get("_keep_generated_at"):
                 item["generated_at"] = _now_iso(now)
             if container == "posts":
@@ -2832,3 +2911,4 @@ def renew_signed_urls(state, signer, now=None, within_hours=48):
                                    got.get("error") if isinstance(got, dict)
                                    else "signed URL nahi bana", 200)})
     return {"renewed": renewed, "failed": failed, "skipped_no_path": skipped}
+

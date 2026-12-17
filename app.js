@@ -1499,6 +1499,7 @@ function approvalFieldStr(v){
     return null; }catch(e){}
   return v; }
  return _approvalCanon(v,0,new Set()); }
+function _fpUrl(v){ return (typeof v==="string"&&v.includes("/object/sign/"))?v.split("?")[0].split("#")[0]:v; }
 function approvalFingerprint(p){ const media=mediaShaHex(p); if(!media)return "";
  /* Cycle83: destinations list-of-str na ho toh fail-closed "" (python twins) */
  /* Cycle89: lone-surrogate/sparse-hole destination bhi fail-closed —
@@ -1512,7 +1513,7 @@ function approvalFingerprint(p){ const media=mediaShaHex(p); if(!media)return ""
     job se aaya video/audio/thumb/generic bhi shaamil. Formula badla hai:
     purane approval_fingerprint stale dikhenge, ye jaan-boojh kar hai. */
  const resolved=postMedia(p);
- const fields=[p.title,p.script,p.caption,p.description,p.media_url,p.video_url,p.audio_url,p.channel,p.platform,p.scheduleDate,p.scheduleTime,p.asset_id,p.metadata_sha256,p.rights,p.source,p.musicSource,p.thumbnail_url,p.thumbnail_sha256,p.audio_sha256,p.format,p.generation_kind,p.kind,p.youtube_privacy,p.privacy,p.visibility,p.thumbnail_path,resolved.video,resolved.audio,resolved.thumb,resolved.generic];
+ const fields=[p.title,p.script,p.caption,p.description,_fpUrl(p.media_url),_fpUrl(p.video_url),_fpUrl(p.audio_url),p.channel,p.platform,p.scheduleDate,p.scheduleTime,p.asset_id,p.metadata_sha256,p.rights,p.source,p.musicSource,_fpUrl(p.thumbnail_url),p.thumbnail_sha256,p.audio_sha256,p.format,p.generation_kind,p.kind,p.youtube_privacy,p.privacy,p.visibility,p.thumbnail_path,_fpUrl(resolved.video),_fpUrl(resolved.audio),_fpUrl(resolved.thumb),_fpUrl(resolved.generic)];
  const strs=fields.map(approvalFieldStr);
  if(strs.some(s=>s===null))return "";
  /* Cycle85: lone surrogate par encodeURIComponent URIError deta tha — crash nahi, fail-closed "" (python twins) */
@@ -5138,3 +5139,4 @@ document.addEventListener("click",async e=>{
   }
   alert("App lagane ke liye:\n\n1) Chrome ke upar-right ⋮ menu dabao\n2) 'Install app' chuno (agar 'Add to Home screen' dikhe toh wahi chuno)\n3) Install dabao — Chotu wala icon home screen par aayega\n\nAgar 'Install app' na dikhe: page ek baar refresh karo, 10-20 second ruko, phir ye button dobara dabao. Purana N wala shortcut pehle delete kar do.");
 });
+
