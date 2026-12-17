@@ -1,7 +1,7 @@
 """17 Dec generation chain jad-fix: topic se Approval tak mock chain.
 
 Quota nahi jalti: photo route, uploader, song runner sab fixture.
-Saboot: photo READY (Zhipu-only, 6 lyric line), gaana teaser+long
+Saboot: photo READY (Cloudflare-only, 6 lyric line), gaana teaser+long
 MP4 + MP3 READY package, flaky upload retry, MP3 gayab = READY nahi,
 blocked photo dobara queue, render idempotent, nightly gate waiting
 par laal nahi, song signed URL renew.
@@ -82,17 +82,18 @@ def main():
     import nightly_run
     import supabase_sync
 
-    env = {"ZHIPU_API_KEY": "test-key-12345678",
+    env = {"CLOUDFLARE_ACCOUNT_ID": "test-account",
+           "CLOUDFLARE_API_TOKEN": "test-token-12345678",
            "PHOTO_RETRY_SLEEP_SECONDS": "0",
            "UPLOAD_RETRY_SLEEP_SECONDS": "0",
            "POSTING_ENABLED": "false",
            "POSTING_NOT_BEFORE": "2026-12-17"}
 
-    # --- 1. Zhipu-only photo, 6 lyric line -> READY ---
-    # Jad: zhipu model "unknown" proof par blocked + 6 line caption
-    # 4-line seema par blocked. Dono fix ke baad READY.
+    # --- 1. Cloudflare-only photo, 6 lyric line -> READY ---
+    # 17 Dec faisla: photo sirf Cloudflare. 6 line caption
+    # 4-line seema par blocked wala fix barkarar.
     orig_routes = gen_images.ROUTES
-    gen_images.ROUTES = [("zhipu", lambda scene, w=768, h=1344, seed=42:
+    gen_images.ROUTES = [("cloudflare", lambda scene, w=768, h=1344, seed=42:
                           _photo_bytes(seed, w, h))]
     try:
         with tempfile.TemporaryDirectory() as td:
@@ -113,11 +114,11 @@ def main():
             assert out[0]["generation_status"] == "done", out
             post = state["posts"][0]
             assert post["status"] == "READY", post
-            assert post["image_route"] == "zhipu", post
-            assert post["image_model"] == "cogview-3-flash", post
+            assert post["image_route"] == "cloudflare", post
+            assert post["image_model"] == "flux-2-klein-4b", post
             assert 1 <= len(post["photo_caption_lines"]) <= 4, post
             assert post["approval_pending"]["probe_ok"] is True, post
-            print("PASS zhipu photo 6-line lyrics READY, model proof,",
+            print("PASS cloudflare photo 6-line lyrics READY, model proof,",
                   "flaky upload retry")
     finally:
         gen_images.ROUTES = orig_routes
@@ -148,7 +149,7 @@ def main():
                     "artifact": "teaser.mp4", "route": "ace-kaggle",
                     "probe": {"ok": True}, "audio_file": mp3,
                     "photo_manifest": [{"path": _visual, "line_id": 0,
-                                        "route": "zhipu",
+                                        "route": "cloudflare",
                                         "status": "ready"}],
                     "song_package": {"song_master_id": item["id"],
                                      "publishing_permission": False},

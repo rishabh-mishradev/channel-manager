@@ -432,9 +432,11 @@ class TestSeedValidationInRoutes(unittest.TestCase):
         with self.assertRaises(ValueError):
             gen_images.cloudflare("test", seed=-5)
 
-    def test_zhipu_huge_seed_rejected(self):
-        with self.assertRaises(ValueError):
-            gen_images.zhipu("test", seed=10**30)
+    def test_zhipu_image_route_hata_hua(self):
+        # 17 Dec faisla: photo sirf Cloudflare, Zhipu image band.
+        self.assertFalse(hasattr(gen_images, "zhipu"))
+        self.assertNotIn("zhipu", [n for n, _ in gen_images.ROUTES])
+        self.assertEqual(gen_images.PHOTO_QUALITY_ROUTES, {"cloudflare"})
 
     def test_generate_negative_seed_rejected(self):
         with tempfile.TemporaryDirectory() as tmpdir:

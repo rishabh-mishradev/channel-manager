@@ -2346,7 +2346,7 @@ def _photo_route_proof_ok(result):
         return False
     route, model = result.get("image_route"), result.get("image_model")
     proof = result.get("image_route_proof")
-    if (route not in ("cloudflare", "zhipu")
+    if (route not in ("cloudflare",)
             or not isinstance(model, str) or not model.strip()
             or not isinstance(proof, dict)):
         return False

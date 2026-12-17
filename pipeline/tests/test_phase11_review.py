@@ -55,7 +55,7 @@ def test_quota_states_schema_milan():
         == "WAITING_FOR_FREE_GPU"
     stale_hf = cm.quota_route("song", {"kaggle":False,"hf_zerogpu":True})
     assert stale_hf["route"] is None and stale_hf["status"] == "WAITING_FOR_FREE_GPU"
-    assert cm.quota_route("image", {"cloudflare_flux":False,"zhipu":False})["status"] \
+    assert cm.quota_route("image", {"cloudflare_flux":False})["status"] \
         == "WAITING_FOR_FREE_QUOTA"
     schema = open(os.path.join(os.path.dirname(__file__),"..","..","schema.sql"), encoding="utf-8").read()
     assert schema.count("WAITING_FOR_FREE_QUOTA") >= 2

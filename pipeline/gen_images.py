@@ -2,7 +2,7 @@
 """Free image generation router — no card, no paisa.
 
 Hardened version. Preserves public interface:
-cloudflare/zhipu/ovh/pollinations/generate/scene_prompt/
+cloudflare/ovh/pollinations/generate/scene_prompt/
 PHOTO_QUALITY_ROUTES/ROUTES/PHOTO_STYLE.
 """
 import base64
@@ -623,30 +623,6 @@ def cloudflare(prompt, w=768, h=1344, seed=42):
                 f"fallback flux-1: {_cf_err_detail(exc)})") from exc
 
 
-def zhipu(prompt, w=768, h=1344, seed=42):
-    prompt = _validate_common(prompt, w, h, seed)
-    key = (os.environ.get("ZHIPU_API_KEY") or "").strip()
-    if not key:
-        raise _ConfigError("zhipu: credentials missing")
-    data = _post(
-        "https://open.bigmodel.cn/api/paas/v4/images/generations",
-        {"model": "cogview-3-flash", "prompt": prompt, "size": f"{w}x{h}",
-         "watermark_enabled": False},
-        headers={"Authorization": f"Bearer {key}"},
-    )
-    obj = _parse_json_object(data)
-    try:
-        url = obj["data"][0]["url"]
-    except (KeyError, IndexError, TypeError) as exc:
-        raise ValueError("zhipu: unexpected JSON shape") from exc
-    if not isinstance(url, str):
-        raise ValueError("zhipu: image URL must be str")
-    _verify_url(url)
-    img = _urlopen(url, timeout=120, max_bytes=MAX_IMAGE_BYTES)
-    _check_image(img)
-    _check_geometry(img, w, h)
-    _check_real_photo_image(img, prompt)
-    return img
 
 
 def ovh(prompt, w=1024, h=1536, seed=42):
@@ -734,7 +710,11 @@ def _is_permanent(exc):
     return False
 
 
-PHOTO_QUALITY_ROUTES = {"cloudflare", "zhipu"}
+# 17 Dec 2026 Rishabh faisla: photo sirf Cloudflare banayega.
+# Zhipu image band (international par free image model hai hi
+# nahi, balance $0, paid kabhi nahi) — Zhipu ab sirf free
+# vision checker backup hai (reel_factory), photo route nahi.
+PHOTO_QUALITY_ROUTES = {"cloudflare"}
 
 
 def _route_provenance_model(name, fn):
@@ -748,14 +728,12 @@ def _route_provenance_model(name, fn):
 
 _KNOWN_ROUTE_FNS = {
     "cloudflare": cloudflare,
-    "zhipu": zhipu,
     "pollinations": pollinations,
     "ovh-sdxl": ovh,
 }
 
 _ROUTE_DEFAULTS = {
     "cloudflare": (768, 1344),
-    "zhipu": (768, 1344),
     "pollinations": (768, 1344),
     "ovh-sdxl": (1024, 1536),
 }
@@ -887,7 +865,7 @@ def generate(prompt, out_path, seed=42):
     raise RuntimeError("all routes failed: " + " | ".join(errors))
 
 
-ROUTES = [("cloudflare", cloudflare), ("zhipu", zhipu),
+ROUTES = [("cloudflare", cloudflare),
           ("pollinations", pollinations), ("ovh-sdxl", ovh)]
 
 PHOTO_STYLE = REAL_LIFE_STYLE

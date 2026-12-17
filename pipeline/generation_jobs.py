@@ -9,9 +9,9 @@ item uthata hai aur yahan bhejta hai:
                  chup-chaap dobara nahi gayega. Ek raat mein ek hi
                  gaana (ACE_SONGS_PER_NIGHT, ZeroGPU quota).
   kind image  -> gen_images router, SIRF photo-quality route
-                 (Cloudflare/Zhipu — painting wale Pollinations/OVH
+                 (sirf Cloudflare — painting wale Pollinations/OVH
                  draft route yahan kabhi nahi, Rishabh ka niyam)
-  kind thumbnail -> FLUX (Cloudflare/Zhipu, 1280x720) background +
+  kind thumbnail -> FLUX (sirf Cloudflare, 1280x720) background +
                  thumbnail_engine Pillow text A/B/C variant. FLUX bg
                  Snap/FrameWala par (FrameWala AI photo par asal edit
                  filter, 16 Dec 11:45; RamTech par asal screenshot
@@ -907,11 +907,10 @@ def _run_image(item, out_dir, env):
     # Determine which photo-quality services are configured
     has_cf = bool((env.get("CLOUDFLARE_ACCOUNT_ID") or env.get("CF_ACCOUNT_ID"))
                   and (env.get("CLOUDFLARE_API_TOKEN") or env.get("CF_API_TOKEN")))
-    has_zhipu = bool(env.get("ZHIPU_API_KEY"))
-    if not (has_cf or has_zhipu):
+    if not has_cf:
         return _blocked("photo-quality image key nahi hai "
-                        "(CLOUDFLARE_API_TOKEN+ACCOUNT_ID ya "
-                        "ZHIPU_API_KEY GitHub Secret chahiye) — "
+                        "(CLOUDFLARE_API_TOKEN+ACCOUNT_ID "
+                        "GitHub Secret chahiye) — "
                         "painting-jaisi draft route (Pollinations/OVH) "
                         "niyam se band hai, isliye image nahi bani")
 
@@ -973,8 +972,6 @@ def _run_image(item, out_dir, env):
             continue
         # Gate by available credentials
         if name == "cloudflare" and not has_cf:
-            continue
-        if name == "zhipu" and not has_zhipu:
             continue
         # Retry transient quality-provider failures; never use draft image routes.
         for _try in range(3):
@@ -1048,12 +1045,6 @@ def _run_image(item, out_dir, env):
                     _model = str(getattr(gen_images, "_last_cf_model", "") or "")
                 else:
                     _model = str(gen_images._route_provenance_model(name, fn) or "")
-                # Jad: zhipu fn par _provenance_model/_MODEL hai hi
-                # nahi, isliye model hamesha "unknown" aata tha aur
-                # asal Zhipu photo proof par blocked ho jati thi.
-                # Model naam gen_images.zhipu ke asal request se hai.
-                if not _model.strip() or _model.strip().lower() == "unknown":
-                    _model = {"zhipu": "cogview-3-flash"}.get(name, _model)
                 if not _model.strip() or _model.strip().lower() == "unknown":
                     raise RuntimeError("provider model provenance unavailable")
                 _route_proof = {
@@ -1229,7 +1220,7 @@ def _run_photo_post(item, out_dir, env):
     image_route = img.get("image_route") or img.get("route")
     image_model = img.get("image_model")
     source_proof = img.get("image_route_proof")
-    if (image_route not in ("cloudflare", "zhipu")
+    if (image_route not in ("cloudflare",)
             or image_route not in gen_images.PHOTO_QUALITY_ROUTES):
         return _blocked("photo_post provider proof missing/route not allowed")
     if not isinstance(image_model, str) or not image_model.strip():
@@ -1422,7 +1413,7 @@ def _run_photo_post(item, out_dir, env):
 
 def _flux_bg(prompt, out_dir, env, seed=42):
     """1280x720 asal-photo background, sirf photo-quality route
-    (Cloudflare FLUX / Zhipu). Painting draft route yahan bhi band.
+    (sirf Cloudflare FLUX). Painting draft route yahan bhi band.
     Wapas (path, route) ya (None, wajah)."""
     # Validate and normalize inputs
     if not isinstance(env, dict):
@@ -1448,10 +1439,9 @@ def _flux_bg(prompt, out_dir, env, seed=42):
                    or env.get("CF_ACCOUNT_ID"))
                   and (env.get("CLOUDFLARE_API_TOKEN")
                        or env.get("CF_API_TOKEN")))
-    has_zhipu = bool(env.get("ZHIPU_API_KEY"))
-    if not (has_cf or has_zhipu):
+    if not has_cf:
         return None, ("FLUX key nahi hai (CLOUDFLARE_API_TOKEN+"
-                      "ACCOUNT_ID ya ZHIPU_API_KEY GitHub Secret)")
+                      "ACCOUNT_ID GitHub Secret)")
 
     import gen_images
     errors = []
@@ -1469,8 +1459,6 @@ def _flux_bg(prompt, out_dir, env, seed=42):
         if name not in gen_images.PHOTO_QUALITY_ROUTES:
             continue
         if name == "cloudflare" and not has_cf:
-            continue
-        if name == "zhipu" and not has_zhipu:
             continue
         try:
             data = fn(gen_images.scene_prompt(prompt),

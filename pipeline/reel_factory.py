@@ -23,8 +23,8 @@ music-bed wali shayari adhuri hai. Screen par Rishabh ke shabd jaisi
 spelling hai waisi; bolne ke liye alag Devanagari roop (SHAYARI_SPOKEN)
 sirf pronunciation ke liye hai, screen text kabhi nahi badalta.
 Photo: HAR LINE ke liye alag photo-realistic Indian scene photo
-gen_images router se generate hoti hai (Cloudflare FLUX -> Zhipu CogView
--> Pollinations; stock photo Snap par BAN, painting style bhi BAN —
+gen_images router se generate hoti hai (Cloudflare FLUX ->
+Pollinations draft; stock photo Snap par BAN, painting style bhi BAN —
 Rishabh 14 Dec: painting nahi, photos chahiye). Fallback chain per
 line: apni cached line-photo -> router generate -> cached/borrowed
 hero photo -> drawn-fallback. Cache naam mein 'photo' hai taaki purani
@@ -133,7 +133,8 @@ ACE_STYLE = ("Emotional Indian Punjabi-Hindi romantic sad acoustic ballad, "
 # har scene/line haathon-haath generate).
 # Hero scene sirf fallback hai jab router fail ho. Pollinations route
 # 46s/image throttle karta hai isliye 4-line reel mein ~3 min lag sakta
-# hai; Cloudflare/Zhipu key hon toh wahi pehle, tez aur bada size.
+# hai; Cloudflare key ho toh wahi pehle, tez aur bada size.
+# Photo sirf Cloudflare (17 Dec faisla); Zhipu vision backup hai.
 HERO_SCENES = {
     # 14 Dec jad: dusk + diya + golden hour + haveli + poet jaise scene
     # model ko painting bana dete the. Ab sab normal din, aam jagah,
@@ -2041,7 +2042,7 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
         if route not in _gi.PHOTO_QUALITY_ROUTES:
             raise ValueError(
                 f"FrameWala render blocked: AI photo draft route "
-                f"{route} se aayi — sirf Cloudflare/Zhipu photo "
+                f"{route} se aayi — sirf Cloudflare photo "
                 f"route chalegi, painting/draft band")
     # Edit asal photo par, scrim uske baad dono par barabar —
     # pehle scrim-wali photo par edit lagta tha, farak dab jata tha.
@@ -3348,11 +3349,11 @@ def _vision_http_wajah(route, exc):
     return f"{route} network fail: {type(exc).__name__}"
 
 
-def _vision_call(req, opener):
+def _vision_call(req, opener, timeout=60):
     if opener is not None:
-        raw = opener(req, 60)
+        raw = opener(req, timeout)
     else:
-        raw = _urlopen_capped(req, 60, 1024 * 1024)
+        raw = _urlopen_capped(req, timeout, 1024 * 1024)
     if isinstance(raw, (bytes, bytearray)):
         return json.loads(bytes(raw).decode("utf-8"))
     if isinstance(raw, dict):
@@ -3485,6 +3486,79 @@ def _nvidia_review_one(img_b64, line, kind, env, opener, model=None):
     return verdict, ""
 
 
+_ZHIPU_VISION_MODEL = "glm-4.6v-flash"
+
+
+def _zhipu_review_one(img_b64, line, kind, env, opener, model=None):
+    """Zhipu free vision backup (17 Dec 2026 Rishabh faisla).
+
+    International z.ai key, api.z.ai endpoint, sirf free
+    glm-4.6v-flash — paid model env se bhi kabhi nahi chalega
+    (balance $0, no-card niyam). Chain mein Gemini/NVIDIA ke
+    baad aakhri backup; concurrency 1 hai isliye producer ka
+    sequential kram hi chalega, parallel call kabhi nahi.
+    Timeout cap 60s — fail ho toh chain/run nahi rukta, wajah
+    poori aati hai aur gate fail-closed rehta hai."""
+    key = env.get("ZHIPU_API_KEY")
+    if not isinstance(key, str) or not key.strip() \
+            or "\n" in key or "\r" in key:
+        return None, "ZHIPU_API_KEY env mein nahi"
+    model = model or env.get("ZHIPU_VISION_MODEL") or _ZHIPU_VISION_MODEL
+    if not isinstance(model, str) \
+            or model.strip().lower() != _ZHIPU_VISION_MODEL:
+        return None, ("ZHIPU_VISION_MODEL sirf free glm-4.6v-flash "
+                      "chalega, paid model band hai")
+    def _req(with_optional):
+        payload = {
+            "model": _ZHIPU_VISION_MODEL,
+            "messages": [{"role": "user", "content": [
+                {"type": "image_url",
+                 "image_url": {"url": "data:image/jpeg;base64,"
+                                + img_b64}},
+                {"type": "text", "text": _vision_prompt(line, kind)},
+            ]}],
+            "temperature": 0,
+            "max_tokens": 1024,
+        }
+        if with_optional:
+            # Thinking band: verdict JSON chahiye, lambi soch nahi.
+            payload["thinking"] = {"type": "disabled"}
+        return urllib.request.Request(
+            "https://api.z.ai/api/paas/v4/chat/completions",
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json",
+                     "Authorization": "Bearer " + key.strip()})
+    try:
+        try:
+            data = _vision_call(_req(True), opener, timeout=60)
+        except Exception as e:
+            # thinking field har deployment par chale ye pakka
+            # nahi — ek retry bina optional field ke. Sirf 400 par,
+            # auth/quota par bekaar retry kabhi nahi.
+            if getattr(e, "code", None) != 400:
+                raise
+            data = _vision_call(_req(False), opener, timeout=60)
+        _msg = data["choices"][0]["message"]
+        content = _msg.get("content")
+        if not (isinstance(content, str) and content.strip()) and \
+                not isinstance(content, list):
+            content = _msg.get("reasoning_content") or content
+        if isinstance(content, list):
+            content = "\n".join(
+                p["text"] for p in content
+                if isinstance(p, dict)
+                and isinstance(p.get("text"), str))
+    except Exception as e:
+        return None, _vision_http_wajah("zhipu-vision", e)
+    verdict = _parse_vision_verdict(content)
+    if verdict is None:
+        return None, ("zhipu-vision verdict parse/validate fail: "
+                      + _scrub_secrets(
+                          content if isinstance(content, str)
+                          else "")[:200])
+    return verdict, ""
+
+
 def _vision_review_one_detailed(img, line, kind, env, opener,
                                 dead_routes=None):
     """Ek image: Gemini pehle, fail par NVIDIA. (review|None, wajah).
@@ -3497,16 +3571,18 @@ def _vision_review_one_detailed(img, line, kind, env, opener,
     wajahs = []
     first_negative = None
     # Route chain (nightly #39: dono pehle route fail = chaaron
-    # line missing, poora gaana blocked). Ab chaar route: Gemini
+    # line missing, poora gaana blocked). Ab paanch route: Gemini
     # Flash -> NVIDIA Nemotron VL -> NVIDIA Llama Vision (wahi
-    # key, alag model) -> Gemini Flash-Lite (alag quota pool).
+    # key, alag model) -> Gemini Flash-Lite (alag quota pool) ->
+    # Zhipu free vision glm-4.6v-flash (17 Dec backup, aakhri).
     for route, fn, _model in (
             ("gemini", _gemini_review_one, None),
             ("nvidia", _nvidia_review_one, None),
             ("nvidia-llama-vision", _nvidia_review_one,
              "meta/llama-3.2-90b-vision-instruct"),
             ("gemini-lite", _gemini_review_one,
-             "gemini-3.8-flash")):
+             "gemini-3.8-flash"),
+            ("zhipu-vision", _zhipu_review_one, None)):
         if dead_routes is not None and route in dead_routes:
             wajahs.append(f"{route} pehle hi fail (quota/auth) — skip")
             continue
@@ -3546,6 +3622,10 @@ def _vision_review_one_detailed(img, line, kind, env, opener,
                 elif route.startswith("nvidia"):
                     dead_routes.update(
                         ("nvidia", "nvidia-llama-vision"))
+                elif route.startswith("zhipu"):
+                    # Auth fail = key hi galat; baaki lineon par
+                    # bekaar retry kabhi nahi (concurrency 1 bhi).
+                    dead_routes.add(route)
             elif any(f"HTTP {c}" in wajah for c in (404, 410)):
                 dead_routes.add(route)
             elif "HTTP 429" in wajah:
@@ -3781,7 +3861,7 @@ def quality_gate(bg_images, lines, kind, audio_meta=None,
                 reasons.append(
                     f"background asal normal photo nahi ({bg_source}) — "
                     "ye draft route ki painting-jaisi tasveer hai; "
-                    "Cloudflare/Zhipu se asal photo generate hone par hi "
+                    "Cloudflare se asal photo generate hone par hi "
                     "preview-ready milega")
 
     # Image detail checks -------------------------------------------------

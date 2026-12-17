@@ -39,7 +39,6 @@ def main():
     old_routes = gen_images.ROUTES
     old_known = dict(gen_images._KNOWN_ROUTE_FNS)
     gen_images.ROUTES = [("cloudflare", fake("cloudflare")),
-                         ("zhipu", fake("zhipu")),
                          ("pollinations", fake("pollinations")),
                          ("ovh-sdxl", fake("ovh-sdxl"))]
     # batch22: tamper-identity jaanch — test fake known table mein bhi
@@ -55,7 +54,7 @@ def main():
         gen_images.ROUTES = old_routes
         gen_images._KNOWN_ROUTE_FNS.clear()
         gen_images._KNOWN_ROUTE_FNS.update(old_known)
-    ok("draft route call nahi hue", calls == ["cloudflare", "zhipu"])
+    ok("draft route call nahi hue", calls == ["cloudflare"])
 
     # WP2b geometry
     from PIL import Image

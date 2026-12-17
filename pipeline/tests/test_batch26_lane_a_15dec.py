@@ -22,8 +22,13 @@ class TestQuotaGate(unittest.TestCase):
         self.assertIsNone(d["route"])
 
     def test_thumbnail_maps_to_image_routes_only(self):
+        # 17 Dec: photo sirf Cloudflare; Zhipu key se photo nahi.
         d = pq.quota_gate("thumbnail", {"ZHIPU_API_KEY": "k"})
-        self.assertEqual(d, {"status": "ready", "route": "zhipu"})
+        self.assertEqual(d["status"], "WAITING_FOR_FREE_QUOTA")
+        d = pq.quota_gate("thumbnail", {"CLOUDFLARE_ACCOUNT_ID": "a",
+                                        "CLOUDFLARE_API_TOKEN": "t"})
+        self.assertEqual(d, {"status": "ready",
+                             "route": "cloudflare_flux"})
         d = pq.quota_gate("thumbnail", {})
         self.assertEqual(d["status"], "WAITING_FOR_FREE_QUOTA")
 
@@ -101,7 +106,9 @@ class TestNightlyGate(unittest.TestCase):
 
     def test_image_ready_stays_queued(self):
         state = self._state()
-        decisions = nr._provider_quota_gate(state, {"ZHIPU_API_KEY": "k"})
+        decisions = nr._provider_quota_gate(
+            state, {"CLOUDFLARE_ACCOUNT_ID": "a",
+                    "CLOUDFLARE_API_TOKEN": "t"})
         self.assertTrue(all(d["status"] == "ready" for d in decisions))
         self.assertTrue(all(
             j["generation_status"] == "queued"

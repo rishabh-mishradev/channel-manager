@@ -4,8 +4,9 @@
 # hota hai (ek raat mein manifest quota 7 tak: Snap 3, FrameWala 2, RamTech 2).
 # SECRETS (GitHub repo Settings > Secrets, code/browser mein kabhi nahi):
 # GROQ_API_KEY, GEMINI_API_KEY, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN,
-# ZHIPU_API_KEY (gen_images CogView portrait route — secret abhi banana hai,
-#   bina iske Zhipu route nightly mein bhi band rahega; 14 Dec jaanch),
+# ZHIPU_API_KEY (Z.AI free vision backup glm-4.6v-flash, exact-image
+#   review chain mein Gemini/NVIDIA ke baad; photo route NAHI —
+#   photo sirf Cloudflare, 17 Dec 2026 Rishabh faisla),
 # HF_TOKEN (Kaggle song failure par optional HF Spaces backup),
 # ACE_MODEL_DATASET_SLUG (model-cache dataset slug; public, for Kaggle),
 # PIXABAY_API_KEY, TELEGRAM_BOT_TOKEN,

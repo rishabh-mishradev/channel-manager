@@ -258,7 +258,7 @@ class PhotoRetryTest(unittest.TestCase):
         self.assertEqual(len(out["photo_attempts"]), 3)
         self.assertTrue(out["photo_sha256"])
 
-    def test_primary_route_exhaustion_falls_back_to_zhipu(self):
+    def test_primary_route_exhaustion_blocked_zhipu_call_nahi(self):
         import tempfile
         import gen_images
         import generation_jobs as gj
@@ -278,6 +278,8 @@ class PhotoRetryTest(unittest.TestCase):
 
         old_routes = gen_images.ROUTES
         old_provenance = gen_images._route_provenance_model
+        # 17 Dec: Zhipu photo route hai hi nahi — ROUTES mein
+        # nakli zhipu ghusao bhi toh quality gate use chhooyega nahi.
         gen_images.ROUTES = [("cloudflare", cloudflare), ("zhipu", zhipu)]
         gen_images._route_provenance_model = lambda name, fn: "glm-image-test"
         try:
@@ -291,13 +293,8 @@ class PhotoRetryTest(unittest.TestCase):
         finally:
             gen_images.ROUTES = old_routes
             gen_images._route_provenance_model = old_provenance
-        self.assertEqual(out["generation_status"], "done")
-        self.assertEqual(calls, {"cloudflare": 3, "zhipu": 1})
-        self.assertEqual(out["photo_route"], "zhipu")
-        self.assertEqual(out["image_route_proof"]["route"], "zhipu")
-        self.assertEqual(len(out["photo_attempts"]), 4)
-        self.assertFalse(out["photo_attempts"][0]["ok"])
-        self.assertTrue(out["photo_attempts"][-1]["ok"])
+        self.assertEqual(out["generation_status"], "blocked")
+        self.assertEqual(calls, {"cloudflare": 3, "zhipu": 0})
 
 
 class StorageCleanupTest(unittest.TestCase):

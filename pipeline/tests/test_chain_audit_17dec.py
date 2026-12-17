@@ -91,8 +91,10 @@ def test_visual_auth_fail_skips_same_provider_routes():
         opener, dead_routes=dead)
     assert review is None
     assert len(calls) == 2
+    # Zhipu vision backup bhi chain mein hai (17 Dec): key na
+    # ho toh woh bhi dead, bekaar retry nahi.
     assert dead == {"gemini", "gemini-lite", "nvidia",
-                    "nvidia-llama-vision"}
+                    "nvidia-llama-vision", "zhipu-vision"}
 
 def test_cleanup_default_off():
     src = open(os.path.join(os.path.dirname(__file__), "..",

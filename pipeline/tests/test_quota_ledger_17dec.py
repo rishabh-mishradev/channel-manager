@@ -19,15 +19,24 @@ KAGGLE = {"KAGGLE_USERNAME": "u", "KAGGLE_KEY": "k"}
 
 class TestGateWithLedger(unittest.TestCase):
     def test_100_switches_route_with_wajah(self):
+        # 17 Dec: image ka ek hi route Cloudflare — 100% par
+        # switch nahi, WAITING wajah ke saath (paid band).
         d = pq.gate_with_ledger("image", CF, {"cloudflare_flux": 25})
+        self.assertEqual(d["status"], "WAITING_FOR_FREE_QUOTA")
+        self.assertIsNone(d["route"])
+        self.assertIn("quota_100", d["wajah"])
+        # Switch mechanism script kind par barkarar hai.
+        d = pq.gate_with_ledger(
+            "script", {"GROQ_API_KEY": "g", "GEMINI_API_KEY": "m"},
+            {"groq": 100})
         self.assertEqual(d["status"], "ready")
-        self.assertEqual(d["route"], "zhipu")
-        self.assertEqual(d["switched_from"], "cloudflare_flux")
+        self.assertEqual(d["route"], "gemini")
+        self.assertEqual(d["switched_from"], "groq")
         self.assertIn("100%", d["wajah"])
 
     def test_all_100_stops_quota100(self):
         d = pq.gate_with_ledger(
-            "image", CF, {"cloudflare_flux": 25, "zhipu": 25})
+            "image", CF, {"cloudflare_flux": 25})
         self.assertEqual(d["status"], "WAITING_FOR_FREE_QUOTA")
         self.assertIn("quota_100", d["wajah"])
 
@@ -116,8 +125,7 @@ class TestNightlyWiring(unittest.TestCase):
 
     def test_cap_stop_all_kinds_wajah(self):
         state = self._state({"kaggle": 4, "hf_zerogpu": 4,
-                             "local": 40, "cloudflare_flux": 25,
-                             "zhipu": 25})
+                             "local": 40, "cloudflare_flux": 25})
         decisions = nr._provider_quota_gate(state, dict(CF, **KAGGLE))
         by_id = {j["id"]: j for j in state["generation_jobs"]}
         self.assertEqual(by_id["s1"]["generation_status"],
@@ -133,13 +141,17 @@ class TestNightlyWiring(unittest.TestCase):
                          {"s1", "r1", "i1"})
 
     def test_switch_keeps_queued(self):
+        # 17 Dec: image ek hi route — cap khatm toh image WAITING,
+        # baaki job queued barkarar (run rukta nahi).
         state = self._state({"cloudflare_flux": 25})
         decisions = nr._provider_quota_gate(state, CF)
         img = [d for d in decisions if d["id"] == "i1"][0]
-        self.assertEqual(img["route"], "zhipu")
-        self.assertEqual(img["switched_from"], "cloudflare_flux")
-        self.assertTrue(all(j["generation_status"] == "queued"
-                            for j in state["generation_jobs"]))
+        self.assertEqual(img["status"], "WAITING_FOR_FREE_QUOTA")
+        by_id = {j["id"]: j for j in state["generation_jobs"]}
+        self.assertEqual(by_id["i1"]["generation_status"],
+                         "WAITING_FOR_FREE_QUOTA")
+        self.assertEqual(by_id["s1"]["generation_status"], "queued")
+        self.assertEqual(by_id["r1"]["generation_status"], "queued")
 
     def test_record_usage_dedupe_and_warnings(self):
         state = self._state({"groq": 95})

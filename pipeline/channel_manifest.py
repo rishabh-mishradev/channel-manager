@@ -53,7 +53,7 @@ MANIFEST = {
         # 16 Dec 2026: HF ZeroGPU pool exhausted. Re-enable only after
         # verified quota reset; current selectable free route is Kaggle.
         "song": ["kaggle"],
-        "image": ["cloudflare_flux", "zhipu"],
+        "image": ["cloudflare_flux"],  # photo sirf Cloudflare (17 Dec)
         "script": ["groq", "gemini", "nvidia", "local"],
         "voice": ["edge_tts"],
     },

@@ -27,7 +27,7 @@ from typing import Any, Dict, List, Optional
 
 _CANONICAL_ROUTES_BY_KIND: Dict[str, tuple] = {
     "song": ("kaggle", "hf_zerogpu"),
-    "image": ("cloudflare_flux", "zhipu"),
+    "image": ("cloudflare_flux",),
     "script": ("groq", "gemini", "nvidia", "local"),
     "voice": ("edge_tts",),
 }
@@ -386,7 +386,6 @@ def check_group_available(ledger: Dict[str, int], route: str, capacity: int) -> 
 #   hf_zerogpu      HF_TOKEN ya ACE_ANONYMOUS="true" (generation_jobs)
 #   cloudflare_flux CLOUDFLARE_ACCOUNT_ID/CF_ACCOUNT_ID +
 #                   CLOUDFLARE_API_TOKEN/CF_API_TOKEN (generation_jobs)
-#   zhipu           ZHIPU_API_KEY (generation_jobs)
 #   groq/gemini/nvidia  GROQ_API_KEY/GEMINI_API_KEY/NVIDIA_API_KEY
 #                   (dynamic_prompt_engine)
 # local/edge_tts ke liye koi pakka env saboot nahi — fail-closed False
@@ -429,7 +428,6 @@ def availability_from_env(env: Any) -> Dict[str, bool]:
             "kaggle": kaggle is True,
             "hf_zerogpu": hf is True,
             "cloudflare_flux": cf is True,
-            "zhipu": _env_present(env, "ZHIPU_API_KEY") is True,
             "groq": _env_present(env, "GROQ_API_KEY") is True,
             "gemini": _env_present(env, "GEMINI_API_KEY") is True,
             "nvidia": _env_present(env, "NVIDIA_API_KEY") is True,
@@ -476,7 +474,7 @@ def quota_gate(kind: Any, env: Any) -> Dict[str, Any]:
 
 DAILY_CAPS: Dict[str, int] = {
     "kaggle": 4, "hf_zerogpu": 4,
-    "cloudflare_flux": 25, "zhipu": 25,
+    "cloudflare_flux": 25,
     "groq": 100, "gemini": 100, "nvidia": 100,
     "local": 40, "edge_tts": 40,
 }
@@ -486,9 +484,9 @@ DAILY_CAPS: Dict[str, int] = {
 # photo_post photo route; script LLM route.
 KIND_LEDGER_ROUTES: Dict[str, tuple] = {
     "song": ("kaggle", "hf_zerogpu"),
-    "image": ("cloudflare_flux", "zhipu"),
-    "thumbnail": ("cloudflare_flux", "zhipu", "local"),
-    "photo_post": ("cloudflare_flux", "zhipu"),
+    "image": ("cloudflare_flux",),
+    "thumbnail": ("cloudflare_flux", "local"),
+    "photo_post": ("cloudflare_flux",),
     "script": ("groq", "gemini", "nvidia"),
     "reel": ("local",),
     "template": ("local",),

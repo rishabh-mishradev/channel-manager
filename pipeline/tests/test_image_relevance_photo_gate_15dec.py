@@ -145,11 +145,16 @@ class TestGenerateGateRetry(unittest.TestCase):
         gen_images._dead_routes.clear()
 
     def _run(self, fns):
-        routes = [("cloudflare", fns[0])]
-        known = {"cloudflare": fns[0]}
-        if len(fns) > 1:
-            routes.append(("zhipu", fns[1]))
-            known["zhipu"] = fns[1]
+        # 17 Dec: photo ek hi quality route Cloudflare — dusri
+        # koshish bhi usi route ki agli try hai (sequential fake).
+        calls = {"n": 0}
+        def sequential(prompt, seed=42):
+            fn = fns[min(calls["n"], len(fns) - 1)]
+            calls["n"] += 1
+            return fn(prompt, seed=seed)
+        routes = [("cloudflare", sequential),
+                  ("cloudflare", sequential)]
+        known = {"cloudflare": sequential}
         td = tempfile.TemporaryDirectory()
         self.addCleanup(td.cleanup)
         out = os.path.join(td.name, "out.jpg")
@@ -167,7 +172,7 @@ class TestGenerateGateRetry(unittest.TestCase):
             seen.append(prompt)
             return textured()
         route, out = self._run([flat, good])
-        self.assertEqual(route, "zhipu")
+        self.assertEqual(route, "cloudflare")
         self.assertTrue(os.path.exists(out))
         self.assertIn("main subject exactly as described:", seen[0])
         with open(out + ".json") as f:

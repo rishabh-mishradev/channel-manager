@@ -24,7 +24,7 @@ def extract_names(provider, payload):
         for m in payload.get("models") or []:
             if isinstance(m, dict) and isinstance(m.get("name"), str):
                 names.append(m["name"].removeprefix("models/"))
-    elif provider in ("nvidia", "groq"):
+    elif provider in ("nvidia", "groq", "zhipu"):
         for m in payload.get("data") or []:
             if isinstance(m, dict) and isinstance(m.get("id"), str):
                 names.append(m["id"])
@@ -110,25 +110,35 @@ def run(env=None):
 
     cf_wanted = ["@cf/black-forest-labs/flux-2-klein-4b",
                  "@cf/black-forest-labs/flux-1-schnell"]
-    if key("CLOUDFLARE_ACCOUNT_ID") and key("CLOUDFLARE_API_TOKEN"):
+    _cf_token = key("CLOUDFLARE_API_TOKEN")
+    if key("CLOUDFLARE_ACCOUNT_ID") and _cf_token:
         results += _check(
             "cloudflare", cf_wanted,
             "https://api.cloudflare.com/client/v4/accounts/"
             + key("CLOUDFLARE_ACCOUNT_ID")
             + "/ai/models/search?per_page=100",
-            {"Authorization": "Bearer " + key("CLOUDFLARE_API_TOKEN")})
+            {"Authorization": "Bearer " + _cf_token})
     else:
         results += [{"provider": "cloudflare", "model": w,
                      "status": "unverified", "wajah": "key nahi"}
                     for w in cf_wanted]
 
-    # Zhipu ki models-list API pakki nahi — sirf key haal, jhootha
-    # ok/missing nahi bolenge.
-    results.append({
-        "provider": "zhipu", "model": "cogview-3-flash",
-        "status": "unverified",
-        "wajah": "key hai, list API nahi" if key("ZHIPU_API_KEY")
-        else "key nahi — Zhipu photo route band rahega"})
+    # Zhipu photo route nahi hai (17 Dec faisla: photo sirf
+    # Cloudflare) — sirf free vision backup glm-4.6v-flash.
+    # Models-list asal jaanch: key galat/mara model pehle dikhe,
+    # par preflight run kabhi nahi rokta (unverified + wajah).
+    _zhipu_key = key("ZHIPU_API_KEY")
+    if _zhipu_key:
+        results += _check(
+            "zhipu", ["glm-4.6v-flash"],
+            "https://api.z.ai/api/paas/v4/models",
+            {"Authorization": "Bearer " + _zhipu_key})
+    else:
+        results.append({
+            "provider": "zhipu", "model": "glm-4.6v-flash",
+            "status": "unverified",
+            "wajah": "key nahi — Zhipu vision backup band, "
+                     "Gemini/NVIDIA chalenge"})
     return results
 
 
