@@ -583,7 +583,20 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
                 for p in _params.values())
         except (TypeError, ValueError):
             _takes_ids = False
-        t = collect(competitor_ids=_comp_ids) if _takes_ids else collect()
+            _params = {}
+        _takes_cache = "cache" in _params or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD
+            for p in _params.values())
+        _cache = state.setdefault("trends_cache", {}) \
+            if isinstance(state, dict) else None
+        if _takes_ids and _takes_cache:
+            t = collect(competitor_ids=_comp_ids, cache=_cache)
+        elif _takes_ids:
+            t = collect(competitor_ids=_comp_ids)
+        elif _takes_cache:
+            t = collect(cache=_cache)
+        else:
+            t = collect()
         if not isinstance(t, list):
             trends_error = _GENERIC_ERR
             trends = []

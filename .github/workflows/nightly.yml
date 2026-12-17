@@ -96,6 +96,15 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-render.txt
 
+      # Whisper transcript cache cross-run (17 Dec wiring): runner
+      # ephemeral hai, bina actions/cache har run dobara transcription.
+      - uses: actions/cache@v4
+        with:
+          path: .cache/whisper
+          key: whisper-transcripts-${{ github.run_id }}
+          restore-keys: |
+            whisper-transcripts-
+
       # Repo mein pade purane pack/summary stale saboot na banein —
       # MP4 probe aur artifact is run ke hi hone chahiye.
       - name: Purana pack/summary hatao (stale saboot band)
@@ -184,7 +193,7 @@ jobs:
           ACE_ROUTE: "kaggle"
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           ACE_MODEL_DATASET_SLUG: ${{ vars.ACE_MODEL_DATASET_SLUG }}
-          ACE_REQUIRE_MODEL_CACHE: "true"
+          ACE_REQUIRE_MODEL_CACHE: ${{ vars.ACE_MODEL_DATASET_SLUG != '' }}
           ACE_SONGS_PER_NIGHT: "1"
           # Dispatch lyrics: weekly song seed + _run_song dono yahi
           # padhte hain. Schedule par khaali — queued job ke apne
@@ -193,6 +202,7 @@ jobs:
           ACE_TIMEOUT: "420"
           ACE_FALLBACK_TIMEOUT: "180"
           WHISPER_LOCAL_MODEL: "tiny"
+          WHISPER_CACHE_DIR: ${{ github.workspace }}/.cache/whisper
           KAGGLE_POLL_MAX_SECONDS: "2400"
           # Har nightly prompt ka thumbnail: Snap FLUX bg + Pillow
           # text, RamTech/FrameWala brand-rang (AI bg wahan BAN).
@@ -227,9 +237,6 @@ jobs:
           # ek baar Kaggle API token bana kar ye do secret dalo.
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          ACE_MODEL_DATASET_SLUG: ${{ vars.ACE_MODEL_DATASET_SLUG }}
-          ACE_REQUIRE_MODEL_CACHE: "true"
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
@@ -357,12 +364,11 @@ jobs:
           path: |
             output/generation/**/*.mp4
             output/generation/**/*.mp3
-            output/generation/**/*.wav
             output/generation/**/*.jpg
             output/generation/**/*.png
             output/generation/**/*.json
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 7
 
       # ACE-Step saboot gate (16 Dec 2026 fix): asal generation
       # main nightly step karta hai (queued song job, Kaggle pehle
@@ -384,7 +390,7 @@ jobs:
           ACE_ENABLED: "true"
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           ACE_MODEL_DATASET_SLUG: ${{ vars.ACE_MODEL_DATASET_SLUG }}
-          ACE_REQUIRE_MODEL_CACHE: "true"
+          ACE_REQUIRE_MODEL_CACHE: ${{ vars.ACE_MODEL_DATASET_SLUG != '' }}
           ACE_LYRICS: ${{ inputs.lyrics }}
           ACE_TIMEOUT: "420"
           ACE_FALLBACK_TIMEOUT: "180"
@@ -570,7 +576,6 @@ jobs:
           path: |
             ace-out/**/*.mp4
             ace-out/**/*.mp3
-            ace-out/**/*.wav
             ace-out/**/*.json
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 7

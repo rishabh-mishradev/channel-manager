@@ -84,7 +84,7 @@ jobs:
           ACE_ENABLED: "true"
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           ACE_MODEL_DATASET_SLUG: ${{ vars.ACE_MODEL_DATASET_SLUG }}
-          ACE_REQUIRE_MODEL_CACHE: "true"
+          ACE_REQUIRE_MODEL_CACHE: ${{ vars.ACE_MODEL_DATASET_SLUG != '' }}
           ACE_TIMEOUT: "1200"
           ACE_FALLBACK_TIMEOUT: "180"
           ACE_LYRICS: ${{ inputs.lyrics }}

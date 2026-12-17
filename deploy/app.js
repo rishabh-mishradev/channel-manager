@@ -872,6 +872,14 @@ function migrate(d){
  mediaFingerprints:_objs(d.mediaFingerprints),
  effectCooldownLedger:_objs(d.effectCooldownLedger),
  postingLedger:_objs(d.postingLedger),
+ /* Backend keys app save par na udein (17 Dec wiring): trends cache,
+    competitor pool/fresh-skip, quota ledger — warna quota dobara
+    jalega aur cap ginati shuru se hogi. */
+ trends_cache:(d.trends_cache&&typeof d.trends_cache==="object"&&!Array.isArray(d.trends_cache))?d.trends_cache:{},
+ competitors:(d.competitors&&typeof d.competitors==="object"&&!Array.isArray(d.competitors))?d.competitors:{},
+ competitors_status:(d.competitors_status&&typeof d.competitors_status==="object"&&!Array.isArray(d.competitors_status))?d.competitors_status:{},
+ competitors_summary:(d.competitors_summary&&typeof d.competitors_summary==="object"&&!Array.isArray(d.competitors_summary))?d.competitors_summary:null,
+ provider_usage_ledger:(d.provider_usage_ledger&&typeof d.provider_usage_ledger==="object"&&!Array.isArray(d.provider_usage_ledger))?d.provider_usage_ledger:null,
  /* Photo-post novelty hashes (Cycle52 apply, 16 Dec): sirf
     64-hex lowercase, dedupe, cap 1000 — galat entry chup-chaap
     saaf, baaki ledger jaisa hi migrate vyavhaar. */

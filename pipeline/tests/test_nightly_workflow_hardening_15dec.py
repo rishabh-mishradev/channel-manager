@@ -134,7 +134,8 @@ class TestNightlyWorkflowHardening(unittest.TestCase):
                    if s.get("with", {}).get("name") == "ace-song")
         path = ace["with"]["path"]
         self.assertIn("ace-out/**/*.mp3", path)
-        self.assertIn("ace-out/**/*.wav", path)
+        # 17 Dec artifact bloat: WAV artifact band, saboot MP4+MP3+JSON
+        self.assertNotIn("ace-out/**/*.wav", path)
 
     def test_nightly_pack_requires_files(self):
         pack = next(s for s in self.steps
