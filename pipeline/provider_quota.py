@@ -462,3 +462,210 @@ def quota_gate(kind: Any, env: Any) -> Dict[str, Any]:
     if canonical not in _CANONICAL_ROUTES_BY_KIND:
         return {"status": "not_applicable", "route": None}
     return pick_route(canonical, availability_from_env(env))
+
+
+# ---------------------------------------------------------------------------
+# 17 Dec 2026 lane A: usage ledger asal — pehle record_usage ka koi
+# caller hi nahi tha (sirf shadow_evidence), gate sirf env-key dekhta
+# tha. Ab: har kind ka ledger route, roz ka self-imposed free-budget
+# cap (provider ka daava nahi — apna suraksha cap, env se badal sakta
+# hai QUOTA_CAP_<ROUTE>), 90% warning, 100% par route switch ya stop
+# wajah ke saath. Cap override: "0" = exhausted (fail-closed), galat
+# value = default cap (fail-open kabhi nahi).
+# ---------------------------------------------------------------------------
+
+DAILY_CAPS: Dict[str, int] = {
+    "kaggle": 4, "hf_zerogpu": 4,
+    "cloudflare_flux": 25, "zhipu": 25,
+    "groq": 100, "gemini": 100, "nvidia": 100,
+    "local": 40, "edge_tts": 40,
+}
+
+# Ledger kind -> route kram (pehla pasandeeda). reel/template asal
+# mein local render (ffmpeg/Pillow) kharch karte hain; thumbnail/
+# photo_post photo route; script LLM route.
+KIND_LEDGER_ROUTES: Dict[str, tuple] = {
+    "song": ("kaggle", "hf_zerogpu"),
+    "image": ("cloudflare_flux", "zhipu"),
+    "thumbnail": ("cloudflare_flux", "zhipu", "local"),
+    "photo_post": ("cloudflare_flux", "zhipu"),
+    "script": ("groq", "gemini", "nvidia"),
+    "reel": ("local",),
+    "template": ("local",),
+    "voice": ("edge_tts",),
+}
+
+_KIND_LEDGER_ALIASES = {"photo": "image", "tasveer": "image",
+                        "gaana": "song", "audio": "song",
+                        "video": "reel", "short": "reel",
+                        "song_reel": "reel", "thumb": "thumbnail"}
+
+
+def canonical_ledger_kind(kind: Any) -> Optional[str]:
+    if not isinstance(kind, str):
+        return None
+    k = kind.strip().lower()
+    k = _KIND_LEDGER_ALIASES.get(k, k)
+    return k if k in KIND_LEDGER_ROUTES else None
+
+
+def route_cap(route: Any, env: Any = None) -> int:
+    """Route ka roz cap; ajnabee route = 0 (exhausted, fail-closed)."""
+    canonical = _normalize_route(route)
+    if canonical is None:
+        return 0
+    raw = _safe_env_get(env, "QUOTA_CAP_" + canonical.upper())
+    if isinstance(raw, str) and raw.strip().isdigit():
+        return min(int(raw.strip()), _MAX_CAPACITY)
+    if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0:
+        return min(raw, _MAX_CAPACITY)
+    return DAILY_CAPS.get(canonical, 0)
+
+
+def _ledger_used(ledger: Any, route: str) -> Optional[int]:
+    """Used ginati; corrupt value par None (fail-closed signal)."""
+    if not isinstance(ledger, dict) or _ledger_has_variant_keys(ledger):
+        return None
+    value = ledger.get(route, 0)
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        return None
+    return value
+
+
+def usage_status(ledger: Any, env: Any = None) -> Dict[str, Any]:
+    """Har route {used, cap, pct, level ok|warning|exhausted|corrupt}."""
+    out: Dict[str, Any] = {}
+    for route in sorted(DAILY_CAPS):
+        cap = route_cap(route, env)
+        used = _ledger_used(ledger, route)
+        if used is None:
+            out[route] = {"used": None, "cap": cap, "pct": None,
+                          "level": "corrupt"}
+            continue
+        pct = 100 if cap == 0 else min(999, round(used * 100 / cap))
+        level = ("exhausted" if used >= cap
+                 else "warning" if pct >= 90 else "ok")
+        out[route] = {"used": used, "cap": cap, "pct": pct,
+                      "level": level}
+    return out
+
+
+def quota_warnings(ledger: Any, env: Any = None) -> list:
+    """90%+ wale route ki warning list (summary ke liye)."""
+    return [{"route": r, "used": s["used"], "cap": s["cap"],
+             "pct": s["pct"], "level": s["level"],
+             "wajah": (f"{r} free quota {s['pct']}% "
+                       f"({s['used']}/{s['cap']}) — "
+                       + ("100% khatm, route switch/stop"
+                          if s["level"] == "exhausted"
+                          else "90% paar, savdhaan"))}
+            for r, s in usage_status(ledger, env).items()
+            if s["level"] in ("warning", "exhausted")]
+
+
+def gate_with_ledger(kind: Any, env: Any, ledger: Any) -> Dict[str, Any]:
+    """Ledger-aware gate: 100% par switch, sab khatm toh stop wajah.
+
+    Wapas {status ready|WAITING_*|not_applicable, route, wajah?,
+    switched_from?, warning?}. Corrupt ledger = fail-closed WAITING
+    (provider kind par andha kharch kabhi nahi). Env-key availability
+    sirf un route par shart hai jinke key asal mein chahiye
+    (local/edge_tts bina key chalte hain — availability table mein
+    woh fail-closed False hain, isliye yahan alag chhoot)."""
+    canonical_kind = canonical_ledger_kind(kind)
+    if canonical_kind is None:
+        return {"status": "not_applicable", "route": None}
+    wait = _CANONICAL_WAIT_STATE_BY_KIND.get(
+        canonical_kind, _DEFAULT_WAIT_STATE)
+    if canonical_kind == "song":
+        wait = "WAITING_FOR_FREE_GPU"
+    routes = KIND_LEDGER_ROUTES[canonical_kind]
+    if not isinstance(ledger, dict) or _ledger_has_variant_keys(ledger):
+        return {"status": wait, "route": None,
+                "wajah": "usage ledger corrupt — fail-closed intezaar"}
+    available = availability_from_env(env)
+    exhausted, unavailable = [], []
+    for idx, route in enumerate(routes):
+        used = _ledger_used(ledger, route)
+        if used is None:
+            return {"status": wait, "route": None,
+                    "wajah": "usage ledger corrupt — fail-closed intezaar"}
+        cap = route_cap(route, env)
+        if used >= cap:
+            exhausted.append(route)
+            continue
+        if route not in ("local", "edge_tts") \
+                and available.get(route) is not True:
+            unavailable.append(route)
+            continue
+        result: Dict[str, Any] = {"status": _READY_STATUS,
+                                  "route": route}
+        if idx > 0 and exhausted:
+            result["switched_from"] = exhausted[0]
+            result["wajah"] = (f"{exhausted[0]} quota 100% khatm — "
+                               f"{route} par switch")
+        pct = 100 if cap == 0 else round(used * 100 / cap)
+        if pct >= 90:
+            result["warning"] = (f"{route} free quota {pct}% "
+                                 f"({used}/{cap}) — 90% paar")
+        return result
+    if exhausted and not unavailable:
+        return {"status": wait, "route": None,
+                "wajah": ("quota_100: " + ",".join(exhausted)
+                          + " roz cap khatm — intezaar, paid band")}
+    if exhausted:
+        return {"status": wait, "route": None,
+                "wajah": ("quota_100: " + ",".join(exhausted)
+                          + " khatm, baaki route key nahi — intezaar")}
+    return {"status": wait, "route": None,
+            "wajah": "no_route_available"}
+
+
+def record_kind_usage(ledger: Any, kind: Any, env: Any = None,
+                      amount: int = 1) -> Dict[str, Any]:
+    """Kind ka usage asal ledger mein record karo (record_usage caller).
+
+    Route wahi jo gate chunta; gate WAITING ho toh bhi kaam ho chuka
+    hai isliye pehle uplabdh/pasandeeda route par record (ginati sach
+    rahe, cap se upar ja sakta hai — level exhausted dikhega).
+    Kabhi raise nahi; corrupt ledger par error dict, mutation nahi."""
+    canonical_kind = canonical_ledger_kind(kind)
+    if canonical_kind is None:
+        return {"kind": kind, "recorded": False,
+                "wajah": "unknown_kind"}
+    if not isinstance(ledger, dict) or _ledger_has_variant_keys(ledger):
+        return {"kind": canonical_kind, "recorded": False,
+                "wajah": "ledger_corrupt"}
+    decision = gate_with_ledger(canonical_kind, env, ledger)
+    route = decision.get("route") or KIND_LEDGER_ROUTES[canonical_kind][0]
+    try:
+        record_usage(ledger, route, amount)
+    except Exception as exc:  # noqa: BLE001
+        return {"kind": canonical_kind, "recorded": False,
+                "route": route, "wajah": type(exc).__name__}
+    status = usage_status(ledger, env)[route]
+    out = {"kind": canonical_kind, "recorded": True, "route": route,
+           "used": status["used"], "cap": status["cap"],
+           "pct": status["pct"], "level": status["level"]}
+    if status["level"] in ("warning", "exhausted"):
+        out["warning"] = (f"{route} free quota {status['pct']}% "
+                          f"({status['used']}/{status['cap']})")
+    if decision.get("switched_from"):
+        out["switched_from"] = decision["switched_from"]
+    return out
+
+
+def daily_ledger(raw: Any, today: Any) -> Dict[str, Any]:
+    """State wala ledger {date, usage, recorded_ids} aaj ke liye.
+
+    Tarih badli toh usage+recorded_ids reset (roz cap). Corrupt raw
+    par khaali naya (gate ledger dict hi dekhta hai; corrupt usage
+    value gate mein fail-closed pakda jata hai)."""
+    today_s = str(today or "")
+    if isinstance(raw, dict) and raw.get("date") == today_s \
+            and isinstance(raw.get("usage"), dict):
+        ids = raw.get("recorded_ids")
+        return {"date": today_s, "usage": raw["usage"],
+                "recorded_ids": [str(i) for i in ids][-500:]
+                if isinstance(ids, list) else []}
+    return {"date": today_s, "usage": {}, "recorded_ids": []}

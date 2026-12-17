@@ -824,19 +824,38 @@ def ensure_reel_job(state, env, force=False):
     return {"seeded": True, "id": job_id}
 
 
-def _provider_quota_gate(state, env):
-    """Batch26 lane A: quota-aware dispatch gate (sirf image kind).
+def _ist_today():
+    return datetime.datetime.now(
+        datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+    ).date().isoformat()
 
-    Asal code jaanch: song pehle se WAITING_FOR_FREE_GPU par rukta hai
-    aur thumbnail ka brand-rang Pillow raasta bina FLUX ke bhi chalta
-    hai — wahan gate todta. Image ka koi bina-key raasta nahi hai
-    (photo-quality sirf Cloudflare/Zhipu, Pollinations/OVH band);
-    pehle woh 'blocked' hota tha, ab quota/key na ho toh
-    WAITING_FOR_FREE_QUOTA intezaar (quota khatm = intezaar, bill
-    nahi, paid fallback kabhi nahi). WAITING_* auto-requeue band hai
-    (supabase_sync) — resume explicit queued se hoga, har raat quota
-    nahi jalega. Reel/template/song/thumbnail dispatch untouched.
-    Wapas gate faislo ki list (summary ke liye, secret kabhi nahi)."""
+
+def _usage_ledger(state):
+    """State ka roz usage ledger (17 Dec lane A); state mein wapas rakho
+    taaki Supabase upsert se kal tak bache. Tarih badli toh reset."""
+    import provider_quota as _pq
+    ledger = _pq.daily_ledger(state.get("provider_usage_ledger"),
+                               _ist_today())
+    state["provider_usage_ledger"] = ledger
+    return ledger
+
+
+def _provider_quota_gate(state, env):
+    """Quota gate asal (17 Dec lane A): usage ledger + 90/100 niyam.
+
+    Pehle sirf image + env-key tha, usage kabhi record hi nahi hota
+    tha. Ab har queued kind (image/song/reel/script/thumbnail/
+    photo_post/template) ledger cap se jaancha jata hai:
+    - pasandeeda route 100% khatm, doosra bacha -> route switch,
+      wajah decision mein (job chalta rahega);
+    - sab route 100% -> WAITING_* stop, wajah quota_100 job error
+      mein (paid fallback kabhi nahi, posting taale untouched);
+    - 90% paar -> warning decision mein (summary tak jayegi).
+    Env-key na hone par stop sirf image/script ka purana niyam hai
+    (song/thumbnail/reel ke bina-key raaste asal mein hain — unhe
+    key par rokna todta tha); cap par stop sab par hai.
+    Decisions: image/script hamesha, baaki sirf switch/stop/warning
+    par (summary saaf rahe)."""
     decisions = []
     if not isinstance(state, dict):
         return decisions
@@ -844,6 +863,7 @@ def _provider_quota_gate(state, env):
         import provider_quota as _pq
     except Exception:
         return decisions
+    ledger = _usage_ledger(state)
     for container in ("generation_jobs", "posts"):
         items = state.get(container)
         if not isinstance(items, list):
@@ -857,22 +877,78 @@ def _provider_quota_gate(state, env):
                 kind = generation_jobs.job_kind(item)
             except Exception:
                 continue
-            if kind != "image":
+            if _pq.canonical_ledger_kind(kind) is None:
                 continue
-            decision = _pq.quota_gate(kind, env)
+            decision = _pq.gate_with_ledger(kind, env,
+                                             ledger["usage"])
+            wajah = str(decision.get("wajah") or "")
+            cap_stop = wajah.startswith("quota_100") \
+                or "ledger corrupt" in wajah
+            key_stop = kind in ("image", "script") \
+                and decision.get("status") not in (
+                    _pq.READY_STATUS, "not_applicable")
             entry = {"id": str(item.get("id") or ""),
                      "container": container, "kind": kind,
                      "status": decision.get("status"),
                      "route": decision.get("route")}
-            if decision.get("status") not in (
-                    _pq.READY_STATUS, "not_applicable"):
+            if decision.get("switched_from"):
+                entry["switched_from"] = decision["switched_from"]
+                entry["wajah"] = wajah
+            if decision.get("warning"):
+                entry["warning"] = decision["warning"]
+            if cap_stop or key_stop:
                 item["generation_status"] = decision["status"]
                 item["generation_error"] = (
-                    "free photo quota/key nahi — "
-                    f"{decision['status']} intezaar, paid route band")
-                entry["wajah"] = decision.get("wajah")
-            decisions.append(entry)
+                    "free quota khatm/key nahi — "
+                    f"{decision['status']} intezaar, paid route band"
+                    + (f" ({wajah})" if wajah else ""))
+                entry["wajah"] = wajah or decision.get("wajah")
+                decisions.append(entry)
+            elif kind in ("image", "script") \
+                    or entry.get("switched_from") \
+                    or entry.get("warning"):
+                decisions.append(entry)
     return decisions
+
+
+def _record_provider_usage(state, jobs, env):
+    """Done/rendered job ka usage ledger mein record (har kind).
+
+    Dedupe job-id+kind roz ke recorded_ids se (rerun par double
+    ginati nahi). Script usage tab jab job mein script saboot ho.
+    Wapas summary wala dict: status, 90% warnings, recorded list."""
+    import provider_quota as _pq
+    ledger = _usage_ledger(state)
+    recorded = []
+    seen = set(ledger["recorded_ids"])
+    for job in jobs if isinstance(jobs, list) else []:
+        if not isinstance(job, dict):
+            continue
+        if str(job.get("generation_status") or "").lower() \
+                not in ("done", "rendered"):
+            continue
+        try:
+            kind = generation_jobs.job_kind(job)
+        except Exception:
+            kind = None
+        kinds = [kind] if _pq.canonical_ledger_kind(kind) else []
+        script = job.get("script")
+        if isinstance(script, str) and script.strip() \
+                and "script" not in kinds:
+            kinds.append("script")
+        for k in kinds:
+            dedupe = f"{job.get('id') or ''}:{k}"
+            if dedupe in seen:
+                continue
+            seen.add(dedupe)
+            entry = _pq.record_kind_usage(ledger["usage"], k, env)
+            entry["id"] = str(job.get("id") or "")
+            recorded.append(entry)
+    ledger["recorded_ids"] = sorted(seen)[-500:]
+    return {"date": ledger["date"],
+            "status": _pq.usage_status(ledger["usage"], env),
+            "warnings": _pq.quota_warnings(ledger["usage"], env),
+            "recorded": recorded}
 
 
 WAITING_STATUSES = (
@@ -1230,6 +1306,8 @@ def run(env=None, pack=None, client=None, runners=None,
                                             "id": "unknown"}
             for j in jobs]
     summary["generation_jobs"] = _scrub_recursive(jobs)
+    summary["provider_usage"] = _record_provider_usage(
+        state, jobs, env)
     if _env_get(env, "ENSURE_REEL_JOB") == "true" and not any(
             str(j.get("generation_status")) == "done"
             and str(j.get("artifact") or "").endswith(".mp4")
@@ -1249,6 +1327,8 @@ def run(env=None, pack=None, client=None, runners=None,
         jobs = jobs + [j for j in extra
                        if str(j.get("id") or "").startswith("test-reel-")]
         summary["generation_jobs"] = _scrub_recursive(jobs)
+        summary["provider_usage"] = _record_provider_usage(
+            state, jobs, env)
     # WP11: waiting sach summary mein — count + wajah + on_status error
     _waiting_jobs = [j for j in jobs if str(
         j.get("generation_status") or "").lower().startswith("waiting")]
