@@ -616,6 +616,53 @@ def _kaggle_jobs_file(item, payload, out_dir):
         return ""
 
 
+def _song_improvement_from_vocal(voc, attempt=1):
+    """Vocal/alignment fail ki wajah -> agli koshish ka sudhaar.
+
+    Photo regeneration loop jaisa hi: jis line par atka, wahi
+    line agli koshish mein saaf gaane ka nirdesh style mein
+    ghusega. Raw model wajah prompt mein nahi jaati, sirf
+    atki line aur pakka sudhaar jaata hai."""
+    voc = voc if isinstance(voc, dict) else {}
+    failed = []
+    alignment = voc.get("alignment") if isinstance(
+        voc.get("alignment"), dict) else {}
+    for entry in alignment.get("lines") or []:
+        if not isinstance(entry, dict):
+            continue
+        line = entry.get("line") or entry.get("text")
+        matched, total = entry.get("matched"), entry.get("total")
+        if (isinstance(line, str) and line.strip()
+                and isinstance(matched, (int, float))
+                and isinstance(total, (int, float)) and total > 0
+                and matched / total < 2 / 3):
+            failed.append(line.strip())
+    if not failed:
+        reason = str(voc.get("reason") or "")
+        if ":" in reason:
+            cand = reason.split(":", 1)[1].split("|")[0].strip()
+            if cand and len(cand) <= 120:
+                failed.append(cand)
+    addition = ("clear Hindi enunciation, sing every word slowly "
+                "and distinctly, no mumbling")
+    if failed:
+        addition += ("; pay special attention to clearly singing: "
+                     + " / ".join(failed[:2]))
+    return {"failed_lines": failed,
+            "style_addition": addition,
+            "attempt": attempt,
+            "reason": str(voc.get("reason") or "")[:300]}
+
+
+def _song_style_with_improvement(style, improvement):
+    base = str(style or "").strip()
+    addition = ""
+    if isinstance(improvement, dict):
+        addition = str(improvement.get("style_addition") or "").strip()
+    if not addition or addition in base:
+        return base or None
+    return f"{base}, {addition}" if base else addition
+
 def _run_song(item, out_dir, env):
     """Phase5 order: canonical lyrics -> Kaggle primary, configured HF
     Spaces backup only when Kaggle is unavailable -> audio QA once. Vocal/
@@ -655,10 +702,13 @@ def _run_song(item, out_dir, env):
                  record.get("pronunciation_suggestions") or {}})
     _singing = [r.get("singing_text") for r in record.get("lines") or []
                 if isinstance(r, dict) and r.get("singing_text")]
+    _style = _song_style_with_improvement(
+        item.get("style") or item.get("ace_style"),
+        item.get("song_improvement"))
     payload = rf.ace_payload(
         _singing or lines, bpm=item.get("bpm"),
         duration=item.get("duration"),
-        style=item.get("style") or item.get("ace_style"), env=env)
+        style=_style, env=env)
     # Kaggle is primary. Legacy "auto" means Kaggle first; a configured
     # HF Spaces backup is attempted only after Kaggle is unavailable.
     # Explicit direct HF routes remain blocked.
@@ -2150,12 +2200,15 @@ def _run_reel(item, out_dir, env):
             _att = _att + 1 if isinstance(_att, int) and \
                 not isinstance(_att, bool) and _att >= 0 else 1
             job["vocal_attempts"] = _att
+            _imp = _song_improvement_from_vocal(_voc, attempt=_att)
+            job["song_improvement"] = _imp
             if _att >= 3:
                 _blk = _blocked(
                     "gaana 3 baar vocal/lyric jaanch fail — "
                     "dobara banana band, khud sun kar faisla karo: "
                     + str(_voc.get("reason") or "unknown")[:600])
                 _blk["vocal_attempts"] = _att
+                _blk["song_improvement"] = _imp
                 _blk["file"] = audio_path
                 _blk["artifact"] = os.path.basename(audio_path)
                 _blk["vocal_report"] = _voc.get("vocal_report")
@@ -2168,6 +2221,7 @@ def _run_reel(item, out_dir, env):
                 f"banega): "
                 + str(_voc.get("reason") or "unknown")[:900], env)
             wait["vocal_attempts"] = _att
+            wait["song_improvement"] = _imp
             wait["file"] = audio_path
             wait["artifact"] = os.path.basename(audio_path)
             wait["vocal_verified"] = job["vocal_verified"]

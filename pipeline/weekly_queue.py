@@ -76,9 +76,10 @@ FLAG_NAME = "WEEKLY_QUEUE_ENABLED"
 # chhutti). Hafte mein: Snap short 6 (3 shayari + 3 comedy) +
 # song long 1 (+IG short derivative), FrameWala 6, RamTech 6.
 _WEEKLY_TARGETS = {
-    "snap": {"shayari": 3, "comedy": 3, "song_master": 1},
-    "editing": {"reels": 6},
-    "ramtech": {"reels": 6},
+    "snap": {"shayari": 3, "comedy": 3, "song_master": 1,
+             "photo_post": 2},
+    "editing": {"reels": 6, "photo_post": 2},
+    "ramtech": {"reels": 6, "photo_post": 2},
 }
 
 # Din-wise cadence: weekday 0=Somvaar ... 6=Ravivaar. Slot kram se
@@ -90,6 +91,11 @@ _CADENCE_DAYS = {
     ("snap", "song_master"): (5,),
     ("editing", "reels"): (0, 1, 2, 3, 4, 5),
     ("ramtech", "reels"): (0, 1, 2, 3, 4, 5),
+    # Instagram post cadence (18 Dec, Copilot kami): har channel
+    # hafte 2 post, alag-alag din taaki ek din bojh na pade.
+    ("snap", "photo_post"): (1, 4),
+    ("editing", "photo_post"): (2, 5),
+    ("ramtech", "photo_post"): (0, 3),
 }
 _DAY_NAMES = ("somvaar", "mangalvaar", "budhvaar", "guruvaar",
               "shukravaar", "shanivaar", "ravivaar")
@@ -345,6 +351,9 @@ def _classify_item(item):
         else:
             return None
 
+    if generation_kind == "photo_post" or kind == "photo_post":
+        return (channel, "photo_post") if channel in (
+            "snap", "editing", "ramtech") else None
     # --- snap ---
     if channel == "snap":
         if reel_kind == "shayari" or kind == "shayari":
@@ -509,6 +518,9 @@ _SEED_DISPLAY = {
     ("snap", "song_master"): ("SnapBakchod", "gaana"),
     ("editing", "reels"): ("FrameWala", "reels"),
     ("ramtech", "reels"): ("RamTech Labs", "reels"),
+    ("snap", "photo_post"): ("SnapBakchod", "post"),
+    ("editing", "photo_post"): ("FrameWala", "post"),
+    ("ramtech", "photo_post"): ("RamTech Labs", "post"),
 }
 
 # Generation-first (16 Dec): seed ke saath asal rotating topic bhi jaye,
@@ -558,7 +570,52 @@ _SEED_TOPICS = {
         "cafe QR ordering demo", "billing POS demo",
         "chhote business ki website demo", "customer follow-up CRM demo",
         "clinic appointment demo", "guest house booking demo"),
+    ("snap", "photo_post"): (
+        "student life ki chhoti jeet", "dost ke saath chai aur baatein",
+        "purani gali nayi yaad", "exam ke baad ki rahat",
+        "baarish wala din aur khidki", "ghar ki yaad door sheher mein"),
+    ("editing", "photo_post"): (
+        "photo edit pehle aur baad ka farak",
+        "rang sudhaar ki chhoti trick",
+        "raat ki photo saaf karne ka tareeka",
+        "portrait light sudhaar example",
+        "purani photo nayi jaan edit",
+        "mobile photo professional look trick"),
+    ("ramtech", "photo_post"): (
+        "chhote business ke liye QR ordering fayda",
+        "billing software se samay bachat",
+        "website se graahak bharosa",
+        "appointment system clinic ke liye",
+        "customer follow-up bhoolna band",
+        "online booking guest house ke liye"),
 }
+
+# Channel-wise hashtag pool: caption/tags khud bharein, jhootha
+# viral vaada nahi, niche ke asal shabd.
+_CHANNEL_HASHTAGS = {
+    "snap": ("#SnapBakchod", "#shayari", "#studentlife",
+             "#hindi", "#relatable"),
+    "editing": ("#FrameWala", "#photoediting", "#beforeafter",
+                "#mobilephotography", "#editingtips"),
+    "ramtech": ("#RamTechLabs", "#smallbusiness", "#website",
+                "#digitalindia", "#businesstips"),
+}
+
+
+def _auto_metadata(channel, kind, topic):
+    """Title/description/caption/hashtags khud bharo (18 Dec).
+
+    Topic se banta hai, har channel ki bhasha alag. RamTech par
+    concept demo label saaf rahega, jhootha client/price nahi."""
+    tags = list(_CHANNEL_HASHTAGS.get(channel, ()))
+    caption = str(topic)
+    if channel == "ramtech":
+        caption = f"{topic} — concept demo"
+    caption = caption + " " + " ".join(tags)
+    return {"caption": caption,
+            "description": str(topic),
+            "hashtags": tags,
+            "tags": [t.lstrip("#") for t in tags]}
 
 # Rishabh faisla 16 Dec 11:45 IST:
 # FrameWala sirf before/after nahi — Package 1-16 ke vishay + AI photo
@@ -808,6 +865,12 @@ def _generate_job(channel, kind, week_key, date_str, slot,
         generation_kind, reel_kind, kind_field = "reel", "ramtech", "reels"
         job_status = "queued"
         derivatives = []
+    elif kind == "photo_post" and channel in (
+            "snap", "editing", "ramtech"):
+        generation_kind, reel_kind, kind_field = (
+            "photo_post", "photo_post", "photo_post")
+        job_status = "queued"
+        derivatives = []
     else:
         raise ValueError(f"Unknown job kind: {channel}/{kind}")
 
@@ -850,6 +913,17 @@ def _generate_job(channel, kind, week_key, date_str, slot,
                  "visual_source": "concept_demo",
                  "concept_label": "concept demo",
                  "concept_only": True}
+    # Style-profile template family ghume (18 Dec ingest):
+    # har channel apni family, hafta+slot se rotation, fingerprint
+    # no-repeat ledger ke liye job ke saath jayega.
+    try:
+        import style_profiles as _sp
+        _tpl = _sp.pick_template(channel, week_key, slot,
+                                 topic=topic)
+        if _tpl:
+            extra = {**extra, **_tpl}
+    except Exception:
+        pass
     _days = _CADENCE_DAYS.get((channel, kind), (0,))
     _weekday = weekday if isinstance(weekday, int) \
         and not isinstance(weekday, bool) and 0 <= weekday <= 6 \
@@ -868,11 +942,17 @@ def _generate_job(channel, kind, week_key, date_str, slot,
         "reel_kind": reel_kind,
         "kind": kind_field,                      # legacy compatibility
         "requested_at": date_str,                # IST date-string
-        "caption": (f"{topic} — concept demo" if channel == "ramtech"
-                    else str(topic)),
-        "description": str(topic),
-        "destinations": ["youtube", "instagram"],
-        "platform": "youtube",
+        **_auto_metadata(channel, kind, topic),
+        **({"image_prompt": (
+                f"real-life natural photo, {topic}, "
+                "no text, no caption, no watermark, "
+                "anatomically correct hands and face"),
+            "destinations": ["instagram"],
+            "platform": "instagram"}
+           if kind == "photo_post" else
+           {"destinations": ["youtube", "instagram"]}),
+        "platform": ("instagram" if kind == "photo_post"
+                     else "youtube"),
         "week_key": week_key,
         "status": job_status,                    # legacy compatibility
         "generation_status": job_status,
@@ -1096,7 +1176,11 @@ def cadence_summary(state, env=None, now=None):
             "target": len(days),
             "existing": existing.get((channel, kind), 0),
             "days": [_DAY_NAMES[d] for d in days]}
-    total_today = len(today_slots) + (1 if weekday == 5 else 0)
+    _video_slots = [x for x in today_slots
+                    if not x.endswith("/photo_post")]
+    _post_slots = [x for x in today_slots
+                   if x.endswith("/photo_post")]
+    total_today = len(_video_slots) + (1 if weekday == 5 else 0)
     return {
         "status": "ok" if flag_on else "flag_off",
         "flag": FLAG_NAME, "flag_on": flag_on,
@@ -1105,6 +1189,7 @@ def cadence_summary(state, env=None, now=None):
         "week_key": _iso_week_key(ist_now),
         "today_slots": today_slots,
         "today_total_videos": total_today,
+        "today_total_posts": len(_post_slots),
         "today_note": ("Shanivaar: song long + usi se IG short, "
                        "Snap YT short nahi" if weekday == 5 else
                        "Ravivaar: sirf Snap comedy short"

@@ -1,0 +1,382 @@
+{
+  "channel": "FrameWala",
+  "source": "Reels played one by one on Instagram 18 Dec 2026; unopened reels marked played:false with reason, no guessing",
+  "reel_count": 28,
+  "played_count": 26,
+  "reels": [
+    {
+      "url": "https://www.instagram.com/reel/Dg5jznHNp3R/",
+      "played": true,
+      "visual": "Black/dark frame, soft oval vignette, typography is subject",
+      "pacing": "Text pops/fades on lyric, no hard cuts",
+      "transitions_effects": "Word scale/fade, one bright flash-reveal beat",
+      "audio": "Hindi romantic song, text lands on sung words",
+      "hook_text_story": "Large bold white kinetic lyric text centre, word by word",
+      "metadata_emotion": "Romantic lyric; short loop feel",
+      "quality_notes": "Clean, minimal, readable",
+      "system_how_to_generate": "Black canvas + kinetic lyric typography synced to vocal word timings (Whisper), vignette, one flash beat"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DdB1zL9TTW3/",
+      "played": true,
+      "visual": "Landscape 2D animation letterboxed; letter/globe, train window, collage portrait, saree window, planet couple",
+      "pacing": "Slow, each scene holds few seconds",
+      "transitions_effects": "Smooth animated pan, soft scene change, pop-on collage elements",
+      "audio": "Romantic Hindi song/original audio, changes on lyric phrases",
+      "hook_text_story": "Hindi lyric subtitles bottom, phrase by phrase; caption hook",
+      "metadata_emotion": "2D animation/motion design; dreamy romantic",
+      "quality_notes": "Consistent illustrated characters, motif collage",
+      "system_how_to_generate": "Generate consistent-character 2D scenes per lyric line, letterbox, bottom Devanagari subtitles, pop-on motif graphics"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DfR82Mph3OJ/",
+      "played": false,
+      "visual": "Not verified - did not open",
+      "pacing": "Not verified",
+      "transitions_effects": "Not verified",
+      "audio": "Not verified",
+      "hook_text_story": "Not verified",
+      "metadata_emotion": "Profile isn't available (redirect to erenmika31), retried once",
+      "quality_notes": "No guess made",
+      "system_how_to_generate": "Exclude from training until a working link/login view is available"
+    },
+    {
+      "url": "https://www.instagram.com/reel/De9hYrzyciC/",
+      "played": false,
+      "visual": "Not verified - did not open",
+      "pacing": "Not verified",
+      "transitions_effects": "Not verified",
+      "audio": "Not verified",
+      "hook_text_story": "Not verified",
+      "metadata_emotion": "Age-restricted, login required; not logged in",
+      "quality_notes": "No guess made",
+      "system_how_to_generate": "Exclude until viewed with an 18+ logged-in account"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DdwJSE9pH62/",
+      "played": true,
+      "visual": "Warm vintage-grain faceless couple illustrations",
+      "pacing": "Slow dreamy, holds several seconds",
+      "transitions_effects": "Soft dissolves/double-exposure morphs, gentle zoom",
+      "audio": "Soft romantic Hindi song, text timed to words",
+      "hook_text_story": "Mixed Roman+Devanagari lyric typography upper frame, word fade",
+      "metadata_emotion": "Send-to-someone romantic; shareable",
+      "quality_notes": "Faceless = privacy-safe, consistent style",
+      "system_how_to_generate": "Faceless couple illustrations per line, vintage grain, in-frame mixed-script lyric text, dissolve morphs"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DeWjP2aI5I5/",
+      "played": true,
+      "visual": "Landscape animation letterboxed; eyes close-up, anime boy+sunflower, sunflower sky, girl in field",
+      "pacing": "Slow dreamy holds",
+      "transitions_effects": "Soft animated movement",
+      "audio": "Romantic Hindi song/original audio",
+      "hook_text_story": "Caption-led hook IMAGINATION PART 2; no prominent in-frame text",
+      "metadata_emotion": "Dreamy romantic wistful; sunflower motif",
+      "quality_notes": "Recurring motif ties scenes",
+      "system_how_to_generate": "Motif-led animation series: one recurring object across scenes, letterbox, slow holds"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DgowP76R2Uc/",
+      "played": true,
+      "visual": "Vertical sketchbook spread, pencil eye painting, stickers floating",
+      "pacing": "One held composition, very slow",
+      "transitions_effects": "Floating/parallax sticker movement, no cuts",
+      "audio": "Soft song/original audio",
+      "hook_text_story": "Hook is finished eye artwork + caption",
+      "metadata_emotion": "Calm intimate aesthetic loop",
+      "quality_notes": "Static art held by subtle motion",
+      "system_how_to_generate": "Single hero artwork + parallax sticker layer + slow zoom; loop"
+    },
+    {
+      "url": "https://www.instagram.com/reel/Df1q5drBb9d/",
+      "played": true,
+      "visual": "Square poster motion graphic on black, illustrated eyes/bindi, mehndi hands panels",
+      "pacing": "Typography-driven, punchier, beat changes",
+      "transitions_effects": "Layout/word changes on lyric beats, black end frame",
+      "audio": "Traditional playful Hindi song",
+      "hook_text_story": "Huge stacked solid+outline typography is hook, word/phrase sync",
+      "metadata_emotion": "Playful flirty festive; ~15s",
+      "quality_notes": "Text as main visual",
+      "system_how_to_generate": "Poster typography engine: stacked solid/outline words on beat, motif panels, black end card"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DeMuWx9T6ac/",
+      "played": true,
+      "visual": "Vertical pastel couple illustration, blushing girl",
+      "pacing": "Slow holds, gentle changes",
+      "transitions_effects": "Handwritten text builds over image",
+      "audio": "Soft romantic Hindi song",
+      "hook_text_story": "Handwritten Roman lyric text phrase by phrase",
+      "metadata_emotion": "Tender dreamy romance; ~14s",
+      "quality_notes": "Soft pastel palette consistent",
+      "system_how_to_generate": "Pastel illustration + handwritten lyric build synced to vocal"
+    },
+    {
+      "url": "https://www.instagram.com/reel/Dg1l387TH6S/",
+      "played": true,
+      "visual": "Landscape real video letterboxed, hand holding flower to camera",
+      "pacing": "Short loop, minimal editing",
+      "transitions_effects": "Flower colour variant cuts, fixed composition/text",
+      "audio": "Original audio/music",
+      "hook_text_story": "Fixed text Flower for y[flower]u - flower replaces letter o",
+      "metadata_emotion": "Sweet wholesome send-to-someone loop",
+      "quality_notes": "One gimmick, instantly readable",
+      "system_how_to_generate": "Real clip + typographic gimmick where object replaces a letter; colour-variant loop cuts"
+    },
+    {
+      "url": "https://www.instagram.com/reel/De7AqUQi-yQ/",
+      "played": true,
+      "visual": "Landscape royal palace animation letterboxed, jharokha romance",
+      "pacing": "Very slow cinematic holds",
+      "transitions_effects": "Soft scene change man->woman window",
+      "audio": "Slow romantic Sufi song, vocal carries beat",
+      "hook_text_story": "No in-frame text; caption+classic song+palace imagery hook",
+      "metadata_emotion": "Royal nostalgic longing; ~15s",
+      "quality_notes": "Rich warm architecture, diya lights",
+      "system_how_to_generate": "Palace/heritage illustrated scenes, slow holds, classic-song mood, caption hook"
+    },
+    {
+      "url": "https://www.instagram.com/reel/Ddr1FoNIthf/",
+      "played": true,
+      "visual": "Landscape 2D animation letterboxed, globe, letter, collage portrait sunflower/heart/evil-eye",
+      "pacing": "Slow holds few seconds",
+      "transitions_effects": "Smooth motion design, pop-on collage",
+      "audio": "Romantic Hindi song/original audio",
+      "hook_text_story": "Caption IMAGINATION PART 1",
+      "metadata_emotion": "Dreamy imaginative romantic",
+      "quality_notes": "Inspired-by credit in caption; motif overlap with DdB1zL9TTW3",
+      "system_how_to_generate": "Same motif-animation family, vary motif/character/scene order to avoid copy"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DfggXbsvVRm/",
+      "played": true,
+      "visual": "AI cinematic footage rotated sideways, house/bicycle/woman, saturated film colour",
+      "pacing": "Continuous camera/morphing, no hard cuts",
+      "transitions_effects": "Sideways orientation gimmick, morph transitions",
+      "audio": "Punjabi pop song",
+      "hook_text_story": "Hook is AI spectacle + sideways format; no text",
+      "metadata_emotion": "Glossy dreamy AI showcase; caption says Seedance AI",
+      "quality_notes": "AI-generated labelled",
+      "system_how_to_generate": "AI video clips rotated sideways to fill 9:16, morph joins; label AI content"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DZ4cxorpt0r/",
+      "played": true,
+      "visual": "Real wedding footage sideways, bride/groom, lift with sparklers",
+      "pacing": "Slow-motion emotional holds",
+      "transitions_effects": "Sideways full-frame, smooth movement",
+      "audio": "Soft romantic wedding song",
+      "hook_text_story": "Caption whole point; no in-frame text",
+      "metadata_emotion": "Emotional celebratory wedding",
+      "quality_notes": "Real footage, pyro moment payoff",
+      "system_how_to_generate": "Wedding highlight: sideways landscape, slow-mo emotional peaks, sparkler payoff"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DZ-EWW1tRL6/",
+      "played": true,
+      "visual": "Landscape wedding letterboxed, havan close-up, phere garlands petals",
+      "pacing": "Slow emotional ritual highlights, gentle cuts",
+      "transitions_effects": "Cut fire close-up -> couple",
+      "audio": "Original audio/wedding song",
+      "hook_text_story": "Fixed yellow bottom text: This is what winning in life looks like",
+      "metadata_emotion": "Sacred tearful-happy wholesome",
+      "quality_notes": "Persistent hook line across scenes",
+      "system_how_to_generate": "Ritual close-up hook + fixed yellow hook line + couple payoff"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DZkMQVvhRr8/",
+      "played": true,
+      "visual": "Dark moody orange/teal sideways wedding, silhouette bokeh, baraat lamps",
+      "pacing": "Cinematic slow holds",
+      "transitions_effects": "Gentle cuts couple->celebration",
+      "audio": "Festive wedding song",
+      "hook_text_story": "Caption quiet glances to loud celebration; no in-frame text",
+      "metadata_emotion": "Grand warm celebratory",
+      "quality_notes": "Strong grade identity",
+      "system_how_to_generate": "Moody orange/teal grade preset, silhouette+bokeh opening, celebration build"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DSL9sh0DVEH/",
+      "played": true,
+      "visual": "Sideways bride close-ups fairy bokeh, split/mirrored bride, red-lit frame",
+      "pacing": "Trend-edit, faster, beat cuts",
+      "transitions_effects": "Split-screen, colour-shift on beat",
+      "audio": "Trending phonk beat drives cuts",
+      "hook_text_story": "Trend audio + bride glamour hook; no text",
+      "metadata_emotion": "Glamorous high-energy trend",
+      "quality_notes": "Beauty/filtered look, template feel",
+      "system_how_to_generate": "Trend template: split/mirror + colour shift on phonk beat; rotate trend audio"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DTnEligE44r/",
+      "played": true,
+      "visual": "Sideways wedding, strip/slit reveal B&W+colour, grand stage pyro",
+      "pacing": "Effect-led then slow grand holds",
+      "transitions_effects": "Vertical strip/slit transition",
+      "audio": "Original audio/music",
+      "hook_text_story": "Caption turn your phone; format instruction hook",
+      "metadata_emotion": "Grand fiery showpiece",
+      "quality_notes": "Caption confirms sideways intentional",
+      "system_how_to_generate": "Strip/slit reveal transition recipe + stage pyro payoff + turn-phone caption"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DTsiszoicbG/",
+      "played": true,
+      "visual": "Sideways wedding teaser, picture-in-picture inset over red curtain, aerial venue",
+      "pacing": "Teaser build inset->aerial scale",
+      "transitions_effects": "Inset-window and mask transitions",
+      "audio": "Cinematic instrumental",
+      "hook_text_story": "Grand Wedding Teaser positioning; scale hook",
+      "metadata_emotion": "Grand cinematic anticipatory",
+      "quality_notes": "More edited than highlight",
+      "system_how_to_generate": "Teaser recipe: inset window, mask reveal, aerial scale build, instrumental"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DGauE7WvQwq/",
+      "played": true,
+      "visual": "Sideways haldi, bride yellow floral jewellery, marigold decor",
+      "pacing": "Joyful highlight smooth cuts",
+      "transitions_effects": "Smooth cuts between ritual moments",
+      "audio": "Original audio/music",
+      "hook_text_story": "Caption names bride/event; bright palette hook",
+      "metadata_emotion": "Sunny joyful familial",
+      "quality_notes": "Saturated yellow identity",
+      "system_how_to_generate": "Haldi colour-identity edit: saturated yellow, family ritual moments"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DePd4TvT-ZO/",
+      "played": true,
+      "visual": "Landscape haldi letterboxed, inset over blurred bg, bride yellow/red",
+      "pacing": "Slow portrait holds",
+      "transitions_effects": "Inset-frame transitions",
+      "audio": "Punjabi song",
+      "hook_text_story": "Caption Glow of Haldi Grace of Bride",
+      "metadata_emotion": "Radiant traditional graceful; AI content marked",
+      "quality_notes": "Inset framing premium feel",
+      "system_how_to_generate": "Inset-over-blur framing recipe for portrait footage"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DZMUoC2ybDC/",
+      "played": true,
+      "visual": "Vertical birthday template photo collage strip, then black letter reveal",
+      "pacing": "Template beat cuts",
+      "transitions_effects": "Collage fill -> black typewriter letter build",
+      "audio": "High-energy Bollywood dance track",
+      "hook_text_story": "Reusable template + tag your bestie + code caption",
+      "metadata_emotion": "Fun celebratory shareable template",
+      "quality_notes": "Template sold via caption/code",
+      "system_how_to_generate": "Photo-slot template engine: collage slots, black typewriter reveal, comment-code CTA"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DSz61x3DGXn/",
+      "played": true,
+      "visual": "Dark gold romantic birthday collage, couple photo",
+      "pacing": "Slow holds/dissolves",
+      "transitions_effects": "Soft template transitions",
+      "audio": "Slow romantic Hindi song",
+      "hook_text_story": "Gold HAPPY BIRTHDAY in-frame + caption",
+      "metadata_emotion": "Romantic intimate premium dark-gold",
+      "quality_notes": "Premium palette",
+      "system_how_to_generate": "Dark-gold template variant, dissolve photo slots, gold serif text"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DbOGhVMCTqz/",
+      "played": true,
+      "visual": "Black cutout collage two girls, mirror selfie heart overlays",
+      "pacing": "Medium template cuts on song",
+      "transitions_effects": "Cutout collage -> photo, heart stickers",
+      "audio": "Romantic Bollywood song",
+      "hook_text_story": "Happy Birthday text hook; template for sisters/besties",
+      "metadata_emotion": "Cute affectionate bestie",
+      "quality_notes": "Cutout style distinct",
+      "system_how_to_generate": "Cutout collage template with sticker overlays, occasion variants"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DQOIB18EfJ6/",
+      "played": true,
+      "visual": "Film stacked group photos festive outfits, sliding photo over black",
+      "pacing": "Photo-template, groove cuts",
+      "transitions_effects": "Stacked frames, sliding reveal",
+      "audio": "Upbeat Bollywood track",
+      "hook_text_story": "Comment DIWALI for template caption hook",
+      "metadata_emotion": "Festive nostalgic friend-group",
+      "quality_notes": "Comment-keyword template CTA",
+      "system_how_to_generate": "Stacked film-frame template + sliding reveal + comment keyword CTA"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DYKkUkhsfp5/",
+      "played": true,
+      "visual": "Wedding afterparty B&W crowd -> colour dance floor",
+      "pacing": "Energetic party cuts",
+      "transitions_effects": "B&W-to-colour switch key device",
+      "audio": "Bollywood party track",
+      "hook_text_story": "Script madness text + caption Afterparty madness",
+      "metadata_emotion": "Wild joyful high-energy",
+      "quality_notes": "B&W/colour contrast",
+      "system_how_to_generate": "Party recap: B&W build, colour drop on beat, script word overlay"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DcXsD62xymF/",
+      "played": true,
+      "visual": "Sideways wedding entry, floral structure night, purple tunnel, sparklers",
+      "pacing": "Grand-entry build decor->entry",
+      "transitions_effects": "Smooth cinematic movement, sideways fill",
+      "audio": "Instrumental, rhythm carries build",
+      "hook_text_story": "Caption A Grand Entrance Begins",
+      "metadata_emotion": "Grand dramatic anticipatory",
+      "quality_notes": "Entry reveal structure",
+      "system_how_to_generate": "Entry build recipe: decor anticipation -> reveal, instrumental riser"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DbS_TeEpLCT/",
+      "played": true,
+      "visual": "Vertical club party, B&W crowd, red dance floor, neon signage, haze",
+      "pacing": "Fast party cuts on beat",
+      "transitions_effects": "B&W-to-red colour shifts",
+      "audio": "Club track repetitive vocal hook",
+      "hook_text_story": "Crowd scale + red neon identity hook",
+      "metadata_emotion": "Euphoric FOMO event recap",
+      "quality_notes": "Strong colour identity red",
+      "system_how_to_generate": "Event recap: fast beat cuts, single-colour identity, crowd scale proof"
+    }
+  ],
+  "master_template_family": [
+    {
+      "family": "lyric-kinetic-type",
+      "rules": "black/dark canvas, bold word-by-word lyric text on vocal, vignette, one flash beat"
+    },
+    {
+      "family": "2d-animation-lyric",
+      "rules": "consistent illustrated characters, letterbox, per-line scenes, bottom Devanagari subtitles, motif pop-ons"
+    },
+    {
+      "family": "faceless-illustration",
+      "rules": "vintage grain faceless couple, in-frame mixed-script lyric text, dissolve morphs"
+    },
+    {
+      "family": "wedding-cinematic",
+      "rules": "sideways landscape or letterbox, slow emotional holds, grade identity, ritual/entry/payoff structure"
+    },
+    {
+      "family": "photo-template",
+      "rules": "photo slots collage/cutout/stack, occasion text, comment-keyword template CTA"
+    },
+    {
+      "family": "party-event-recap",
+      "rules": "fast beat cuts, B&W-to-colour drop, single colour identity, crowd scale"
+    }
+  ],
+  "no_repeat_rules": {
+    "effect_cooldown_reels": "50-60: same effect/transition not reused before 50-60 uploaded reels on that channel",
+    "fingerprint": "hash(category+hook_type+effect+transition+palette+subject+typography+audio_type); identical fingerprint never repeats",
+    "novelty_gate": "new reel must differ from last 60 in at least 3 of: category, hook, effect, palette, subject, typography",
+    "hook_line": "exact hook line never repeats",
+    "learning": "analytics favour winning families but cooldown/fingerprint rules override"
+  },
+  "system_notes": [
+    "Real wedding/party footage intake needed; templates and lyric families are generatable now",
+    "Character consistency gate for animation families",
+    "Duration/BPM analyser needed for exact beat sync"
+  ]
+}

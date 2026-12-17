@@ -181,12 +181,14 @@ class CadenceTest(unittest.TestCase):
         return wq.compute_weekly_plan({}, env=self.ENV, now=dt)
 
     def test_har_din_exact_cadence(self):
-        # Som(14) Mangal(15) Budh(16) Guru(17) Shukra(18): roz 3
+        # Som-Shukra: roz 3 video + 1 photo_post = 4 job
+        # (18 Dec post cadence)
         for day in (14, 15, 16, 17, 18):
-            self.assertEqual(len(self.plan_on(day)), 3, day)
+            self.assertEqual(len(self.plan_on(day)), 4, day)
         sat = self.plan_on(19)
         kinds = sorted((j["channel"], j["kind"]) for j in sat)
-        self.assertEqual(kinds, [("editing", "reels"),
+        self.assertEqual(kinds, [("editing", "photo_post"),
+                                 ("editing", "reels"),
                                  ("ramtech", "reels"),
                                  ("snap", "song_master")])
         song = [j for j in sat if j["kind"] == "song_master"][0]

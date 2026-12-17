@@ -34,7 +34,7 @@ def plan(now=NOW):
 class WeeklySeedContentTests(unittest.TestCase):
     def test_every_seed_has_nonempty_script_and_title(self):
         jobs = plan()
-        self.assertEqual(len(jobs), 3)  # din-wise: Mangalvaar ke 3
+        self.assertEqual(len(jobs), 4)  # Mangal: 3 video + 1 post
         for job in jobs:
             self.assertTrue(job["title"].strip(), job["id"])
             self.assertTrue(job["script"].strip(), job["id"])
@@ -74,7 +74,7 @@ class WeeklySeedContentTests(unittest.TestCase):
     def test_deterministic_and_idempotent_apply(self):
         self.assertEqual(plan(), plan())
         state = {"posts": [], "generation_jobs": []}
-        self.assertEqual(w.apply_weekly_plan(state, ENV, NOW), 3)
+        self.assertEqual(w.apply_weekly_plan(state, ENV, NOW), 4)
         snapshot = [dict(p) for p in state["posts"]]
         self.assertEqual(w.apply_weekly_plan(state, ENV, NOW), 0)
         self.assertEqual(state["posts"], snapshot)

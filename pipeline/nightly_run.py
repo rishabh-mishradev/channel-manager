@@ -1430,6 +1430,30 @@ def run(env=None, pack=None, client=None, runners=None,
         summary["competitors"] = _ce.update_competitors(state, env=env)
     except Exception as e:  # noqa: BLE001
         summary["competitors"] = {"error": type(e).__name__}
+    # Analytics ingestion + seekhne wala loop (18 Dec, Copilot
+    # kami): pehle analytics_api/learning bane the par nightly
+    # unhe bulata hi nahi tha. Ab asal data pull hokar posts par
+    # lagega aur directives state mein jayenge. Fail ho toh run
+    # nahi rukega, wajah summary mein saaf dikhegi. Nakli number
+    # kabhi nahi — token na ho toh khaali rows, directives khaali.
+    try:
+        import analytics_api as _ana
+        import analytics_learning as _learn
+        _pulled = _ana.pull_all_channels(
+            days=14, posts=state.get("posts"))
+        _applied = _ana.apply_metrics_to_posts(
+            state, _pulled.get("metrics_by_post_id") or {})
+        _directives = _learn.learning_directives(state.get("posts"))
+        state["learningDirectives"] = _directives
+        summary["analytics"] = {
+            "rows": len(_pulled.get("rows") or []),
+            "metrics_applied": _applied,
+            "directives": _directives.get("directives") or [],
+            "claim_allowed": _directives.get("claim_allowed") is True,
+            "publishing_permission": False}
+    except Exception as e:  # noqa: BLE001
+        summary["analytics"] = {"error": type(e).__name__,
+                                "publishing_permission": False}
     try:
         summary["song_reel_seed"] = ensure_song_reel_job(state, env)
     except Exception as e:  # noqa: BLE001

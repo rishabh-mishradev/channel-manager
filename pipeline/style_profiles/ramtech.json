@@ -1,0 +1,215 @@
+{
+  "channel": "RamTech",
+  "source": "Reels played one by one on Instagram 18 Dec 2026; unopened reels marked played:false with reason, no guessing",
+  "reel_count": 14,
+  "played_count": 14,
+  "reels": [
+    {
+      "url": "https://www.instagram.com/reel/DGv6eCdCdxG/",
+      "played": true,
+      "visual": "Black-gold premium agency, phone/website mockups services type",
+      "pacing": "Fast text/mockup cuts on beats",
+      "transitions_effects": "Beat cuts",
+      "audio": "Trending music no dialogue",
+      "hook_text_story": "NEED A WEBSITE frame one; CTA build dream website + DM",
+      "metadata_emotion": "Premium salesy short loop",
+      "quality_notes": "Strong first-frame question",
+      "system_how_to_generate": "Premium mockup promo: question hook, beat cuts, DM CTA"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DPljFZaEYks/",
+      "played": true,
+      "visual": "Hi we are codedale collage team/services build list",
+      "pacing": "Collage pop-ins list build loop",
+      "transitions_effects": "Pop-in list",
+      "audio": "Upbeat music",
+      "hook_text_story": "Identity intro hook weak pain; link-in-bio CTA",
+      "metadata_emotion": "Friendly agency intro loop",
+      "quality_notes": "Weak hook lesson",
+      "system_how_to_generate": "Avoid pure identity intro; add pain first"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DRPG7BpkUAc/",
+      "played": true,
+      "visual": "Vertical services list highlight moving",
+      "pacing": "Scrolling highlight one service at a time",
+      "transitions_effects": "Highlight list animation",
+      "audio": "Music-led",
+      "hook_text_story": "Services menu no pain; DM CTA caption",
+      "metadata_emotion": "Clean catalogue loop",
+      "quality_notes": "Catalogue not hook",
+      "system_how_to_generate": "Services list only as body after pain hook, never opener"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DWBgUPhEfUz/",
+      "played": true,
+      "visual": "Floating premium website mockups dark bg",
+      "pacing": "Smooth float/zoom transitions",
+      "transitions_effects": "Mockup float zoom",
+      "audio": "Music-led",
+      "hook_text_story": "Portfolio visual hook; comment website free consultation CTA",
+      "metadata_emotion": "Premium portfolio loop",
+      "quality_notes": "Keyword CTA strong",
+      "system_how_to_generate": "Floating mockup showcase + comment-keyword free consultation"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DeWyBRTS6wO/",
+      "played": true,
+      "visual": "Black kinetic Hindi/English typography minimal",
+      "pacing": "Word pops synced voiceover",
+      "transitions_effects": "Kinetic text pops",
+      "audio": "Hindi voiceover",
+      "hook_text_story": "Website se customer nahi aate jaal metaphor; comment PATA NAHI",
+      "metadata_emotion": "Provocative educational ~15s",
+      "quality_notes": "Best pain hook in set",
+      "system_how_to_generate": "Pain-first kinetic text: false belief, metaphor, curiosity keyword CTA"
+    },
+    {
+      "url": "https://www.instagram.com/reel/Df6Bz4ZE8Lt/",
+      "played": true,
+      "visual": "Talking head price comparison overlays",
+      "pacing": "Direct camera cuts price emphasis",
+      "transitions_effects": "Number emphasis cuts",
+      "audio": "Hindi/English spoken",
+      "hook_text_story": "15k vs 1.5 lakh 10x contrast; comment QUOTE",
+      "metadata_emotion": "Transparent value ~12s",
+      "quality_notes": "Price contrast hook",
+      "system_how_to_generate": "Price-contrast explainer with honest RamTech pricing, QUOTE keyword"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DfbfRw2heyu/",
+      "played": true,
+      "visual": "Creator/text explainer numbered differences",
+      "pacing": "Listicle one farak per cut",
+      "transitions_effects": "Numbered cuts",
+      "audio": "Spoken Hindi explainer",
+      "hook_text_story": "Sasti website mehngi padti; comment WEBSITE free check",
+      "metadata_emotion": "Educational fear-of-loss ~12s",
+      "quality_notes": "Lead magnet free check",
+      "system_how_to_generate": "Cheap-vs-right listicle + free-check keyword CTA"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DfpRGpHgNnE/",
+      "played": true,
+      "visual": "Clinic website mockups build progress",
+      "pacing": "Series build-in-public reveals",
+      "transitions_effects": "Mockup reveals",
+      "audio": "Music/voiceover",
+      "hook_text_story": "Day 13 series + clinic niche; follow CTA weak lead",
+      "metadata_emotion": "Build-in-public niche proof ~12s",
+      "quality_notes": "Series continuity",
+      "system_how_to_generate": "Niche build series using real RamTech demos, add keyword CTA"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DgCRzUASS8u/",
+      "played": true,
+      "visual": "Creator CRM/WhatsApp/Sheet workflow graphics",
+      "pacing": "Fast problem-stack cuts",
+      "transitions_effects": "Stack cuts",
+      "audio": "Clear Hindi voiceover manual work list",
+      "hook_text_story": "Manual copy-paste pain; comment SYNC automation",
+      "metadata_emotion": "Frustrated ops pain ~15s",
+      "quality_notes": "Strongest automation angle",
+      "system_how_to_generate": "Automation pain-stack: list manual steps fast, system hal, SYNC-type keyword"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DgEnrQGMQio/",
+      "played": true,
+      "visual": "Logo/services intro animation",
+      "pacing": "Logo reveal services list",
+      "transitions_effects": "Reveal",
+      "audio": "Corporate music",
+      "hook_text_story": "Brand intro weakest hook generic connect CTA",
+      "metadata_emotion": "Corporate generic loop",
+      "quality_notes": "Negative example",
+      "system_how_to_generate": "Do not generate brand-intro reels"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DgPk3TIhY5g/",
+      "played": true,
+      "visual": "School website mockups admission flow graphics",
+      "pacing": "Problem->automation flow cuts",
+      "transitions_effects": "Flow cuts",
+      "audio": "Hindi/English voiceover/music",
+      "hook_text_story": "School admissions niche; comment AUTO",
+      "metadata_emotion": "Niche practical ~12s",
+      "quality_notes": "Occupation niche works",
+      "system_how_to_generate": "Occupation niche problem-flow + keyword CTA; rotate occupations"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DgQE5V6t-Cs/",
+      "played": true,
+      "visual": "Food product website swipe flavour change",
+      "pacing": "Swipe gesture reveal colour transitions",
+      "transitions_effects": "Swipe reveal",
+      "audio": "Trending music",
+      "hook_text_story": "Interactive swipe hook; comment PROMPT",
+      "metadata_emotion": "Playful visual-first loop",
+      "quality_notes": "Gesture as hook",
+      "system_how_to_generate": "Interactive gesture demo of a real feature + keyword CTA"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DgofU0ESGz7/",
+      "played": true,
+      "visual": "Laptop curd/dairy website product visuals",
+      "pacing": "Mockup zoom/reveal cuts",
+      "transitions_effects": "Zoom reveal",
+      "audio": "Music-led",
+      "hook_text_story": "Niche curd website; comment Curd prompt",
+      "metadata_emotion": "Niche prompt-bait loop",
+      "quality_notes": "Specific keyword high intent",
+      "system_how_to_generate": "Hyper-niche product site demo + exact keyword CTA; no false claims"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DgwJ3NqSr18/",
+      "played": true,
+      "visual": "Red saree website desktop+mobile mockups UI/backend labels",
+      "pacing": "Mockup showcase label pop-ins beat",
+      "transitions_effects": "Label pop-ins",
+      "audio": "Trending phonk track",
+      "hook_text_story": "Comment repo for files + DM paid projects dual CTA; 7.6k comments evidence",
+      "metadata_emotion": "Gen-Z portfolio flex loop",
+      "quality_notes": "Strongest CTA evidence",
+      "system_how_to_generate": "Portfolio flex + lead-magnet keyword + DM sales CTA dual"
+    }
+  ],
+  "master_template_family": [
+    {
+      "family": "pain-kinetic-text",
+      "rules": "black bg Hindi kinetic type, false-belief pain hook, metaphor, curiosity keyword CTA"
+    },
+    {
+      "family": "price-truth",
+      "rules": "price contrast or cheap-becomes-expensive listicle, honest pricing, QUOTE/WEBSITE keyword"
+    },
+    {
+      "family": "automation-pain-stack",
+      "rules": "fast manual-step stack, system solution reveal, SYNC/AUTO keyword"
+    },
+    {
+      "family": "niche-build-proof",
+      "rules": "one occupation niche, real demo mockups labelled concept if not real, build series continuity"
+    },
+    {
+      "family": "portfolio-flex",
+      "rules": "floating/desktop+mobile mockups, label pop-ins on beat, lead-magnet keyword + DM CTA"
+    },
+    {
+      "family": "interactive-demo",
+      "rules": "swipe/gesture feature reveal, colour transition, keyword CTA"
+    }
+  ],
+  "no_repeat_rules": {
+    "effect_cooldown_reels": "50-60: same effect/transition not reused before 50-60 uploaded reels on that channel",
+    "fingerprint": "hash(category+hook_type+effect+transition+palette+subject+typography+audio_type); identical fingerprint never repeats",
+    "novelty_gate": "new reel must differ from last 60 in at least 3 of: category, hook, effect, palette, subject, typography",
+    "hook_line": "exact hook line never repeats",
+    "learning": "analytics favour winning families but cooldown/fingerprint rules override"
+  },
+  "system_notes": [
+    "Members program is NOT on demo site: never claim it until built",
+    "Demos are for site visitors, do not repost demo videos; generate unique problem-solution reels",
+    "Every strong reel: single-word comment keyword CTA tied to free check/prompt/files/consultation, DM second step",
+    "6 reels/week; occupation rotation with fingerprint cooldown"
+  ]
+}

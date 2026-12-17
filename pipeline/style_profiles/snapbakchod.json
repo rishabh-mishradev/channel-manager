@@ -1,0 +1,287 @@
+{
+  "channel": "SnapBakchod",
+  "source": "Reels played one by one on Instagram 18 Dec 2026; unopened reels marked played:false with reason, no guessing",
+  "reel_count": 19,
+  "played_count": 19,
+  "reels": [
+    {
+      "url": "https://www.instagram.com/reel/DWjOu2zEayH/",
+      "played": true,
+      "visual": "Anime illustration boy on bed -> girl face/jhumka close-up",
+      "pacing": "Two-beat setup hold -> reveal cut/zoom",
+      "transitions_effects": "Cut/zoom punchline reveal",
+      "audio": "Soft romantic female song, drop on reveal",
+      "hook_text_story": "Text zero interest in girls -> But that one girl contradiction",
+      "metadata_emotion": "Soft romantic tag-that-person short loop",
+      "quality_notes": "Exception relatability",
+      "system_how_to_generate": "Contradiction hook: claim text, exception reveal frame, romantic drop"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DQ0iqg6kxMy/",
+      "played": true,
+      "visual": "2D cartoon student laptop, praying to EXAM figure, B&W notes",
+      "pacing": "Quick cartoon cuts procrastination arc",
+      "transitions_effects": "Colour->B&W reality shift",
+      "audio": "Hindi comedy dialogue",
+      "hook_text_story": "Text chalo ab kaam start karte he, exam procrastination",
+      "metadata_emotion": "Exam stress student relatability ~12s",
+      "quality_notes": "Instant first-frame recognition",
+      "system_how_to_generate": "Student situation cartoon: declaration, absurd prayer, notes reality"
+    },
+    {
+      "url": "https://www.instagram.com/reel/C6p_2j3ymqk/",
+      "played": true,
+      "visual": "Live meme man glasses on phone awkward expression",
+      "pacing": "One held reaction scene loop",
+      "transitions_effects": "Performance/audio repetition, no edit trick",
+      "audio": "Repeated Hello fake-network gag audio",
+      "hook_text_story": "Text mom force talk to relative; punch fake network",
+      "metadata_emotion": "Awkward family relatability, works muted",
+      "quality_notes": "Text+expression tell joke muted",
+      "system_how_to_generate": "Situation text + reaction performance + repeated gag audio loop"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DVgTOikkgA9/",
+      "played": true,
+      "visual": "2D animated street interview mic, expressive face",
+      "pacing": "Single-scene dialogue build pause reversal",
+      "transitions_effects": "No fancy transitions",
+      "audio": "Clear Hindi one-liner, voice timing is beat",
+      "hook_text_story": "Tension reversal wordplay quotable line",
+      "metadata_emotion": "Stressed self-laugh quotable 8-12s",
+      "quality_notes": "One-liner status shareable",
+      "system_how_to_generate": "One-liner engine: setup, pause, reversal wordplay, cartoon speaker"
+    },
+    {
+      "url": "https://www.instagram.com/reel/Dg2GWTqyjgM/",
+      "played": true,
+      "visual": "2D cartoon boy wedding plate bright colours",
+      "pacing": "Cartoon scene cuts expression-led",
+      "transitions_effects": "Simple animation cuts",
+      "audio": "Hindi comedy dialogue",
+      "hook_text_story": "Text dusro ki shadi full enjoy guest mindset",
+      "metadata_emotion": "Carefree foodie wedding-guest ~12s",
+      "quality_notes": "Caption repeats hook",
+      "system_how_to_generate": "Guest-mindset situation cartoon with hook text repeated in caption"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DewhbdLy5_Y/",
+      "played": true,
+      "visual": "2D cartoon siblings phone calls alternating shots",
+      "pacing": "Dialogue ping-pong reaction cuts",
+      "transitions_effects": "Reaction timing cuts",
+      "audio": "Hindi sibling dialogue",
+      "hook_text_story": "Fixed tag your sister text; brother pre-empts money ask",
+      "metadata_emotion": "Sibling teasing tag-share ~14s",
+      "quality_notes": "Tag mechanic in-frame",
+      "system_how_to_generate": "Relation dialogue: pre-empted ask punch + in-frame tag prompt"
+    },
+    {
+      "url": "https://www.instagram.com/reel/Df68spjTWwQ/",
+      "played": true,
+      "visual": "2D cartoon mother serving guests child watching",
+      "pacing": "Cartoon cuts nostalgic slow-medium",
+      "transitions_effects": "Expression-led cuts",
+      "audio": "Soft romantic song under memory gag",
+      "hook_text_story": "Innocent mom when I was kid; party food hidden",
+      "metadata_emotion": "Nostalgic family comedy ~10s",
+      "quality_notes": "Childhood recognition",
+      "system_how_to_generate": "Childhood memory cartoon + nostalgic song + recognition text"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DgsbuuggfmF/",
+      "played": true,
+      "visual": "2D cartoon groom own wedding eyes to woman in red, bride beside",
+      "pacing": "Dialogue/reaction cuts",
+      "transitions_effects": "Reaction correction cut",
+      "audio": "Hindi dialogue punch correction",
+      "hook_text_story": "Caption shaadi apni nazar laal wali par misdirection",
+      "metadata_emotion": "Cheeky wedding relatability ~10s",
+      "quality_notes": "Misdirection+correction",
+      "system_how_to_generate": "Misdirection setup, third-character correction punch"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DgFW6YXN1c6/",
+      "played": true,
+      "visual": "2D cartoon school kids powder trick classroom",
+      "pacing": "Memory montage soft cuts",
+      "transitions_effects": "Montage cuts",
+      "audio": "Nostalgic Hindi song",
+      "hook_text_story": "School Memories shared rituals hook",
+      "metadata_emotion": "Nostalgic school warmth ~10s",
+      "quality_notes": "Shared-era recognition",
+      "system_how_to_generate": "School memory montage of recognisable rituals + nostalgia song"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DeG1JeMtCBk/",
+      "played": true,
+      "visual": "Chibi anime girl exaggerated laughing faces emoji overlays",
+      "pacing": "Expression-change reaction cuts",
+      "transitions_effects": "Reaction meme pacing",
+      "audio": "Original audio unclear dialogue",
+      "hook_text_story": "Exaggerated reaction itself hook, no clear text",
+      "metadata_emotion": "Silly cute reaction-shareable ~12s",
+      "quality_notes": "Pure reaction format",
+      "system_how_to_generate": "Chibi reaction loop with emoji overlays; use sparingly, low story"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DQjOZ51k07W/",
+      "played": true,
+      "visual": "2D cartoon student head on desk sad study",
+      "pacing": "Slow held sad frames minimal cuts",
+      "transitions_effects": "Mood-led holds",
+      "audio": "Sad Hindi song fragment",
+      "hook_text_story": "Bad day talk to someone -> Talk to who introvert punch",
+      "metadata_emotion": "Lonely introvert sad-funny ~10s",
+      "quality_notes": "Advice reversal",
+      "system_how_to_generate": "Sad setup text, empty-answer punch, held frame"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DGzFlrpSEqe/",
+      "played": true,
+      "visual": "Small inset rounded clip smiling child black bg",
+      "pacing": "Single inset loop beat-led",
+      "transitions_effects": "Black-frame moments",
+      "audio": "High-energy track vs lazy visual",
+      "hook_text_story": "Caption padhai ek nasha irony mismatch",
+      "metadata_emotion": "Ironic student meme ~10s",
+      "quality_notes": "Caption-visual mismatch joke",
+      "system_how_to_generate": "Inset meme format: ironic caption over opposite-energy clip"
+    },
+    {
+      "url": "https://www.instagram.com/reel/Dd8CKYAz5VG/",
+      "played": true,
+      "visual": "2D cartoon friends phone reel-sharing",
+      "pacing": "Dialogue cuts conversational",
+      "transitions_effects": "Friend dialogue cuts",
+      "audio": "Hindi dialogue reel = proof of life",
+      "hook_text_story": "Friend stops sending reels; send reel if alive punch",
+      "metadata_emotion": "Friendship FOMO send-to-friend ~10s",
+      "quality_notes": "Distribution built into joke",
+      "system_how_to_generate": "Meta friendship joke that itself gets forwarded"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DIgzSlLyvI-/",
+      "played": true,
+      "visual": "Toddler clips fever patch sad expressions Hindi text",
+      "pacing": "Short reaction cuts text overlays",
+      "transitions_effects": "Meme pacing cuts",
+      "audio": "Original audio garbled",
+      "hook_text_story": "Dark philosophy dukh kabhi khatam nahi chill karo over toddler",
+      "metadata_emotion": "Dark humour cute-sad ~10s",
+      "quality_notes": "Innocent visual vs bleak text contrast",
+      "system_how_to_generate": "Contrast meme: cute visual + bleak one-line philosophy"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DCGaRRQhQbb/",
+      "played": true,
+      "visual": "Mushaira stage poet podium mics dark stage audience, Devanagari subtitle strip bottom",
+      "pacing": "Slow stage holds sher pauses",
+      "transitions_effects": "Poet -> audience reaction",
+      "audio": "Live mushaira recitation",
+      "hook_text_story": "Caption sher line hook; subtitle readable muted",
+      "metadata_emotion": "Dignified poetic mushaira ~14s",
+      "quality_notes": "Real delivery grammar",
+      "system_how_to_generate": "Shayari: stage-style delivery, Devanagari subtitle strip, pause, audience reaction cut; system voice must match delivery not flat TTS"
+    },
+    {
+      "url": "https://www.instagram.com/reel/DBxxf5ZhJX5/",
+      "played": true,
+      "visual": "Senior poet spoken-salon podium side profile dual mics, dim audience, subtitle strip, watermark",
+      "pacing": "Slow recitation, audience cut after sher lands",
+      "transitions_effects": "Reaction cut on landing",
+      "audio": "Clear recitation life-advice sher",
+      "hook_text_story": "Drop expectations sher; caption repeats first line",
+      "metadata_emotion": "Reflective sad-wise quotable ~14s",
+      "quality_notes": "Caption = strongest line",
+      "system_how_to_generate": "Shayari recipe above + caption repeats hook line + category hashtags"
+    },
+    {
+      "url": "https://www.youtube.com/shorts/4pRBjs8JQ7g",
+      "played": true,
+      "visual": "Creator talking straight to camera, Snapchat-style filter: enlarged eyes + two pink bows, plain wall background, Hindi captions burned at top of frame",
+      "pacing": "Single continuous take, no scene cuts; pacing from rant build, facial expressions, caption phrase changes",
+      "transitions_effects": "None; filter face itself is the visual effect, captions change phrase by phrase",
+      "audio": "Hindi spoken rant, no music/SFX identified; voice timing is the beat",
+      "hook_text_story": "Title=hook question: ye filter kisne banaya hai; punchline AI ne, AI sab le rahi hai - meta-comedy about AI filters using an AI-looking filter",
+      "metadata_emotion": "~12s loop, 3 likes, 0 comments shown, views not shown on Shorts screen (rechecked 18 Dec 2026); bewildered mock-despair AI-anxiety comedy",
+      "quality_notes": "Absurd filter face in frame one is the scroll-stop attempt; engagement too small to rank topics - no performance conclusion",
+      "system_how_to_generate": "Filter-rant: creator single take with signature filter, top Hindi captions, title as hook question, complaint->escalation->punchline on current AI/tech frustration"
+    },
+    {
+      "url": "https://www.youtube.com/shorts/gJwYqowEXMg",
+      "played": true,
+      "visual": "Creator talking straight to camera, Snapchat-style filter: enlarged eyes + two pink bows, plain wall background, Hindi captions burned at top of frame",
+      "pacing": "Single continuous take, no scene cuts; pacing from rant build, facial expressions, caption phrase changes",
+      "transitions_effects": "None; filter face itself is the visual effect, captions change phrase by phrase",
+      "audio": "Hindi spoken rant, no music/SFX identified; voice timing is the beat",
+      "hook_text_story": "Title=hook claim: website in 2 minutes; story gap between AI hype and real prompting/building time, his never finishes",
+      "metadata_emotion": "~15s rant, 2 likes, 0 comments shown, views not shown on Shorts screen (rechecked 18 Dec 2026); frustrated sarcastic developer relatability",
+      "quality_notes": "AI/developer pain topic, directly relatable to developers/freelancers; engagement too small to rank topics - no performance conclusion",
+      "system_how_to_generate": "Filter-rant on AI hype vs reality pain developers feel; escalating frustration, profanity-light rant, title repeats hook claim for search"
+    },
+    {
+      "url": "https://www.youtube.com/shorts/rdhK2G25-SU",
+      "played": true,
+      "visual": "Creator talking straight to camera, Snapchat-style filter: enlarged eyes + two pink bows, plain wall background, Hindi captions burned at top of frame",
+      "pacing": "Single continuous take, no scene cuts; pacing from rant build, facial expressions, caption phrase changes",
+      "transitions_effects": "None; filter face itself is the visual effect, captions change phrase by phrase",
+      "audio": "Hindi spoken rant, no music/SFX identified; voice timing is the beat",
+      "hook_text_story": "Title=hook direct question: ladkiya bhul kyu ja rahi hai hame; one-sided romantic complaint played through cute filter contrast",
+      "metadata_emotion": "Short rant loop, 3 likes, 1 comment shown, views not shown on Shorts screen (rechecked 18 Dec 2026); pleading lovesick self-mockery",
+      "quality_notes": "Generic romantic complaint; engagement too small to rank topics - no performance conclusion",
+      "system_how_to_generate": "Romantic complaint filter-rant only with sharp specific twist; topic preference unproven until owner analytics are read"
+    }
+  ],
+  "master_template_family": [
+    {
+      "family": "relatable-cartoon-dialogue",
+      "rules": "2D cartoon, situation text first frame, dialogue ping-pong, one reversal punch, tag prompt in-frame"
+    },
+    {
+      "family": "one-liner-reversal",
+      "rules": "single speaker, setup-pause-reversal wordplay, quotable line"
+    },
+    {
+      "family": "contradiction-reveal",
+      "rules": "claim text then exception reveal frame with song drop"
+    },
+    {
+      "family": "contrast-meme",
+      "rules": "cute/inset visual vs bleak or ironic caption text"
+    },
+    {
+      "family": "shayari-mushaira",
+      "rules": "stage delivery grammar, Devanagari subtitle strip, sher pause, audience reaction, caption repeats hook line; every 2 days"
+    },
+    {
+      "family": "song-long",
+      "rules": "weekly long song YouTube only from Rishabh lyrics; best-line short Instagram only"
+    },
+    {
+      "best_topics": "UNPROVEN: 3 own Shorts checked 18 Dec 2026 show only 2-3 likes each and views not shown; do not rank AI/developer vs romantic topics until owner analytics (views/retention) are read",
+      "variation_axes": [
+        "topic_frustration",
+        "hook_question_or_claim",
+        "rant_escalation_beats",
+        "caption_phrasing",
+        "shirt_background"
+      ],
+      "family": "filter-rant",
+      "rules": "Signature Snapchat filter (big eyes + pink bows) creator single-take rant, Hindi captions at top, title=hook question/claim, complaint->escalation->punchline, zero set/editing cost"
+    }
+  ],
+  "no_repeat_rules": {
+    "effect_cooldown_reels": "50-60: same effect/transition not reused before 50-60 uploaded reels on that channel",
+    "fingerprint": "hash(category+hook_type+effect+transition+palette+subject+typography+audio_type); identical fingerprint never repeats",
+    "novelty_gate": "new reel must differ from last 60 in at least 3 of: category, hook, effect, palette, subject, typography",
+    "hook_line": "exact hook line never repeats",
+    "learning": "analytics favour winning families but cooldown/fingerprint rules override"
+  },
+  "system_notes": [
+    "Shayari voice delivery is the blocker: flat TTS fails, need expressive delivery",
+    "1000 relatable capacity via relation x situation x reversal x format combinations with fingerprint gate",
+    "Cadence: shayari every 2 days, relatable comedy other days, 1 long song/week",
+    "Filter-rant correction (18 Dec 2026 recheck): teeno own Shorts par sirf 3/2/3 likes, 0/0/1 comments, views screen par nahi dikhe. Purani badi-likes wali 'AI-dard romantic se zyada chala' seekh GALAT thi, hata di gayi. Topic ranking sirf owner analytics (views, retention, shares) se hogi, andaze se nahi."
+  ]
+}

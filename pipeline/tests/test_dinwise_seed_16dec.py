@@ -30,20 +30,22 @@ def now_on(day):
 class TestDinWiseSeed(unittest.TestCase):
     def test_har_din_sirf_aaj_ka_slot(self):
         expected = {
+            # 18 Dec post cadence: har channel hafte 2 photo_post
+            # (snap Mangal/Shukra, editing Budh/Shani, ramtech Som/Guru)
             14: [("snap", "shayari"), ("editing", "reels"),
-                 ("ramtech", "reels")],
-            15: [("snap", "comedy"), ("editing", "reels"),
-                 ("ramtech", "reels")],
+                 ("ramtech", "reels"), ("ramtech", "photo_post")],
+            15: [("snap", "comedy"), ("snap", "photo_post"),
+                 ("editing", "reels"), ("ramtech", "reels")],
             16: [("snap", "shayari"), ("editing", "reels"),
-                 ("ramtech", "reels")],
+                 ("editing", "photo_post"), ("ramtech", "reels")],
             17: [("snap", "comedy"), ("editing", "reels"),
-                 ("ramtech", "reels")],
-            18: [("snap", "shayari"), ("editing", "reels"),
-                 ("ramtech", "reels")],
+                 ("ramtech", "reels"), ("ramtech", "photo_post")],
+            18: [("snap", "shayari"), ("snap", "photo_post"),
+                 ("editing", "reels"), ("ramtech", "reels")],
             # Shanivaar: song master (long+IG short) + 2 short,
-            # Snap YouTube short NAHI.
+            # Snap YouTube short NAHI. Editing post bhi usi din.
             19: [("snap", "song_master"), ("editing", "reels"),
-                 ("ramtech", "reels")],
+                 ("editing", "photo_post"), ("ramtech", "reels")],
             # Ravivaar: sirf Snap short.
             20: [("snap", "comedy")],
         }
@@ -65,9 +67,11 @@ class TestDinWiseSeed(unittest.TestCase):
                          ["song_long_yt", "song_teaser_ig"])
         self.assertEqual(song["derivatives"],
                          ["song_teaser_ig", "song_long_yt"])
-        # 3 job = 4 video (song master se 2 output)
+        # 3 video job = 4 video (song master se 2 output);
+        # photo_post video nahi, alag ginati.
         videos = sum(len(p.get("outputs") or [1])
-                     for p in state["posts"])
+                     for p in state["posts"]
+                     if p["kind"] != "photo_post")
         self.assertEqual(videos, 4)
 
     def test_poora_hafta_roz_apply_kul_hisaab(self):
@@ -80,7 +84,9 @@ class TestDinWiseSeed(unittest.TestCase):
         self.assertEqual(counts, Counter({
             ("snap", "shayari"): 3, ("snap", "comedy"): 3,
             ("snap", "song_master"): 1, ("editing", "reels"): 6,
-            ("ramtech", "reels"): 6}))
+            ("ramtech", "reels"): 6, ("snap", "photo_post"): 2,
+            ("editing", "photo_post"): 2,
+            ("ramtech", "photo_post"): 2}))
         topics = [p["topic"] for p in state["posts"]]
         self.assertEqual(len(set(topics)), len(topics))
 
@@ -102,11 +108,13 @@ class TestDinWiseSeed(unittest.TestCase):
                 for slot in range(target):
                     state["posts"].append(w._generate_job(
                         channel, kind, "2026-W51", "2026-12-14", slot))
-        # Budhvaar apply: sirf Budhvaar ke 3 queued rahenge.
+        # Budhvaar apply: sirf Budhvaar ke 4 queued rahenge
+        # (3 reel + editing photo_post).
         w.apply_weekly_plan(state, ENV, now_on(16))
         queued = [p["id"] for p in state["posts"]
                   if p["generation_status"] == "queued"]
         self.assertEqual(sorted(queued), [
+            "editing-photo_post-2026-W51-0",
             "editing-reels-2026-W51-2", "ramtech-reels-2026-W51-2",
             "snap-shayari-2026-W51-1"])
         # Guruvaar: park kiye Guruvaar wale wapas queued, Budh ke park.
@@ -114,7 +122,9 @@ class TestDinWiseSeed(unittest.TestCase):
         queued = [p["id"] for p in state["posts"]
                   if p["generation_status"] == "queued"]
         self.assertEqual(sorted(queued), [
-            "editing-reels-2026-W51-3", "ramtech-reels-2026-W51-3",
+            "editing-reels-2026-W51-3",
+            "ramtech-photo_post-2026-W51-1",
+            "ramtech-reels-2026-W51-3",
             "snap-comedy-2026-W51-1"])
 
     def test_manual_job_park_nahi_hota(self):
