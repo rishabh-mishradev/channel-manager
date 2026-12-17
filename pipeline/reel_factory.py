@@ -3347,13 +3347,13 @@ def _vision_call(req, opener):
     raise ValueError("vision response bytes/dict nahi")
 
 
-def _gemini_review_one(img_b64, line, kind, env, opener):
+def _gemini_review_one(img_b64, line, kind, env, opener, model=None):
     """(verdict|None, wajah) — wajah khaali sirf safalta par."""
     key = env.get("GEMINI_API_KEY")
     if not isinstance(key, str) or not key.strip() \
             or "\n" in key or "\r" in key:
         return None, "GEMINI_API_KEY env mein nahi"
-    model = env.get("GEMINI_MODEL") or "gemini-2.5-flash"
+    model = model or env.get("GEMINI_MODEL") or "gemini-2.5-flash"
     if not isinstance(model, str) \
             or not _GEMINI_MODEL_RE.match(model.strip()):
         return None, "GEMINI_MODEL galat hai"
@@ -3363,7 +3363,11 @@ def _gemini_review_one(img_b64, line, kind, env, opener):
             {"inlineData": {"mimeType": "image/jpeg", "data": img_b64}},
         ]}],
         "generationConfig": {"temperature": 0,
-                             "responseMimeType": "application/json"},
+                             "responseMimeType": "application/json",
+                             # Thinking model soch mein token kha kar
+                             # JSON aadha chhod sakta hai (nightly
+                             # #39 parse-fail jad) — review seedha hai.
+                             "thinkingConfig": {"thinkingBudget": 0}},
     }).encode()
     req = urllib.request.Request(
         "https://generativelanguage.googleapis.com/v1beta/models/"
@@ -3385,7 +3389,7 @@ def _gemini_review_one(img_b64, line, kind, env, opener):
     return verdict, ""
 
 
-def _nvidia_review_one(img_b64, line, kind, env, opener):
+def _nvidia_review_one(img_b64, line, kind, env, opener, model=None):
     """NVIDIA Nemotron VL (OpenAI-compatible chat, image_url data
     URI). Wahi channel-manager NVIDIA_API_KEY jo nightly env mein
     hai; model NVIDIA_VISION_MODEL se badla ja sakta hai."""
@@ -3393,7 +3397,7 @@ def _nvidia_review_one(img_b64, line, kind, env, opener):
     if not isinstance(key, str) or not key.strip() \
             or "\n" in key or "\r" in key:
         return None, "NVIDIA_API_KEY env mein nahi"
-    model = env.get("NVIDIA_VISION_MODEL") or _NVIDIA_VISION_MODEL
+    model = model or env.get("NVIDIA_VISION_MODEL") or _NVIDIA_VISION_MODEL
     if not isinstance(model, str) \
             or not _NVIDIA_MODEL_RE.match(model.strip()):
         return None, "NVIDIA_VISION_MODEL galat hai"
@@ -3407,7 +3411,10 @@ def _nvidia_review_one(img_b64, line, kind, env, opener):
         "temperature": 0,
         # VL reasoning model hai — 512 par soch mein hi token khatm
         # hokar JSON aadha reh sakta hai.
-        "max_tokens": 2048,
+        "max_tokens": 4096,
+        # Reasoning band: verdict JSON chahiye, lambi soch nahi —
+        # soch content khaali chhod deti thi (parse-fail jad).
+        "chat_template_kwargs": {"enable_thinking": False},
     }).encode()
     req = urllib.request.Request(
         "https://integrate.api.nvidia.com/v1/chat/completions",
@@ -3416,7 +3423,11 @@ def _nvidia_review_one(img_b64, line, kind, env, opener):
                  "Authorization": "Bearer " + key.strip()})
     try:
         data = _vision_call(req, opener)
-        content = data["choices"][0]["message"]["content"]
+        _msg = data["choices"][0]["message"]
+        content = _msg.get("content")
+        if not (isinstance(content, str) and content.strip()) and \
+                not isinstance(content, list):
+            content = _msg.get("reasoning_content") or content
         if isinstance(content, list):
             content = "\n".join(
                 p["text"] for p in content
@@ -3440,12 +3451,22 @@ def _vision_review_one_detailed(img, line, kind, env, opener,
     except Exception:
         return None, "image thumbnail/review-key bana nahi"
     wajahs = []
-    for route, fn in (("gemini", _gemini_review_one),
-                      ("nvidia", _nvidia_review_one)):
+    # Route chain (nightly #39: dono pehle route fail = chaaron
+    # line missing, poora gaana blocked). Ab chaar route: Gemini
+    # Flash -> NVIDIA Nemotron VL -> NVIDIA Llama Vision (wahi
+    # key, alag model) -> Gemini Flash-Lite (alag quota pool).
+    for route, fn, _model in (
+            ("gemini", _gemini_review_one, None),
+            ("nvidia", _nvidia_review_one, None),
+            ("nvidia-llama-vision", _nvidia_review_one,
+             "meta/llama-3.2-90b-vision-instruct"),
+            ("gemini-lite", _gemini_review_one,
+             "gemini-2.5-flash-lite")):
         if dead_routes is not None and route in dead_routes:
             wajahs.append(f"{route} pehle hi fail (quota/auth) — skip")
             continue
-        verdict, wajah = fn(img_b64, line, kind, env, opener)
+        verdict, wajah = fn(img_b64, line, kind, env, opener,
+                            model=_model)
         if verdict is not None:
             return {"image_sha256": review_key, "route": route,
                     **verdict}, ""
@@ -3489,7 +3510,7 @@ def produce_visual_reviews_detailed(bg_images, lines, kind, env=None,
             img, line, kind, env, opener, dead_routes=dead_routes)
         if review is None:
             return None, f"line {i}: {wajah}"
-        reviews.append({"line_id": i, **review})
+        reviews.append({"line_id": i, "line": line, **review})
     return reviews, ""
 
 
@@ -3502,29 +3523,86 @@ def produce_visual_reviews(bg_images, lines, kind, env=None, opener=None):
 
 
 def ensure_visual_reviews(job, bg_images, lines, env=None, opener=None):
-    """job mein review na hon toh producer se bharo; True = bhare gaye.
+    """job mein review na hon toh producer se bharo; True = poore.
 
-    Pehle se diye gaye review (sahi ya galat) kabhi overwrite nahi
-    hote — galat review gate par hi fail hoga, chup-chaap sudhaar
-    nahi. Producer fail ho toh job["visual_review_error"] mein saaf
-    wajah rehti hai aur gate 'exact-image visual review missing'
-    ke saath woh wajah bhi bolega (fail-closed barkarar)."""
+    Nightly #39 jad do hisso mein thi: (1) producer all-or-
+    nothing tha — ek line fail toh bane hue review bhi fenk
+    diye jate the, har attempt quota dobara jalti thi; (2)
+    attempt-2 mein nayi photo par purana (stale) review chipka
+    rehta tha, producer chalta hi nahi tha. Ab: exact-image se
+    bandha sahi review kabhi overwrite nahi hota, stale/galat
+    review badal jata hai, bane hue partial review bachte hain
+    aur sirf missing line dobara try hoti hai. Gate fail-
+    closed barkarar — nakli review kabhi nahi banta."""
     if not isinstance(job, dict):
         return False
     if job.get("kind") == "ramtech":
         job.pop("visual_review_error", None)
         return False
+    kind = job.get("kind")
+    if kind not in _VISUAL_REVIEW_KINDS or \
+            not isinstance(bg_images, list) or \
+            not isinstance(lines, list) or \
+            len(bg_images) != len(lines) or not bg_images:
+        job["visual_review_error"] = (
+            f"kind {kind!r} / bg_images-lines count par visual "
+            "review nahi chalega")[:400]
+        return False
+    env_d = _env_dict(env)
+    if env_d.get("REEL_FACTORY_NO_NET") == "1":
+        job["visual_review_error"] = (
+            "REEL_FACTORY_NO_NET=1 — vision review band hai")
+        return False
+    kept = {}
     existing = job.get("visual_reviews")
-    if existing is not None and existing != []:
-        return False
-    reviews, wajah = produce_visual_reviews_detailed(
-        bg_images, lines, job.get("kind"), env=env, opener=opener)
-    if reviews is None:
-        job["visual_review_error"] = _scrub_secrets(wajah)[:400]
-        return False
-    job["visual_reviews"] = reviews
-    job.pop("visual_review_error", None)
-    return True
+    if isinstance(existing, list):
+        for review in existing:
+            if not isinstance(review, dict):
+                continue
+            lid = review.get("line_id")
+            if not isinstance(lid, int) or isinstance(lid, bool) \
+                    or not (0 <= lid < len(bg_images)) \
+                    or lid in kept:
+                continue
+            try:
+                key = photo_review_key(bg_images[lid])
+            except Exception:
+                continue
+            # Photo wahi, lyric badla toh purana review stale
+            # hai (Mercury audit) — review line se bhi bandha.
+            # Legacy review (line field hi nahi) ek baar bachta
+            # hai aur line stamp lag jata hai, taaki agla lyric
+            # badlav pakda jaye; exact-image bandhan waisa hi.
+            if review.get("image_sha256") == key and \
+                    review.get("line") in (None, lines[lid]) and all(
+                    isinstance(review.get(f), bool) for f in
+                    ("subject_match", "photorealistic", "detail_ok")) \
+                    and review.get("face_status") in _FACE_STATUSES:
+                kept[lid] = {**review, "line": lines[lid]}
+    wajahs = []
+    dead_routes = set()
+    for i, (img, line) in enumerate(zip(bg_images, lines)):
+        if i in kept:
+            continue
+        if not isinstance(line, str) or not line.strip():
+            wajahs.append(f"line {i}: line khaali hai")
+            continue
+        review, wajah = _vision_review_one_detailed(
+            img, line, kind, env_d, opener, dead_routes=dead_routes)
+        if review is None:
+            wajahs.append(f"line {i}: {wajah}")
+        else:
+            kept[i] = {"line_id": i, "line": line, **review}
+    if kept:
+        job["visual_reviews"] = [kept[i] for i in sorted(kept)]
+    else:
+        job.pop("visual_reviews", None)
+    if len(kept) == len(bg_images):
+        job.pop("visual_review_error", None)
+        return True
+    job["visual_review_error"] = _scrub_secrets(
+        "; ".join(wajahs) or "visual review adhoora")[:400]
+    return False
 
 
 def _photo_manifest_problems(photo_manifest, lines):

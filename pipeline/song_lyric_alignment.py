@@ -287,6 +287,7 @@ def align_reference_lyrics(
         start_ptr = max(ptr, line_last_obs.get(display_text, -1) + 1)
         p = start_ptr
         line_hits = []
+        token_assign = {}
         missing_in_line = False
         missing_count = 0
         missing_tokens = []
@@ -342,6 +343,22 @@ def align_reference_lyrics(
                 _ti += 1
                 continue
             line_hits.extend(range(found, found + _consume_obs))
+            # Nightly #39 jad: producer observed shabdon ki list
+            # deta tha, render gate har expected shabd ki timing
+            # maangta tha — missing/jude shabd par ginati alag
+            # hokar ALIGNED gaana bhi gate par girta tha. Ab har
+            # expected token ki apni timing bandhti hai: jude
+            # observed ka samay do token mein bantta hai, tute
+            # observed ka samay judta hai.
+            _os = clean_words[found]["start"]
+            _oe = clean_words[found + _consume_obs - 1]["end"]
+            _conf = clean_words[found].get("confidence")
+            if _consume_tok == 2:
+                _mid = (_os + _oe) / 2.0
+                token_assign[_ti] = (_os, _mid, True, _conf)
+                token_assign[_ti + 1] = (_mid, _oe, True, _conf)
+            else:
+                token_assign[_ti] = (_os, _oe, True, _conf)
             p = found + _consume_obs
             _ti += _consume_tok
 
@@ -386,15 +403,46 @@ def align_reference_lyrics(
         # Line span check
         if end - start > _MAX_LINE_SPAN_SECONDS:
             problems.append(f"line {idx} span exceeds {_MAX_LINE_SPAN_SECONDS}s")
+        # Missing token ko jhoothi timing nahi: pichhle mile
+        # shabd ke ant aur agle mile shabd ke shuru ke beech
+        # bandha hua antar (kinare par shunya-antar), matched
+        # =False saaf. Verified ka faisla 2/3 mile-shabd niyam
+        # hi karta hai, ye antar saboot nahi banta.
+        _display_tokens = display_text.split()
         assigned_words = []
-        for j in line_hits:
-            w = clean_words[j]
+        for _i, _tok in enumerate(tokens):
+            if _i in token_assign:
+                _ws, _we, _matched, _conf = token_assign[_i]
+            else:
+                _prev_end = max(
+                    (token_assign[k][1] for k in token_assign
+                     if k < _i), default=start)
+                _next_start = min(
+                    (token_assign[k][0] for k in token_assign
+                     if k > _i), default=end)
+                # Lagataar missing shabd ek hi antar na lein —
+                # bandha antar unke beech barabar baanto, kram
+                # bana rahe (Mercury audit point).
+                _run = [k for k in range(len(tokens))
+                        if k not in token_assign
+                        and max((token_assign[j][1] for j in token_assign
+                                 if j < k), default=start) == _prev_end
+                        and min((token_assign[j][0] for j in token_assign
+                                 if j > k), default=end) == _next_start]
+                _span = max(_prev_end, _next_start) - _prev_end
+                _pos = _run.index(_i) if _i in _run else 0
+                _ws = _prev_end + _span * _pos / max(1, len(_run))
+                _we = _prev_end + _span * (_pos + 1) / max(1, len(_run))
+                _matched, _conf = False, None
             assigned_words.append(
                 {
-                    "display_word": w["word"],
-                    "start": w["start"],
-                    "end": w["end"],
-                    "confidence": w.get("confidence"),  # carry through
+                    "display_word": (_display_tokens[_i]
+                                     if len(_display_tokens) == len(tokens)
+                                     else _tok),
+                    "start": _ws,
+                    "end": _we,
+                    "confidence": _conf,
+                    "matched": _matched,
                 }
             )
         if start < 0 or end > dur:
@@ -471,7 +519,9 @@ def validate_word_timestamps(alignment: Dict[str, Any], audio_duration: float) -
             if not math.isfinite(word["start"]) or not math.isfinite(word["end"]):
                 problems.append("word timestamp must be finite")
                 continue
-            if word["start"] < 0 or word["end"] <= word["start"] or word["end"] > dur:
+            if word["start"] < 0 or word["end"] < word["start"] or word["end"] > dur or (
+                    word["end"] == word["start"]
+                    and word.get("matched") is not False):
                 problems.append("word timestamp out of range")
             if word_start is None or word["start"] < word_start:
                 word_start = word["start"]

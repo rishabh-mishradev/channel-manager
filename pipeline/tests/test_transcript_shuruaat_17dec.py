@@ -58,7 +58,13 @@ def main():
     # Pehli line ka samay mile hue pehle shabd se banta hai,
     # jhoothi timing invent nahi hoti.
     assert a["lines"][0]["start"] == 0.0
-    assert a["lines"][0]["words"][0]["display_word"] == "शौक"
+    # Nightly #39: har expected shabd ki timing hai; gayab
+    # shabd matched=False, display asal lyric shabd hai —
+    # transcript ka shabd caption mein nahi ghusta.
+    assert a["lines"][0]["words"][0]["display_word"] == "Abhi"
+    assert a["lines"][0]["words"][0]["matched"] is False
+    assert a["lines"][0]["words"][1]["display_word"] == "shok"
+    assert a["lines"][0]["words"][1]["matched"] is True
 
     # Shuruaat ke 2 shabd galat sune gaye, baaki sahi.
     _check("shuruaat-2-galat",

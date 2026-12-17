@@ -391,8 +391,12 @@ def _aligned_segments(lines, alignment, audio_dur, window_sec,
             if not (0 <= float(v) < float("inf")):
                 return None
         start, end = float(start), float(end)
-        if end <= start or end > audio_dur or start < prev_end:
+        # Alignment duration (audio_report) aur ffprobe duration
+        # mein pal-bhar ka antar ho sakta hai — 1s tak ka antar
+        # clamp karo, usse zyada asal mismatch hai, None.
+        if end <= start or end > audio_dur + 1.0 or start < prev_end:
             return None
+        end = min(end, audio_dur)
         prev_end = end
         words = aline.get("words")
         if not isinstance(words, list) \
@@ -410,8 +414,10 @@ def _aligned_segments(lines, alignment, audio_dur, window_sec,
                 if not (0 <= float(v) < float("inf")):
                     return None
             ws, we = float(ws), float(we)
-            if we < ws or ws < start or we > end:
+            if we < ws or ws < start or we > end + 1.0:
                 return None
+            we = min(we, end)
+            ws = min(ws, we)
             timings.append((ws, we))
         starts.append(start)
         word_map[i] = timings

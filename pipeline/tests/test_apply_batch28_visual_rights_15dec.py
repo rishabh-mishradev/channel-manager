@@ -156,10 +156,14 @@ chk("ensure job bharta hai",
     and len(job["visual_reviews"]) == 2)
 bad_job = {"id": "t", "channel": "snap", "kind": "song",
            "visual_reviews": [{"line_id": 0}]}
-chk("ensure diye gaye galat review overwrite nahi karta",
+# Nightly #39 jad: stale/galat review chipka rehne se producer
+# chalta hi nahi tha — ab stale badalta hai, exact sahi review
+# hi bachta hai (naya regression test alag file mein).
+chk("ensure stale galat review badal kar asal review bharta hai",
     rf.ensure_visual_reviews(bad_job, bgs, lines, env=ENV,
-                             opener=opener_ok) is False
-    and bad_job["visual_reviews"] == [{"line_id": 0}])
+                             opener=opener_ok) is True
+    and len(bad_job["visual_reviews"]) == 2
+    and all(r.get("image_sha256") for r in bad_job["visual_reviews"]))
 empty_job = {"id": "t", "channel": "snap", "kind": "song"}
 chk("ensure producer fail par job waisa hi (gate fail-closed)",
     rf.ensure_visual_reviews(empty_job, bgs, lines, env={},
