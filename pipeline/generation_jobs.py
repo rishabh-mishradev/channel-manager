@@ -713,6 +713,7 @@ def _run_song(item, out_dir, env):
 
     quota_hit = False
     kaggle_result = {}
+    kaggle_qa_fail = {}
 
     def _nonempty_audio_artifact(path):
         try:
@@ -782,8 +783,20 @@ def _run_song(item, out_dir, env):
                 kres.get("audio_file")):
             # Provider status/file presence is not acceptance. Always pass
             # bytes through ffprobe/PCM QA so malformed audio becomes QA_FAILED.
-            return _audio_done(kres["audio_file"], "ace-step-kaggle-api",
-                               f"Kaggle API gaana (primary), {len(lines)} line"), ""
+            done_res = _audio_done(
+                kres["audio_file"], "ace-step-kaggle-api",
+                f"Kaggle API gaana (primary), {len(lines)} line")
+            if done_res.get("generation_status") == "done":
+                return done_res, ""
+            # Audio QA fail = provider fail (17 Dec har-line 3):
+            # HF backup ek baar try hoga, QA gate wahan bhi waisa
+            # hi sakht. Kaggle QA wajah bacha ke rakho.
+            kaggle_qa_fail.clear()
+            kaggle_qa_fail.update(done_res)
+            attempts.append(
+                "kaggle audio QA fail — HF backup try hoga: "
+                + str(done_res.get("generation_error") or "")[:300])
+            return None, _kaggle_jobs_file(item, payload, out_dir) or ""
         return None, _kaggle_jobs_file(item, payload, out_dir) or ""
 
     # Exactly one Kaggle attempt. On provider failure, only an explicitly
@@ -800,7 +813,8 @@ def _run_song(item, out_dir, env):
         status in ("queued", "running")
         or str(kaggle_result.get("existing_state") or "").lower()
         == "running_timeout")
-    if status != "audio-ready" and not kaggle_still_running:
+    if (status != "audio-ready" or kaggle_qa_fail) \
+            and not kaggle_still_running:
         fallback_allowed = (
             str(env.get("ACE_ENABLED") or "").strip().lower() == "true"
             and bool(str(env.get("HF_TOKEN") or "").strip()
@@ -847,10 +861,19 @@ def _run_song(item, out_dir, env):
             if fallback_status == "audio-ready":
                 fallback_audio = fallback.get("audio_file")
                 if _nonempty_audio_artifact(fallback_audio):
-                    return _audio_done(
+                    hf_done = _audio_done(
                         fallback_audio, "ace-step-hf-spaces-fallback",
                         f"HF Spaces backup after Kaggle failure, "
                         f"{len(lines)} lyric lines")
+                    if hf_done.get("generation_status") != "done" \
+                            and kaggle_qa_fail:
+                        hf_done["generation_error"] = (
+                            str(hf_done.get("generation_error") or "")
+                            + "; Kaggle audio QA bhi fail tha: "
+                            + str(kaggle_qa_fail.get(
+                                "generation_error") or ""))[:900]
+                        hf_done["attempts"] = attempts
+                    return hf_done
                 fallback_error = (
                     "audio-ready status par file missing/empty"
                     + (("; " + fallback_error) if fallback_error else ""))
@@ -868,6 +891,19 @@ def _run_song(item, out_dir, env):
     else:
         reason = reason or "Kaggle audio-ready par audio file missing/empty"
         fallback_reason = "backup skipped: Kaggle returned audio-ready"
+    if kaggle_qa_fail and fallback_reason.startswith(
+            "HF Spaces backup not configured"):
+        out = dict(kaggle_qa_fail)
+        out["generation_error"] = (
+            str(out.get("generation_error") or "")
+            + "; HF Spaces backup not configured — dusra provider "
+              "try nahi hua")[:900]
+        out["attempts"] = attempts
+        return out
+    if kaggle_qa_fail:
+        reason = (reason + "; " if reason else "") + (
+            "Kaggle audio QA fail: "
+            + str(kaggle_qa_fail.get("generation_error") or ""))
     reason_low = reason.lower()
     quota_wait = any(mark in reason_low for mark in (
         "quota", "rate limit", "too many requests", "http error 429",
@@ -890,6 +926,10 @@ def _run_song(item, out_dir, env):
     else:
         out = _blocked(message
                         + " — Kaggle/HF Spaces provider ya credentials fix required")
+    if kaggle_qa_fail and not quota_wait:
+        # QA fail asal haal hai — HF bhi fail ho toh QA_FAILED
+        # bacha rahe, generic blocked mein jad na chhupe.
+        out["song_wait_status"] = "QA_FAILED"
     if kaggle_file:
         out["artifact"] = os.path.basename(kaggle_file)
         out["file"] = kaggle_file
@@ -1750,9 +1790,10 @@ def _run_reel(item, out_dir, env):
         # 'visual review missing' dikhta tha. Cap bada, wajah
         # neeche sabse pehle bhi rakhi hai.
         # 17 Dec: 1200 bhi chhota tha — producer wajah akeli
-        # 2000 tak jaati hai, join cap usse bada rakho warna
-        # wajah phir kategi.
-        return s[:2800]
+        # badi jaati hai, join cap usse bada rakho warna wajah
+        # phir kategi. Copilot audit: wajah cap 60000 hai, join
+        # cap usse bhi bada taaki har route ki wajah poori dikhe.
+        return s[:64000]
 
     def _safe_err(e):
         try:

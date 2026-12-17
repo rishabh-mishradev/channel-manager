@@ -351,6 +351,53 @@ def _extract_concatenations(line):
     return results
 
 
+# Binary/oversize file mein sirf high-confidence named pattern
+# (credit_card/binary digits par false positive dega, isliye bahar).
+_BINARY_PATTERNS = [(n, p) for n, p in SECRET_PATTERNS
+                    if n != "credit_card"]
+
+
+def scan_binary_file(path, rel_path, fixture_file=False):
+    """Binary/oversize file ke bytes mein secret-shape dhundho.
+
+    17 Dec Copilot har-line 2: pehle binary file poori skip hoti
+    thi — secret binary mein chhup sakta tha. Ab chunk-wise scan
+    (overlap ke saath, taaki chunk kinare par kata pattern bhi
+    pakda jaye), sirf file:line+pattern naam, value kabhi nahi."""
+    findings = []
+    seen = set()
+    overlap = 4096
+    offset = 0
+    tail = b""
+    try:
+        with open(path, "rb") as fh:
+            while True:
+                chunk = fh.read(1_000_000)
+                if not chunk:
+                    break
+                data = tail + chunk
+                text = data.decode("latin-1")
+                base = offset - len(tail)
+                for name, pattern in _BINARY_PATTERNS:
+                    for m in pattern.finditer(text):
+                        matched = m.group(0)
+                        if "FAKE" in matched and fixture_file:
+                            continue
+                        if is_allowed_value(matched):
+                            continue
+                        pos = base + m.start()
+                        if (name, pos) in seen:
+                            continue
+                        seen.add((name, pos))
+                        lineno = text.count("\n", 0, m.start()) + 1
+                        findings.append((lineno, name + " (binary)"))
+                offset += len(chunk)
+                tail = chunk[-overlap:]
+    except OSError as e:
+        raise RuntimeError(f"cannot read {rel_path}: {e}")
+    return findings
+
+
 def scan_file(path, rel_path, fixture_file=False):
     """Scan one text file.  Return list of (line_no, pattern_name)."""
     try:
@@ -493,6 +540,8 @@ def main():
     all_findings = []
     errors = []
     warned = set()
+    binary_scanned = []
+    oversize_scanned = []
 
     for path in files:
         try:
@@ -510,26 +559,24 @@ def main():
 
         try:
             size = path.stat().st_size
-            if size > MAX_FILE_SIZE:
-                if rel_str not in warned:
-                    print(
-                        f"warning: skipping {rel_str}: file size {size} "
-                        f"exceeds {MAX_FILE_SIZE} bytes",
-                        file=sys.stderr,
-                    )
-                    warned.add(rel_str)
-                continue
         except OSError:
             continue
 
-        if is_binary(path):
-            if rel_str not in warned:
-                print(f"warning: skipping {rel_str}: binary file", file=sys.stderr)
-                warned.add(rel_str)
-            continue
-
+        # Binary/oversize skip nahi hota (secret chhupne ka raasta
+        # band) — bytes scan hota hai aur summary mein ginati
+        # wajah ke saath dikhti hai, chhupa kuch nahi.
         try:
-            findings = scan_file(path, rel_path, fixture_file=fixture_file)
+            if size > MAX_FILE_SIZE:
+                oversize_scanned.append(rel_str)
+                findings = scan_binary_file(
+                    path, rel_path, fixture_file=fixture_file)
+            elif is_binary(path):
+                binary_scanned.append(rel_str)
+                findings = scan_binary_file(
+                    path, rel_path, fixture_file=fixture_file)
+            else:
+                findings = scan_file(
+                    path, rel_path, fixture_file=fixture_file)
         except RuntimeError as e:
             errors.append(str(e))
             continue
@@ -544,6 +591,19 @@ def main():
 
     for e in errors:
         print(f"warning: {e}", file=sys.stderr)
+
+    if binary_scanned:
+        print(f"secret-scan: {len(binary_scanned)} binary file "
+              f"bytes-scan hui (skip nahi): "
+              + ", ".join(sorted(binary_scanned)[:20])
+              + (" ..." if len(binary_scanned) > 20 else ""),
+              file=sys.stderr)
+    if oversize_scanned:
+        print(f"secret-scan: {len(oversize_scanned)} oversize file "
+              f"(>{MAX_FILE_SIZE} bytes) chunk-scan hui (skip nahi): "
+              + ", ".join(sorted(oversize_scanned)[:20])
+              + (" ..." if len(oversize_scanned) > 20 else ""),
+              file=sys.stderr)
 
     if all_findings:
         return 1

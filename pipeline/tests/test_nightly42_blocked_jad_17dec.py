@@ -24,7 +24,7 @@ def chk(name, cond):
         fails.append(name)
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
-for rel in ("pipeline/reel_factory.py",
+for rel in ("pipeline/vision_models.py",
             "pipeline/dynamic_prompt_engine.py",
             "worker/chotu-worker.js"):
     src = open(os.path.join(ROOT, rel), encoding="utf-8").read()
@@ -32,7 +32,7 @@ for rel in ("pipeline/reel_factory.py",
         "gemini-2.5-flash" not in src)
     chk(f"{rel} mein zinda gemini-3.5-flash-lite hai",
         "gemini-3.5-flash-lite" in src)
-rf_src = open(os.path.join(ROOT, "pipeline/reel_factory.py"),
+rf_src = open(os.path.join(ROOT, "pipeline/vision_models.py"),
               encoding="utf-8").read()
 chk("lite route gemini-3.8-flash (alag quota pool)",
     '"gemini-3.8-flash"' in rf_src)

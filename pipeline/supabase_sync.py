@@ -2193,18 +2193,43 @@ def auto_resume_waiting(state, env=None, now=None, min_wait_hours=12):
 # Duplicate/legacy/owner wale kabhi nahi (gate kamzor nahi), din
 # mein ek hi baar (ek run mein quota-loop band), kul 2 baar.
 _FIX_RESUME_MAX = 2
+# Veto shabd-marker se bada hai (17 Dec Copilot finding 1):
+# "duplicate photo" marker bankar requeue ho gaya tha aur generic
+# "legacy item ..." bhi. Ab duplicate/legacy/manual/corrupt/
+# owner/lyrics-nahi/rights-red ka KOI bhi roop veto hai, aur
+# structured field (legacy/duplicate_of/owner_review/rights=red/
+# error_code) bhi — sirf error text par bharosa nahi.
 _FIX_RESUME_VETO = (
-    "legacy signature", "exact_duplicate", "exact duplicate",
-    "novelty duplicate", "duplicate content",
-    "manual intervention", "corrupt", "owner review",
-    "waiting_for_lyrics", "lyrics nahi", "rights red")
+    "duplicate", "legacy", "manual", "corrupt", "owner review",
+    "owner-review", "owner_review", "waiting_for_lyrics",
+    "lyrics nahi", "rights red", "rights_red", "rights: red")
+_FIX_RESUME_VETO_FIELDS = (
+    "legacy", "legacy_signature", "exact_duplicate", "duplicate",
+    "duplicate_of", "owner_review", "manual_intervention")
 _FIX_RESUME_MARKERS = (
     "vocal", "lyric", "alignment", "visual review", "quality gate",
     "render fail", "http 404", "http 429", "http 5", "timeout",
     "upload fail", "image fail", "image lane", "contrast",
     "api key", "key nahi", "novelty commit", "provider proof",
     "provenance", "embedded evidence", "photo_post image",
-    "duplicate photo", "preview-blocked", "package gate")
+    "preview-blocked", "package gate")
+
+
+def _fix_resume_vetoed(item, err):
+    """Structured veto: field ya error-code ya error text."""
+    if any(v in err for v in _FIX_RESUME_VETO):
+        return True
+    for field in _FIX_RESUME_VETO_FIELDS:
+        if item.get(field):
+            return True
+    if str(item.get("rights") or "").strip().lower() == "red":
+        return True
+    for field in ("generation_error_code", "block_reason",
+                  "blocked_reason"):
+        code = str(item.get(field) or "").lower()
+        if code and any(v in code for v in _FIX_RESUME_VETO):
+            return True
+    return False
 
 
 def _maybe_requeue_blocked(item, now=None):
@@ -2214,7 +2239,7 @@ def _maybe_requeue_blocked(item, now=None):
                       "WAITING_FOR_LYRIC_ALIGNMENT", "QA_FAILED"):
         return False
     err = str(item.get("generation_error") or "").lower()
-    if any(v in err for v in _FIX_RESUME_VETO):
+    if _fix_resume_vetoed(item, err):
         return False
     if status == "blocked" and not any(
             m in err for m in _FIX_RESUME_MARKERS):
@@ -2235,6 +2260,16 @@ def _maybe_requeue_blocked(item, now=None):
     if kind in ("photo_post", "photo-post"):
         item["retry_count"] = _safe_counter(
             item.get("retry_count")) + 1
+    # Original wajah overwrite se pehle history mein bacha lo
+    # (17 Dec Copilot finding 1) — jad baad mein bhi dikhe.
+    history = item.get("fix_resume_history")
+    if not isinstance(history, list):
+        history = []
+    history.append({
+        "on": today, "count": item["fix_resume_count"],
+        "original_status": status,
+        "original_error": str(item.get("generation_error") or "")})
+    item["fix_resume_history"] = history[-5:]
     item["generation_status"] = "queued"
     item["generation_lifecycle"] = "queued"
     item["generation_error"] = (

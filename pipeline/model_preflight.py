@@ -12,6 +12,15 @@ import os
 import urllib.error
 import urllib.request
 
+try:
+    from vision_models import (ZHIPU_VISION_MODEL,
+                               gemini_review_models,
+                               nvidia_review_models)
+except ImportError:  # package-style import par bhi chale
+    from pipeline.vision_models import (ZHIPU_VISION_MODEL,
+                                        gemini_review_models,
+                                        nvidia_review_models)
+
 TIMEOUT = 10
 
 
@@ -69,8 +78,9 @@ def run(env=None):
     def key(name):
         return str(env.get(name) or "").strip()
 
-    gemini_wanted = [key("GEMINI_MODEL") or "gemini-3.5-flash-lite",
-                     key("GEMINI_LITE_MODEL") or "gemini-3.8-flash"]
+    # Model naam vision_models se — wahi jo chain asal mein
+    # bulayegi (17 Dec Copilot finding 5, ek hi source).
+    gemini_wanted = list(gemini_review_models(env))
     if key("GEMINI_API_KEY"):
         results += _check(
             "gemini", gemini_wanted,
@@ -81,11 +91,7 @@ def run(env=None):
                      "status": "unverified", "wajah": "key nahi"}
                     for w in gemini_wanted]
 
-    nvidia_wanted = [
-        key("NVIDIA_VISION_MODEL")
-        or "nvidia/nemotron-3.5-super-vl-120b-a12b",
-        key("NVIDIA_LLAMA_VISION_MODEL")
-        or "meta/llama-3.2-90b-vision-instruct"]
+    nvidia_wanted = list(nvidia_review_models(env))
     if key("NVIDIA_API_KEY"):
         results += _check(
             "nvidia", nvidia_wanted,
@@ -130,12 +136,12 @@ def run(env=None):
     _zhipu_key = key("ZHIPU_API_KEY")
     if _zhipu_key:
         results += _check(
-            "zhipu", ["glm-4.6v-flash"],
+            "zhipu", [ZHIPU_VISION_MODEL],
             "https://api.z.ai/api/paas/v4/models",
             {"Authorization": "Bearer " + _zhipu_key})
     else:
         results.append({
-            "provider": "zhipu", "model": "glm-4.6v-flash",
+            "provider": "zhipu", "model": ZHIPU_VISION_MODEL,
             "status": "unverified",
             "wajah": "key nahi — Zhipu vision backup band, "
                      "Gemini/NVIDIA chalenge"})

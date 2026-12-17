@@ -3769,8 +3769,15 @@ function chotuAuthWajah(code){
   auth_no_token:"Login nahi mila — Settings mein dobara Cloud login karo.",
   auth_no_email:"Login mein email nahi mila — Settings mein dobara Cloud login karo.",
   auth_owner_mismatch:"Ye account owner wala nahi hai — sahi account se Cloud login karo.",
-  auth_unconfirmed:"Email confirm nahi hua hai — inbox se confirm karke dobara login karo."};
+  auth_unconfirmed:"Email confirm nahi hua hai - inbox se confirm karke dobara login karo.",
+  auth_config_missing:"Server config adhoora hai (owner setup baaki) - login se theek nahi hoga, setup jaancho.",
+  auth_config_url:"Server config galat hai (login URL) - login se theek nahi hoga, setup jaancho.",
+  auth_bad_response:"Login server ka jawab samajh nahi aaya - thodi der baad phir try karo.",
+  auth_network:"Login server tak network nahi pahuncha - net jaanch kar phir try karo.",
+  auth_network_timeout:"Login server jawab dene mein der kar raha hai - thodi der baad phir try karo."};
  if(map[code]) return map[code];
+ if(/^auth_network_/.test(String(code||""))) return map.auth_network;
+ if(/^auth_redirect_/.test(String(code||""))) return "Login server ne raasta badal diya - setup jaancho, login se theek nahi hoga.";
  const m=/^auth_supabase_reject_(\d+)$/.exec(String(code||""));
  if(m){ const st=m[1];
   if(st==="401") return "Login server ne token reject kiya (401) — Settings mein dobara Cloud login karo.";

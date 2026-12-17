@@ -56,12 +56,21 @@ Manifest:
 Model folders khaali na hon. `ace_kaggle_generate.py` unhe model repo
 ke `checkpoints` mein symlink karta hai; 9-10 GB copy nahi hoti.
 Configured cache missing/adhoora ho toh run fail-fast hota hai—chup-chaap
-poora model dobara download nahi. Nightly aur `ace-song` workflows cache
-ko require karte hain; slug missing ho toh Kaggle fail-fast hoga aur
-authenticated HF backup hi try hoga. Dataset ko ek baar bhar kar GitHub
-repository variable `ACE_MODEL_DATASET_SLUG` set karo. Raw Kaggle notebook
-mein pehle cache bina model download kar sakte ho; baad mein dataset
-attach karo, `ace-model-cache.json` ho toh script khud use dhundhegi.
+poora model dobara download nahi. Slug set ho tabhi cache require hota
+hai (`ACE_REQUIRE_MODEL_CACHE` workflow mein slug par hi true hota hai);
+**slug na ho toh download allowed hai** — gaana rukega nahi, bas har naye
+Kaggle session mein model phir download hoga (samay/quota zyada lagega).
+Cache setup ka raasta (owner step, ek baar):
+1. Kaggle par dataset banao, upar wala shape rakho (`ace-model-cache.json`
+   + `checkpoints/` ke dono model folder, khaali nahi).
+2. GitHub repo Settings -> Secrets and variables -> Actions -> Variables
+   mein `ACE_MODEL_DATASET_SLUG` = `owner/dataset-name` set karo
+   (ye variable hai, secret nahi).
+3. Agla nightly run cache se chalega; slug galat/cache adhoora ho toh
+   fail-fast wajah ke saath dikhega, chup-chaap download nahi hoga.
+Raw Kaggle notebook mein pehle cache bina model download kar sakte ho;
+baad mein dataset attach karo, `ace-model-cache.json` ho toh script khud
+use dhundhegi.
 
 ### 3. Doosre HF Spaces (Kaggle backup) — `ace_spaces.py`
 14 Dec ko live `/gradio_api/info` se jaancha (quota nahi jala):

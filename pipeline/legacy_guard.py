@@ -111,6 +111,32 @@ def _validate_magic(data, hostname):
             raise RuntimeError(f"response from {hostname} is not a valid MP3")
 
 
+def _parent_has_link_component(parent):
+    """Parent ke har component mein symlink/junction hai kya.
+
+    Pehle realpath(parent) != abspath(parent) check tha — Windows
+    par 8.3 short-name alias (RISHAB~1) realpath mein lambe naam
+    mein khul jata hai, isliye asal temp path bhi symlink samajh
+    kar reject ho jata tha (17 Dec Copilot har-line 1). Component
+    check alias ko link nahi maanta, par asal symlink/junction
+    component ab bhi pakda jata hai — guard kamzor nahi hua."""
+    current = os.path.abspath(parent)
+    while True:
+        if os.path.islink(current):
+            return True
+        is_junction = getattr(os.path, "isjunction", None)
+        if is_junction is not None:
+            try:
+                if is_junction(current):
+                    return True
+            except OSError:
+                return True
+        up = os.path.dirname(current)
+        if up == current:
+            return False
+        current = up
+
+
 def safe_fetch(url, path, min_size=5000, opener=None, timeout=60):
     if not isinstance(path, str) or not path:
         raise RuntimeError("path must be a non-empty string")
@@ -144,7 +170,7 @@ def safe_fetch(url, path, min_size=5000, opener=None, timeout=60):
         raise RuntimeError("timeout must be numeric between 1 and 120")
 
     parent = os.path.dirname(os.path.abspath(path))
-    if os.path.normcase(os.path.realpath(parent)) != os.path.normcase(os.path.abspath(parent)):
+    if _parent_has_link_component(parent):
         raise RuntimeError("parent directory must not be a symlink")
     if os.path.isdir(path):
         raise RuntimeError("path must not be an existing directory")

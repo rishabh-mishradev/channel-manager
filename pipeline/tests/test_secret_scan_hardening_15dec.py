@@ -118,7 +118,7 @@ def test_main_warns_on_large_file():
             with redirect_stderr(stderr):
                 exit_code = main()
         assert exit_code == 0, f"Expected exit code 0, got {exit_code}"
-        assert "skipping" in stderr.getvalue(), \
+        assert "chunk-scan" in stderr.getvalue(), \
             f"Expected warning in stderr, got: {stderr.getvalue()}"
         print("PASS: main() warns on large file skip")
 

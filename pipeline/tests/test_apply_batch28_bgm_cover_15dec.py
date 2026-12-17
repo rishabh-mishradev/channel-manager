@@ -74,7 +74,8 @@ with tempfile.TemporaryDirectory() as td:
         and "duck_db" not in rf.MOOD_PROFILES["sad"])
 
     src = open(os.path.join(os.path.dirname(__file__), "..",
-                            "reel_factory.py")).read()
+                            "reel_factory.py"),
+               encoding="utf-8").read()
     chk("render wiring job bed_mood opt-in",
         'mood=job.get("bed_mood")' in src)
 
@@ -167,7 +168,8 @@ with tempfile.TemporaryDirectory() as td:
 
 for wf in ("nightly.yml", "checklist-ops.yml"):
     s = open(os.path.join(os.path.dirname(__file__), "..", "..",
-                          ".github", "workflows", wf)).read()
+                          ".github", "workflows", wf),
+             encoding="utf-8").read()
     chk(f"posting taale {wf}", 'POSTING_ENABLED: "false"' in s
         and 'POSTING_NOT_BEFORE: "2026-12-17"' in s)
 

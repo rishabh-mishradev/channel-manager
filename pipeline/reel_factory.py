@@ -3242,15 +3242,30 @@ def _visual_review_gate(bg_images, lines, kind, visual_reviews):
 # (quota guard); jo route ek baar HTTP/auth/quota par mare, baaki
 # lineon par woh route dobara nahi jalaya jata.
 _VISUAL_REVIEW_KINDS = ("song", "shayari", "bakchodi", "editing", "snap")
-# Producer wajah ka ek hi cap (17 Dec precise lane): ensure 2000
-# par caller/generation_jobs 400/600 par kaat dete the — 4 line x
-# 4 route ki wajah kat jaati thi, run phir andha. Sab jagah yahi.
-VISUAL_REVIEW_ERROR_MAX = 2000
+# Producer wajah ka ek hi cap. 17 Dec precise lane mein 2000 tha,
+# par Copilot audit ne pakda: 24 line x 5 route ki wajah 2000 mein
+# kat sakti hai — wajah poori dikhni chahiye, cap sirf state
+# bloat rokne ke liye hai (24 line ka poora hisaab ismein aa
+# jata hai). Sab jagah yahi constant.
+VISUAL_REVIEW_ERROR_MAX = 60000
 _FACE_STATUSES = ("not_present", "uncropped", "cropped", "missing",
                   "uncertain")
 _GEMINI_MODEL_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _NVIDIA_MODEL_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
-_NVIDIA_VISION_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+try:
+    from vision_models import (ZHIPU_VISION_MODEL as _ZHIPU_VISION_MODEL,
+                               gemini_review_models,
+                               nvidia_review_models)
+except ImportError:  # package-style import par bhi chale
+    from pipeline.vision_models import (
+        ZHIPU_VISION_MODEL as _ZHIPU_VISION_MODEL,
+        gemini_review_models, nvidia_review_models)
+_NVIDIA_VISION_MODEL = nvidia_review_models({})[0]
+# Global review lock (17 Dec Copilot finding 4): Zhipu concurrency
+# 1 hai aur baaki provider quota bhi — review ek samay par ek hi
+# chale, chahe caller kitne thread se bulaye.
+import threading as _threading
+_VISUAL_REVIEW_LOCK = _threading.Lock()
 
 
 def _vision_prompt(line, kind):
@@ -3367,7 +3382,7 @@ def _gemini_review_one(img_b64, line, kind, env, opener, model=None):
     if not isinstance(key, str) or not key.strip() \
             or "\n" in key or "\r" in key:
         return None, "GEMINI_API_KEY env mein nahi"
-    model = model or env.get("GEMINI_MODEL") or "gemini-3.5-flash-lite"
+    model = model or gemini_review_models(env)[0]
     if not isinstance(model, str) \
             or not _GEMINI_MODEL_RE.match(model.strip()):
         return None, "GEMINI_MODEL galat hai"
@@ -3429,7 +3444,7 @@ def _nvidia_review_one(img_b64, line, kind, env, opener, model=None):
     if not isinstance(key, str) or not key.strip() \
             or "\n" in key or "\r" in key:
         return None, "NVIDIA_API_KEY env mein nahi"
-    model = model or env.get("NVIDIA_VISION_MODEL") or _NVIDIA_VISION_MODEL
+    model = model or nvidia_review_models(env)[0]
     if not isinstance(model, str) \
             or not _NVIDIA_MODEL_RE.match(model.strip()):
         return None, "NVIDIA_VISION_MODEL galat hai"
@@ -3486,7 +3501,6 @@ def _nvidia_review_one(img_b64, line, kind, env, opener, model=None):
     return verdict, ""
 
 
-_ZHIPU_VISION_MODEL = "glm-4.6v-flash"
 
 
 def _zhipu_review_one(img_b64, line, kind, env, opener, model=None):
@@ -3561,6 +3575,15 @@ def _zhipu_review_one(img_b64, line, kind, env, opener, model=None):
 
 def _vision_review_one_detailed(img, line, kind, env, opener,
                                 dead_routes=None):
+    """Global lock ke saath asal review — ek samay par ek hi
+    (Zhipu concurrency 1, quota suraksha)."""
+    with _VISUAL_REVIEW_LOCK:
+        return _vision_review_one_detailed_inner(
+            img, line, kind, env, opener, dead_routes=dead_routes)
+
+
+def _vision_review_one_detailed_inner(img, line, kind, env, opener,
+                                      dead_routes=None):
     """Ek image: Gemini pehle, fail par NVIDIA. (review|None, wajah).
     Negative verdict bhi review bankar wapas aata hai taaki gate
     asal wajah bole; sirf route/parse fail par None + wajah."""
@@ -3575,13 +3598,15 @@ def _vision_review_one_detailed(img, line, kind, env, opener,
     # Flash -> NVIDIA Nemotron VL -> NVIDIA Llama Vision (wahi
     # key, alag model) -> Gemini Flash-Lite (alag quota pool) ->
     # Zhipu free vision glm-4.6v-flash (17 Dec backup, aakhri).
+    _gemini_models = gemini_review_models(env)
+    _nvidia_models = nvidia_review_models(env)
     for route, fn, _model in (
-            ("gemini", _gemini_review_one, None),
-            ("nvidia", _nvidia_review_one, None),
+            ("gemini", _gemini_review_one, _gemini_models[0]),
+            ("nvidia", _nvidia_review_one, _nvidia_models[0]),
             ("nvidia-llama-vision", _nvidia_review_one,
-             "meta/llama-3.2-90b-vision-instruct"),
+             _nvidia_models[1]),
             ("gemini-lite", _gemini_review_one,
-             "gemini-3.8-flash"),
+             _gemini_models[1]),
             ("zhipu-vision", _zhipu_review_one, None)):
         if dead_routes is not None and route in dead_routes:
             wajahs.append(f"{route} pehle hi fail (quota/auth) — skip")

@@ -530,8 +530,25 @@ def _ledger_used(ledger: Any, route: str) -> Optional[int]:
     return value
 
 
+def _unwrap_ledger(ledger: Any):
+    """(usage|None, corrupt) — envelope {date,usage,...} ya seedha
+    usage dict dono chalein. Corrupt envelope par usage None:
+    gate/record fail-closed rahenge, chup-chaap reset kabhi nahi
+    (17 Dec Copilot finding 2)."""
+    if isinstance(ledger, dict) and "usage" in ledger \
+            and "date" in ledger:
+        if ledger.get("corrupt"):
+            return None, True
+        usage = ledger.get("usage")
+        if not isinstance(usage, dict):
+            return None, True
+        return usage, False
+    return ledger, False
+
+
 def usage_status(ledger: Any, env: Any = None) -> Dict[str, Any]:
     """Har route {used, cap, pct, level ok|warning|exhausted|corrupt}."""
+    ledger, _corrupt = _unwrap_ledger(ledger)
     out: Dict[str, Any] = {}
     for route in sorted(DAILY_CAPS):
         cap = route_cap(route, env)
@@ -578,7 +595,9 @@ def gate_with_ledger(kind: Any, env: Any, ledger: Any) -> Dict[str, Any]:
     if canonical_kind == "song":
         wait = "WAITING_FOR_FREE_GPU"
     routes = KIND_LEDGER_ROUTES[canonical_kind]
-    if not isinstance(ledger, dict) or _ledger_has_variant_keys(ledger):
+    ledger, _corrupt = _unwrap_ledger(ledger)
+    if _corrupt or not isinstance(ledger, dict) \
+            or _ledger_has_variant_keys(ledger):
         return {"status": wait, "route": None,
                 "wajah": "usage ledger corrupt — fail-closed intezaar"}
     available = availability_from_env(env)
@@ -631,7 +650,9 @@ def record_kind_usage(ledger: Any, kind: Any, env: Any = None,
     if canonical_kind is None:
         return {"kind": kind, "recorded": False,
                 "wajah": "unknown_kind"}
-    if not isinstance(ledger, dict) or _ledger_has_variant_keys(ledger):
+    ledger, _corrupt = _unwrap_ledger(ledger)
+    if _corrupt or not isinstance(ledger, dict) \
+            or _ledger_has_variant_keys(ledger):
         return {"kind": canonical_kind, "recorded": False,
                 "wajah": "ledger_corrupt"}
     decision = gate_with_ledger(canonical_kind, env, ledger)
@@ -653,17 +674,139 @@ def record_kind_usage(ledger: Any, kind: Any, env: Any = None,
     return out
 
 
+# Asal provider route naam (result/attempts se) -> ledger route.
+# Kram mahatvapurna hai: "ace-step-hf-spaces-fallback" mein hf
+# pehle pakdo, "pillow-thumbnail (FLUX nahi chala)" mein flux
+# galti se na ginno — call hui hi nahi thi.
+_ACTUAL_ROUTE_MARKERS = (
+    ("hf_zerogpu", ("hf-spaces", "hf spaces", "hf fallback",
+                    "huggingface", "hf_zerogpu", "zerogpu")),
+    ("kaggle", ("kaggle",)),
+    ("cloudflare_flux", ("cloudflare", "cloudflare_flux")),
+    ("groq", ("groq",)),
+    ("gemini", ("gemini",)),
+    ("nvidia", ("nvidia", "nemotron")),
+    ("edge_tts", ("edge_tts", "edge-tts", "edge tts")),
+    ("local", ("local", "pillow", "ffmpeg", "template:")),
+)
+_NO_CALL_MARKERS = ("skipped", "credentials missing", "key nahi",
+                    "not configured", "nahi chala", "disabled")
+
+
+def canonical_actual_route(raw: Any) -> Optional[str]:
+    """Result/attempt ke asal route naam se ledger route ya None.
+
+    Provider call hui hi nahi (skipped/key nahi) toh None — kharch
+    ginna jhooth hoga. Ajnabee route bhi None (andha ginna nahi)."""
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip().lower()
+    if not text:
+        return None
+    if "pillow" in text:
+        # "pillow-thumbnail (FLUX nahi chala)": FLUX call nahi
+        # hui, par local render asal mein hua — local ginno.
+        return "local"
+    if any(m in text for m in _NO_CALL_MARKERS):
+        return None
+    if text in _CANONICAL_ROUTES:
+        return text
+    if "flux" in text and "pillow" not in text:
+        return "cloudflare_flux"
+    for route, markers in _ACTUAL_ROUTE_MARKERS:
+        if any(m in text for m in markers):
+            return route
+    return None
+
+
+def record_route_usage(ledger: Any, route: Any, env: Any = None,
+                       amount: int = 1) -> Dict[str, Any]:
+    """Asal route ka usage record (17 Dec Copilot finding 3).
+
+    record_kind_usage gate se route andaza lagata tha — HF backup
+    success Kaggle mein gin gaya. Ab caller result ka asal route
+    deta hai, failed attempt bhi yahi se gina jata hai. Kabhi
+    raise nahi; corrupt ledger par mutation nahi."""
+    canonical = _normalize_route(route) \
+        or canonical_actual_route(route)
+    if canonical is None:
+        return {"recorded": False, "route": None,
+                "wajah": "unknown_route"}
+    usage, _corrupt = _unwrap_ledger(ledger)
+    if _corrupt or not isinstance(usage, dict) \
+            or _ledger_has_variant_keys(usage):
+        return {"recorded": False, "route": canonical,
+                "wajah": "ledger_corrupt"}
+    try:
+        record_usage(usage, canonical, amount)
+    except Exception as exc:  # noqa: BLE001
+        return {"recorded": False, "route": canonical,
+                "wajah": type(exc).__name__}
+    status = usage_status(usage, env)[canonical]
+    out = {"recorded": True, "route": canonical,
+           "used": status["used"], "cap": status["cap"],
+           "pct": status["pct"], "level": status["level"]}
+    if status["level"] in ("warning", "exhausted"):
+        out["warning"] = (f"{canonical} free quota {status['pct']}% "
+                          f"({status['used']}/{status['cap']})")
+    return out
+
+
+def _valid_date_str(value: Any) -> bool:
+    if not isinstance(value, str) or len(value) != 10:
+        return False
+    parts = value.split("-")
+    if len(parts) != 3 or not all(p.isdigit() for p in parts):
+        return False
+    year, month, day = (int(p) for p in parts)
+    return 2000 <= year <= 2100 and 1 <= month <= 12 \
+        and 1 <= day <= 31
+
+
 def daily_ledger(raw: Any, today: Any) -> Dict[str, Any]:
     """State wala ledger {date, usage, recorded_ids} aaj ke liye.
 
-    Tarih badli toh usage+recorded_ids reset (roz cap). Corrupt raw
-    par khaali naya (gate ledger dict hi dekhta hai; corrupt usage
-    value gate mein fail-closed pakda jata hai)."""
+    Sahi purani tarih = roz reset (usage+recorded_ids saaf).
+    Pehli baar (raw None) = khaali naya. Par malformed persisted
+    state (string, non-dict usage, galat recorded_ids, bhavishya
+    ki tarih) chup-chaap khaali nahi hoga — corrupt flag ke saath
+    wapas, gate/record fail-closed, wajah saaf (17 Dec Copilot
+    finding 2: pehle malformed ledger empty bankar gate ready de
+    deta tha). Theek karne ka raasta: state se provider_usage_ledger
+    hata do (owner step) — tab pehli-baar wala khaali ledger banega."""
     today_s = str(today or "")
-    if isinstance(raw, dict) and raw.get("date") == today_s \
-            and isinstance(raw.get("usage"), dict):
-        ids = raw.get("recorded_ids")
-        return {"date": today_s, "usage": raw["usage"],
-                "recorded_ids": [str(i) for i in ids][-500:]
-                if isinstance(ids, list) else []}
-    return {"date": today_s, "usage": {}, "recorded_ids": []}
+    if raw is None:
+        return {"date": today_s, "usage": {}, "recorded_ids": []}
+
+    def _corrupt(wajah):
+        return {"date": today_s, "usage": {}, "recorded_ids": [],
+                "corrupt": True,
+                "corrupt_wajah": (
+                    "usage ledger corrupt hai (" + wajah + ") — "
+                    "fail-closed intezaar; theek karne ke liye state "
+                    "se provider_usage_ledger hatao (owner step)"),
+                "corrupt_raw": (raw[:80] if isinstance(raw, str)
+                                else raw if isinstance(
+                                    raw, (int, float, bool))
+                                else type(raw).__name__)}
+
+    if not isinstance(raw, dict):
+        return _corrupt("ledger dict nahi hai")
+    if raw.get("corrupt"):
+        return _corrupt("pichhli baar se corrupt chala aa raha hai")
+    date = raw.get("date")
+    if not _valid_date_str(date):
+        return _corrupt("ledger ki tarih galat hai")
+    if date > today_s:
+        return _corrupt("ledger ki tarih bhavishya ki hai")
+    usage = raw.get("usage")
+    if not isinstance(usage, dict):
+        return _corrupt("ledger usage dict nahi hai")
+    ids = raw.get("recorded_ids", [])
+    if not isinstance(ids, list) \
+            or not all(isinstance(i, str) for i in ids):
+        return _corrupt("ledger recorded_ids galat hai")
+    if date != today_s:
+        return {"date": today_s, "usage": {}, "recorded_ids": []}
+    return {"date": today_s, "usage": usage,
+            "recorded_ids": ids[-500:]}

@@ -171,9 +171,11 @@ chk("ensure producer fail par job waisa hi (gate fail-closed)",
     and "visual_reviews" not in empty_job)
 
 rf_src = open(os.path.join(os.path.dirname(__file__), "..",
-                           "reel_factory.py")).read()
+                           "reel_factory.py"),
+              encoding="utf-8").read()
 sv_src = open(os.path.join(os.path.dirname(__file__), "..",
-                           "song_video.py")).read()
+                           "song_video.py"),
+              encoding="utf-8").read()
 chk("wiring reel_factory + song_video",
     "ensure_visual_reviews(job, bgs, lines)" in rf_src
     and "rf.ensure_visual_reviews(job, bgs, lines)" in sv_src)
@@ -283,14 +285,15 @@ chk("rights 10: tampered journal = status band + append band",
         st2, SHA, "snap", "REVIEW", {"outcome": "VERIFIED"})["ok"])
 
 app_src = open(os.path.join(os.path.dirname(__file__), "..", "..",
-                            "app.js")).read()
+                            "app.js"), encoding="utf-8").read()
 chk("rightsJournal app state mein bachta hai (seed+migrate)",
     "rightsJournal:[]," in app_src
     and "rightsJournal:_objs(d.rightsJournal)" in app_src)
 
 for wf in ("nightly.yml", "checklist-ops.yml"):
     src = open(os.path.join(os.path.dirname(__file__), "..", "..",
-                            ".github/workflows", wf)).read()
+                            ".github/workflows", wf),
+               encoding="utf-8").read()
     chk(f"posting taale {wf}",
         'POSTING_ENABLED: "false"' in src
         and 'POSTING_NOT_BEFORE: "2026-12-17"' in src)

@@ -44,13 +44,23 @@ chk("supabase reject 403 wajah+status",()=>has(w("auth_supabase_reject_403"),"40
 chk("supabase reject 429 thodi der bole",()=>has(w("auth_supabase_reject_429"),"thodi der"));
 chk("supabase reject anjaan status bhi wajah de",()=>{
  has(w("auth_supabase_reject_500"),"500");has(w("auth_supabase_reject_500"),"login");});
+chk("config wajah login se alag bole",()=>{
+ has(w("auth_config_missing"),"config");has(w("auth_config_missing"),"setup");
+ has(w("auth_config_url"),"config");});
+chk("network wajah net/thodi der bole",()=>{
+ has(w("auth_network"),"network");has(w("auth_network_timeout"),"thodi der");
+ has(w("auth_network_typeerror"),"network");});
+chk("redirect/bad_response wajah de",()=>{
+ has(w("auth_redirect_302"),"setup");has(w("auth_bad_response"),"thodi der");});
 chk("anjaan code par khaali (purana code fallback chalega)",()=>{
  assert.strictEqual(w("auth_xyz"),"");assert.strictEqual(w(""),"");
  assert.strictEqual(w(undefined),"");});
 chk("har wajah 160 cap ke andar (queue last_error)",()=>{
  for(const c of ["auth_no_token","auth_no_email","auth_owner_mismatch",
   "auth_unconfirmed","auth_supabase_reject_401","auth_supabase_reject_403",
-  "auth_supabase_reject_429","auth_supabase_reject_500"])
+  "auth_supabase_reject_429","auth_supabase_reject_500",
+  "auth_config_missing","auth_config_url","auth_bad_response",
+  "auth_network","auth_network_timeout","auth_redirect_302"])
   assert.ok(w(c).length<=160,c+" lambi: "+w(c).length);});
 chk("app.js == deploy/app.js mirror",()=>{
  const dep=fs.readFileSync(path.join(__dirname,"..","deploy","app.js"),"utf8");

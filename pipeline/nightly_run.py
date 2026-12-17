@@ -879,8 +879,7 @@ def _provider_quota_gate(state, env):
                 continue
             if _pq.canonical_ledger_kind(kind) is None:
                 continue
-            decision = _pq.gate_with_ledger(kind, env,
-                                             ledger["usage"])
+            decision = _pq.gate_with_ledger(kind, env, ledger)
             wajah = str(decision.get("wajah") or "")
             cap_stop = wajah.startswith("quota_100") \
                 or "ledger corrupt" in wajah
@@ -911,39 +910,129 @@ def _provider_quota_gate(state, env):
     return decisions
 
 
-def _record_provider_usage(state, jobs, env):
-    """Done/rendered job ka usage ledger mein record (har kind).
+def _actual_routes_for_job(job, _pq):
+    """Job result se asal provider route ginati {route: amount}.
 
-    Dedupe job-id+kind roz ke recorded_ids se (rerun par double
-    ginati nahi). Script usage tab jab job mein script saboot ho.
+    Saboot kram: attempts (har try = ek call, fail bhi; sab
+    skipped/key-nahi hon toh call hui hi nahi, route-field se
+    andha ginna band), attempts na hon toh route/image_route/
+    script_route, aur visual_reviews har review = ek call
+    (attempts mein gin chuka route dobara nahi)."""
+    counts = {}
+    attempts = job.get("attempts")
+    has_attempts = isinstance(attempts, list) and bool(attempts)
+    if has_attempts:
+        for attempt in attempts:
+            raw = attempt.get("route") if isinstance(attempt, dict) \
+                else attempt
+            route = _pq.canonical_actual_route(raw)
+            if route:
+                counts[route] = counts.get(route, 0) + 1
+    else:
+        for field in ("route", "image_route", "script_route"):
+            route = _pq.canonical_actual_route(job.get(field))
+            if route:
+                counts[route] = 1
+                break
+    reviews = job.get("visual_reviews")
+    if isinstance(reviews, list):
+        review_counts = {}
+        for review in reviews:
+            if isinstance(review, dict):
+                route = _pq.canonical_actual_route(review.get("route"))
+                if route:
+                    review_counts[route] = \
+                        review_counts.get(route, 0) + 1
+        for route, amount in review_counts.items():
+            if has_attempts and route in counts:
+                continue  # attempts mein gin chuka
+            counts[route] = max(counts.get(route, 0), amount)
+    return counts
+
+
+def _record_provider_usage(state, jobs, env):
+    """Provider usage ledger mein record — asal route se, fail samet.
+
+    17 Dec Copilot finding 3: pehle sirf done/rendered gina jata
+    tha aur route kind/env se andaza lagta tha (HF backup success
+    Kaggle mein gin gaya, failed attempts zero). Ab:
+    - route result/attempts ka asal route hai;
+    - blocked/waiting/QA-fail job ki provider call bhi gini jati
+      hai (call hui toh kharch hua), skipped/key-nahi nahi;
+    - done/rendered par route saboot na ho toh kind ka pasandeeda
+      route fallback (local render jaisa kaam);
+    - script saboot par script usage, asal script_route ho toh
+      wahi, warna gate-chuna route;
+    - dedupe job-id+route roz ke recorded_ids se (purani id:kind
+      entry bhi pehchani jati hai, rerun par double nahi);
+    - corrupt ledger par kuch record nahi, wajah summary mein.
     Wapas summary wala dict: status, 90% warnings, recorded list."""
     import provider_quota as _pq
     ledger = _usage_ledger(state)
     recorded = []
-    seen = set(ledger["recorded_ids"])
+    if ledger.get("corrupt"):
+        return {"date": ledger["date"],
+                "status": _pq.usage_status(ledger, env),
+                "warnings": [{"route": "ledger", "level": "corrupt",
+                              "wajah": ledger.get("corrupt_wajah")
+                              or "usage ledger corrupt"}],
+                "recorded": recorded}
+    seen_old = set(ledger["recorded_ids"])
+    seen = set(seen_old)
     for job in jobs if isinstance(jobs, list) else []:
         if not isinstance(job, dict):
             continue
-        if str(job.get("generation_status") or "").lower() \
-                not in ("done", "rendered"):
-            continue
+        status = str(job.get("generation_status") or "").lower()
+        if status in ("queued", "running", ""):
+            continue  # call hui hi nahi
         try:
             kind = generation_jobs.job_kind(job)
         except Exception:
             kind = None
-        kinds = [kind] if _pq.canonical_ledger_kind(kind) else []
-        script = job.get("script")
-        if isinstance(script, str) and script.strip() \
-                and "script" not in kinds:
-            kinds.append("script")
-        for k in kinds:
-            dedupe = f"{job.get('id') or ''}:{k}"
+        canonical_kind = _pq.canonical_ledger_kind(kind)
+        job_id = str(job.get("id") or "")
+        # Purani id:kind entry = aaj pehle hi gin chuka hai.
+        if canonical_kind and f"{job_id}:{canonical_kind}" in seen_old:
+            continue
+        counts = _actual_routes_for_job(job, _pq)
+        if not counts and status in ("done", "rendered") \
+                and canonical_kind:
+            counts = {_pq.KIND_LEDGER_ROUTES[canonical_kind][0]: 1}
+        for route, amount in sorted(counts.items()):
+            dedupe = f"{job_id}:{route}"
             if dedupe in seen:
                 continue
             seen.add(dedupe)
-            entry = _pq.record_kind_usage(ledger["usage"], k, env)
-            entry["id"] = str(job.get("id") or "")
+            entry = _pq.record_route_usage(
+                ledger["usage"], route, env, amount=amount)
+            entry["id"] = job_id
+            entry["kind"] = canonical_kind
+            entry["amount"] = amount
             recorded.append(entry)
+        # Script usage: job mein script saboot ho aur script route
+        # upar asal route mein gin na chuka ho.
+        script = job.get("script")
+        if isinstance(script, str) and script.strip() \
+                and canonical_kind != "script" \
+                and status in ("done", "rendered"):
+            dedupe = f"{job_id}:script"
+            if dedupe not in seen and f"{job_id}:script" not in seen_old:
+                seen.add(dedupe)
+                script_route = _pq.canonical_actual_route(
+                    job.get("script_route"))
+                if script_route and script_route in counts:
+                    pass  # asal route mein gin chuka
+                elif script_route:
+                    entry = _pq.record_route_usage(
+                        ledger["usage"], script_route, env)
+                    entry["id"] = job_id
+                    entry["kind"] = "script"
+                    recorded.append(entry)
+                else:
+                    entry = _pq.record_kind_usage(
+                        ledger["usage"], "script", env)
+                    entry["id"] = job_id
+                    recorded.append(entry)
     ledger["recorded_ids"] = sorted(seen)[-500:]
     return {"date": ledger["date"],
             "status": _pq.usage_status(ledger["usage"], env),

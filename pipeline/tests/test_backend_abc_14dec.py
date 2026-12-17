@@ -315,7 +315,9 @@ class TestAceSongJob(unittest.TestCase):
                 "कल यही मोहब्बत बन जाएगी",
             ]
             with patch.object(kaggle_api, "configured", return_value=True), \
-                 patch.object(kaggle_api, "run_song_job", side_effect=bad_audio):
+                 patch.object(kaggle_api, "run_song_job", side_effect=bad_audio), \
+                 patch.dict(gj.ACE_SUBMITTERS, {"fallback": lambda *a: {
+                     "status": "error", "error": "HF Spaces HTTP 500"}}):
                 r = gj._run_song(
                     {"id": "s5", "lyrics": lyrics}, td,
                     dict(self.ENV, ACE_ROUTE="kaggle",

@@ -154,8 +154,9 @@ def test_binary_skipped():
             + b"\x00\x01\x02"
         )
         code, out = run_scanner(repo)
-        assert code == 0, f"expected 0, got {code}, stdout: {out!r}"
-        print("PASS: binary file skipped")
+        assert code == 1, f"expected 1, got {code}, stdout: {out!r}"
+        assert "image.png" in out
+        print("PASS: binary secret pakda gaya (skip band)")
 
 
 def test_inline_marker():

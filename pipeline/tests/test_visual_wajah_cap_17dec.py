@@ -61,9 +61,9 @@ def src(name):
 rf_src, gj_src, sv_src = (src("reel_factory.py"),
                           src("generation_jobs.py"),
                           src("song_video.py"))
-chk("shared cap constant 2000",
-    rf.VISUAL_REVIEW_ERROR_MAX == 2000
-    and "VISUAL_REVIEW_ERROR_MAX = 2000" in rf_src)
+chk("shared cap constant 60000 (wajah poori, Copilot audit)",
+    rf.VISUAL_REVIEW_ERROR_MAX == 60000
+    and "VISUAL_REVIEW_ERROR_MAX = 60000" in rf_src)
 chk("reel caller 400 cap gaya",
     "_scrub_secrets(_vr_err)[:400]" not in rf_src
     and "_scrub_secrets(_vr_err)[:VISUAL_REVIEW_ERROR_MAX]" in rf_src)
@@ -72,7 +72,8 @@ chk("generation_jobs 600/400 visual cap gaya",
     and 'str(_vr_err or "")[:600]' not in gj_src
     and "rf.VISUAL_REVIEW_ERROR_MAX" in gj_src)
 chk("join cap producer wajah se bada",
-    "return s[:2800]" in gj_src and "return s[:1200]" not in gj_src)
+    "return s[:64000]" in gj_src and "return s[:1200]" not in gj_src
+    and "return s[:2800]" not in gj_src)
 chk("song gate producer wajah jodta hai",
     '"visual review producer fail: "' in sv_src
     and "rf.VISUAL_REVIEW_ERROR_MAX" in sv_src)
