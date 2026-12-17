@@ -1675,7 +1675,12 @@ function learningCard(state) {
   const al = _learnObj(s.nightlyAnalyticsLearning);
   const rb = _learnObj(s.nightlyResearchBriefs);
   const briefKeys = rb ? ["snap", "ramtech", "editing"].filter(k => _learnObj(rb[k])) : [];
-  if (!al && !briefKeys.length) return "";
+  /* Wiring visibility (17 Dec): competitors_summary +
+     weeklyQueueSummary state/pack se read-only — approve/post
+     button kabhi nahi, missing number par "data nahi". */
+  const cs = _learnObj(s.competitors_summary) || _learnObj(s.nightlyCompetitorsSummary);
+  const wq = _learnObj(s.weeklyQueueSummary) || _learnObj(s.nightlyWeeklyQueueSummary);
+  if (!al && !briefKeys.length && !cs && !wq) return "";
   let h = `<div class="card"><h3>Seekh aur sudhaar (backend)</h3>`;
   if (al) {
     if (al.enabled === false) h += `<div class="meta">${esc(al.note || "Research loop abhi band hai.")}</div>`;
@@ -1684,6 +1689,22 @@ function learningCard(state) {
     else h += `<div class="meta">Learning data abhi nahi aaya.</div>`;
   }
   h += briefKeys.map(k => learningBriefHTML(k, rb[k])).join("");
+  if (cs) {
+    h += `<div class="meta"><b>Competitor haal</b>${cs.updated_at ? " \u00b7 " + esc(cs.updated_at) : ""} \u00b7 quota ${_learnNumText(cs.quota_units)} unit</div>`;
+    const chans = _learnObj(cs.channels) || {};
+    h += ["snap", "ramtech", "editing"].filter(k => _learnObj(chans[k])).map(k => {
+      const e = chans[k];
+      const name = (CHANNELS[k] && CHANNELS[k].name) || k;
+      return `<div class="meta">${esc(name)}: competitor ${_learnNumText(e.count)} \u00b7 haal ${esc(e.status || "data nahi")} \u00b7 naye ${_learnNumText(e.added)} \u00b7 quota ${_learnNumText(e.quota_units)} unit${e.error ? " \u00b7 " + esc(e.error) : ""}</div>`;
+    }).join("");
+  }
+  if (wq) {
+    const slots = (Array.isArray(wq.today_slots) ? wq.today_slots : []).filter(x => typeof x === "string" && x);
+    h += `<div class="meta"><b>Weekly queue</b>${wq.date_ist ? " \u00b7 " + esc(wq.date_ist) : ""}${wq.weekday ? " " + esc(wq.weekday) : ""} \u00b7 aaj ${slots.length ? esc(slots.join(", ")) : "data nahi"} \u00b7 kul ${_learnNumText(wq.today_total_videos)} video</div>`;
+    const week = _learnObj(wq.week) || {};
+    h += Object.keys(week).filter(k => k !== "__proto__" && k !== "constructor" && _learnObj(week[k])).slice(0, 8).map(k =>
+      `<div class="meta">${esc(k)}: hafte ka target ${_learnNumText(week[k].target)} \u00b7 maujood ${_learnNumText(week[k].existing)}</div>`).join("");
+  }
   h += `<div class="meta">Ye sirf idea hai — posting isse kabhi nahi khulti.</div></div>`;
   return h;
 }
@@ -2128,6 +2149,8 @@ document.getElementById("nightlyPackFile").addEventListener("change",async e=>{
  if(pack.posting&&typeof pack.posting==="object"&&!Array.isArray(pack.posting)) db.nightlyPosting=pack.posting;
  if(pack.analyticsLearning&&typeof pack.analyticsLearning==="object"&&!Array.isArray(pack.analyticsLearning)&&typeof pack.analyticsLearning.enabled==="boolean") db.nightlyAnalyticsLearning=pack.analyticsLearning;
  if(pack.researchBriefs&&typeof pack.researchBriefs==="object"&&!Array.isArray(pack.researchBriefs)&&Object.keys(pack.researchBriefs).every(k=>["snap","ramtech","editing"].includes(k)&&pack.researchBriefs[k]&&typeof pack.researchBriefs[k]==="object"&&!Array.isArray(pack.researchBriefs[k]))) db.nightlyResearchBriefs=pack.researchBriefs;
+ if(pack.competitorsSummary&&typeof pack.competitorsSummary==="object"&&!Array.isArray(pack.competitorsSummary)) db.nightlyCompetitorsSummary=pack.competitorsSummary;
+ if(pack.weeklyQueueSummary&&typeof pack.weeklyQueueSummary==="object"&&!Array.isArray(pack.weeklyQueueSummary)) db.nightlyWeeklyQueueSummary=pack.weeklyQueueSummary;
  if(pack.built) db.nightlyPackBuilt=pack.built;
  const aiHit=applyNightlyAIAnswers(pack);
  if(pack.usage){ db.usage=db.usage||{}; for(const [n,u] of Object.entries(pack.usage)){ const cur=db.usage[n]||{calls:0,last:""}; cur.calls=(cur.calls||0)+(u.calls||0); if(u.last&&u.last>cur.last)cur.last=u.last; db.usage[n]=cur; } }
@@ -3759,14 +3782,37 @@ function aiRouterAsk(question){
  /* Seekhna (17 Dec): "yaad rakho: ..." bolne par bounded memory
     mein save, Sync se cloud jayega, Chotu worker wahi padhega.
     Secret jaisi cheez kabhi save nahi hogi. */
- const _mem=String(question||"").match(/^\s*yaad rakho\s*[:\-]?\s*(.+)$/i);
+ const _q=String(question||"").trim();
+ const _secretLike=(t)=>/(gsk_|ghp_|github_pat_|sk-|AIza|nvapi-|hf_|xoxb-|AKIA[0-9A-Z]{12,})/.test(t)
+  ||/\b(password|passwd|pwd|secret|token|api[_ -]?key|otp|pin)\b[^.]{0,24}?(hai|is|:|=)\s*\S+/i.test(t)
+  ||/\b\d{4}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/.test(t)
+  ||/\b[A-Za-z0-9_-]{32,}\b/.test(t)
+  ||/(ignore|bhool jao).{0,30}(instruction|niyam|rule|system)/i.test(t);
+ const _mem=_q.match(/^yaad rakho\s*[:\-]?\s*(.+)$/i);
  if(_mem){
   const text=_mem[1].replace(/\s+/g," ").trim().slice(0,300);
-  if(!text||/(api[_-]?key|secret|password|token)\s*[:=]/i.test(text))
-   return "Ye yaad nahi rakh sakta — khaali hai ya secret jaisi cheez hai. Secret kabhi chat mein mat do.";
-  db.chotuMemory=[...(Array.isArray(db.chotuMemory)?db.chotuMemory:[]),text].slice(-50);
+  if(!text||_secretLike(text))
+   return "Ye yaad nahi rakh sakta — khaali hai ya secret/injection jaisi cheez hai. Secret kabhi chat mein mat do.";
+  const cur=Array.isArray(db.chotuMemory)?db.chotuMemory:[];
+  if(cur.some(x=>String(x).toLowerCase()===text.toLowerCase()))
+   return `Ye pehle se yaad hai (${cur.length}/50): ${text}`;
+  db.chotuMemory=[...cur,text].slice(-50);
   save();
   return `Yaad rakh liya (${db.chotuMemory.length}/50): ${text}\nSync kar do toh har device par Chotu ko yaad rahega.`;
+ }
+ const _forget=_q.match(/^(?:bhool jao|bhul jao)\s*[:\-]?\s*(.+)$/i);
+ if(_forget){
+  const cur=Array.isArray(db.chotuMemory)?db.chotuMemory:[];
+  const needle=_forget[1].replace(/\s+/g," ").trim().toLowerCase();
+  const kept=cur.filter(x=>!String(x).toLowerCase().includes(needle));
+  if(kept.length===cur.length) return "Aisi koi yaad mili nahi, kuch nahi hataya.";
+  db.chotuMemory=kept; save();
+  return `Bhool gaya — ${cur.length-kept.length} yaad hatayi, ab ${kept.length}/50 bachi. Sync kar do toh har device se hat jayegi.`;
+ }
+ if(/\b(kya yaad hai|yaad list|meri pasand kya|kya kya yaad)\b/i.test(_q)){
+  const cur=(Array.isArray(db.chotuMemory)?db.chotuMemory:[]).filter(x=>!_secretLike(String(x)));
+  return cur.length?`Mujhe ${cur.length} baatein yaad hain:\n`+cur.slice(-20).map((x,i)=>`${i+1}. ${x}`).join("\n")
+   :"Abhi kuch yaad nahi rakha hai. \"yaad rakho: ...\" likh kar sikha sakte ho.";
  }
  const q=loadAIQueue();
  const dup=q.find(x=>x.status!=="answered"&&normText(x.question)===normText(question));
@@ -3779,7 +3825,7 @@ function aiRouterAsk(question){
  Key backend ke paas hai, browser mein kabhi nahi. Backend deploy owner
  ki haan ke bina nahi hoga — tab tak ye rasta flag/URL ke bina band hai. */
  const ctrl=(typeof AbortController!=="undefined")?new AbortController():null;
- const timer=ctrl?setTimeout(()=>ctrl.abort(),20000):null;
+ const timer=ctrl?setTimeout(()=>ctrl.abort(),90000):null; /* Chotu 17 Dec: worker deadline 75s hai, 20s par app pehle abort kar deta tha */
  /* Chotu 401 jad (16 Dec): purana access_token seedha ja raha tha,
    expire hote hi worker 401 deta tha. Sync jaisa raasta: pehle
    ensureToken se taaza token, 401 aaye toh ek baar force-refresh
@@ -3822,11 +3868,11 @@ function aiRouterAsk(question){
  chatAdd(`Backend AI se jawab nahi aaya (${err.message}). Sawal AI queue mein surakshit hai — raat ke nightly pack se jawab aayega, jhootha jawab main nahi bana raha.`,"bot");
  });
  return `Ye sawal mere local data se pakka nahi banta, isliye smart AI router ko bhej diya hai:\n“${question}”\n\n`+
- `Kram: NVIDIA Nemotron → Groq → Gemini (sab free, key backend/GitHub Secrets mein, browser mein nahi). Jawab aate hi yahi suna dunga.`;
+ `Kram: Groq gpt-oss-120b → Gemini → NVIDIA Nemotron (sab free, key backend/GitHub Secrets mein, browser mein nahi). Jawab aate hi yahi suna dunga.`;
  }
  return `Ye baat app ke data mein nahi hai, isliye andaze se jawab nahi dunga.\n\n`+
  `Mushkil sawal AI queue mein laga diya hai (${loadAIQueue().filter(x=>x.status!=="answered").length} intezaar mein):\n“${question}”\n\n`+
- `Router kram: NVIDIA Nemotron → Groq → Gemini. Key browser mein nahi hai (suraksha pakki), isliye jawab raat ke nightly pack se aayega — pack import karte hi main suna dunga. `+
+ `Router kram: Groq gpt-oss-120b → Gemini → NVIDIA Nemotron. Key browser mein nahi hai (suraksha pakki), isliye jawab raat ke nightly pack se aayega — pack import karte hi main suna dunga. `+
  `Backend endpoint Settings mein jod do toh jawab turant wahi se aayega.\n\n`+
  `Tab tak app ki baat puchho — “briefing do”, “sabse zaroori kaam”, “approval kitne”.`;
 }

@@ -44,7 +44,7 @@ t("sw mgmt-v20 + boot precache", () => {
   assert(sw.includes('"boot.js"'));
 });
 t("mirrors byte-identical", () => {
-  for (const f of ["index.html", "app.js", "_headers", "sw.js", "boot.js", "styles.css"])
+  for (const f of ["index.html", "app.js", "_headers", "sw.js", "boot.js", "styles.css", "icon.svg", "manifest.webmanifest", "netlify.toml", "icons/apple-touch-icon.png", "icons/favicon-32.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png"])
     assert(fs.readFileSync(path.join(ROOT, f))
       .equals(fs.readFileSync(path.join(DEPLOY, f))), f);
 });
