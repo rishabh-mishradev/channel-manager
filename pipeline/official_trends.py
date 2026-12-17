@@ -8,6 +8,16 @@ shadowban/ban ka risk hai. Isliye:
   YT_API_KEY fallback; official)
 - Competitor watchlist: playlistItems.list (1 unit) uploads playlist se,
   search.list (100 unit) ki jagah jahan channel pata ho
+- Trends cache (17 Dec, quota barbaadi band): collect() Google Trends +
+  YouTube search (100+1 unit/query) result TTL (default 20 ghante)
+  cache karta hai — aaj ka data ho toh same-day rerun par dobara
+  search NAHI. Cache caller state dict mein de (JSON-safe,
+  persistable) ya TRENDS_CACHE_FILE env se file cache; dono na hon
+  toh cache band (purana bartaav) — process cache jaan-boojh kar
+  nahi, collect ek run mein ek baar chalta hai aur cross-run
+  bachat state/file persistence se hi aayegi. Fresh fetch fail ho
+  aur purana cache ho toh purana data
+  wajah-wale marker ke saath wapas (chup-chaap khaali nahi).
 - Rishabh ke khud save kiye viral reel link/notes (saved_links.json)
 
 Safety choices:
@@ -21,6 +31,7 @@ Safety choices:
   (not future beyond small skew); descriptions scrubbed for secrets/phone/email;
   bidi/control characters removed from text fields; duration/count capped.
 """
+import copy
 import datetime
 import json
 import math
@@ -82,6 +93,117 @@ YOUTUBE_VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos"
 YOUTUBE_PLAYLIST_ITEMS_URL = "https://www.googleapis.com/youtube/v3/playlistItems"
 MAX_WATCHLIST_CHANNELS = 30
 _PLAYLIST_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
+
+# Trends cache: search.list 100 unit/query hai, nightly same-day rerun
+# par wahi query dobara jalana barbaadi hai. TTL 20 ghante: same-day
+# rerun cache se, agli raat ka nightly (~24 ghante baad) fresh.
+TRENDS_CACHE_TTL_SECONDS = 20 * 3600
+_MAX_TRENDS_CACHE_FILE = 2_000_000
+
+
+def _cache_ttl(ttl_seconds):
+    if ttl_seconds is None:
+        raw = os.environ.get("TRENDS_CACHE_TTL_SECONDS", "")
+        try:
+            ttl_seconds = int(str(raw).strip())
+        except (TypeError, ValueError):
+            ttl_seconds = TRENDS_CACHE_TTL_SECONDS
+    if isinstance(ttl_seconds, bool) \
+            or not isinstance(ttl_seconds, (int, float)):
+        return TRENDS_CACHE_TTL_SECONDS
+    return max(0, min(int(ttl_seconds), 7 * 24 * 3600))
+
+
+def _cache_now(now):
+    if isinstance(now, datetime.datetime):
+        return now if now.tzinfo else now.replace(
+            tzinfo=datetime.timezone.utc)
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def _cache_entry_rows(entry):
+    if isinstance(entry, dict) and isinstance(entry.get("rows"), list):
+        rows = [r for r in entry["rows"] if isinstance(r, dict)]
+        if rows and any(not r.get("error") for r in rows):
+            return rows
+    return None
+
+
+def _cache_entry_fresh(entry, now, ttl):
+    if ttl <= 0 or _cache_entry_rows(entry) is None:
+        return False
+    try:
+        fetched = datetime.datetime.fromisoformat(
+            str(entry.get("fetched_at", "")).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if fetched.tzinfo is None:
+        fetched = fetched.replace(tzinfo=datetime.timezone.utc)
+    age = (now - fetched).total_seconds()
+    return 0 <= age < ttl
+
+
+def _stale_marker(source, entry, wajah):
+    return {"source": source, "status": "stale_cache_fallback",
+            "cache_fetched_at": entry.get("fetched_at"),
+            "error": ("fresh fetch fail (%s) — purana cache diya "
+                      "gaya" % _sanitize_error(wajah))[:300]}
+
+
+def _cached_fetch(cache, key, source, fetch, now, ttl):
+    """TTL ke andar cache, warna fresh fetch. Fresh fail/error-only
+    par purana cache wajah-marker ke saath; purana na ho toh asal
+    error waisa ka waisa (nakli data kabhi nahi). Empty-but-ok
+    result cache nahi hota aur stale se mask bhi nahi hota."""
+    entry = cache.get(key) if isinstance(cache, dict) else None
+    stale_rows = _cache_entry_rows(entry)
+    if stale_rows is not None and _cache_entry_fresh(entry, now, ttl):
+        return copy.deepcopy(stale_rows)
+    try:
+        rows = fetch()
+    except Exception as exc:  # noqa: BLE001
+        if stale_rows is not None:
+            return copy.deepcopy(stale_rows) + [
+                _stale_marker(source, entry, exc)]
+        raise
+    if not isinstance(rows, list):
+        rows = []
+    if rows and any(isinstance(r, dict) and not r.get("error")
+                    for r in rows):
+        if isinstance(cache, dict):
+            cache[key] = {
+                "fetched_at": now.isoformat(timespec="seconds"),
+                "rows": copy.deepcopy(rows)}
+        return rows
+    if stale_rows is not None and rows and all(
+            isinstance(r, dict) and r.get("error") for r in rows):
+        wajah = rows[0].get("error") or "fresh data nahi mila"
+        return copy.deepcopy(stale_rows) + [
+            _stale_marker(source, entry, wajah)]
+    return rows
+
+
+def _load_cache_file(path):
+    try:
+        if os.path.islink(path) or not os.path.isfile(path):
+            return {}
+        if os.path.getsize(path) > _MAX_TRENDS_CACHE_FILE:
+            return {}
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_cache_file(path, cache):
+    try:
+        tmp = "%s.tmp" % path
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cache, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except (OSError, TypeError, ValueError):
+        pass  # cache save fail = agla run fresh fetch, crash nahi
 
 
 def _youtube_api_key():
@@ -752,10 +874,29 @@ def rank_trending(rows, channel=None, used_keys=None, today=None,
 
 
 def collect(queries=("hindi shayari reel", "cafe qr ordering", "wedding editing reel"),
-            competitor_ids=None):
+            competitor_ids=None, cache=None, now=None,
+            ttl_seconds=None):
+    """Trends collect TTL cache ke saath. cache dict caller de toh
+    wahi (state mein persist karne layak, JSON-safe); na de toh
+    TRENDS_CACHE_FILE env file cache; dono na hon toh cache band
+    aur har collect fresh (purana bartaav barkarar).
+    competitor playlistItems (1 unit) cache NAHI hota — latest
+    uploads hamesha fresh, bachat search.list (100 unit) par hai."""
+    now_dt = _cache_now(now)
+    ttl = _cache_ttl(ttl_seconds)
+    cache_file = None
+    if isinstance(cache, dict):
+        cache_store = cache
+    elif os.environ.get("TRENDS_CACHE_FILE", "").strip():
+        cache_file = os.environ["TRENDS_CACHE_FILE"].strip()
+        cache_store = _load_cache_file(cache_file)
+    else:
+        cache_store = {}  # cache band: is call ke baad kuch nahi bachta
     out = []
     try:
-        out += google_trends_in()
+        out += _cached_fetch(cache_store, "google_trends_in",
+                             "google-trends-rss", google_trends_in,
+                             now_dt, ttl)
     except Exception as e:
         out.append({"source": "google-trends-rss", "error": _sanitize_error(e)})
 
@@ -802,7 +943,11 @@ def collect(queries=("hindi shayari reel", "cafe qr ordering", "wedding editing 
                         "error": "query not a non-empty string"})
             continue
         try:
-            rows = youtube_search(q)
+            rows = _cached_fetch(
+                cache_store,
+                "youtube_search:%s" % _normalize_query(q),
+                "youtube-data-api",
+                lambda q=q: youtube_search(q), now_dt, ttl)
             niche = _niche_by_query.get(_normalize_query(q))
             if niche:
                 for row in rows:
@@ -839,6 +984,8 @@ def collect(queries=("hindi shayari reel", "cafe qr ordering", "wedding editing 
         out += saved_links()
     except Exception as e:
         out.append({"source": "rishabh-saved", "error": _sanitize_error(e)})
+    if cache_file:
+        _save_cache_file(cache_file, cache_store)
     return out
 
 

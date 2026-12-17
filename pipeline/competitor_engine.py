@@ -10,10 +10,13 @@ List Rishabh nahi dega. Har channel apne 10 competitor khud chunta hai:
   upar uthta hai aur bade competitor judte hain.
 - Jinse aage nikal gaye (apne subs AUR views dono >= competitor)
   ya jo 180 din se inactive hain, woh hat-te hain.
-- Quota: search.list 100 unit/query, roz max 2 query/channel
-(3 channel = 600 unit), channels.list 1 unit/50 channel.
-Transient network/API failure par sirf ek bounded retry; worst case
-competitor search budget 1200 units/day, Google free quota ke andar.
+- Quota: search.list 100 unit/query. Roz 1 query/channel rotation
+se chalti hai (dusri query agle din; pehli fail/khaali ho toh dusri
+usi run mein fallback) — aam din 3 channel = 300 unit + channels.list
+~3, purani list retained+merge hoti hai isliye quality nahi girti.
+Aaj (IST) ka data state mein fresh ho toh same-day rerun par search
+bilkul skip (0 unit). Transient failure par ek bounded retry;
+worst case (har query fail+retry) bhi Google free quota ke andar.
   YouTube free quota 10,000 unit/roz — iske andar aaram se.
 - Instagram competitor ki official API nahi hai (dusre ke account
   ke share/like official raaste se nahi milte) — IG taraf sirf apne
@@ -43,6 +46,8 @@ MAX_BODY = 1_000_000
 MAX_REQUEST_ATTEMPTS = 2
 RETRY_DELAY_SECONDS = 1
 RETRYABLE_HTTP_CODES = frozenset({408, 429, 500, 502, 503, 504})
+IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30),
+                        "IST")
 
 # Niche queries — channel ke kaam se, kisi naam ki list nahi.
 NICHE_QUERIES = {
@@ -237,14 +242,28 @@ def _safe_failure(exc):
 
 
 def discover_candidates(channel, env=None, opener=None,
-                        queries=None):
+                        queries=None, rotate_day=None):
     """Niche search se candidate channel + unki ginati.
     Wapas (candidates, quota_units, error). Key na ho toh saaf
-    error, jhootha candidate kabhi nahi."""
+    error, jhootha candidate kabhi nahi.
+    rotate_day (din ka ordinal) mile aur queries na di hon toh roz
+    sirf 1 niche query chalti hai, dusri agle din — pehli se koi
+    channel na mile toh dusri usi run mein fallback chalegi, taaki
+    quota bache par candidate pool khaali na rahe."""
     key = _api_key(env)
     if not key:
         return [], 0, "YOUTUBE_API_KEY nahi hai"
-    qs = list(queries or NICHE_QUERIES.get(channel, ()))[:MAX_QUERIES_PER_CHANNEL]
+    all_qs = list(NICHE_QUERIES.get(channel, ()))
+    fallback_qs = []
+    if queries:
+        qs = list(queries)[:MAX_QUERIES_PER_CHANNEL]
+    elif isinstance(rotate_day, int) \
+            and not isinstance(rotate_day, bool) and len(all_qs) > 1:
+        first = rotate_day % len(all_qs)
+        qs = [all_qs[first]]
+        fallback_qs = all_qs[:first] + all_qs[first + 1:]
+    else:
+        qs = all_qs[:MAX_QUERIES_PER_CHANNEL]
     quota = 0
 
     def request_json(url, cost):
@@ -260,7 +279,9 @@ def discover_candidates(channel, env=None, opener=None,
     errors = []
     since = (datetime.datetime.now(datetime.timezone.utc)
              - datetime.timedelta(days=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    for q in qs:
+    queue = list(qs)
+    while queue:
+        q = queue.pop(0)
         params = urllib.parse.urlencode({
             "part": "snippet", "type": "video", "q": q,
             "order": "viewCount", "publishedAfter": since,
@@ -272,11 +293,16 @@ def discover_candidates(channel, env=None, opener=None,
             # Ek query fail = dusri query ka data nahi khoyega;
             # quota phir bhi gina jayega (charge_attempt pehle laga).
             errors.append(_safe_failure(exc))
-            continue
+            data = {}
         for item in data.get("items") or []:
             cid = ((item.get("snippet") or {}).get("channelId") or "")
             if cid and cid not in channel_ids:
                 channel_ids.append(cid)
+        if not channel_ids and fallback_qs:
+            # Rotation wali query khaali/fail: dusri query fallback,
+            # warna aaj ka candidate pool khaali reh jayega.
+            queue.extend(fallback_qs)
+            fallback_qs = []
     candidates = []
     for i in range(0, len(channel_ids), 50):
         batch = channel_ids[i:i + 50]
@@ -328,6 +354,51 @@ def own_channel_id(state, channel):
     return ""
 
 
+def _aware(now):
+    if isinstance(now, datetime.datetime):
+        return now if now.tzinfo else now.replace(
+            tzinfo=datetime.timezone.utc)
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def _fresh_today(prev, old_list, band, now_dt):
+    """Aaj (IST) ka successful competitor data state mein hai?
+    Status ok/partial/fresh_skip + updated_at aaj IST + list
+    khaali nahi + level band wahi. Band badla ho toh fresh nahi —
+    naya level naye competitor maangta hai."""
+    if not old_list or not isinstance(prev, dict):
+        return False
+    if prev.get("status") not in ("ok", "partial", "fresh_skip"):
+        return False
+    prev_band = prev.get("band")
+    if isinstance(prev_band, (list, tuple)) \
+            and list(prev_band) != list(band):
+        return False
+    try:
+        prev_dt = datetime.datetime.fromisoformat(
+            str(prev.get("updated_at", "")).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if prev_dt.tzinfo is None:
+        prev_dt = prev_dt.replace(tzinfo=datetime.timezone.utc)
+    if prev_dt > now_dt + datetime.timedelta(minutes=5):
+        return False  # future stamp = clock/state gadbad, fresh nahi
+    return prev_dt.astimezone(IST).date() \
+        == now_dt.astimezone(IST).date()
+
+
+def _discover(channel, env, opener, rotate_day):
+    try:
+        return discover_candidates(channel, env=env, opener=opener,
+                                   rotate_day=rotate_day)
+    except TypeError as exc:
+        # Purana stub rotate_day nahi jaanta — bina rotation ke
+        # chalao (nightly_pack ke collect stub jaisa hi compat).
+        if "rotate_day" not in str(exc):
+            raise
+        return discover_candidates(channel, env=env, opener=opener)
+
+
 def update_competitors(state, env=None, opener=None, now=None):
     """Nightly entry: teeno channel ke 10-10 competitor taaza karo.
     Ek channel fail ho toh baaki chalein, purani list bachi rahe."""
@@ -341,17 +412,38 @@ def update_competitors(state, env=None, opener=None, now=None):
     if not isinstance(status_map, dict):
         status_map = {}
         state["competitors_status"] = status_map
-    stamp = (now or datetime.datetime.now(
-        datetime.timezone.utc)).isoformat(timespec="seconds")
+    now_dt = _aware(now)
+    stamp = now_dt.isoformat(timespec="seconds")
+    rotate_day = now_dt.astimezone(IST).date().toordinal()
     summary = {"channels": {}, "quota_units": 0, "updated_at": stamp}
+    refreshed_any = False
     for channel in CHANNELS:
         own_subs, own_views = own_metrics(state, channel)
         band = level_band(own_subs)
         old_list = comp.get(channel) if isinstance(
             comp.get(channel), list) else []
+        prev = status_map.get(channel)
+        if _fresh_today(prev, old_list, band, now_dt):
+            # Aaj ka data hai — dobara search nahi, 0 unit.
+            # updated_at purana hi rakho, warna freshness window
+            # har rerun par aage badhta rahega aur kal bhi skip hoga.
+            entry = {
+                "status": "fresh_skip",
+                "kept": len(old_list), "count": len(old_list),
+                "candidates_found": 0, "added": 0,
+                "quota_units": 0, "own_subs": own_subs,
+                "own_views": own_views, "band": band,
+                "error": "",
+                "reason": "aaj (IST) ka competitor data fresh hai, "
+                          "search skip — quota bacha",
+                "updated_at": prev.get("updated_at")}
+            summary["channels"][channel] = entry
+            status_map[channel] = dict(entry)
+            continue
+        refreshed_any = True
         try:
-            candidates, quota, err = discover_candidates(
-                channel, env=env, opener=opener)
+            candidates, quota, err = _discover(
+                channel, env, opener, rotate_day)
         except Exception as e:  # noqa: BLE001
             candidates, quota, err = [], 0, _safe_failure(e)
         if not isinstance(candidates, list):
@@ -389,7 +481,8 @@ def update_competitors(state, env=None, opener=None, now=None):
             "error": err, "updated_at": stamp}
         summary["channels"][channel] = entry
         status_map[channel] = dict(entry)
-    state["competitors_updated_at"] = stamp
+    if refreshed_any:
+        state["competitors_updated_at"] = stamp
     # Live saboot: summary state mein persist hota hai (nightly
     # upsert), taaki app/log mein dikhe refresh asal mein chala.
     state["competitors_summary"] = summary
