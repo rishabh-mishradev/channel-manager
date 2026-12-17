@@ -603,6 +603,18 @@ class TestPackBuiltCoercion(unittest.TestCase):
                                                     pack={"built": "false"})
         self.assertFalse(result["pack_built"])
 
+    def test_timestamp_built_is_true(self):
+        # Asal build_pack built=timestamp deta hai; summary
+        # pack_built hamesha False aata tha (run #39 saboot).
+        client = MagicMock()
+        client.ready = False
+        client.missing.return_value = []
+        with patch("telegram_alert.send_alert", return_value={}):
+            result = nightly_run.run(
+                env={}, client=client,
+                pack={"built": "2026-12-17T07:14:40+00:00"})
+        self.assertTrue(result["pack_built"])
+
     def test_true_is_true(self):
         client = MagicMock()
         client.ready = True

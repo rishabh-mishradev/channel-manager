@@ -983,7 +983,13 @@ def run(env=None, pack=None, client=None, runners=None,
     reply_drafts = pack.get("replyDrafts") if isinstance(pack.get("replyDrafts"), list) else []
     prompt_history = pack.get("promptHistory") if isinstance(pack.get("promptHistory"), list) else []
     hook_history = pack.get("hookHistory") if isinstance(pack.get("hookHistory"), dict) else {}
-    summary = {"pack_built": True if pack.get("built") is True else False,
+    _built = pack.get("built")
+    # build_pack built=ISO timestamp deta hai; error string ko
+    # built sach mat mano (Mercury audit point).
+    summary = {"pack_built": _built is True or (
+                   isinstance(_built, str) and bool(re.match(
+                       r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}",
+                       _built.strip()))),
                "prompts": len(prompts),
                "reply_drafts": len(reply_drafts),
                "posting": _scrub_recursive(pack.get("posting")),

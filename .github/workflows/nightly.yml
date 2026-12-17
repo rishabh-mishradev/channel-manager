@@ -497,11 +497,24 @@ jobs:
               print("song seed:",
                     scrub(json.dumps(seed, ensure_ascii=False)))
           if songs:
-              print("::error::Song job queued tha par gaana nahi bana — "
-                    "asal wajah upar song job ki line mein hai "
-                    "(status/wait/wajah). Dobara generation yahan nahi "
-                    "chalaya gaya (dugna Kaggle/HF quota band); wajah "
-                    "theek karke agla run chalao.")
+              _detail = "; ".join(
+                  scrub(j.get("id")) + " status="
+                  + scrub(j.get("generation_status"))
+                  + " wait=" + scrub(j.get("song_wait_status") or "-")
+                  + " wajah=" + scrub(
+                      (j.get("error") or j.get("note") or "-"))[:300]
+                  for j in songs)
+              _rendered = [j for j in songs
+                           if j.get("generation_status") == "rendered"]
+              if _rendered:
+                  print("::error::Gaana/video bana (rendered) par "
+                        "upload/package adhoora - Approval proof nahi. "
+                        + _detail)
+              else:
+                  print("::error::Song job queued tha par gaana "
+                        "done nahi hua - " + _detail
+                        + " Dobara generation yahan nahi chalaya gaya "
+                        "(dugna Kaggle/HF quota band).")
           else:
               print("::error::Is run mein song job queued/seed hi nahi "
                     "hua aur dispatch lyrics bhi nahi diye — MP3 banne "
