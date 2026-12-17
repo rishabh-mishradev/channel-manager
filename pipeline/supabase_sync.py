@@ -2569,6 +2569,7 @@ def apply_job_result(state, job_id, result, now=None):
             if result.get("song_wait_status"):
                 item["song_wait_status"] = _safe_json_string(
                     result["song_wait_status"], 100)
+            item["preview_only"] = result.get("preview_only") is True
             _va = result.get("vocal_attempts")
             if isinstance(_va, int) and not isinstance(_va, bool) \
                     and 0 <= _va <= 99:
@@ -2667,9 +2668,14 @@ def apply_job_result(state, job_id, result, now=None):
             # 17 Dec gali: blocked apply par purana READY/media bacha
             # rehta tha — Approval mein mara player + jhootha READY.
             if status == "blocked":
+                # #41 preview: taaza preview upload ka media review
+                # ke liye bachega; purana stale media saaf hoga.
+                _keep_preview = result.get("preview_only") is True \
+                    and bool(result.get("media_url"))
                 for _mf in ("media_url", "video_url", "audio_url",
                             "thumbnail_url", "media_expires_at"):
-                    item[_mf] = ""
+                    if not (_keep_preview and result.get(_mf)):
+                        item[_mf] = ""
                 item["thumbnail_sha256"] = ""
                 item["package_ready"] = False
                 item["remote_verified"] = False
@@ -2745,6 +2751,27 @@ def apply_job_result(state, job_id, result, now=None):
                              and not (isinstance(_ap, dict)
                                       and _ap.get("status")
                                       != "pending"))
+                if status == "done" and not _proof_ok:
+                    _rw = []
+                    if result.get("remote_verified") is not True:
+                        _rw.append("remote_verified nahi")
+                    if not _sha_ok:
+                        _rw.append("media_sha256 nahi/galat")
+                    if not _bytes_ok:
+                        _rw.append("media_bytes nahi")
+                    if not _probe_ok:
+                        _rw.append("probe_ok nahi")
+                    if not _pkg_ok:
+                        _rw.append("song package teaser/long/mp3 "
+                                   "upload+verify adhoora")
+                    if _kind in ("photo_post", "photo-post") \
+                            and not _photo_route_ok:
+                        _rw.append("photo route proof nahi")
+                    item["ready_blocked_wajah"] = "; ".join(_rw)
+                    result["ready_blocked_wajah"] = item[
+                        "ready_blocked_wajah"]
+                elif status == "done":
+                    item["ready_blocked_wajah"] = ""
                 if status == "done" and _proof_ok and _kind not in ("thumbnail", "image") \
                         and (result.get("video_url")
                              or result.get("audio_url")

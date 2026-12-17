@@ -919,19 +919,31 @@ def gate_verdict(summary, event="schedule"):
     song_waiting = any(
         str(j.get("kind") or "") in ("song", "song_reel", "song_master")
         or j.get("song_wait_status") for j in waiting)
+    # #41: SUCCESS par Approval khaali — gate wajah mein Approval
+    # READY (approval_pending) aur preview-review ginati saaf.
+    approval_ready = sum(1 for j in jobs if j.get("approval_pending"))
+    preview_ready = sum(1 for j in jobs if j.get("preview_only")
+                        and j.get("media_url"))
     if done:
         return {"exit_code": 0, "verdict": "pass",
                 "wajah": (f"{len(done)} done, {len(waiting)} waiting, "
-                          f"{len(blocked)} blocked — generation aage "
+                          f"{len(blocked)} blocked, Approval READY "
+                          f"{approval_ready}, preview-review "
+                          f"{preview_ready} — generation aage "
                           "badhi, waiting agle run mein chalega"),
                 "mp4_required": bool(mp4_done),
-                "song_waiting": song_waiting}
+                "song_waiting": song_waiting,
+                "approval_ready": approval_ready,
+                "preview_ready": preview_ready}
     if waiting or queued:
         return {"exit_code": 0, "verdict": "waiting",
-                "wajah": (f"koi done nahi par {len(waiting)} waiting/"
-                          f"{len(queued)} queued hai — intezaar fail "
-                          "nahi, agla run chalega"),
-                "mp4_required": False, "song_waiting": song_waiting}
+                "wajah": (f"koi done nahi, Approval READY 0, par "
+                          f"{len(waiting)} waiting/{len(queued)} queued "
+                          f"hai, preview-review {preview_ready} — "
+                          "intezaar fail nahi, agla run chalega; "
+                          "asal wajah har job ke error mein hai"),
+                "mp4_required": False, "song_waiting": song_waiting,
+                "approval_ready": 0, "preview_ready": preview_ready}
     if blocked:
         return {"exit_code": 1, "verdict": "fail",
                 "wajah": f"sirf {len(blocked)} blocked job, kuch aage "

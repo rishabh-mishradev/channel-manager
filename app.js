@@ -513,6 +513,7 @@ function _cleanPost(x){
  song_wait_status:_cleanFpStr(x.song_wait_status),audio_sha256:_cleanShaField(x.audio_sha256),
  media_sha256:_cleanShaField(x.media_sha256),media_bytes:_cleanNum(x.media_bytes),remote_verified:x.remote_verified===true,
  approval_pending:(x.approval_pending&&typeof x.approval_pending==="object"&&!Array.isArray(x.approval_pending))?x.approval_pending:null,
+ preview_only:x.preview_only===true,ready_blocked_wajah:_cleanFpStr(x.ready_blocked_wajah),
  /* Human apni video: file khud sync nahi hoti (blob URL mar jata hai),
     sirf pehchan + SHA bachta hai — preview session ka hai. */
  human_presence:x.human_presence===true,
@@ -901,7 +902,7 @@ const postLine = p => `<b>${esc(p.title)}</b> — ${metaHead(p)} • ${STAGE_HI[
 /* Strict CSP: progress width inline style ki jagah data-pct + CSSOM (style-src se block nahi) */
 function syncProgressBars(){ document.querySelectorAll('#channelCards .progress[data-pct]').forEach(function(bar){ var raw=Number(bar.getAttribute('data-pct')); var pct=Number.isFinite(raw)?Math.min(100,Math.max(0,raw)):0; var inner=bar.querySelector(':scope > i'); if(inner)inner.style.width=pct+'%'; }); }
 function renderDashboard(){
- const ready = db.posts.filter(p=>p.status==="READY").length;
+ const ready = db.posts.filter(p=>p.status==="READY"||isPreviewReview(p)).length;
  const dueToday = db.posts.filter(p=>!db.paused[p.channel] && p.scheduleDate===today() && !["POSTED","ANALYSED","IMPROVE"].includes(p.status)).length;
  const replyPending = db.replies.filter(r=>r.status==="PENDING").length;
  const analysisDue = db.posts.filter(p=>p.status==="POSTED").length;
@@ -1337,6 +1338,7 @@ function refreshApprovalStatus(p){ const fp=approvalFingerprint(p);
   p.posting_status="pending_backend"; return true; }
  p.status="READY"; p.approval_status=""; return false; }
 window.approveDestination=(id,platform)=>{ const p=db.posts.find(x=>x.id===id); if(!p)return;
+ if(p.preview_only===true){toast("Preview review hai — jaanch baaki, approve band hai");return;}
  if(p.rights==="red"){toast("Rights red hai, post band hai");return;}
  if(!imageRouteProofReady(p)){toast("Photo Approval blocked — Cloudflare/Zhipu source aur final-file proof incomplete hai.");return;}
  if(isHumanPost(p)&&!humanPreviewUrl(p)){toast("Apni video ka preview is session mein nahi hai — wahi file phir chuno, dekh kar hi approve hoga");return;}
@@ -1357,12 +1359,14 @@ window.rejectDestination=(id,platform)=>{ const p=db.posts.find(x=>x.id===id); i
   rejected_at:new Date().toISOString()};
  refreshApprovalStatus(p); save(); renderAll();
  toast(platform+" roka gaya — dusra destination jaisa tha waisa hai"); };
+function isPreviewReview(p){ return !!p&&p.preview_only===true&&p.status!=="READY"&&hasMedia(p); }
 function renderApproval(){
- const list = db.posts.filter(p=>p.status==="READY");
+ const list = db.posts.filter(p=>p.status==="READY"||isPreviewReview(p));
  document.getElementById("approvalList").innerHTML = list.length ? list.map(p=>`
  <div class="item"><h3>${esc(p.title)}</h3>
  <div class="meta">${metaHead(p)}<br>
  Script: ${esc(p.script||"—")}<br>Description: ${esc(p.description||"—")}<br>Caption: ${esc(p.caption||"—")}<br>Music: ${esc(p.musicSource||"—")}${p.generation_status?`<br>Generation: <b>${esc(genLifecycle(p,p)||p.generation_status)}</b>${p.generation_error?" — "+esc(p.generation_error):""}`:""}</div>
+ ${isPreviewReview(p)?`<div class="meta text-red">Preview review — gaana/video jaanch baaki hai (${esc(p.song_wait_status||p.generation_status||"waiting")}), approve band hai. Sun/dekh kar wajah samjho, agla run sudhaarega.</div>`:""}
  ${humanMetaHTML(p)}
  ${mediaPlayerHTML(p)}
  ${imageRouteProofHTML(p)}
@@ -1526,7 +1530,7 @@ function approvalStale(p){ const raw=p&&p.approval_fingerprint;
  const stored=raw||"";
  if(!stored) return false;
  return approvalFingerprint(p)!==stored; }
-function markApproved(p){ const fp=approvalFingerprint(p);
+function markApproved(p){ if(p&&p.preview_only===true)return false; const fp=approvalFingerprint(p);
  if(!imageRouteProofReady(p))return false;
  if(isHumanPost(p)&&!humanPreviewUrl(p))return false;
  if(!hasMedia(p)||!fp||!songPackageReady(p))return false;
@@ -3053,7 +3057,7 @@ function renderQueue(){
  const pending = q.filter(x=>x.status!=="done");
  const done = q.filter(x=>x.status==="done");
  /* Badge = approval + reply + queue pending. Approval/reply atka ho toh Chotu dhyaan kheenchega. */
- const ready = db.posts.filter(p=>p.status==="READY").length;
+ const ready = db.posts.filter(p=>p.status==="READY"||isPreviewReview(p)).length;
  const replyP = db.replies.filter(r=>r.status==="PENDING").length;
  const total = ready + replyP + pending.length;
  if(badge) badge.textContent = total || "";

@@ -1839,7 +1839,7 @@ def _run_reel(item, out_dir, env):
                 _blk = _blocked(
                     "gaana 3 baar vocal/lyric jaanch fail — "
                     "dobara banana band, khud sun kar faisla karo: "
-                    + str(_voc.get("reason") or "unknown")[:240])
+                    + str(_voc.get("reason") or "unknown")[:600])
                 _blk["vocal_attempts"] = _att
                 _blk["file"] = audio_path
                 _blk["artifact"] = os.path.basename(audio_path)
@@ -1851,7 +1851,7 @@ def _run_reel(item, out_dir, env):
                 f"gaana vocal/alignment jaanch pass nahi "
                 f"(koshish {_att}/3, agla nightly naya gaana "
                 f"banega): "
-                + str(_voc.get("reason") or "unknown")[:260], env)
+                + str(_voc.get("reason") or "unknown")[:900], env)
             wait["vocal_attempts"] = _att
             wait["file"] = audio_path
             wait["artifact"] = os.path.basename(audio_path)
@@ -2375,6 +2375,131 @@ def _upload_with_retry(uploader, fpath, object_path, bucket, env,
     return up
 
 
+
+def _preview_upload(result, item, kind, out_dir, env, uploader):
+    """Nightly #41 jad: waiting/blocked gaana media bana (artifact
+    82MB) par run_job status!=done par early return karta tha —
+    upload hi nahi, Approval/app_state tak media kabhi nahi,
+    owner vocal review sun hi nahi sakta tha. Ab preview media
+    upload hoga (MP3 derivative samet), preview_only nishan ke
+    saath; READY/approval_pending nahi banega — gate kamzor nahi,
+    sirf owner review ke liye player zinda hoga."""
+    if not callable(uploader) or not isinstance(result, dict):
+        return result
+    fpath = result.get("file")
+    if not isinstance(fpath, str) or not os.path.isfile(fpath) \
+            or os.path.getsize(fpath) == 0:
+        return result
+    _raw_id = str(item.get("id") or "job")
+    _seg = (_raw_id if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", _raw_id)
+            else "job-" + hashlib.sha1(_raw_id.encode()).hexdigest()[:12])
+    _prefix = ("test" if (_raw_id.startswith("test-")
+                          or item.get("test") is True) else "generation")
+    _bucket = "media-test" if _prefix == "test" else None
+
+    def _up(path):
+        op = f"{_prefix}/{_seg}/{os.path.basename(path)}"
+        up = _upload_with_retry(uploader, path, op, _bucket, env)
+        if not isinstance(up, dict):
+            up = {"error": "uploader non-dict return"}
+        url = up.get("url")
+        if up.get("remote_verified") is False or (
+                isinstance(up.get("remote_size"), int)
+                and up["remote_size"] != os.path.getsize(path)):
+            return {"error": "remote read-back size mismatch"}
+        if isinstance(url, str) and re.fullmatch(r"https://[^\s]+", url):
+            return {"url": url, "bucket": up.get("bucket") or "",
+                    "path": up.get("object_path") or op,
+                    "remote_verified": up.get("remote_verified") is True
+                    or (isinstance(up.get("remote_size"), int)
+                        and up["remote_size"] == os.path.getsize(path)),
+                    "remote_size": up.get("remote_size")}
+        return {"error": str(up.get("error") or "unknown upload error")[:300]}
+
+    up = _up(fpath)
+    if up.get("error"):
+        result["preview_upload_error"] = supabase_sync.redact(
+            up["error"], env)[:300]
+        result["generation_error"] = (
+            str(result.get("generation_error") or "")
+            + f" | preview upload fail: {result['preview_upload_error']}"
+        )[:1600]
+        return result
+    result["preview_only"] = True
+    result["media_url"] = up["url"]
+    result["media_bucket"] = up["bucket"]
+    result["media_path"] = up["path"]
+    result["media_expires_at"] = (
+        datetime.datetime.now(datetime.timezone.utc)
+        + datetime.timedelta(days=7)).isoformat()
+    result["upload_status"] = "uploaded"
+    result["remote_verified"] = up["remote_verified"]
+    if isinstance(up.get("remote_size"), int):
+        result["remote_size"] = up["remote_size"]
+    ext = os.path.splitext(fpath)[1].lower()
+    if ext in (".mp4", ".webm", ".mov"):
+        result["video_url"] = up["url"]
+    elif ext in (".mp3", ".wav", ".m4a", ".ogg"):
+        result["audio_url"] = up["url"]
+    try:
+        _h = hashlib.sha256()
+        with open(fpath, "rb") as _fh:
+            for _chunk in iter(lambda: _fh.read(1 << 20), b""):
+                _h.update(_chunk)
+        result["media_sha256"] = "sha256-" + _h.hexdigest()
+        result["media_bytes"] = os.path.getsize(fpath)
+    except OSError:
+        pass
+    # Audio master WAV hai toh MP3 derivative bhi upload — Approval
+    # player MP3 bajaye, WAV bada/adhura na atke.
+    if ext == ".wav":
+        _mp3 = _make_mp3_derivative(
+            fpath, out_dir, str(item.get("id") or _seg))
+        if isinstance(_mp3, dict) and not _mp3.get("error"):
+            _mup = _up(_mp3["file"])
+            if not _mup.get("error"):
+                _mp3 = dict(_mp3)
+                _mp3["media_url"] = _mup["url"]
+                _mp3["media_bucket"] = _mup["bucket"]
+                _mp3["media_path"] = _mup["path"]
+                _mp3["remote_verified"] = _mup["remote_verified"]
+                _mp3["upload_status"] = "uploaded"
+                _outs = result.get("song_outputs")
+                _outs = dict(_outs) if isinstance(_outs, dict) else {}
+                _outs["mp3"] = _mp3
+                result["song_outputs"] = _outs
+                result["audio_url"] = _mup["url"]
+            else:
+                result["preview_upload_error"] = (
+                    "MP3 preview upload fail: " + _mup["error"])[:300]
+        elif isinstance(_mp3, dict):
+            result["preview_upload_error"] = (
+                "MP3 derivative fail: "
+                + str(_mp3.get("error") or "unknown"))[:300]
+    # Blocked visual package: teaser/long bhi preview upload
+    _outs = result.get("song_outputs")
+    if isinstance(_outs, dict):
+        _outs = dict(_outs)
+        for _k in ("teaser", "long"):
+            _o = _outs.get(_k)
+            if isinstance(_o, dict) and isinstance(_o.get("file"), str) \
+                    and os.path.isfile(_o["file"]) \
+                    and not _o.get("media_url"):
+                _oup = _up(_o["file"])
+                _o = dict(_o)
+                if _oup.get("error"):
+                    _o["upload_status"] = "failed"
+                else:
+                    _o["media_url"] = _oup["url"]
+                    _o["media_bucket"] = _oup["bucket"]
+                    _o["media_path"] = _oup["path"]
+                    _o["remote_verified"] = _oup["remote_verified"]
+                    _o["upload_status"] = "uploaded"
+                _outs[_k] = _o
+        result["song_outputs"] = _outs
+    return result
+
+
 def run_job(item, out_dir, env=None, runners=None, uploader=None):
     kind = None
     if not isinstance(item, dict):
@@ -2446,7 +2571,9 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
         return r
 
     if status != "done":
-        return result
+        # #41: waiting/blocked media preview upload — Approval
+        # review player ke liye, READY nahi banega.
+        return _preview_upload(result, item, kind, out_dir, env, uploader)
 
     # Verify the file is really there and non-empty.
     fpath = result.get("file")
@@ -2973,7 +3100,8 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
              variety=None, on_status_error="", song_wait_status="",
              vocal_qa=None, upload_status=None,
              package_ready=None, remote_verified=None,
-             approval_pending=None):
+             approval_pending=None, preview_only=None,
+             ready_blocked_wajah=""):
         if song_outputs is None:
             song_outputs = {}
         if lifecycle is None:
@@ -3010,6 +3138,8 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             "remote_verified": remote_verified
             if isinstance(remote_verified, bool) else None,
             "approval_pending": bool(approval_pending),
+            "preview_only": bool(preview_only),
+            "ready_blocked_wajah": _redact(ready_blocked_wajah or ""),
         }
 
     try:
@@ -3775,7 +3905,10 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 upload_status=result.get("upload_status"),
                 package_ready=_package_ready(result),
                 remote_verified=result.get("remote_verified"),
-                approval_pending=result.get("approval_pending")))
+                approval_pending=result.get("approval_pending"),
+                preview_only=result.get("preview_only"),
+                ready_blocked_wajah=result.get(
+                    "ready_blocked_wajah") or ""))
         except Exception as _outer_e:
             summary.append(_row("", "", None, "blocked",
                                 f"queue orchestrator entry fail: {_outer_e}"))
