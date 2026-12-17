@@ -91,7 +91,9 @@ def main():
                    {"line_id": i,
                     "image_sha256": rf.photo_review_key(imgs[i]),
                     "subject_match": True, "photorealistic": True,
-                    "face_status": "not_present", "detail_ok": True}
+                    "face_status": "not_present", "detail_ok": True, "natural_appearance": True, "anatomy_ok": True, "text_free": True,
+                    "natural_appearance": True, "anatomy_ok": True,
+                    "text_free": True}
                    for i in range(len(imgs))])["ok"])
         ok(f"quality {kind} bina voice fail",
            not rf.quality_gate(imgs, lines, kind, {"voice": False})["ok"])

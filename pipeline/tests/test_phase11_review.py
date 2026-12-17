@@ -26,7 +26,10 @@ def test_manifest_counts_ek_sach():
     assert snap_engine.nightly_limits({})["total"] == 3
     yml = open(os.path.join(os.path.dirname(__file__),"..","..",
         ".github","workflows","nightly.yml")).read()
-    assert 'GENERATION_JOBS_LIMIT: "3"' in yml
+    # Copilot 18 Dec: dispatch/Saturday 4 slot, baaki din 3
+    assert "GENERATION_PROOF_BUNDLE" in yml
+    assert "export GENERATION_JOBS_LIMIT=4" in yml
+    assert "export GENERATION_JOBS_LIMIT=3" in yml
 
 def test_novelty_fail_closed():
     st = {}

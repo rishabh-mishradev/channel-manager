@@ -1188,52 +1188,78 @@ def _photo_caption_lines(item):
         if lines:
             return lines
 
-    cap = item.get("caption")
-    if isinstance(cap, str) and ("\n" in cap or "|" in cap):
-        return _split(cap)
+    # 18 Dec: caption field social caption/label hai, lyrics
+    # kabhi nahi — multiline ho tab bhi photo par nahi jayegi.
     return []
+
+
+
+def _photo_regen_improvement(review, expected):
+    """Visual review fail ki wajah -> agli koshish ka sudhaar.
+
+    18 Dec dusra aadesh: bigdi photo sirf rukni nahi, wajah ke
+    sudhaar ke saath dobara banni chahiye. Model ki raw wajah
+    prompt mein nahi ghusti (injection band) — sirf jaanche hue
+    field/keyword se pakka sudhaar banta hai.
+    """
+    review = review if isinstance(review, dict) else {}
+    reason = str(review.get("reason") or "").lower()
+    fixes = ["no text, no caption, no letters, no watermark "
+             "anywhere in the image"]
+    if any(w in reason for w in ("blur", "dhundla", "soft focus",
+                                  "low resolution", "pixel")):
+        fixes.append("sharp focus, crisp fine detail, "
+                     "high resolution photograph")
+    if review.get("detail_ok") is not True or \
+            review.get("anatomy_ok") is not True or any(
+            w in reason for w in ("haath", "hand", "finger",
+                                  "ungli", "fused", "jude")):
+        # detail_ok fail ka sabse aam kaaran bigde haath hi hai
+        # (18 Dec asal photo) — sudhaar wahi pakka ghusega
+        fixes.append(
+            "anatomically correct hands with five natural fingers "
+            "each, hands clearly separated and fully visible, "
+            "no fused, extra or missing fingers")
+    if review.get("photorealistic") is not True or \
+            review.get("natural_appearance") is not True or any(
+            w in reason for w in ("ai look", "airbrush", "painting",
+                                  "cartoon", "waxy", "smooth")):
+        fixes.append(
+            "true real-life photograph, natural skin texture and "
+            "pores, no airbrushed AI look, sharp realistic detail")
+    if review.get("face_status") not in ("not_present", "uncropped"):
+        fixes.append(
+            "face fully inside the frame, uncropped, natural "
+            "proportions and expression")
+    if review.get("subject_match") is not True:
+        fixes.append(
+            "subject exactly as described, clearly visible: "
+            + str(expected or "")[:160])
+    return "; ".join(fixes)
 
 
 def _run_photo_post(item, out_dir, env):
     """Cycle53 apply (Mercury draft + Muse 6 sudhaar, 16 Dec).
 
     Validation mehngi image generation se PEHLE: channel, caption
-    (sirf caption -> title; lambi script/topic caption kabhi nahi),
+    (sirf asal lyric lines; title/caption/script/topic label kabhi nahi),
     seen_hashes malformed par fail-closed (sirf absent par []).
     Image/render fail par asal wajah barkarar, generic nahi.
     Render dry_run hi hai — posting yahan kabhi nahi."""
     channel = item.get("channel")
     if channel not in supabase_sync.CHANNEL_NAMES:
         return _blocked(f"photo_post channel galat/khaali: {channel!r}")
-    caption = None
-    # Lyrics hon toh photo par lyrics hi aayein, sirf title nahi
-    # (nightly #25 bhi title aaya — jad _photo_caption_lines mein).
+    # 18 Dec Rishabh aadesh: photo par 'Gaana reel — ...' jaisi
+    # title/caption patti SAB HATAO. Overlay sirf asal lyric
+    # lines ka hoga (ek baar); lyrics na hon toh saaf photo.
+    # Title/caption/script/topic label kabhi photo par nahi.
     _lines = _photo_caption_lines(item)
-    if _lines:
-        # Photo par 4 line ki seema hai; 6-8 line ke gaane ki
-        # photo poori blocked hoti thi. Pehli 4 (hook) line andar,
-        # baaki gaane ke video mein hain hi.
-        caption = "\n".join(_lines[:4])
-    for field in (() if caption else ("caption", "title")):
-        val = item.get(field)
-        if val is None:
-            continue
-        if not isinstance(val, str):
-            return _blocked(f"photo_post {field} string hona chahiye")
-        if val.strip():
-            caption = _strip_control(val).strip()
-            break
-    if not caption:
-        return _blocked("photo_post caption missing — caption ya title do "
-                        "(script/topic caption nahi banti)")
+    # Photo par 4 line ki seema hai; 6-8 line ke gaane ki
+    # photo poori blocked hoti thi. Pehli 4 (hook) line andar,
+    # baaki gaane ke video mein hain hi.
+    caption = "\n".join(_lines[:4])
     if len(caption) > 500:
-        return _blocked("photo_post caption bahut lamba hai (>500)")
-    # Lamba title-caption 3 line mein na aakar photo_post blocked
-    # kar deta tha (#18 dawn/dusk). Caption shabd-seema par chhota
-    # karo ("…" ke saath) — renderer ka reject-contract barkarar,
-    # generation nahi rukegi.
-    if len(caption) > 110 and "\n" not in caption:
-        caption = caption[:110].rsplit(" ", 1)[0].rstrip(" ,:;-") + "…"
+        return _blocked("photo_post lyric caption bahut lamba hai (>500)")
     if "_photo_post_seen_hashes" in item:
         seen = item.get("_photo_post_seen_hashes")
         if not isinstance(seen, list) or any(
@@ -1248,71 +1274,185 @@ def _run_photo_post(item, out_dir, env):
     if not isinstance(prompt, str) or not prompt.strip():
         return _blocked("photo_post image prompt khaali hai")
 
-    img = _run_image(item, out_dir, env)
-    if not isinstance(img, dict) or img.get("generation_status") != "done":
-        wajah = (img.get("generation_error") if isinstance(img, dict)
-                 else None) or "image nahi bani"
-        return _blocked(f"photo_post image fail: {wajah}")
-    photo_path = img.get("file")
-    if not isinstance(photo_path, str) or not photo_path:
-        return _blocked("photo_post image done par file missing")
+    # 18 Dec dusra aadesh: bigdi photo sirf rukni nahi —
+    # wajah ke sudhaar ke saath regeneration, fir check, fir
+    # gadbad ho toh fir regeneration. Hadd 3 koshish (quota
+    # ke andar); hadd par wajah poori, chup-chaap rukna nahi.
+    # Vision route hi mare toh regeneration nahi — nayi photo
+    # bhi check nahi hogi, quota barbaad band, wajah saaf.
+    _MAX_PHOTO_ATTEMPTS = 3
+    _all_attempts = []
+    _visual_reviews = []
+    _attempt_prompt = str(prompt).strip()
+    _regen_attempts = 0
+    img = photo_path = image_route = image_model = None
+    source_proof = None
 
-    import gen_images
-    image_route = img.get("image_route") or img.get("route")
-    image_model = img.get("image_model")
-    source_proof = img.get("image_route_proof")
-    if (image_route not in ("cloudflare",)
-            or image_route not in gen_images.PHOTO_QUALITY_ROUTES):
-        return _blocked("photo_post provider proof missing/route not allowed")
-    if not isinstance(image_model, str) or not image_model.strip():
-        return _blocked("photo_post provider model proof missing")
-    if (not isinstance(source_proof, dict)
-            or source_proof.get("version") != 1
-            or source_proof.get("verified") is not True
-            or source_proof.get("source") != "generated"
-            or source_proof.get("route") != image_route
-            or source_proof.get("model") != image_model):
-        return _blocked("photo_post provider provenance malformed")
-    for _key in ("source_sha256", "prompt_sha256"):
-        _value = source_proof.get(_key)
-        if not isinstance(_value, str) or not _HEX64_RE.fullmatch(_value):
-            return _blocked("photo_post provider provenance hash malformed")
-    _expected_prompt_sha = hashlib.sha256(
-        gen_images.scene_prompt(str(prompt)).encode("utf-8")).hexdigest()
-    if source_proof.get("prompt_sha256") != _expected_prompt_sha:
-        return _blocked("photo_post prompt/provider proof mismatch")
-    try:
-        with open(photo_path, "rb") as _source_file:
-            _source_raw = _source_file.read()
-        _source_digest = hashlib.sha256(_source_raw).hexdigest()
-        from PIL import Image as _SourceImage
-        with _SourceImage.open(photo_path) as _source_image:
-            _source_image.load()
-            _actual_source_w, _actual_source_h = _source_image.size
-        _source_bytes = source_proof.get("source_bytes")
-        _source_w = source_proof.get("source_width")
-        _source_h = source_proof.get("source_height")
-        _seed = source_proof.get("seed")
-        if (source_proof["source_sha256"] != _source_digest
-                or isinstance(_source_bytes, bool)
-                or not isinstance(_source_bytes, int)
-                or _source_bytes <= 0 or _source_bytes != len(_source_raw)
-                or isinstance(_source_w, bool)
-                or not isinstance(_source_w, int)
-                or _source_w < 512 or _source_w != _actual_source_w
-                or isinstance(_source_h, bool)
-                or not isinstance(_source_h, int)
-                or _source_h < 512 or _source_h != _actual_source_h
-                or isinstance(_seed, bool) or not isinstance(_seed, int)
-                or _seed < 0):
-            return _blocked("photo_post source file/provenance mismatch")
-    except Exception:
-        return _blocked("photo_post source proof read/decode failed")
+    def _blocked_attempts(wajah):
+        _blk = _blocked(wajah)
+        _blk["attempts"] = list(_all_attempts)
+        _blk["regeneration_attempts"] = _regen_attempts
+        if _visual_reviews:
+            _blk["visual_reviews"] = list(_visual_reviews)
+        return _blk
+
+    while True:
+        _regen_attempts += 1
+        _attempt_item = dict(item)
+        _attempt_item["image_prompt"] = _attempt_prompt
+        _rc0 = item.get("retry_count")
+        _attempt_item["retry_count"] = (
+            (_rc0 if isinstance(_rc0, int)
+             and not isinstance(_rc0, bool) and _rc0 >= 0 else 0)
+            + _regen_attempts - 1)
+        _regen_review = None
+        _regen_reason = ""
+        img = _run_image(_attempt_item, out_dir, env)
+        if not isinstance(img, dict) or img.get("generation_status") != "done":
+            wajah = (img.get("generation_error") if isinstance(img, dict)
+                     else None) or "image nahi bani"
+            return _blocked_attempts(f"photo_post image fail: {wajah}")
+        photo_path = img.get("file")
+        if not isinstance(photo_path, str) or not photo_path:
+            return _blocked_attempts("photo_post image done par file missing")
+
+        import gen_images
+        image_route = img.get("image_route") or img.get("route")
+        image_model = img.get("image_model")
+        source_proof = img.get("image_route_proof")
+        if (image_route not in ("cloudflare",)
+                or image_route not in gen_images.PHOTO_QUALITY_ROUTES):
+            return _blocked_attempts("photo_post provider proof missing/route not allowed")
+        if not isinstance(image_model, str) or not image_model.strip():
+            return _blocked_attempts("photo_post provider model proof missing")
+        if (not isinstance(source_proof, dict)
+                or source_proof.get("version") != 1
+                or source_proof.get("verified") is not True
+                or source_proof.get("source") != "generated"
+                or source_proof.get("route") != image_route
+                or source_proof.get("model") != image_model):
+            return _blocked_attempts("photo_post provider provenance malformed")
+        for _key in ("source_sha256", "prompt_sha256"):
+            _value = source_proof.get(_key)
+            if not isinstance(_value, str) or not _HEX64_RE.fullmatch(_value):
+                return _blocked_attempts("photo_post provider provenance hash malformed")
+        _expected_prompt_sha = hashlib.sha256(
+            gen_images.scene_prompt(str(_attempt_prompt)).encode("utf-8")).hexdigest()
+        if source_proof.get("prompt_sha256") != _expected_prompt_sha:
+            return _blocked_attempts("photo_post prompt/provider proof mismatch")
+        try:
+            with open(photo_path, "rb") as _source_file:
+                _source_raw = _source_file.read()
+            _source_digest = hashlib.sha256(_source_raw).hexdigest()
+            from PIL import Image as _SourceImage
+            with _SourceImage.open(photo_path) as _source_image:
+                _source_image.load()
+                _actual_source_w, _actual_source_h = _source_image.size
+            _source_bytes = source_proof.get("source_bytes")
+            _source_w = source_proof.get("source_width")
+            _source_h = source_proof.get("source_height")
+            _seed = source_proof.get("seed")
+            if (source_proof["source_sha256"] != _source_digest
+                    or isinstance(_source_bytes, bool)
+                    or not isinstance(_source_bytes, int)
+                    or _source_bytes <= 0 or _source_bytes != len(_source_raw)
+                    or isinstance(_source_w, bool)
+                    or not isinstance(_source_w, int)
+                    or _source_w < 512 or _source_w != _actual_source_w
+                    or isinstance(_source_h, bool)
+                    or not isinstance(_source_h, int)
+                    or _source_h < 512 or _source_h != _actual_source_h
+                    or isinstance(_seed, bool) or not isinstance(_seed, int)
+                    or _seed < 0):
+                return _blocked_attempts("photo_post source file/provenance mismatch")
+        except Exception:
+            return _blocked_attempts("photo_post source proof read/decode failed")
+
+        # 18 Dec jad: photo_post par exact-image visual review chalta
+        # hi nahi tha (sirf reel/song path mein tha) — bigde haath
+        # wali photo Approval preview tak pahunch gayi. Snap/editing
+        # photo par review lazmi, fail-closed, wajah poori.
+        _visual_reviews = []
+        if channel in ("snap", "editing"):
+            import reel_factory as _rf
+            _expected = (_lines[0] if _lines else str(_attempt_prompt).strip())
+            # Producer PIL Image leta hai, file path nahi — path dene
+            # par review-key hamesha fail hota (suite ne pakda).
+            try:
+                from PIL import Image as _ReviewImage
+                with _ReviewImage.open(photo_path) as _ri:
+                    _ri.load()
+                    _review_img = _ri.convert("RGB")
+            except Exception:
+                return _blocked_attempts(
+                    "photo_post visual review nahi hua — "
+                    "photo decode fail")
+            _reviews, _vr_wajah = _rf.produce_visual_reviews_detailed(
+                [_review_img], [_expected], channel, env=env)
+            if not _reviews:
+                return _blocked_attempts(
+                    "photo_post visual review nahi hua — "
+                    + str(_vr_wajah or "wajah nahi mili"))
+            _review = _reviews[0] if isinstance(_reviews, list) else {}
+            if not isinstance(_review, dict) or any(
+                    _review.get(_f) is not True for _f in
+                    ("subject_match", "photorealistic", "detail_ok",
+                     "natural_appearance", "anatomy_ok",
+                     "text_free")) or \
+                    _review.get("face_status") not in (
+                        "not_present", "uncropped"):
+                _regen_review = _review if isinstance(_review, dict) else {}
+                _regen_reason = str(
+                    _regen_review.get("reason") or "").strip()
+            else:
+                _visual_reviews = _reviews
+        # Is koshish ki asal provider call quota mein gino
+        _pa_list = [a for a in (img.get("photo_attempts") or [])
+                    if isinstance(a, dict) and a.get("route")]
+        if _pa_list:
+            for _pa in _pa_list:
+                _all_attempts.append(
+                    {"route": _pa["route"], "try": _regen_attempts,
+                     "ok": _pa.get("ok") is True})
+        elif image_route:
+            # Attempts list na mile toh bhi asal call gini jayegi
+            _all_attempts.append(
+                {"route": image_route, "try": _regen_attempts,
+                 "ok": True})
+        if _visual_reviews and _regen_review is None:
+            for _vr in _visual_reviews:
+                if isinstance(_vr, dict) and _vr.get("route"):
+                    _all_attempts.append(
+                        {"route": _vr["route"],
+                         "try": _regen_attempts, "ok": True})
+        if _regen_review is None:
+            break
+        # Bigdi photo: review bhi quota mein, wajah ke saath
+        if _regen_review.get("route"):
+            _all_attempts.append(
+                {"route": _regen_review["route"],
+                 "try": _regen_attempts, "ok": False})
+        _visual_reviews = [_regen_review]
+        if _regen_attempts >= _MAX_PHOTO_ATTEMPTS:
+            return _blocked_attempts(
+                "photo_post visual review fail — "
+                f"{_regen_attempts}/{_MAX_PHOTO_ATTEMPTS} koshish "
+                "ke baad bhi photo jaanch pass nahi, regeneration "
+                "hadd aa gayi: "
+                + (_regen_reason
+                   or "subject/realism/detail/face jaanch"))
+        _attempt_prompt = (
+            str(prompt).strip() + ". Improvement from previous "
+            "attempt: "
+            + _photo_regen_improvement(
+                _regen_review,
+                _lines[0] if _lines else str(prompt).strip()))
 
     import channel_formats
     rendered = channel_formats.render_photo_post(
         photo_path=photo_path, caption=caption, channel=channel,
-        output_dir=out_dir, source_prompt=prompt, seen_hashes=list(seen))
+        output_dir=out_dir, source_prompt=_attempt_prompt,
+        seen_hashes=list(seen))
     # Lambi line 4-line safe zone mein na aaye toh kam line se
     # dobara render (gate wahi, sirf caption chhota) — ek lambi
     # line poori photo na roke.
@@ -1337,7 +1477,7 @@ def _run_photo_post(item, out_dir, env):
     if not isinstance(out_path, str) or not out_path:
         return _blocked("photo_post output_path missing — done band")
     _caption_lines = rendered.get("caption_lines") or []
-    if (not isinstance(_caption_lines, list) or not _caption_lines
+    if (not isinstance(_caption_lines, list)
             or len(_caption_lines) > 4):
         return _blocked("photo_post lyric/caption line proof malformed")
     try:
@@ -1443,11 +1583,16 @@ def _run_photo_post(item, out_dir, env):
                   "photo_route": image_route, "photo_model": image_model,
                   "photo_sha256": _final_sha, "photo_bytes": _final_bytes,
                   "photo_width": _final_width, "photo_height": _final_height,
-                  "photo_attempts": img.get("photo_attempts") or [],
+                  "photo_attempts": [
+                      a for a in _all_attempts
+                      if a.get("route") == "cloudflare"],
+                  "attempts": list(_all_attempts),
+                  "regeneration_attempts": _regen_attempts,
                   "dry_run": True,
                   "dimensions": rendered.get("dimensions"),
                   "contrast_ratio": rendered.get("contrast_ratio"),
-                  "caption_lines": _caption_lines})
+                  "caption_lines": _caption_lines,
+                  "visual_reviews": _visual_reviews})
 
 
 # ---------------- thumbnail: FLUX bg + Pillow text ----------------
@@ -1456,8 +1601,14 @@ def _flux_bg(prompt, out_dir, env, seed=42):
     """1280x720 asal-photo background, sirf photo-quality route
     (sirf Cloudflare FLUX). Painting draft route yahan bhi band.
     Wapas (path, route) ya (None, wajah)."""
-    # Validate and normalize inputs
-    if not isinstance(env, dict):
+    # Validate and normalize inputs. os.environ Mapping hai,
+    # dict nahi — pehle yahi jaanch Cloudflare key gayab kar
+    # deti thi (nightly #43: preflight OK, thumbnail FLUX band).
+    if env is None:
+        env = {}
+    elif hasattr(env, "keys"):
+        env = dict(env)
+    else:
         env = {}
 
     # Empty/blank/None or non-string prompt -> no route call
@@ -1551,6 +1702,7 @@ def _flux_bg(prompt, out_dir, env, seed=42):
 
 def _run_thumbnail(item, out_dir, env):
     import os, supabase_sync
+    import gen_images  # Copilot background proof yahi padhta hai
     channel = item.get('channel')
     if channel not in supabase_sync.CHANNEL_NAMES:
         return _blocked(f"channel galat/khaali: {channel!r} — snap fallback band")
@@ -1679,10 +1831,14 @@ def _run_thumbnail(item, out_dir, env):
         'route': route,
         'generation_note': note,
         'thumbnail_variants': public_variants,
+        # bg_route 'cloudflare-flux' banta hai, sirf 'cloudflare'
+        # nahi — Copilot proof yahi khaali reh jata tha
         'background_provider': ('cloudflare-workers-ai'
-                                if bg_route == 'cloudflare' else bg_route),
+                                if bg_route == 'cloudflare-flux'
+                                else bg_route),
         'background_model': (gen_images.CF_PHOTO_MODEL
-                             if bg_route == 'cloudflare' else ''),
+                             if bg_route == 'cloudflare-flux'
+                             else ''),
     })
 
 
@@ -1691,10 +1847,13 @@ def make_prompt_thumbnail(prompt, out_dir, env=None, uploader=None):
     wiring): wahi _run_thumbnail, phir uploader mile toh signed URL.
     Wapas {thumbnail_url, route, note, artifact} — URL na bane toh
     khaali + wajah, jhootha URL nahi."""
-    # Normalize env: None -> os.environ, non-dict -> {}
+    # Normalize env: None -> os.environ; Mapping (os.environ)
+    # -> dict, warna Cloudflare key gayab (nightly #43 jad).
     if env is None:
-        env = os.environ
-    elif not isinstance(env, dict):
+        env = dict(os.environ)
+    elif hasattr(env, "keys"):
+        env = dict(env)
+    else:
         env = {}
 
     # Local redaction (env now guaranteed dict)

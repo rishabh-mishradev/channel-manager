@@ -20,7 +20,7 @@ class TestHardening(unittest.TestCase):
     def visual_review(self):
         return [{"line_id": 0, "image_sha256": rf.photo_review_key(self.img),
                  "subject_match": True, "photorealistic": True,
-                 "face_status": "not_present", "detail_ok": True}]
+                 "face_status": "not_present", "detail_ok": True, "natural_appearance": True, "anatomy_ok": True, "text_free": True}]
 
     def shayari(self, meta):
         return rf.quality_gate([self.img], ["dil ki baat"], "shayari",
@@ -104,7 +104,7 @@ class TestHardening(unittest.TestCase):
         line = "Portrait mein naya glow"
         review = {"line_id": 0, "image_sha256": rf.photo_review_key(image),
                   "subject_match": True, "photorealistic": True,
-                  "face_status": "uncropped", "detail_ok": True}
+                  "face_status": "uncropped", "detail_ok": True, "natural_appearance": True, "anatomy_ok": True, "text_free": True}
         good = rf.quality_gate([image], [line], "editing",
                                visual_reviews=[review])
         self.assertTrue(good["ok"], good["reasons"])
@@ -127,9 +127,18 @@ class TestHardening(unittest.TestCase):
 
     def test_generated_photo_manifest_links_exact_line_and_approved_route(self):
         line = "Kal yehi mohabbat ban jayegi"
+        _prompt = rf.line_prompt("song", 0, line)
+        import hashlib as _hl
+        import gen_images as _gi
         good = {"line_id": 0, "line": line, "status": "ready",
                 "route": "cloudflare",
-                "prompt": rf.line_prompt("song", 0, line)}
+                "provider": "cloudflare-workers-ai",
+                "model": "flux-2-klein-4b",
+                "sha256": "a" * 64,
+                "prompt_sha256": _hl.sha256(
+                    _gi._subject_lock_prompt(_prompt).encode(
+                        "utf-8")).hexdigest(),
+                "prompt": _prompt}
         self.assertEqual(rf._photo_manifest_problems([good], [line]), [])
         wrong_line = dict(good, line="different scene")
         self.assertTrue(rf._photo_manifest_problems(

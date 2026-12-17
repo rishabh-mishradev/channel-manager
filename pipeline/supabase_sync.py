@@ -2414,7 +2414,7 @@ def _photo_route_proof_ok(result):
             and proof.get("final_width") == 1080
             and proof.get("final_height") == 1350
             and isinstance(caption_lines, int) and not isinstance(caption_lines, bool)
-            and 1 <= caption_lines <= 4
+            and 0 <= caption_lines <= 4
             and isinstance(seed, int) and not isinstance(seed, bool) and seed >= 0
             and isinstance(created_at, str) and bool(created_at.strip()))
 
@@ -2432,7 +2432,7 @@ def _photo_caption_lines_ok(result):
     if not isinstance(lines, list) or not isinstance(proof, dict):
         return None
     line_count = proof.get("caption_line_count")
-    if (len(lines) < 1 or len(lines) > 4
+    if (len(lines) > 4
             or isinstance(line_count, bool)
             or not isinstance(line_count, int)
             or line_count != len(lines)):
@@ -2452,8 +2452,10 @@ def _photo_caption_lines_ok(result):
 
 def photo_caption_lines_sha256(lines):
     """Canonical hash shared with the Approval UI for the rendered lines."""
-    if not isinstance(lines, list) or not 1 <= len(lines) <= 4:
-        raise ValueError("caption lines must contain 1-4 strings")
+    # 18 Dec: saaf photo (koi patti nahi) = 0 lines, sha wahi
+    # canonical khaali list ka — proof phir bhi bandha rehta hai.
+    if not isinstance(lines, list) or not 0 <= len(lines) <= 4:
+        raise ValueError("caption lines must contain 0-4 strings")
     clean = []
     for line in lines:
         if not isinstance(line, str):
@@ -2544,7 +2546,9 @@ def apply_job_result(state, job_id, result, now=None):
     if status == "done" and _result_kind in ("photo_post", "photo-post"):
         _photo_route_ok = _photo_route_proof_ok(result)
         _photo_caption_lines = _photo_caption_lines_ok(result)
-        if not _photo_route_ok or not _photo_caption_lines:
+        # Saaf photo par caption lines [] hain — khaali list
+        # galat nahi hai, None hi proof-missing hai.
+        if not _photo_route_ok or _photo_caption_lines is None:
             status = "blocked"
             result = dict(result)
             result["generation_status"] = "blocked"
@@ -2617,6 +2621,14 @@ def apply_job_result(state, job_id, result, now=None):
                 item["song_wait_status"] = _safe_json_string(
                     result["song_wait_status"], 100)
             item["preview_only"] = result.get("preview_only") is True
+            if isinstance(result.get("visual_reviews"), list):
+                item["visual_reviews"] = [
+                    {k: r.get(k) for k in (
+                        "line_id", "line", "image_sha256",
+                        "subject_match", "photorealistic",
+                        "face_status", "detail_ok", "route", "reason")}
+                    for r in result["visual_reviews"][:24]
+                    if isinstance(r, dict)]
             _va = result.get("vocal_attempts")
             if isinstance(_va, int) and not isinstance(_va, bool) \
                     and 0 <= _va <= 99:
@@ -2697,7 +2709,8 @@ def apply_job_result(state, job_id, result, now=None):
                 for _field in ("image_route", "image_model", "image_route_proof",
                                "photo_caption_lines"):
                     item.pop(_field, None)
-                if status == "done" and _photo_route_ok and _photo_caption_lines:
+                if (status == "done" and _photo_route_ok
+                        and _photo_caption_lines is not None):
                     _pr = result["image_route_proof"]
                     item["image_route"] = result["image_route"]
                     item["image_model"] = result["image_model"]

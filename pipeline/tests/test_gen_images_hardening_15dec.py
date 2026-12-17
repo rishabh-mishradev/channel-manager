@@ -252,17 +252,14 @@ class TestGenerateSuccess(_CleanDead):
                 self.assertEqual(sidecar["width"], 768)
                 self.assertEqual(sidecar["height"], 1344)
 
-    def test_cloudflare_fallback_provenance(self):
-        img = make_image(768, 1344)
-        img_b64 = base64.b64encode(img).decode()
-        resp = json.dumps({"result": {"image": img_b64}}).encode()
-
+    def test_cloudflare_no_older_model_fallback(self):
+        # Copilot 18 Dec: FLUX.2 fail ho toh flux-1 par chup-chaap
+        # nahi girna — wajah ke saath rukna hai, proof jhootha nahi
         calls = []
         def fake_urlopen(url, *args, **kwargs):
             calls.append(url)
-            if len(calls) == 1:
-                raise urllib.error.HTTPError(url, 500, "Internal Server Error", None, None)
-            return resp
+            raise urllib.error.HTTPError(
+                url, 500, "Internal Server Error", None, None)
 
         with tempfile.TemporaryDirectory() as tmpdir:
             out = os.path.join(tmpdir, "out.png")
@@ -272,11 +269,12 @@ class TestGenerateSuccess(_CleanDead):
                      "CLOUDFLARE_ACCOUNT_ID": "abc123",
                      "CLOUDFLARE_API_TOKEN": "tok123",
                  }):
-                result = gen_images.generate("test prompt", out, seed=42)
-                self.assertEqual(result, "cloudflare")
-                with open(out + ".json") as f:
-                    sidecar = json.load(f)
-                self.assertEqual(sidecar["model"], "flux-1-schnell")
+                with self.assertRaises(RuntimeError) as ctx:
+                    gen_images.generate("test prompt", out, seed=42)
+                self.assertIn("no older-model fallback",
+                              str(ctx.exception))
+                self.assertEqual(len(calls), 1)
+                self.assertIn("flux-2-klein-4b", calls[0])
 
 
 class TestOutputPathSafety(unittest.TestCase):

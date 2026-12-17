@@ -34,7 +34,7 @@ bgs = [noise_img(21), noise_img(22)]
 lines = ["ek ladka baarish mein bheeg raha hai",
          "ladki khidki ke paas khadi hai"]
 GOOD = {"subject_match": True, "photorealistic": True,
-        "face_status": "uncropped", "detail_ok": True,
+        "face_status": "uncropped", "detail_ok": True, "natural_appearance": True, "anatomy_ok": True, "text_free": True,
         "reason": "asal photo, subject saaf dikh raha hai"}
 
 def zhipu_resp(verdict):

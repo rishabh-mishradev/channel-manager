@@ -104,12 +104,19 @@ class RealPhotoRules(unittest.TestCase):
             photo_manifest=[
                 {"line_id": i, "line": line, "status": "ready",
                  "route": "cloudflare",
+                 "provider": "cloudflare-workers-ai",
+                 "model": "flux-2-klein-4b",
+                 "sha256": rf.photo_review_key(imgs[i]),
+                 "prompt_sha256": __import__("hashlib").sha256(
+                     __import__("gen_images")._subject_lock_prompt(
+                         rf.line_prompt("shayari", i, line)
+                     ).encode("utf-8")).hexdigest(),
                  "prompt": rf.line_prompt("shayari", i, line)}
                 for i, line in enumerate(rf.SHAYARI)],
             visual_reviews=[
                 {"line_id": i, "image_sha256": rf.photo_review_key(imgs[i]),
                  "subject_match": True, "photorealistic": True,
-                 "face_status": "not_present", "detail_ok": True}
+                 "face_status": "not_present", "detail_ok": True, "natural_appearance": True, "anatomy_ok": True, "text_free": True}
                 for i in range(len(imgs))])
         self.assertTrue(gate["ok"], gate["reasons"])
 
@@ -158,6 +165,6 @@ class DraftRouteGate(unittest.TestCase):
             visual_reviews=[
                 {"line_id": i, "image_sha256": rf.photo_review_key(imgs[i]),
                  "subject_match": True, "photorealistic": True,
-                 "face_status": "not_present", "detail_ok": True}
+                 "face_status": "not_present", "detail_ok": True, "natural_appearance": True, "anatomy_ok": True, "text_free": True}
                 for i in range(len(imgs))])
         self.assertTrue(gate["ok"], gate["reasons"])

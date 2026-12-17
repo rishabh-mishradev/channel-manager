@@ -78,6 +78,15 @@ with tempfile.TemporaryDirectory() as td:
                 "dimensions": [1080, 1350], "contrast_ratio": 5.0,
                 "caption_lines": lines}
     channel_formats.render_photo_post = _fake_render
+    import reel_factory as _rf21
+    _orig_produce21 = _rf21.produce_visual_reviews_detailed
+    _rf21.produce_visual_reviews_detailed = lambda *a, **k: ([{
+        "line_id": 0, "line": a[1][0], "image_sha256": "a" * 64,
+        "subject_match": True, "photorealistic": True,
+        "face_status": "uncropped", "detail_ok": True, "natural_appearance": True, "anatomy_ok": True, "text_free": True,
+        "natural_appearance": True, "anatomy_ok": True,
+        "text_free": True,
+        "route": "gemini", "reason": ""}], "")
     try:
         r = gj._run_photo_post(
             {"channel": "snap", "title": "Gaana reel", "kind": "photo_post",
@@ -90,4 +99,5 @@ with tempfile.TemporaryDirectory() as td:
     finally:
         gj._run_image = orig_img
         channel_formats.render_photo_post = orig_render
+        _rf21.produce_visual_reviews_detailed = _orig_produce21
 print("nightly21 gate+lyrics PASS")

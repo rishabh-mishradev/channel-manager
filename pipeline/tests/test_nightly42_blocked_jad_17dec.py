@@ -47,7 +47,7 @@ def noise_img(seed):
 bgs = [noise_img(21)]
 lines = ["ek ladka baarish mein bheeg raha hai"]
 GOOD = {"subject_match": True, "photorealistic": True,
-        "face_status": "uncropped", "detail_ok": True,
+        "face_status": "uncropped", "detail_ok": True, "natural_appearance": True, "anatomy_ok": True, "text_free": True,
         "reason": "asal photo"}
 BOTH = {"GEMINI_API_KEY": "test-gemini", "NVIDIA_API_KEY": "test-nvidia"}
 

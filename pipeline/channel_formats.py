@@ -577,8 +577,9 @@ def render_photo_post(photo_path, caption, channel, output_dir,
     if not isinstance(caption, str):
         return _photo_post_rejected("caption string hona chahiye")
     caption = caption.strip()
-    if not caption:
-        return _photo_post_rejected("caption khaali hai — caption lazmi hai")
+    # 18 Dec Rishabh aadesh: photo par title/caption patti SAB
+    # HATAO. Khaali caption = saaf photo (koi overlay nahi);
+    # caption sirf asal lyric lines ke liye aata hai.
     if len(caption) > _PHOTO_POST_CAPTION_MAX_CHARS:
         return _photo_post_rejected("caption bahut lamba hai")
     # Lyrics ki line-break (\n) control nahi hai — pehle yahi jaanch

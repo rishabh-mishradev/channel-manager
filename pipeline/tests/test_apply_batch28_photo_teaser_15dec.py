@@ -123,9 +123,12 @@ Image.new("RGB", (800, 1000), (160, 160, 160)).save(grey)
 rg = cf.render_photo_post(grey, "Scrim wala caption", "editing", out2)
 chk("scrim se contrast pass", rg["status"] == "ok"
     and rg["contrast_ratio"] >= 4.5, str(rg))
-chk("khaali caption reject (caption lazmi, nightly22)", cf.render_photo_post(
-    textured(os.path.join(tmp, "dusri.jpg"), seed=9), "", "ramtech",
-    out2)["status"] == "rejected")
+# 18 Dec Rishabh aadesh: khaali caption = saaf photo, patti nahi
+_r_clean = cf.render_photo_post(
+    textured(os.path.join(tmp, "dusri.jpg"), seed=9), "", "ramtech", out2)
+chk("khaali caption saaf photo ok (18 Dec)",
+    _r_clean["status"] == "ok" and _r_clean["caption_lines"] == [],
+    str(_r_clean))
 rh = cf.render_photo_post(textured(os.path.join(tmp, "teesri.jpg"), seed=11),
                           "मोहब्बत की कहानी", "snap", out2)
 chk("devanagari caption ok", rh["status"] == "ok", str(rh))

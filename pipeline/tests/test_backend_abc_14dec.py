@@ -410,6 +410,7 @@ class TestFluxThumbnail(unittest.TestCase):
 
         def fake_flux(prompt, w=768, h=1344, seed=42):
             seen.update(w=w, h=h, prompt=prompt)
+            gen_images._last_cf_model = gen_images.CF_PHOTO_MODEL
             return png
 
         old_routes = gen_images.ROUTES
@@ -427,6 +428,10 @@ class TestFluxThumbnail(unittest.TestCase):
         self.assertEqual((seen["w"], seen["h"]), (1280, 720))
         self.assertEqual(r["generation_status"], "done")
         self.assertEqual(r["route"], "cloudflare-flux+thumbnail-engine")
+        self.assertEqual(r.get("background_provider"),
+                         "cloudflare-workers-ai")
+        self.assertEqual(r.get("background_model"),
+                         gen_images.CF_PHOTO_MODEL)
         self.assertTrue(r["artifact"].endswith("_C.png"))
         self.assertEqual([v["variant"]
                           for v in r["thumbnail_variants"]],

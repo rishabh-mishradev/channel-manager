@@ -49,7 +49,7 @@ job = {"id": "test-song", "channel": "snap", "kind": "song",
        "visual_reviews": [
            {"line_id": i, "image_sha256": rf.photo_review_key(bgs[i]),
             "subject_match": True, "photorealistic": True,
-            "face_status": "not_present", "detail_ok": True}
+            "face_status": "not_present", "detail_ok": True, "natural_appearance": True, "anatomy_ok": True, "text_free": True}
            for i in range(len(bgs))]}
 
 # --- segment hisaab: teaser pehle 30s hi, line kata hua

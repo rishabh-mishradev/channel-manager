@@ -84,25 +84,33 @@ with tempfile.TemporaryDirectory(dir=TEST_WORKDIR) as td:
     chk("galat channel blocked", r["generation_status"] == "blocked", r)
     chk("galat channel par image nahi chali", calls["image"] == 0)
 
-    # script/topic caption nahi banti
+    # 18 Dec: script/topic/title/caption label photo par kabhi
+    # nahi — lyrics na hon toh saaf photo banti hai
+    sub53 = os.path.join(td, "saaf")
+    os.makedirs(sub53)
     r = gj._run_photo_post(
         {"kind": "photo_post", "channel": "ramtech",
          "script": "lambi script " * 50, "topic": "topic text",
-         "image_prompt": "x"}, td, {})
-    chk("script/topic caption nahi", r["generation_status"] == "blocked"
-        and "caption missing" in r["generation_error"], r)
-    chk("caption missing par image nahi chali", calls["image"] == 0)
+         "image_prompt": "x"}, sub53, {})
+    chk("script/topic label nahi, saaf photo done",
+        r["generation_status"] == "done"
+        and r.get("caption_lines") == [], r)
 
-    # non-string caption blocked
-    r = gj._run_photo_post({**base, "caption": 5}, td, {})
-    chk("non-string caption blocked",
-        r["generation_status"] == "blocked", r)
+    # non-string caption label hai, overlay nahi — saaf photo
+    sub53b = os.path.join(td, "saaf2")
+    os.makedirs(sub53b)
+    r = gj._run_photo_post({**base, "caption": 5}, sub53b, {})
+    chk("non-string caption label ignore, saaf photo",
+        r["generation_status"] == "done"
+        and r.get("caption_lines") == [], r)
 
-    # title fallback chalta hai
+    # title label overlay nahi hota (18 Dec aadesh)
     item = {k: v for k, v in base.items() if k != "caption"}
     item["title"] = "Title caption"
     r = gj._run_photo_post(item, td, {})
-    chk("title fallback done", r["generation_status"] == "done", r)
+    chk("title label nahi, saaf photo done",
+        r["generation_status"] == "done"
+        and r.get("caption_lines") == [], r)
     chk("novelty_hash done mein",
         isinstance(r.get("novelty_hash"), str)
         and len(r["novelty_hash"]) == 64, r)

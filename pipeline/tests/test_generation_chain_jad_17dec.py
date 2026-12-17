@@ -95,6 +95,15 @@ def main():
     orig_routes = gen_images.ROUTES
     gen_images.ROUTES = [("cloudflare", lambda scene, w=768, h=1344, seed=42:
                           _photo_bytes(seed, w, h))]
+    import reel_factory as _rf_mock
+    _orig_produce_mock = _rf_mock.produce_visual_reviews_detailed
+    _rf_mock.produce_visual_reviews_detailed = lambda *a, **k: ([{
+        "line_id": 0, "line": a[1][0], "image_sha256": "a" * 64,
+        "subject_match": True, "photorealistic": True,
+        "face_status": "uncropped", "detail_ok": True, "natural_appearance": True, "anatomy_ok": True, "text_free": True,
+        "natural_appearance": True, "anatomy_ok": True,
+        "text_free": True,
+        "route": "gemini", "reason": ""}], "")
     try:
         with tempfile.TemporaryDirectory() as td:
             state = {
@@ -122,6 +131,7 @@ def main():
                   "flaky upload retry")
     finally:
         gen_images.ROUTES = orig_routes
+        _rf_mock.produce_visual_reviews_detailed = _orig_produce_mock
 
     # --- 2. Gaana package: teaser+long MP4 + MP3 -> READY ---
     with tempfile.TemporaryDirectory() as td:

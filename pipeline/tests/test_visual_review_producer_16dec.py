@@ -33,7 +33,7 @@ bgs = [noise_img(11), noise_img(12)]
 lines = ["ek ladka baarish mein bheeg raha hai",
          "ladki khidki ke paas khadi hai"]
 GOOD = {"subject_match": True, "photorealistic": True,
-        "face_status": "uncropped", "detail_ok": True,
+        "face_status": "uncropped", "detail_ok": True, "natural_appearance": True, "anatomy_ok": True, "text_free": True,
         "reason": "asal photo, subject saaf dikh raha hai"}
 
 def gemini_resp(verdict):
@@ -119,7 +119,7 @@ neg, _ = rf.produce_visual_reviews_detailed(
     bgs[:1], lines[:1], "shayari", env=BOTH,
     opener=lambda req, t: gemini_resp(
         {"subject_match": False, "photorealistic": False,
-         "face_status": "cropped", "detail_ok": True,
+         "face_status": "cropped", "detail_ok": True, "natural_appearance": True, "anatomy_ok": True, "text_free": True,
          "reason": "painting jaisi tasveer, chehra kata hua"}))
 _, reasons = rf._visual_review_gate(bgs[:1], lines[:1], "shayari", neg)
 chk("negative verdict gate fail + wajah dikhi",

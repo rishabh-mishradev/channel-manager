@@ -57,7 +57,7 @@ song_lines = ["abhi shok ke liye likhta hu",
               "aaj lafzon mein bayaan karta hoon",
               "kal yehi mohabbat ban jayegi"]
 GOOD = {"subject_match": True, "photorealistic": True,
-        "face_status": "uncropped", "detail_ok": True,
+        "face_status": "uncropped", "detail_ok": True, "natural_appearance": True, "anatomy_ok": True, "text_free": True,
         "reason": "asal photo, subject saaf"}
 ENV = {"GEMINI_API_KEY": "test-gemini",
        "NVIDIA_API_KEY": "test-nvidia"}
@@ -78,7 +78,7 @@ def opener_third_route(req, timeout):
             return gemini_resp(GOOD)
         raise urllib.error.HTTPError(
             req.full_url, 429, "quota", {}, io.BytesIO(b"{}"))
-    if body.get("model") == "meta/llama-3.2-90b-vision-instruct":
+    if body.get("model") == "nvidia/nemotron-nano-12b-v2-vl":
         return nvidia_resp(GOOD)
     raise urllib.error.HTTPError(
         req.full_url, 503, "down", {}, io.BytesIO(b"{}"))
@@ -88,7 +88,7 @@ job = {"id": "snap-song-test", "channel": "snap", "kind": "song",
                            "subject_match": True,
                            "photorealistic": True,
                            "face_status": "uncropped",
-                           "detail_ok": True}]}
+                           "detail_ok": True, "natural_appearance": True, "anatomy_ok": True, "text_free": True}]}
 chk("stale review badla + teesra fallback route chala",
     rf.ensure_visual_reviews(job, bgs, song_lines, env=ENV,
                              opener=opener_third_route) is True

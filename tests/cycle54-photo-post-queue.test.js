@@ -44,10 +44,11 @@ setup({id:"p2",channel:"snap",title:"Title",caption:"Cap",script:"SCRIPT",topic:
 job=queueGeneration("p2","photo_post");
 ok(job.image_prompt==="TOPIC","image_prompt fallback topic, script nahi");
 
-/* 3: caption+title dono khaali/whitespace -> roka, job nahi */
+/* 3: 18 Dec — caption/title label lazmi nahi, saaf photo queue */
 setup({id:"p3",channel:"snap",title:"  ",caption:" ",script:"script hai",status:"IDEA"});
-ok(queueGeneration("p3","photo_post")===null&&getDb().generation_jobs.length===0,
- "khaali caption/title roka, script caption nahi bani");
+job=queueGeneration("p3","photo_post");
+ok(job&&job.generation_kind==="photo_post"&&job.lyrics===""&&job.lines.length===0,
+ "khaali caption/title saaf photo queue, script caption nahi bani");
 
 /* 3b: song master script ko sirf identified song derivative mein lyrics maano. */
 setup({id:"p3song",channel:"snap",title:"Song photo",caption:"",
@@ -66,16 +67,18 @@ job=queueGeneration("p3record","photo_post");
 ok(job&&job.lyrics==="pehli lyric\ndoosri lyric"&&job.lines.length===2,
  "lyrics_record display lines photo job mein aayi");
 
-/* 4: caption >500 roka; title fallback >500 bhi roka */
+/* 4: 18 Dec — label >500 bhi photo nahi rokta; lyrics >500 rokta hai */
 setup({id:"p4",channel:"snap",title:"T",caption:"x".repeat(501),status:"IDEA"});
-ok(queueGeneration("p4","photo_post")===null,"caption >500 roka");
+ok(queueGeneration("p4","photo_post")!==null,"caption label >500 saaf photo queue");
 setup({id:"p5",channel:"snap",title:"y".repeat(501),caption:"",status:"IDEA"});
-ok(queueGeneration("p5","photo_post")===null,"title fallback >500 roka");
+ok(queueGeneration("p5","photo_post")!==null,"title label >500 saaf photo queue");
+setup({id:"p5b",channel:"snap",title:"T",caption:"",lyrics:"z".repeat(501),status:"IDEA"});
+ok(queueGeneration("p5b","photo_post")===null,"lyrics >500 roka");
 
-/* 5: caption khaali, title sahi -> chalta hai */
+/* 5: caption khaali, title sahi -> saaf photo chalta hai */
 setup({id:"p6",channel:"snap",title:"Sirf title",caption:"",status:"IDEA"});
 job=queueGeneration("p6","photo_post");
-ok(job&&job.generation_kind==="photo_post","title fallback chala");
+ok(job&&job.generation_kind==="photo_post"&&job.lines.length===0,"title label nahi, saaf photo queue");
 
 /* 6: galat kind ab bhi reel (purana vyavhaar) */
 setup({id:"p7",channel:"snap",title:"T",caption:"C",script:"s",status:"IDEA"});

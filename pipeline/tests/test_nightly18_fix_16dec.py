@@ -87,16 +87,28 @@ with tempfile.TemporaryDirectory() as td:
                 "route": "cloudflare", "image_route": "cloudflare",
                 "image_model": "test-photo-model", "image_route_proof": proof}
     gj._run_image = _fake_image
+    import reel_factory as _rf_mock
+    _orig_produce_mock = _rf_mock.produce_visual_reviews_detailed
+    _rf_mock.produce_visual_reviews_detailed = lambda *a, **k: ([{
+        "line_id": 0, "line": a[1][0], "image_sha256": "a" * 64,
+        "subject_match": True, "photorealistic": True,
+        "face_status": "uncropped", "detail_ok": True, "natural_appearance": True, "anatomy_ok": True, "text_free": True,
+        "natural_appearance": True, "anatomy_ok": True,
+        "text_free": True,
+        "route": "gemini", "reason": ""}], "")
     try:
         res = gj._run_photo_post(
             {"id": "dawn1", "channel": "editing",
              "caption": "Subah ki pehli roshni aur " * 12,
              "image_prompt": "dawn over fields, real photo"},
             td, {})
-        chk("photo_post lamba caption blocked nahi",
-            res.get("generation_status") == "done", str(res)[:200])
+        # 18 Dec: lamba caption label hai, photo par nahi jayega
+        chk("photo_post lamba caption label saaf photo done",
+            res.get("generation_status") == "done"
+            and res.get("caption_lines") == [], str(res)[:200])
     finally:
         gj._run_image = orig
+        _rf_mock.produce_visual_reviews_detailed = _orig_produce_mock
 
 print(f"\n{len(fails)} fail")
 sys.exit(1 if fails else 0)

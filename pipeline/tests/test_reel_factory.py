@@ -7,7 +7,7 @@ def visual_reviews(images):
     return [
         {"line_id": i, "image_sha256": rf.photo_review_key(img),
          "subject_match": True, "photorealistic": True,
-         "face_status": "not_present", "detail_ok": True}
+         "face_status": "not_present", "detail_ok": True, "natural_appearance": True, "anatomy_ok": True, "text_free": True}
         for i, img in enumerate(images)]
 
 
@@ -109,7 +109,7 @@ class QualityBar(unittest.TestCase):
         for kind in ("song", "shayari", "bakchodi"):
             p = rf.hero_prompt(kind)
             self.assertNotIn("anime", p.lower())
-            self.assertIn("no text", p)
+            self.assertIn("absolutely no writing, text, letters, captions", p)
             self.assertIn("fully clothed in modest", p)
         # RamTech painting BAN: backgrounds drawn scene hi de
         import tempfile
@@ -297,7 +297,7 @@ class PerLinePhoto(unittest.TestCase):
             prompts = [rf.line_prompt(kind, i) for i in range(4)]
             self.assertEqual(len(set(prompts)), 4, kind)
             for p in prompts:
-                self.assertIn("no text, no watermark", p)
+                self.assertIn("absolutely no writing, text, letters, captions, banners, watermark", p)
                 self.assertIn("real-life photograph", p)
                 self.assertIn("candid snapshot", p)
                 # 14 Dec jad: prompt mein banned style ke shabd hi

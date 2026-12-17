@@ -47,7 +47,9 @@ def test_package_ready_non_song_sach():
 def test_verdict_normalize():
     v = rf._parse_vision_verdict(json.dumps({
         "subject_match": "true", "photorealistic": True,
-        "detail_ok": True, "face_status": "Uncropped",
+        "detail_ok": True, "natural_appearance": True, "anatomy_ok": True, "text_free": True,
+        "anatomy_ok": True, "text_free": True,
+        "face_status": "Uncropped",
         "reason": "ok"}))
     assert v["subject_match"] is True and v["face_status"] == "uncropped"
 
@@ -58,7 +60,9 @@ def test_negative_second_opinion():
         url = req.full_url
         calls.append(url)
         neg = {"subject_match": False, "photorealistic": True,
-               "detail_ok": True, "face_status": "not_present",
+               "detail_ok": True, "natural_appearance": True, "anatomy_ok": True, "text_free": True,
+               "anatomy_ok": True, "text_free": True,
+               "face_status": "not_present",
                "reason": "galat subject"}
         pos = dict(neg, subject_match=True, reason="sahi")
         if "generativelanguage" in url:

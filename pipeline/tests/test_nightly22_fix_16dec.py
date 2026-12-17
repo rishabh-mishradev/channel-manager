@@ -37,13 +37,13 @@ src = open(os.path.join(os.path.dirname(__file__), "..",
 assert "1 <= n_lines <= 4" in src
 assert "lines 1-4 nahi hain" in src
 
-# 3. Caption khaali reject; 4 line lyrics line-break ke saath pass
+# 3. Caption khaali = saaf photo (18 Dec aadesh); 4 line lyrics pass
 with tempfile.TemporaryDirectory() as td:
     from PIL import Image
     photo = os.path.join(td, "p.jpg")
     Image.new("RGB", (900, 1100), (30, 40, 60)).save(photo, "JPEG")
     r = cf.render_photo_post(photo, "   ", "ramtech", td)
-    assert r["status"] == "rejected" and "khaali" in r["reason"], r
+    assert r["status"] == "ok" and r["caption_lines"] == [], r
     lyrics = ("Abhi shok ke liye likhta hu\nKabhi jarurat ban jayegi\n"
               "Aaj lafzon mein bayaan karta hoon,\n"
               "Kal yehi mohabbat ban jayegi")

@@ -206,7 +206,7 @@ function cleanImageRouteProof(v){
   !pos(v.source_bytes)||!pos(v.source_width)||v.source_width<512||
   !pos(v.source_height)||v.source_height<512||
   !pos(v.final_bytes)||v.final_width!==1080||v.final_height!==1350||
-  !Number.isSafeInteger(v.caption_line_count)||v.caption_line_count<1||
+  !Number.isSafeInteger(v.caption_line_count)||v.caption_line_count<0||
   v.caption_line_count>4||!Number.isSafeInteger(v.seed)||v.seed<0||
   typeof v.created_at!=="string"||!v.created_at.trim())return null;
  return {version:1,verified:true,source:"generated",route:v.route,
@@ -1100,10 +1100,11 @@ function queueGeneration(postId,kind,opts){ opts=opts||{};
     lyrics=_s.replace(/\|/g,"\n");
   }
  }
- if(kind==="photo_post"){
-  const cap=lyrics||String(post.caption||"").trim()||String(post.title||"").trim();
-  if(!cap){ toast("Photo Post roka gaya: caption ya title zaroori hai"); return null; }
-  if(cap.length>500){ toast("Photo Post roka gaya: caption bahut lamba hai (>500)"); return null; } }
+ /* 18 Dec Rishabh aadesh: photo par title/caption patti nahi —
+    lyrics hon toh wahi line, warna saaf photo. Caption/title
+    lazmi nahi hai. */
+ if(kind==="photo_post"&&lyrics.length>500){
+  toast("Photo Post roka gaya: lyrics bahut lambe hain (>500)"); return null; }
  db.generation_jobs=Array.isArray(db.generation_jobs)?db.generation_jobs:[];
  /* MED-11: Uploaded/Generated/Ready terminal — duplicate job nahi; naya sirf
     opts.regenerate===true par, woh bhi sirf terminal ke liye (QAFailed/Blocked
@@ -1358,6 +1359,7 @@ function photoLyricsHTML(p){
  if(!proof||lines.length!==proof.caption_line_count||
     linesSha!==proof.caption_lines_sha256)
   return '<div class="meta text-red">Photo lyric proof missing/mismatch — Approval blocked.</div>';
+ if(!lines.length)return '<div class="meta">Saaf photo — koi caption patti nahi.</div>';
  return '<div class="meta">Image mein lyrics:<br>'+lines.map(esc).join("<br>")+"</div>";
 }
 function refreshApprovalStatus(p){ const fp=approvalFingerprint(p);
