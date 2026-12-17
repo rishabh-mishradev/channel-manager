@@ -2184,6 +2184,65 @@ def auto_resume_waiting(state, env=None, now=None, min_wait_hours=12):
     return {"resumed": [r for r in resumed if r]}
 
 
+
+# Gehri jaanch 17 Dec: atke job fix ke baad khud dobara chalein.
+# Pehle sirf photo_post ke kuch wajah retry hote the — alignment
+# fix (49dd96d) ke baad bhi #42 wala blocked gaana aur visual-
+# review wale reel atke rehte. Ab blocked + vocal/alignment wait
+# + QA fail, retryable wajah par, seema ke andar dobara queue.
+# Duplicate/legacy/owner wale kabhi nahi (gate kamzor nahi), din
+# mein ek hi baar (ek run mein quota-loop band), kul 2 baar.
+_FIX_RESUME_MAX = 2
+_FIX_RESUME_VETO = (
+    "legacy signature", "exact_duplicate", "exact duplicate",
+    "novelty duplicate", "duplicate content",
+    "manual intervention", "corrupt", "owner review",
+    "waiting_for_lyrics", "lyrics nahi", "rights red")
+_FIX_RESUME_MARKERS = (
+    "vocal", "lyric", "alignment", "visual review", "quality gate",
+    "render fail", "http 404", "http 429", "http 5", "timeout",
+    "upload fail", "image fail", "image lane", "contrast",
+    "api key", "key nahi", "novelty commit", "provider proof",
+    "provenance", "embedded evidence", "photo_post image",
+    "duplicate photo", "preview-blocked", "package gate")
+
+
+def _maybe_requeue_blocked(item, now=None):
+    """Atka job fix ke baad ek baar phir queue — seema ke saath."""
+    status = str(item.get("generation_status") or "")
+    if status not in ("blocked", "WAITING_FOR_VOCAL_REVIEW",
+                      "WAITING_FOR_LYRIC_ALIGNMENT", "QA_FAILED"):
+        return False
+    err = str(item.get("generation_error") or "").lower()
+    if any(v in err for v in _FIX_RESUME_VETO):
+        return False
+    if status == "blocked" and not any(
+            m in err for m in _FIX_RESUME_MARKERS):
+        return False
+    kind = str(item.get("generation_kind") or item.get("kind")
+               or "").lower()
+    if kind in ("photo_post", "photo-post") and _safe_counter(
+            item.get("retry_count")) >= MAX_STALE_REQUEUE:
+        return False
+    if _safe_counter(item.get("fix_resume_count")) >= _FIX_RESUME_MAX:
+        return False
+    today = _now_iso(now)[:10]
+    if str(item.get("fix_resumed_on") or "") == today:
+        return False
+    item["fix_resume_count"] = _safe_counter(
+        item.get("fix_resume_count")) + 1
+    item["fix_resumed_on"] = today
+    if kind in ("photo_post", "photo-post"):
+        item["retry_count"] = _safe_counter(
+            item.get("retry_count")) + 1
+    item["generation_status"] = "queued"
+    item["generation_lifecycle"] = "queued"
+    item["generation_error"] = (
+        "atka job fix ke baad dobara queue "
+        f"(fix-resume {item['fix_resume_count']}/{_FIX_RESUME_MAX})")
+    return True
+
+
 def find_queued_jobs(state):
     """Queued kaam uthao: pehle generation_jobs (canonical), phir woh
     post jiska job nahi hai. Post + uska job dono queued hon toh kaam
@@ -2201,33 +2260,7 @@ def find_queued_jobs(state):
     for job in state["generation_jobs"]:
         if job.get("generation_status") == "running":
             _handle_stale_running(job)
-        # Photo_post purana blocked (contrast/image/key wajah) fix
-        # ke baad bhi kabhi dobara queue nahi hota tha (#19 dono
-        # blocked purane). Retryable wajah + seema ke andar ek
-        # baar phir queue; seema paar blocked hi rahega.
-        if (job.get("generation_status") == "blocked"
-                and str(job.get("generation_kind") or job.get("kind") or "")
-                in ("photo_post", "photo-post")
-                and _safe_counter(job.get("retry_count"))
-                < MAX_STALE_REQUEUE
-                and any(k in str(job.get("generation_error") or "")
-                        .lower() for k in (
-                            "contrast", "image fail", "image lane",
-                            "api key", "key nahi", "render fail",
-                            # Jad-fix ke baad ye wajahen bhi retryable
-                            # hain — pehle novelty-commit/provider-
-                            # proof par blocked photo hamesha mari
-                            # rehti thi, fix ke baad bhi nahi chalti.
-                            "novelty commit", "provider proof",
-                            "provenance", "embedded evidence",
-                            "photo_post image", "upload fail",
-                            "duplicate photo"))):
-            job["retry_count"] = _safe_counter(
-                job.get("retry_count")) + 1
-            job["generation_status"] = "queued"
-            job["generation_lifecycle"] = "queued"
-            job["generation_error"] = (
-                "purana blocked photo_post fix ke baad dobara queue")
+        _maybe_requeue_blocked(job)
         if job.get("generation_status") == "rendered":
             # Behaviour badlav (batch16): retry>=3 ya corrupt retry_count
             # par pehle rendered atka rehta / int() crash hota tha,
@@ -2282,28 +2315,7 @@ def find_queued_jobs(state):
             continue
         if post.get("generation_status") == "running":
             _handle_stale_running(post)
-        # Post-container photo bhi wahi retry payegi jo job ko
-        # milti hai — pehle post par blocked photo kabhi dobara
-        # queue hi nahi hoti thi.
-        if (post.get("generation_status") == "blocked"
-                and str(post.get("generation_kind")
-                        or post.get("kind") or "")
-                in ("photo_post", "photo-post")
-                and _safe_counter(post.get("retry_count"))
-                < MAX_STALE_REQUEUE
-                and any(k in str(post.get("generation_error") or "")
-                        .lower() for k in (
-                            "contrast", "image fail", "render fail",
-                            "novelty commit", "provider proof",
-                            "provenance", "embedded evidence",
-                            "photo_post image", "upload fail",
-                            "duplicate photo", "key nahi"))):
-            post["retry_count"] = _safe_counter(
-                post.get("retry_count")) + 1
-            post["generation_status"] = "queued"
-            post["generation_lifecycle"] = "queued"
-            post["generation_error"] = (
-                "purana blocked photo_post fix ke baad dobara queue")
+        _maybe_requeue_blocked(post)
         if post.get("generation_status") == "rendered":
             if _safe_counter(post.get("retry_count")) \
                     < MAX_STALE_REQUEUE:
@@ -2670,12 +2682,22 @@ def apply_job_result(state, job_id, result, now=None):
             if status == "blocked":
                 # #41 preview: taaza preview upload ka media review
                 # ke liye bachega; purana stale media saaf hoga.
+                _mp3_out = (result.get("song_outputs") or {}).get(
+                    "mp3") if isinstance(
+                        result.get("song_outputs"), dict) else None
+                _mp3_url = (_mp3_out.get("media_url")
+                            if isinstance(_mp3_out, dict) else "")
                 _keep_preview = result.get("preview_only") is True \
-                    and bool(result.get("media_url"))
+                    and bool(result.get("media_url") or _mp3_url)
                 for _mf in ("media_url", "video_url", "audio_url",
                             "thumbnail_url", "media_expires_at"):
                     if not (_keep_preview and result.get(_mf)):
                         item[_mf] = ""
+                if _keep_preview and _mp3_url and not item.get(
+                        "audio_url"):
+                    # Teaser/long primary ho ya gate fail — MP3
+                    # Approval player mein dikhna hi chahiye.
+                    item["audio_url"] = _safe_json_string(_mp3_url, 2000)
                 item["thumbnail_sha256"] = ""
                 item["package_ready"] = False
                 item["remote_verified"] = False
@@ -2732,7 +2754,10 @@ def apply_job_result(state, job_id, result, now=None):
                                  and _ap.get("probe_ok") is True)
                 _so = result.get("song_outputs")
                 _pkg_ok = True
-                if isinstance(_so, dict) and _so.get("long"):
+                if _kind in ("song", "song_reel", "song_video",
+                             "gaana_video") or (
+                        isinstance(_so, dict) and _so):
+                    _so = _so if isinstance(_so, dict) else {}
                     # Package adhoora (MP3/long upload ya remote
                     # verify nahi) toh READY nahi — Approval mein
                     # toota player dikhna jhootha saboot hai.
@@ -2885,6 +2910,7 @@ def renew_signed_urls(state, signer, now=None, within_hours=48):
                     failed.append({"id": item.get("id"),
                                    "error": "renewed URL unsafe"})
                     continue
+                _old_media_url = item.get("media_url")
                 item["media_url"] = new_url
                 # Song package ke long/MP3 signed URL bhi 7 din mein
                 # expire hote hain — pehle sirf primary renew hota
@@ -2925,10 +2951,34 @@ def renew_signed_urls(state, signer, now=None, within_hours=48):
                                 "error": "song output signed URL "
                                          "renew fail"})
                 # Kind wala player field bhi wahi purana signed URL
-                # rakhta tha — use bhi badlo warna player expire hoga.
-                for _f in ("video_url", "audio_url", "thumbnail_url"):
-                    if item.get(_f) and "token=" in str(item[_f]):
+                # rakhta tha — par sirf wahi field badlo jiska path
+                # primary se mile. Pehle har token wala field primary
+                # URL se badal jata tha: MP3 player WAV ban jata tha.
+                _so_now = item.get("song_outputs")
+                for _f, _ok in (("video_url", "long"),
+                                ("audio_url", "mp3"),
+                                ("thumbnail_url", None)):
+                    _cur = item.get(_f)
+                    if not (_cur and "token=" in str(_cur)):
+                        continue
+                    _cur_path = urllib.parse.unquote(
+                        urllib.parse.urlparse(str(_cur)).path)
+                    if str(_cur) == str(_old_media_url) or \
+                            _cur_path.endswith("/" + path) or \
+                            _cur_path.endswith(path):
                         item[_f] = new_url
+                        continue
+                    _out = (_so_now.get(_ok)
+                            if _ok and isinstance(_so_now, dict)
+                            else None)
+                    if isinstance(_out, dict):
+                        _op = _out.get("media_path")
+                        if (isinstance(_op, str) and _op
+                                and _cur_path.endswith(_op)
+                                and _out.get("media_url")):
+                            item[_f] = _out["media_url"]
+                    # Path na mile toh haath nahi — dusri file ka
+                    # URL player mein kabhi nahi jayega.
                 item["media_expires_at"] = (
                     now + _dt.timedelta(days=7)).isoformat()
                 renewed += 1

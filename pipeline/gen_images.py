@@ -593,6 +593,14 @@ def cloudflare(prompt, w=768, h=1344, seed=42):
         # Primary ki asal wajah chhupao mat — fallback bhi fail ho
         # toh dono ka error log mein dikhe (16 Dec proof-fix).
         _primary_detail = _cf_err_detail(primary_exc)
+        # Gehri jaanch 17 Dec: auth/quota fail par flux-1 bhi wahi
+        # account/quota khayega — fallback sirf model-fail (404/
+        # quality) par, auth/quota par seedha wajah ke saath rukho.
+        if getattr(primary_exc, "code", None) in (401, 402, 403, 429):
+            raise RuntimeError(
+                "cloudflare: auth/quota fail, flux-1 fallback band "
+                f"(primary flux-2: {_primary_detail})"
+            ) from primary_exc
         _last_cf_model = "flux-1-schnell"
         payload = {"prompt": prompt, "steps": 8, "seed": seed}
         try:
@@ -719,7 +727,9 @@ def _is_permanent(exc):
     while cur is not None and id(cur) not in seen:
         seen.add(id(cur))
         if isinstance(cur, urllib.error.HTTPError):
-            return cur.code in (401, 402, 403)
+            # Gehri jaanch 17 Dec: 404 mara model, 429 quota —
+            # dono har line par dobara jalte the, ab dead-route.
+            return cur.code in (401, 402, 403, 404, 429)
         cur = cur.__cause__ or cur.__context__
     return False
 

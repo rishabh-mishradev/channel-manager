@@ -391,7 +391,9 @@ def _groq_words(path, env, opener=None):
         detail = _groq_error_detail(e, key)
         # Turbo model par permission/model rok ho toh ek baar
         # whisper-large-v3 se koshish — dono free tier model hain.
-        if (e.code in (400, 403) and model_val == GROQ_MODEL
+        # Gehri jaanch 17 Dec: 404 = turbo model mara/gayab —
+        # large-v3 fallback, seedha local tiny nahi.
+        if (e.code in (400, 403, 404) and model_val == GROQ_MODEL
                 and not _safe_env_value(env, "_WHISPER_MODEL_RETRIED")):
             env2 = dict(env) if isinstance(env, Mapping) else {}
             env2["WHISPER_MODEL"] = "whisper-large-v3"

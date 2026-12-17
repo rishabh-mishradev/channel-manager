@@ -533,13 +533,20 @@ function safeMediaUrl(u){ if(typeof u!=="string") return "";
  return (/^https:\/\//i.test(v)||/^blob:/i.test(v)||/^\/(?!\/)/.test(v)||/^[\w.-]+\/[\w./-]*$/.test(v))?v:""; }
 function postMedia(p){ if(!p) return {};
  /* Post par media_url na aaya ho par jude job par ho (sync aadha) toh
-    player wahi chalaye — Approval khaali dikhana jhooth hoga. */
+    player wahi chalaye — Approval khaali dikhana jhooth hoga.
+    Gehri jaanch 17 Dec: song_outputs ke long/teaser/mp3 bhi media
+    hain — MP3-only preview pehle hasMedia mein dikhta hi nahi tha. */
  const jobs=(typeof db!=="undefined"&&Array.isArray(db.generation_jobs))
   ?db.generation_jobs.filter(j=>j.post_id===p.id):[];
  const jm=k=>{ for(let i=jobs.length-1;i>=0;i--){ const v=safeMediaUrl(jobs[i][k]); if(v) return v; } return ""; };
+ const soUrl=(o,k)=>{ const so=o&&o.song_outputs;
+  return so&&so[k]?safeMediaUrl(so[k].media_url):""; };
+ const jmSo=k=>{ for(let i=jobs.length-1;i>=0;i--){ const v=soUrl(jobs[i],k); if(v) return v; } return ""; };
  const media=safeMediaUrl(p.media_url)||jm("media_url");
- const video=safeMediaUrl(p.video_url)||jm("video_url");
- const audio=safeMediaUrl(p.audio_url)||jm("audio_url");
+ const video=safeMediaUrl(p.video_url)||jm("video_url")
+  ||soUrl(p,"long")||jmSo("long")||soUrl(p,"teaser")||jmSo("teaser");
+ const audio=safeMediaUrl(p.audio_url)||jm("audio_url")
+  ||soUrl(p,"mp3")||jmSo("mp3");
  return {video:video||(/\.(mp4|webm|mov)(\?|#|$)/i.test(media)?media:""),
   audio:audio||(/\.(mp3|m4a|ogg|wav)(\?|#|$)/i.test(media)?media:""),
   thumb:safeMediaUrl(p.thumbnail_url)||jm("thumbnail_url"),
@@ -842,7 +849,24 @@ function migrate(d){
     generation_artifact:_cleanFpStr(j.generation_artifact),
     crash_requeue_count:_cleanCounter(j.crash_requeue_count),
     retry_count:_cleanCounter(j.retry_count),
-    generated_at:_cleanFpStr(j.generated_at)}); }
+    generated_at:_cleanFpStr(j.generated_at),
+    /* Gehri jaanch 17 Dec: preview saboot migrate mein na ude —
+       pehle app save karte hi preview_only/song_outputs gir jate
+       the, Approval card gayab ho jata tha. */
+    preview_only:j.preview_only===true,
+    ready_blocked_wajah:_cleanFpStr(j.ready_blocked_wajah),
+    song_outputs:(j.song_outputs&&typeof j.song_outputs==="object"&&!Array.isArray(j.song_outputs))?j.song_outputs:null,
+    song_package:(j.song_package&&typeof j.song_package==="object"&&!Array.isArray(j.song_package))?j.song_package:null,
+    approval_pending:(j.approval_pending&&typeof j.approval_pending==="object"&&!Array.isArray(j.approval_pending))?j.approval_pending:null,
+    vocal_report:(j.vocal_report&&typeof j.vocal_report==="object"&&!Array.isArray(j.vocal_report))?j.vocal_report:null,
+    alignment:(j.alignment&&typeof j.alignment==="object"&&!Array.isArray(j.alignment))?j.alignment:null,
+    lyrics_record:(j.lyrics_record&&typeof j.lyrics_record==="object"&&!Array.isArray(j.lyrics_record))?j.lyrics_record:null,
+    audio_report:(j.audio_report&&typeof j.audio_report==="object"&&!Array.isArray(j.audio_report))?j.audio_report:null,
+    song_wait_status:_cleanFpStr(j.song_wait_status),
+    resume_count:_cleanCounter(j.resume_count),
+    fix_resume_count:_cleanCounter(j.fix_resume_count),
+    fix_resumed_on:_cleanFpStr(j.fix_resumed_on),
+    waiting_since:_cleanFpStr(j.waiting_since)}); }
   return out; })(),
  noveltyLedger:_objs(d.noveltyLedger), noveltyEvents:_objs(d.noveltyEvents), noveltyReservations:_objs(d.noveltyReservations), assetRegistry:_objs(d.assetRegistry), rightsJournal:_objs(d.rightsJournal),
  mediaFingerprints:_objs(d.mediaFingerprints),
@@ -902,7 +926,7 @@ const postLine = p => `<b>${esc(p.title)}</b> — ${metaHead(p)} • ${STAGE_HI[
 /* Strict CSP: progress width inline style ki jagah data-pct + CSSOM (style-src se block nahi) */
 function syncProgressBars(){ document.querySelectorAll('#channelCards .progress[data-pct]').forEach(function(bar){ var raw=Number(bar.getAttribute('data-pct')); var pct=Number.isFinite(raw)?Math.min(100,Math.max(0,raw)):0; var inner=bar.querySelector(':scope > i'); if(inner)inner.style.width=pct+'%'; }); }
 function renderDashboard(){
- const ready = db.posts.filter(p=>p.status==="READY"||isPreviewReview(p)).length;
+ const ready = db.posts.filter(p=>(p.status==="READY"&&hasMedia(p))||isPreviewReview(p)).length+previewJobs().length;
  const dueToday = db.posts.filter(p=>!db.paused[p.channel] && p.scheduleDate===today() && !["POSTED","ANALYSED","IMPROVE"].includes(p.status)).length;
  const replyPending = db.replies.filter(r=>r.status==="PENDING").length;
  const analysisDue = db.posts.filter(p=>p.status==="POSTED").length;
@@ -1264,7 +1288,7 @@ function songPackageReady(p){
   &&safeMediaUrl(M.media_url)
   &&L.sha256&&T.sha256&&M.sha256&&L.sha256!==T.sha256&&p.rights!=="red"); }
 function songPackageHTML(p){
- const so=p&&p.song_outputs; if(!so||(!so.long&&!so.teaser)) return "";
+ const so=p&&p.song_outputs; if(!so||(!so.long&&!so.teaser&&!so.mp3)) return "";
  const card=(label,o)=>o?`<div class="item"><h3>${esc(label)}</h3>
   ${safeMediaUrl(o.media_url)?`<div class="media-preview"><video controls preload="metadata" playsinline data-player-post="${esc(p.id||"")}" src="${esc(safeMediaUrl(o.media_url))}" data-media-error="Video load nahi hua — net ya file jaancho"></video><div class="meta"></div></div>`:`<div class="media-empty">Media abhi nahi aaya</div>`}
   <div class="meta">SHA: ${esc(o.sha256||"—")}<br>Size: ${esc(o.width||"")}x${esc(o.height||"")} • ${esc(o.duration_sec||"")}s</div></div>`:"";
@@ -1360,9 +1384,19 @@ window.rejectDestination=(id,platform)=>{ const p=db.posts.find(x=>x.id===id); i
  refreshApprovalStatus(p); save(); renderAll();
  toast(platform+" roka gaya — dusra destination jaisa tha waisa hai"); };
 function isPreviewReview(p){ return !!p&&p.preview_only===true&&p.status!=="READY"&&hasMedia(p); }
+/* Gehri jaanch 17 Dec: preview job post se juda na ho toh Approval
+   mein kabhi dikhta hi nahi tha (list sirf posts dekhti thi).
+   Aisa job alag preview card banega — approve band, sirf sun/dekh. */
+function previewJobs(){ const shown=new Set((db.posts||[])
+  .filter(p=>p.status==="READY"||isPreviewReview(p)).map(p=>p.id));
+ return (db.generation_jobs||[]).filter(j=>j&&j.preview_only===true
+  &&hasMedia(j)&&!(j.post_id&&shown.has(j.post_id))); }
+function previewJobCardsHTML(){ return previewJobs().map(j=>`<div class="item"><h3>${esc(j.title||j.id)}</h3>
+ <div class="meta text-red">Preview review — ye job kisi post se juda nahi hai, jaanch baaki hai, approve band hai.${j.generation_error?" — "+esc(j.generation_error):""}</div>
+ ${mediaPlayerHTML(j)}${songPackageHTML(j)}</div>`).join(""); }
 function renderApproval(){
  const list = db.posts.filter(p=>p.status==="READY"||isPreviewReview(p));
- document.getElementById("approvalList").innerHTML = list.length ? list.map(p=>`
+ document.getElementById("approvalList").innerHTML = (list.length||previewJobs().length) ? list.map(p=>`
  <div class="item"><h3>${esc(p.title)}</h3>
  <div class="meta">${metaHead(p)}<br>
  Script: ${esc(p.script||"—")}<br>Description: ${esc(p.description||"—")}<br>Caption: ${esc(p.caption||"—")}<br>Music: ${esc(p.musicSource||"—")}${p.generation_status?`<br>Generation: <b>${esc(genLifecycle(p,p)||p.generation_status)}</b>${p.generation_error?" — "+esc(p.generation_error):""}`:""}</div>
@@ -1379,7 +1413,7 @@ function renderApproval(){
  <div class="actions">
  <button class="btn ghost small" type="button" data-action="movePost" data-id="${esc(p.id)}" data-arg="SCRIPT">Badlo</button>
  <button class="btn danger small" type="button" data-action="movePost" data-id="${esc(p.id)}" data-arg="IDEA">Roko</button>
- </div></div>`).join("")
+ </div></div>`).join("")+previewJobCardsHTML()
  : `<div class="card meta">Approval ke liye kuch nahi hai. Pipeline mein content READY karo, yahan aa jayega.</div>`;
 }
 /* Approve = sirf haan. Status APPROVED (approval_status:'approved') + approved_at;
@@ -3057,7 +3091,7 @@ function renderQueue(){
  const pending = q.filter(x=>x.status!=="done");
  const done = q.filter(x=>x.status==="done");
  /* Badge = approval + reply + queue pending. Approval/reply atka ho toh Chotu dhyaan kheenchega. */
- const ready = db.posts.filter(p=>p.status==="READY"||isPreviewReview(p)).length;
+ const ready = db.posts.filter(p=>(p.status==="READY"&&hasMedia(p))||isPreviewReview(p)).length+previewJobs().length;
  const replyP = db.replies.filter(r=>r.status==="PENDING").length;
  const total = ready + replyP + pending.length;
  if(badge) badge.textContent = total || "";
@@ -3677,7 +3711,7 @@ function destructiveGuard(t){
 const AI_ROUTER_CHAIN=[
  {name:"NVIDIA Nemotron",role:"pehla dimaag, sabse powerful free (Nemotron 120B)",where:"Worker secret / GitHub Secrets"},
  {name:"Groq",role:"dusra, sabse tez (gpt-oss-120b)",where:"Worker secret / GitHub Secrets"},
- {name:"Gemini",role:"teesra, gehri Hindi/planning ke liye bachakar (2.5 Flash)",where:"Worker secret / GitHub Secrets"},
+ {name:"Gemini",role:"teesra, gehri Hindi/planning ke liye bachakar (3.5 Flash-Lite)",where:"Worker secret / GitHub Secrets"},
  {name:"ACE-Step 1.5 Turbo",role:"sirf gaana generation — lyrics se gaya gaana, Hindi (text fallback nahi)",where:"HF token GitHub Secrets mein, ace-song workflow"},
 ];
 const AI_QUEUE_KEY="mgmtAIQueue";
