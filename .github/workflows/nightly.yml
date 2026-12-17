@@ -235,6 +235,7 @@ jobs:
       # hui (quota khatm / kuch queue nahi) toh probe skip hota hai.
       # ChatGPT salah, 14 Dec; schedule coverage 15 Dec.
       - name: MP4 saboot jaanch (ffprobe)
+        if: always()
         timeout-minutes: 5
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -361,6 +362,14 @@ jobs:
           KAGGLE_POLL_MAX_SECONDS: "2400"
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           python - <<'PY'
           import glob, json, os, re, shutil, sys

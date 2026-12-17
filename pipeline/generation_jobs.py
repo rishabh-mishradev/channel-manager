@@ -132,12 +132,15 @@ def _lines(item, limit=6):
     if not isinstance(item, dict) or not _is_positive_int_or_none(limit):
         return []
     raw = item.get("lines") or item.get("lyrics") or item.get("script") or ""
+    _section = re.compile(r"^\[(verse|chorus|bridge|intro|outro|hook|pre-chorus)\]$", re.I)
     if isinstance(raw, list):
         lines = [y for x in raw if isinstance(x, str)
-                 for y in (_strip_control(x).strip(),) if y]
+                 for y in (_strip_control(x).strip(),)
+                 if y and not _section.match(y)]
     elif isinstance(raw, str):
         lines = [y for ln in raw.splitlines() if ln.strip()
-                 for y in (_strip_control(ln.strip(" -*#")).strip(),) if y]
+                 for y in (_strip_control(ln.strip(" -*#")).strip(),)
+                 if y and not _section.match(y)]
     else:
         return []
     return lines if limit is None else lines[:limit]
@@ -1681,7 +1684,7 @@ def _run_reel(item, out_dir, env):
     if kind not in _REEL_KINDS:
         kind = _CHANNEL_KIND[channel]
 
-    lines = _lines(item)
+    lines = _lines(item, limit=None) if kind == "song" else _lines(item)
 
     raw_id = item.get("id") or "queued-reel"
     if not isinstance(raw_id, str):
@@ -1839,6 +1842,10 @@ def _run_reel(item, out_dir, env):
             wait["audio_report"] = song.get("audio_report")
             return _with_snap_plan(wait, job)
 
+        # Chain audit: MP3 audio-ready par hi banao — visual gate
+        # roke toh bhi MP3 haath mein rahe (#39/#40 mein MP3 bana hi nahi).
+        _mp3_early = _make_mp3_derivative(
+            audio_path, out_dir, str(item.get("id") or job_id))
         _song_render_errors = []
         meta = None
         for _attempt in range(1, 3):
@@ -1940,6 +1947,8 @@ def _run_reel(item, out_dir, env):
                 if isinstance(tf, str) and tf:
                     out["file"] = tf
                     out["artifact"] = os.path.basename(tf)
+            if isinstance(_mp3_early, dict) and not _mp3_early.get("error"):
+                outs = dict(outs); outs["mp3"] = _mp3_early
             out["song_outputs"] = outs
             return _with_snap_plan(out, job)
 
@@ -2011,8 +2020,7 @@ def _run_reel(item, out_dir, env):
             out["song_outputs"] = outs
             return _with_snap_plan(out, job)
 
-        _mp3 = _make_mp3_derivative(
-            audio_path, out_dir, str(item.get("id") or job_id))
+        _mp3 = _mp3_early
         if not isinstance(_mp3, dict) or _mp3.get("error"):
             out = _song_wait(
                 "QA_FAILED",
@@ -2291,7 +2299,12 @@ def _package_ready(result):
     package hai (done+media_url par caller bulata hai)."""
     outs = result.get("song_outputs") if isinstance(result, dict) else None
     if not isinstance(outs, dict) or not outs.get("long"):
-        return True
+        # Chain audit: non-song par bina upload/verify ke True
+        # jhooth tha — Approval khaali, gate pass.
+        return bool(isinstance(result, dict)
+                    and result.get("media_url")
+                    and result.get("upload_status") == "uploaded"
+                    and result.get("remote_verified") is True)
     for key in ("teaser", "long", "mp3"):
         o = outs.get(key)
         if not isinstance(o, dict) or not o.get("media_url") \
@@ -2937,7 +2950,9 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
              probe=None, quality=None, qa=None, vocal_verified=None,
              lyric_alignment_verified=None, snap_plan=None,
              variety=None, on_status_error="", song_wait_status="",
-             vocal_qa=None):
+             vocal_qa=None, upload_status=None,
+             package_ready=None, remote_verified=None,
+             approval_pending=None):
         if song_outputs is None:
             song_outputs = {}
         if lifecycle is None:
@@ -2968,6 +2983,12 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             "on_status_error": _redact(on_status_error or ""),
             "song_wait_status": song_wait_status or "",
             "vocal_qa": vocal_qa if isinstance(vocal_qa, dict) else None,
+            "upload_status": upload_status,
+            "package_ready": package_ready
+            if isinstance(package_ready, bool) else None,
+            "remote_verified": remote_verified
+            if isinstance(remote_verified, bool) else None,
+            "approval_pending": bool(approval_pending),
         }
 
     try:
@@ -3729,7 +3750,11 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 on_status_error=_on_status_error,
                 song_wait_status=result.get("song_wait_status") or "",
                 vocal_qa=_compact_vocal_qa(
-                    result.get("vocal_report"), result.get("alignment"))))
+                    result.get("vocal_report"), result.get("alignment")),
+                upload_status=result.get("upload_status"),
+                package_ready=_package_ready(result),
+                remote_verified=result.get("remote_verified"),
+                approval_pending=result.get("approval_pending")))
         except Exception as _outer_e:
             summary.append(_row("", "", None, "blocked",
                                 f"queue orchestrator entry fail: {_outer_e}"))

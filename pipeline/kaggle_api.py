@@ -932,7 +932,10 @@ def extract_audio(zip_bytes, out_dir, job_id=None):
         else:
             raise RuntimeError("multiple jobs in manifest; job_id is required")
         if not isinstance(selected, dict) or selected.get("status") != "audio-ready":
-            raise RuntimeError("selected job status audio-ready nahi hai")
+            _merr = selected.get("error") if isinstance(selected, dict) else None
+            raise RuntimeError(
+                "selected job status audio-ready nahi hai"
+                + (f": {str(_merr)[:300]}" if _merr else ""))
         files = selected.get("files")
         if not isinstance(files, list) or not files:
             raise RuntimeError("selected job has no files[]")

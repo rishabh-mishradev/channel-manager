@@ -1,0 +1,66 @@
+# Chain audit 17 Dec regression — har gali jo band ki, uska saboot.
+import json, os, sys
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import generation_jobs as gj
+import nightly_run as nr
+import reel_factory as rf
+import song_factory as sf
+from PIL import Image
+
+def test_section_header_lines_stripped():
+    assert gj._lines({"lines": ["[Verse]", "a", "[Chorus]", "b"]},
+                     limit=None) == ["a", "b"]
+    assert sf.arrange(["[Verse]", "one", "[Chorus]", "two"]) == \
+        "[Verse]\none\ntwo"
+
+def test_gate_sync_fail_and_dispatch_empty():
+    assert nr.gate_verdict({"generation_jobs": [],
+        "supabase": {"synced": False}})["exit_code"] == 1
+    assert nr.gate_verdict({"generation_jobs": []},
+        event="workflow_dispatch")["exit_code"] == 1
+
+def test_package_ready_non_song_sach():
+    assert gj._package_ready({"media_url": "x"}) is False
+    assert gj._package_ready({"media_url": "x",
+        "upload_status": "uploaded",
+        "remote_verified": True}) is True
+
+def test_verdict_normalize():
+    v = rf._parse_vision_verdict(json.dumps({
+        "subject_match": "true", "photorealistic": True,
+        "detail_ok": True, "face_status": "Uncropped",
+        "reason": "ok"}))
+    assert v["subject_match"] is True and v["face_status"] == "uncropped"
+
+def test_negative_second_opinion():
+    img = Image.new("RGB", (64, 64), (10, 20, 30))
+    calls = []
+    def opener(req, timeout):
+        url = req.full_url
+        calls.append(url)
+        neg = {"subject_match": False, "photorealistic": True,
+               "detail_ok": True, "face_status": "not_present",
+               "reason": "galat subject"}
+        pos = dict(neg, subject_match=True, reason="sahi")
+        if "generativelanguage" in url:
+            body = {"candidates": [{"finishReason": "STOP",
+                "content": {"parts": [{"text": json.dumps(neg)}]}}]}
+        else:
+            body = {"choices": [{"message":
+                {"content": json.dumps(pos)}}]}
+        return json.dumps(body).encode()
+    env = {"GEMINI_API_KEY": "x", "NVIDIA_API_KEY": "y"}
+    review, wajah = rf._vision_review_one_detailed(
+        img, "line", "shayari", env, opener, dead_routes=set())
+    assert review is not None and review["subject_match"] is True
+    assert len(calls) >= 2
+
+def test_cleanup_default_off():
+    src = open(os.path.join(os.path.dirname(__file__), "..",
+               "nightly_run.py"), encoding="utf-8").read()
+    assert 'STORAGE_CLEANUP_EXECUTE") == "1"' in src
+
+if __name__ == "__main__":
+    for name, fn in sorted(list(globals().items())):
+        if name.startswith("test_"):
+            fn(); print("PASS", name)

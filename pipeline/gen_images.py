@@ -554,8 +554,8 @@ def cloudflare(prompt, w=768, h=1344, seed=42):
     """Asal photo route: FLUX.2 klein-4b with safe multipart + fallback."""
     global _last_cf_model
     prompt = _validate_common(prompt, w, h, seed)
-    acc = os.environ.get("CLOUDFLARE_ACCOUNT_ID") or os.environ.get("CF_ACCOUNT_ID")
-    tok = os.environ.get("CLOUDFLARE_API_TOKEN") or os.environ.get("CF_API_TOKEN")
+    acc = (os.environ.get("CLOUDFLARE_ACCOUNT_ID") or os.environ.get("CF_ACCOUNT_ID") or "").strip()
+    tok = (os.environ.get("CLOUDFLARE_API_TOKEN") or os.environ.get("CF_API_TOKEN") or "").strip()
     if not acc or not tok:
         raise _ConfigError("cloudflare: credentials missing")
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", acc):
@@ -617,12 +617,13 @@ def cloudflare(prompt, w=768, h=1344, seed=42):
 
 def zhipu(prompt, w=768, h=1344, seed=42):
     prompt = _validate_common(prompt, w, h, seed)
-    key = os.environ.get("ZHIPU_API_KEY")
+    key = (os.environ.get("ZHIPU_API_KEY") or "").strip()
     if not key:
         raise _ConfigError("zhipu: credentials missing")
     data = _post(
         "https://open.bigmodel.cn/api/paas/v4/images/generations",
-        {"model": "cogview-3-flash", "prompt": prompt, "size": f"{w}x{h}"},
+        {"model": "cogview-3-flash", "prompt": prompt, "size": f"{w}x{h}",
+         "watermark_enabled": False},
         headers={"Authorization": f"Bearer {key}"},
     )
     obj = _parse_json_object(data)

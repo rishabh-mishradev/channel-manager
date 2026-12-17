@@ -649,11 +649,33 @@ def _rebase_state(base, local, fresh, notes):
                     _seen.add(_h)
                     _union.append(_h)
         result["photoPostSeenHashes"] = _union[-1000:]
+    # Chain audit 17 Dec: usedSeedTopics/assetRegistry id-list
+    # nahi hain (topic/asset_id wale dict) — takkar par fresh
+    # jeet-ta tha, local entry gayab, wahi topic/file dobara pass.
+    for _ukey in ("usedSeedTopics", "assetRegistry"):
+        if any(_ukey in src for src in (base, local, fresh)):
+            _union, _seen = [], set()
+            for src in (fresh, local, base):
+                _reg = src.get(_ukey)
+                if _reg is None:
+                    continue
+                if not isinstance(_reg, list) or not all(
+                        isinstance(e, dict) for e in _reg):
+                    raise SupabaseConflictError(
+                        f"{_ukey} malformed — merge fail-closed")
+                for _e in _reg:
+                    _k = json.dumps(_e, sort_keys=True,
+                                    ensure_ascii=False, default=str)
+                    if _k not in _seen:
+                        _seen.add(_k)
+                        _union.append(copy.deepcopy(_e))
+            result[_ukey] = _union[-6000:]
     for key in set(base) | set(local) | set(fresh):
         if key in _novelty_keys and key in result:
             continue
         if key in ("mediaFingerprints", "effectCooldownLedger",
-                   "photoPostSeenHashes"):
+                   "photoPostSeenHashes", "usedSeedTopics",
+                   "assetRegistry"):
             continue  # upar union-merge ho chuka
         if key in ("postingLedger", "publishLedger"):
             continue  # neeche union-merge; publishLedger store nahi hai

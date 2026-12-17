@@ -3273,9 +3273,11 @@ def _vision_thumb(img):
     bandha hai jo gate dekhega, thumbnail sirf model ko jaata hai."""
     review_key = photo_review_key(img)
     thumb = img.convert("RGB")
-    if thumb.width > 768:
+    scale = min(768 / thumb.width, 1024 / thumb.height, 1.0)
+    if scale < 1.0:
         thumb = thumb.resize(
-            (768, max(1, round(thumb.height * 768 / thumb.width))))
+            (max(1, round(thumb.width * scale)),
+             max(1, round(thumb.height * scale))))
     buf = io.BytesIO()
     thumb.save(buf, format="JPEG", quality=82)
     return review_key, base64.b64encode(buf.getvalue()).decode("ascii")
@@ -3304,8 +3306,15 @@ def _parse_vision_verdict(text):
     if not isinstance(verdict, dict):
         return None
     for field in ("subject_match", "photorealistic", "detail_ok"):
-        if not isinstance(verdict.get(field), bool):
+        v = verdict.get(field)
+        if isinstance(v, str) and v.strip().lower() in ("true","false"):
+            verdict[field] = v.strip().lower() == "true"
+        elif not isinstance(v, bool):
             return None
+    fs = verdict.get("face_status")
+    if isinstance(fs, str):
+        fs = fs.strip().lower().replace(" ", "_").replace("-", "_")
+        verdict["face_status"] = fs
     if verdict.get("face_status") not in _FACE_STATUSES:
         return None
     reason = verdict.get("reason")
@@ -3390,15 +3399,20 @@ def _gemini_review_one(img_b64, line, kind, env, opener, model=None):
             if getattr(e, "code", None) != 400:
                 raise
             data = _vision_call(_req(False), opener)
-        parts = data["candidates"][0]["content"]["parts"]
+        _cand = data["candidates"][0]
+        _fr = _cand.get("finishReason")
+        if _fr not in (None, "STOP"):
+            return None, f"gemini finishReason={_fr}"
+        parts = _cand["content"]["parts"]
         text = "\n".join(p["text"] for p in parts
-                         if isinstance(p, dict)
+                         if isinstance(p, dict) and not p.get("thought")
                          and isinstance(p.get("text"), str))
     except Exception as e:
         return None, _vision_http_wajah("gemini", e)
     verdict = _parse_vision_verdict(text)
     if verdict is None:
-        return None, "gemini verdict parse/validate fail"
+        return None, ("gemini verdict parse/validate fail: "
+                      + _scrub_secrets(text)[:200])
     return verdict, ""
 
 
@@ -3462,7 +3476,8 @@ def _nvidia_review_one(img_b64, line, kind, env, opener, model=None):
         return None, _vision_http_wajah("nvidia", e)
     verdict = _parse_vision_verdict(content)
     if verdict is None:
-        return None, "nvidia verdict parse/validate fail"
+        return None, ("nvidia verdict parse/validate fail: "
+                      + _scrub_secrets(content if isinstance(content,str) else "")[:200])
     return verdict, ""
 
 
@@ -3476,6 +3491,7 @@ def _vision_review_one_detailed(img, line, kind, env, opener,
     except Exception:
         return None, "image thumbnail/review-key bana nahi"
     wajahs = []
+    first_negative = None
     # Route chain (nightly #39: dono pehle route fail = chaaron
     # line missing, poora gaana blocked). Ab chaar route: Gemini
     # Flash -> NVIDIA Nemotron VL -> NVIDIA Llama Vision (wahi
@@ -3493,15 +3509,41 @@ def _vision_review_one_detailed(img, line, kind, env, opener,
         verdict, wajah = fn(img_b64, line, kind, env, opener,
                             model=_model)
         if verdict is not None:
-            return {"image_sha256": review_key, "route": route,
-                    **verdict}, ""
+            review = {"image_sha256": review_key, "route": route,
+                      **verdict}
+            # Chain audit 17 Dec: ek model ka false-negative poori
+            # reel blocked kar deta tha. Negative par baaki route
+            # se dusri raay; koi pass bole toh wahi review, sab
+            # negative toh pehla negative (gate wajah bolega).
+            if (verdict.get("subject_match") is True
+                    and verdict.get("photorealistic") is True
+                    and verdict.get("detail_ok") is True
+                    and verdict.get("face_status") in
+                    ("not_present", "uncropped")):
+                return review, ""
+            if first_negative is None:
+                first_negative = review
+            wajahs.append(f"{route} negative verdict: "
+                          + str(verdict.get("reason") or "")[:120])
+            continue
         wajahs.append(wajah)
-        # HTTP/auth/quota par mara route baaki lineon par dobara
-        # nahi jalega; parse fail route ko zinda rakhta hai.
-        if dead_routes is not None and (
-                "HTTP " in wajah or "network fail" in wajah
-                or "env mein nahi" in wajah):
-            dead_routes.add(route)
+        # Sirf auth/quota/not-found par route dead; 5xx/timeout
+        # transient hai, agli line par mauka milega. 429 provider
+        # level hai — wahi key wala dusra route bhi marega.
+        if dead_routes is not None:
+            if any(f"HTTP {c}" in wajah for c in (401,403,404)):
+                dead_routes.add(route)
+            elif "HTTP 429" in wajah:
+                dead_routes.add(route)
+                if route.startswith("nvidia"):
+                    dead_routes.update(
+                        ("nvidia", "nvidia-llama-vision"))
+                elif route.startswith("gemini"):
+                    dead_routes.update(("gemini", "gemini-lite"))
+            elif "env mein nahi" in wajah:
+                dead_routes.add(route)
+    if first_negative is not None:
+        return first_negative, ""
     return None, "; ".join(wajahs)
 
 
@@ -3626,7 +3668,7 @@ def ensure_visual_reviews(job, bg_images, lines, env=None, opener=None):
         job.pop("visual_review_error", None)
         return True
     job["visual_review_error"] = _scrub_secrets(
-        "; ".join(wajahs) or "visual review adhoora")[:600]
+        "; ".join(wajahs) or "visual review adhoora")[:2000]
     return False
 
 

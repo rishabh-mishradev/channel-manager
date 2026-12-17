@@ -970,6 +970,9 @@ def arrange(lines, chorus_repeat=False):
         if len(x) > MAX_LINE_LEN:
             raise ValueError(f"line exceeds {MAX_LINE_LEN} chars")
         s = x.strip()
+        if s.lower() in ("[verse]", "[chorus]", "[bridge]",
+                         "[intro]", "[outro]", "[hook]"):
+            continue
         if s:
             clean.append(s)
             total += len(s)

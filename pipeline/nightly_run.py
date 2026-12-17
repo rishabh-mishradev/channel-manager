@@ -473,7 +473,8 @@ def ensure_weekly_song_buffer(state, env, moment=None):
                            (item.get("week_key") == week_key
                             and (item.get("kind") == "song_master"
                                  or item.get("reel_kind") == "song"
-                                 or item.get("seed_placeholder") is True)))
+                                 or item.get("generation_kind") in
+                                 ("song_reel", "song_video"))))
                 if is_song and id(item) not in seen:
                     found.append(item)
                     seen.add(id(item))
@@ -889,6 +890,11 @@ def gate_verdict(summary, event="schedule"):
         return {"exit_code": 1, "verdict": "fail",
                 "wajah": "nightly summary/error — asal fail",
                 "mp4_required": False, "song_waiting": False}
+    _sb = summary.get("supabase")
+    if isinstance(_sb, dict) and _sb.get("synced") is False:
+        return {"exit_code": 1, "verdict": "fail",
+                "wajah": "Supabase sync fail — Approval tak kuch nahi pahuncha",
+                "mp4_required": False, "song_waiting": False}
     jobs = [j for j in summary.get("generation_jobs") or []
             if isinstance(j, dict)]
     def _st(j):
@@ -1147,7 +1153,7 @@ def run(env=None, pack=None, client=None, runners=None,
     # par. Bina flag sirf plan summary mein aayega, kuch delete nahi.
     try:
         import storage_cleanup as _sc
-        _execute = _env_get(env, "STORAGE_CLEANUP_EXECUTE") != "0"  # default ON, =0 band
+        _execute = _env_get(env, "STORAGE_CLEANUP_EXECUTE") == "1"  # default OFF (audit 17 Dec)
         summary["storage_cleanup"] = _sc.run_cleanup(
             state, getattr(client, "delete_media", None),
             execute=_execute)
@@ -1427,7 +1433,8 @@ def run(env=None, pack=None, client=None, runners=None,
     summary["trend_candidates"] = _scrub_recursive(
         pack.get("trendCandidates")
         if isinstance(pack.get("trendCandidates"), dict) else {})
-    summary["gate"] = gate_verdict(summary)
+    summary["gate"] = gate_verdict(
+        summary, event=str(_env_get(env, "GITHUB_EVENT_NAME") or "schedule"))
     _write(pack_path, pack)
     _write(summary_path, summary)
     return summary
@@ -1484,4 +1491,6 @@ def _write(path, data):
 if __name__ == "__main__":
     result = run()
     print(json.dumps(result, ensure_ascii=False, indent=2))
+    _gate = result.get("gate") if isinstance(result, dict) else None
+    raise SystemExit(int((_gate or {}).get("exit_code") or 0))
 
