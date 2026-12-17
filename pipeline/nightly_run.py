@@ -1080,6 +1080,16 @@ def run(env=None, pack=None, client=None, runners=None,
     except Exception as e:  # noqa: BLE001
         summary["weekly_queue_applied"] = 0
         summary["weekly_queue_error"] = type(e).__name__
+    # Package ingest (17 Dec): ChatGPT packages structured roop mein
+    # queue mein — PACKAGE_INGEST_ENABLED exact "true" bina band,
+    # state untouched. Side kaam hai, proof path par asar nahi.
+    try:
+        import package_ingest as _pkg
+        summary["package_ingest"] = _pkg.apply_package_ingest(
+            state, env)
+    except Exception as e:  # noqa: BLE001
+        summary["package_ingest"] = {"enabled": False,
+                                     "error": type(e).__name__}
     # Phase D/E (16 Dec): channel production plan + performance
     # learning. Flag PHASE_DF_ENABLED exact "true" bina band, state
     # untouched. Plan IDEA star par hai, seekh IDEA_ONLY — posting
