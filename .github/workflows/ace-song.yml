@@ -3,8 +3,8 @@
 # Posting ismein hai hi nahi — audio sirf artifact mein milega.
 # Chalane ka ek kadam: GitHub repo > Actions > ace-song > Run workflow,
 # phir run ke neeche "ace-song" artifact download karo.
-# Default route Kaggle-only while HF ZeroGPU quota is exhausted.
-# HF routes remain explicit manual choices; never used by default.
+# Kaggle primary; existing HF Spaces fallback only after Kaggle fails
+# and only when HF_TOKEN is configured. No posting is wired here.
 #
 # Hardening (15 Dec 2026):
 # - Lyrics cap: max 40 lines, 8000 total chars — early fail, payload banne se pehle.
@@ -36,7 +36,7 @@ on:
         required: false
         default: ""
       route:
-        description: "Kaggle-only. Hugging Face ZeroGPU route is disabled."
+        description: "Kaggle primary; HF Spaces backup on Kaggle failure."
         required: false
         default: "kaggle"
         type: choice
@@ -72,17 +72,21 @@ jobs:
         env:
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
-          if [ -z "$KAGGLE_USERNAME" ] || [ -z "$KAGGLE_KEY" ]; then
-            echo "::error::Kaggle credentials missing — HF fallback disabled; no MP3 can be produced"
+          if { [ -z "$KAGGLE_USERNAME" ] || [ -z "$KAGGLE_KEY" ]; } && [ -z "$HF_TOKEN" ]; then
+            echo "::error::Kaggle credentials and HF_TOKEN are both missing — no song route is configured"
             exit 1
           fi
-          echo "Kaggle credentials present (value nahi dikhayi); HF ZeroGPU is disabled"
+          echo "Kaggle and/or HF backup credentials present (values hidden)"
       - name: ACE-Step generation (Rishabh ke lyrics, recipe pakki)
         env:
           ACE_ENABLED: "true"
-          # Kaggle-only mode; no HF/ZeroGPU budget or fallback.
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          ACE_MODEL_DATASET_SLUG: ${{ vars.ACE_MODEL_DATASET_SLUG }}
+          ACE_REQUIRE_MODEL_CACHE: "true"
           ACE_TIMEOUT: "1200"
+          ACE_FALLBACK_TIMEOUT: "180"
           ACE_LYRICS: ${{ inputs.lyrics }}
           ACE_BPM: ${{ inputs.bpm }}
           ACE_DURATION: ${{ inputs.duration }}
@@ -168,9 +172,10 @@ jobs:
 
           payload = rf.ace_payload(rf.current_lyrics(allow_legacy_sample=True))
           route = os.environ.get("ACE_ROUTE") or "kaggle"
-          if route != "kaggle":
-              raise SystemExit("HF ZeroGPU routes are disabled; select Kaggle only")
+          if route not in ("kaggle", "fallback"):
+              raise SystemExit("unsupported ACE_ROUTE")
           job = None
+          kaggle_error = ""
 
           # --- Timeout budget (sab hisaab seconds mein) ---
           # Job timeout: 75 min = 4500s
@@ -219,29 +224,34 @@ jobs:
                           job = {"status": "audio-ready",
                                  "audio_file": kres.get("audio_file"),
                                  "space": "kaggle-primary"}
-                      elif route == "kaggle" or (isinstance(kres, dict) and kres.get("timed_out")):
+                      elif isinstance(kres, dict) and kres.get("timed_out"):
                           err = kres.get("error") if isinstance(kres, dict) else str(kres)
                           job = {"status": kres.get("status") if isinstance(kres, dict) else "error",
                                  "error": scrub(str(err))[:500],
                                  "space": "kaggle-primary"}
+                      else:
+                          err = kres.get("error") if isinstance(kres, dict) else str(kres)
+                          kaggle_error = scrub(str(err or "Kaggle returned no audio"))[:500]
                   elif route == "kaggle":
-                      job = {"status": "error", "space": "kaggle-primary",
-                             "error": "Kaggle secret nahi hai"}
+                      kaggle_error = "Kaggle credentials missing/invalid"
                   else:
                       print("Kaggle secret nahi — HF backup chalega")
 
-              if job is None and route == "fallback":
+              if job is None and route in ("fallback", "kaggle"):
                   import ace_spaces
                   job = guarded_call(
-                      lambda: ace_spaces.submit_with_fallback(payload, "output/ace_step_test"),
+                      lambda: ace_spaces.submit_with_fallback(
+                          payload, "output/ace_step_test", env=os.environ),
                       FALLBACK_BUDGET, "fallback-spaces")
                   if not isinstance(job, dict):
                       job = {"status": "error", "space": "fallback-spaces", "error": str(job)}
-              elif job is None and route == "kaggle":
-                  # Fail closed even if Kaggle returned an unexpected shape.
-                  # This branch must never fall through to HF ZeroGPU.
-                  job = {"status": "error", "space": "kaggle-primary",
-                         "error": "Kaggle returned no result; HF ZeroGPU disabled"}
+                  if kaggle_error:
+                      fb_error = scrub(str(job.get("error") or job.get("status") or
+                                           "fallback returned no audio"))[:500]
+                      job["error"] = ("Kaggle primary: " + kaggle_error
+                                      + "; HF Spaces backup: " + fb_error)[:1000]
+                      if job.get("status") != "audio-ready":
+                          job["status"] = "error"
               elif job is None:
                   job = guarded_call(
                       lambda: rf.ace_submit(payload, "output/ace_step_test"),

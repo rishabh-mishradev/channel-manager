@@ -11,11 +11,12 @@ import ace_kaggle_generate as kg
 
 def read(*p): return open(os.path.join(ROOT, *p), encoding="utf-8").read()
 
-# HF ZeroGPU route disabled: manual ACE workflow is Kaggle-only.
+# Manual ACE workflow keeps Kaggle primary; HF Spaces is credential-gated backup.
 wf = read(".github", "workflows", "ace-song.yml")
-assert 'default: "kaggle"' in wf and 'route != "kaggle"' in wf
-assert "HF ZeroGPU routes are disabled" in wf
-assert 'HF_TOKEN: ${{ secrets.HF_TOKEN }}' not in wf
+assert 'default: "kaggle"' in wf and 'route not in ("kaggle", "fallback")' in wf
+assert 'if job is None and route in ("fallback", "kaggle")' in wf
+assert 'HF_TOKEN: ${{ secrets.HF_TOKEN }}' in wf
+assert 'ACE_MODEL_DATASET_SLUG: ${{ vars.ACE_MODEL_DATASET_SLUG }}' in wf
 assert "quota" in wf and "KAGGLE_POLL_MAX_SECONDS" in wf
 
 # Kaggle fail-fast: init nateeja sakhti se, buri job id roki

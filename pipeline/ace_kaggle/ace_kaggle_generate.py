@@ -21,7 +21,7 @@ kyunki vLLM/flash-attn Kaggle par install mein phansta hai aur T4
 Koi secret nahi chahiye: model public hai, HF token bina download hota
 hai. Token kabhi is file/jobs mein mat likho.
 """
-import argparse, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, types
+import argparse, glob, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, types
 
 # HF Xet download Kaggle par atak jata hai (~1.6 MB/s); band karne par
 # aam HTTP download ~11 MB/s chalta hai. Ye kisi bhi HF import se
@@ -407,6 +407,99 @@ def ensure_repo(repo_dir):
     return repo_dir
 
 
+_CACHE_MODELS = ("acestep-v15-turbo", "acestep-5Hz-lm-1.7B")
+
+
+def _has_model_weights(model_dir):
+    weight_suffixes = (".safetensors", ".bin", ".pt", ".pth")
+    for root, _dirs, files in os.walk(model_dir):
+        for name in files:
+            path = os.path.join(root, name)
+            if (name.lower().endswith(weight_suffixes)
+                    and os.path.isfile(path) and os.path.getsize(path) > 0):
+                return True
+    return False
+
+
+def prepare_model_cache(repo_dir, cache_dir=None):
+    """Mount a verified Kaggle dataset cache without copying its weights.
+
+    An explicitly configured but incomplete cache fails closed so an
+    accidental cache miss cannot silently trigger another 9-10GB download.
+    """
+    cache_dir = (cache_dir or os.environ.get("ACE_MODEL_CACHE_DIR") or "").strip()
+    if not cache_dir:
+        candidates = glob.glob(
+            os.path.join("/kaggle/input", "*", "ace-model-cache.json"))
+        if len(candidates) > 1:
+            raise RuntimeError(
+                "multiple ACE model caches attached; set ACE_MODEL_CACHE_DIR")
+        if not candidates:
+            if os.environ.get("ACE_REQUIRE_MODEL_CACHE", "").strip().lower() \
+                    == "true":
+                raise RuntimeError(
+                    "ACE model cache required but missing — refusing "
+                    "9-10GB model download")
+            _log("model cache nahi mila; upstream model download karega "
+                 "(pehli baar ~9-10GB)")
+            return False
+        cache_dir = os.path.dirname(candidates[0])
+
+    cache_dir = os.path.abspath(cache_dir)
+    if os.path.islink(cache_dir) or not os.path.isdir(cache_dir):
+        raise RuntimeError("ACE_MODEL_CACHE_DIR missing/unsafe — "
+                           "model download fail-fast")
+    manifest_path = os.path.join(cache_dir, "ace-model-cache.json")
+    try:
+        with open(manifest_path, encoding="utf-8") as handle:
+            manifest = json.load(handle)
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(
+            f"ACE model cache manifest unreadable — model download fail-fast: "
+            f"{type(exc).__name__}") from exc
+    models = manifest.get("models") if isinstance(manifest, dict) else None
+    if (not isinstance(manifest, dict)
+            or type(manifest.get("schema_version")) is not int
+            or manifest["schema_version"] != 1
+            or manifest.get("complete") is not True
+            or not isinstance(models, list)
+            or not all(model in models for model in _CACHE_MODELS)):
+        raise RuntimeError(
+            "ACE model cache manifest incomplete/unsupported — "
+            "model download fail-fast")
+
+    source_root = os.path.join(cache_dir, "checkpoints")
+    if os.path.islink(source_root) or not os.path.isdir(source_root):
+        raise RuntimeError("ACE model cache checkpoints missing/unsafe — "
+                           "model download fail-fast")
+    for model in _CACHE_MODELS:
+        model_path = os.path.join(source_root, model)
+        if (os.path.islink(model_path) or not os.path.isdir(model_path)
+                or not _has_model_weights(model_path)):
+            raise RuntimeError(
+                f"ACE model cache {model} missing/empty weights — "
+                "model download fail-fast")
+
+    target_root = os.path.join(repo_dir, "checkpoints")
+    os.makedirs(target_root, exist_ok=True)
+    for name in os.listdir(source_root):
+        source = os.path.join(source_root, name)
+        target = os.path.join(target_root, name)
+        if os.path.lexists(target):
+            if os.path.islink(target) and os.path.realpath(target) == \
+                    os.path.realpath(source):
+                continue
+            if os.path.isdir(target) and not os.listdir(target):
+                os.rmdir(target)
+            else:
+                raise RuntimeError(
+                    f"checkpoint path already exists; refusing cache overlay: "
+                    f"{name}")
+        os.symlink(source, target, target_is_directory=os.path.isdir(source))
+    _log("complete ACE model cache mounted; no model copy/download needed")
+    return True
+
+
 def _init_ok(result):
     """initialize_* ka nateeja sakhti se padho: False, (False, wajah),
     {'success': False} ya error-wali string = fail. None/True = theek
@@ -475,8 +568,9 @@ def _generate_inner(jobs, out_dir, repo_dir, audio_format, manifest):
                            "kiya (fail-fast). " + info.get("note", ""))
     _log("repo/deps jaanch shuru")
     ensure_repo(repo_dir)
-    _log("repo/deps taiyaar, model download/load shuru "
-         "(HF_HUB_DISABLE_XET=1, pehli baar ~9-10GB)")
+    cache_used = prepare_model_cache(repo_dir)
+    _log("repo/deps taiyaar, model load shuru "
+         + ("(cached)" if cache_used else "(HF_HUB_DISABLE_XET=1)"))
     sys.path.insert(0, repo_dir)
     os.chdir(repo_dir)
     ensure_torchaudio_stub()  # ACE import se pehle, warna wahi girega

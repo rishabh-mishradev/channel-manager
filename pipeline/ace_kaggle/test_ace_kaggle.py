@@ -90,6 +90,63 @@ def test_no_editable_install_cloned_path():
     nb_src = "\n".join("".join(c.get("source", [])) for c in nb["cells"])
     assert '"-e", repo_dir' not in nb_src
     assert "sys.path.insert(0, repo_dir)" in nb_src
+    embedded = next("".join(c.get("source", [])) for c in nb["cells"]
+                    if "".join(c.get("source", [])).startswith(
+                        "%%writefile ace_kaggle_generate.py\n"))
+    assert embedded == "%%writefile ace_kaggle_generate.py\n" + src
+
+
+def test_complete_model_cache_is_symlinked_without_copy():
+    with tempfile.TemporaryDirectory() as td:
+        cache = os.path.join(td, "cache")
+        checkpoints = os.path.join(cache, "checkpoints")
+        repo = os.path.join(td, "repo")
+        os.makedirs(repo)
+        for model in kg._CACHE_MODELS:
+            model_dir = os.path.join(checkpoints, model)
+            os.makedirs(model_dir)
+            with open(os.path.join(model_dir, "weights.bin"), "wb") as handle:
+                handle.write(b"fixture")
+        with open(os.path.join(cache, "ace-model-cache.json"), "w",
+                  encoding="utf-8") as handle:
+            json.dump({"schema_version": 1, "complete": True,
+                       "models": list(kg._CACHE_MODELS)}, handle)
+
+        assert kg.prepare_model_cache(repo, cache) is True
+        for model in kg._CACHE_MODELS:
+            target = os.path.join(repo, "checkpoints", model)
+            assert os.path.islink(target)
+            assert os.path.realpath(target) == os.path.realpath(
+                os.path.join(checkpoints, model))
+        assert kg.prepare_model_cache(repo, cache) is True
+
+
+def test_incomplete_model_cache_fails_before_download():
+    with tempfile.TemporaryDirectory() as td:
+        repo = os.path.join(td, "repo")
+        os.makedirs(repo)
+        with open(os.path.join(td, "ace-model-cache.json"), "w",
+                  encoding="utf-8") as handle:
+            json.dump({"schema_version": 1, "complete": False,
+                       "models": list(kg._CACHE_MODELS)}, handle)
+        try:
+            kg.prepare_model_cache(repo, td)
+            raise AssertionError("incomplete cache must fail-fast")
+        except RuntimeError as exc:
+            assert "fail-fast" in str(exc)
+
+
+def test_managed_run_refuses_uncached_model_download():
+    from unittest.mock import patch
+    with tempfile.TemporaryDirectory() as repo, \
+            patch.object(kg.glob, "glob", return_value=[]), \
+            patch.dict(os.environ, {"ACE_REQUIRE_MODEL_CACHE": "true",
+                                    "ACE_MODEL_CACHE_DIR": ""}):
+        try:
+            kg.prepare_model_cache(repo)
+            raise AssertionError("managed run must not redownload weights")
+        except RuntimeError as exc:
+            assert "refusing 9-10GB model download" in str(exc)
 
 
 def test_xet_disabled_progress_log():
@@ -105,6 +162,8 @@ def test_xet_disabled_progress_log():
                         encoding="utf-8"))
     nb_src = "\n".join("".join(c.get("source", [])) for c in nb["cells"])
     assert "HF_HUB_DISABLE_XET" in nb_src and "download progress" in nb_src
+    assert "prepare_model_cache" in nb_src
+    assert "ACE_REQUIRE_MODEL_CACHE" in nb_src
     assert os.environ.get("HF_HUB_DISABLE_XET") == "1"
 
 

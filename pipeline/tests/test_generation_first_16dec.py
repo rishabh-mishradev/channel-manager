@@ -109,7 +109,7 @@ class TestPlaceholderNeverRenders(unittest.TestCase):
 
 
 class TestReelRenderRetry(unittest.TestCase):
-    def test_quality_gate_failure_retries_then_accepts_probed_mp4(self):
+    def test_confirmed_quality_gate_failure_does_not_rerender(self):
         import tempfile
         calls = []
 
@@ -137,9 +137,10 @@ class TestReelRenderRetry(unittest.TestCase):
                     {"id": "retry-quality", "channel": "editing",
                      "topic": "test"}, td, {})
 
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(out["generation_status"], "done")
-        self.assertEqual(out["file"], mp4)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(out["generation_status"], "blocked")
+        self.assertIn("transient gate issue", out["generation_error"])
+        self.assertIn("after 1 attempts", out["generation_error"])
 
     def test_two_render_failures_keep_each_reason(self):
         import tempfile
@@ -170,7 +171,7 @@ class TestReelRenderRetry(unittest.TestCase):
 
 
 class TestSongRenderRetry(unittest.TestCase):
-    def test_quality_failure_retries_song_derivatives(self):
+    def test_confirmed_quality_gate_failure_does_not_rerender(self):
         import tempfile
         import song_video
         calls = []
@@ -235,12 +236,10 @@ class TestSongRenderRetry(unittest.TestCase):
                      "lyrics": ["Pehli line", "Doosri line"]},
                     td, {})
 
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(out["generation_status"], "done")
-        self.assertEqual(out["file"], teaser)
-        self.assertIn("mp3", out.get("song_outputs") or {})
-        self.assertTrue(out["song_outputs"]["mp3"]["artifact"]
-                        .endswith(".mp3"))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(out["generation_status"], "blocked")
+        self.assertIn("transient ffprobe fail", out["generation_error"])
+        self.assertIn("after 1 render attempts", out["generation_error"])
 
 
 class TestGenerationLimitSkipsInvalidQueueRows(unittest.TestCase):

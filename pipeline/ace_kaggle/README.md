@@ -9,21 +9,19 @@ try karna bhi sahi nahi tha. Neeche har raasta jaanch ke saath hai.
 
 ## Raaste, kram se
 
-### 1. GitHub workflow `ace-song` (mukya, token wala) — taiyaar hai
-Repo > Actions > **ace-song** > Run workflow. HF_TOKEN Secret se aata
-hai. ZeroGPU free account quota **~5 min GPU/roz** (anonymous ~2 min),
-24 ghante mein reset. Hafte ke 1 gaane ke liye kaafi, par ek fail =
-us din ka quota gaya. 14 Dec sudhaar: khaali BPM/duration par crash
-band, ek samay par ek hi run (concurrency), secret khaali ho toh saaf
-error ke saath rukna, route choice (official/fallback), step summary.
+### 1. GitHub workflow `ace-song` (Kaggle primary) — taiyaar hai
+Repo > Actions > **ace-song** > Run workflow. Kaggle pehla raasta hai;
+Kaggle fail ho toh configured `HF_TOKEN` se neeche wale HF Spaces
+backup try hote hain. Kaggle run ab bhi chal raha ho (timeout) toh
+backup nahi chalta, taaki ek hi gaana do baar generate na ho.
 
 ### 2. Kaggle (batch/backup, sabse bada free raasta) — is folder mein taiyaar
 - Phone-verified free account: **GPU T4 x2 (16 GB har card), ~30
   GPU-ghante/hafte**, session 12 ghante tak, **card nahi**.
 - `ace_kaggle.ipynb` Kaggle par upload karke chalao (Settings >
-  Accelerator > GPU T4 x2, Internet ON). Script notebook ke andar hi
-  hai. Pehli baar model ~9–10 GB download, phir ek session mein saare
-  take. Aakhir mein `ace_out.zip` download.
+  Accelerator > GPU T4 x2, Internet ON). Cache dataset na ho toh model
+  pehli baar ~9–10 GB download; cache attached ho toh har run mein reuse.
+  Ek session mein saare take banao. Aakhir mein `ace_out.zip` download.
 - Wahi notebook **Colab free** par bhi chalega (T4 kabhi-kabhi milta
   hai, limit published nahi, session band ho sakta hai — backup hi rakho).
 - Kaggle 24×7 API nahi hai: notebook haath se chalana padta hai.
@@ -36,7 +34,36 @@ error ke saath rukna, route choice (official/fallback), step summary.
 - T4 par flash-attn/vLLM nahi chalta; script PyTorch (`pt`) backend +
   1.7B LM use karta hai, jo 16 GB mein aaram se aata hai.
 
-### 3. Doosre HF Spaces (fallback) — `ace_spaces.py`
+### Kaggle model-cache dataset
+`kaggle_api` `ACE_MODEL_DATASET_SLUG=owner/dataset-name` set hone par
+Kaggle kernel se model-cache dataset attach karta hai. Dataset root mein
+ye shape honi chahiye:
+
+```text
+ace-model-cache.json
+checkpoints/
+  acestep-v15-turbo/
+  acestep-5Hz-lm-1.7B/
+```
+
+Manifest:
+
+```json
+{"schema_version":1,"complete":true,
+ "models":["acestep-v15-turbo","acestep-5Hz-lm-1.7B"]}
+```
+
+Model folders khaali na hon. `ace_kaggle_generate.py` unhe model repo
+ke `checkpoints` mein symlink karta hai; 9-10 GB copy nahi hoti.
+Configured cache missing/adhoora ho toh run fail-fast hota hai—chup-chaap
+poora model dobara download nahi. Nightly aur `ace-song` workflows cache
+ko require karte hain; slug missing ho toh Kaggle fail-fast hoga aur
+authenticated HF backup hi try hoga. Dataset ko ek baar bhar kar GitHub
+repository variable `ACE_MODEL_DATASET_SLUG` set karo. Raw Kaggle notebook
+mein pehle cache bina model download kar sakte ho; baad mein dataset
+attach karo, `ace-model-cache.json` ho toh script khud use dhundhegi.
+
+### 3. Doosre HF Spaces (Kaggle backup) — `ace_spaces.py`
 14 Dec ko live `/gradio_api/info` se jaancha (quota nahi jala):
 | Space | Endpoint | Params | vocal_language |
 |---|---|---|---|
@@ -46,9 +73,11 @@ error ke saath rukna, route choice (official/fallback), step summary.
 **Quota Space-wise nahi, caller-wise hai** — doosra Space quota nahi
 badhaata. Fayda: official Space down/bhara ho toh ye chal sakte hain,
 API saada hai. Ye teesre paksh ke Spaces hain, kabhi bhi band ho sakte
-hain; lyrics wahan jaate hain, private data kabhi nahi. Workflow mein
-route=`fallback` chunne se yehi client chalta hai; quota-khatm error
-par baaki Spaces try nahi karta.
+hain; lyrics wahan jaate hain, private data kabhi nahi. Kaggle fail ho
+toh Channel Manager authenticated `HF_TOKEN`/`ACE_ENABLED=true` par hi
+in Spaces ko backup ke taur par bulata hai; quota-khatm error par baaki
+Spaces try nahi karta. Audio QA aur baaki gates dono routes par waise hi
+sakht rehte hain.
 
 ### 4. acemusic.ai (haath se, system mein nahi judega)
 Official site: ACE-Step v1.5 generations free, sign-in pakka, download
@@ -66,11 +95,13 @@ Modal, Cloudflare R2, Replicate/fal jaise paid API — no-card niyam.
   `--jobs jobs.json`); GPU bina generation ka jhootha daava nahi karta
 - `jobs.example.json` — 3 take: Roman hi, Devanagari hi, Roman seed 42
 - `ace_spaces.py` — doosre Spaces ka fallback client (dry-run default)
-- `test_ace_kaggle.py` — 7 test, bina GPU/network/quota
+- `test_ace_kaggle.py` — offline cache, route-shape aur timeout tests;
+  bina GPU/network/quota
 
 ## Jaanch jo yahan hui (proof)
-- 7/7 test pass; `--dry-run` aur `--check` chale (yahan GPU nahi hai,
-  script ne saaf mana kiya — jhootha pass nahi).
+- Offline tests model-cache reuse/fail-fast cover karte hain;
+  `--dry-run` aur `--check` chale (yahan GPU nahi hai, script ne saaf
+  mana kiya — jhootha pass nahi).
 - Teeno fallback Spaces ke endpoint/params live mile (upar table).
 - Workflow YAML parse OK; khaali-input crash pehle reproduce, phir fix
   ke baad payload bpm 84 / duration 60 sahi aaya.

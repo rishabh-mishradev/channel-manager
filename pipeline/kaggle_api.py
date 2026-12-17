@@ -197,9 +197,10 @@ def _sane_job(job):
     return True
 
 
-def build_notebook(job):
+def build_notebook(job, env=None):
     """Repo notebook ki copy, jobs cell is job ke lyrics se badla hua.
-    Baaki cells (script, generation, zip, AUTO-BAND) waisi ki waisi."""
+    Configured model-cache dataset ko mount path se jodo; baaki cells
+    (script, generation, zip, AUTO-BAND) waisi ki waisi."""
     _sane_job(job)
     try:
         with open(NOTEBOOK, encoding="utf-8") as f:
@@ -232,6 +233,42 @@ def build_notebook(job):
             break
     if not replaced:
         raise ValueError("notebook mein jobs.json cell nahi mila")
+    resolved_env = _env_or_default(env)
+    sources = dataset_data_sources(resolved_env)
+    require_cache = (
+        isinstance(resolved_env, collections.abc.Mapping)
+        and str(
+            resolved_env.get("ACE_REQUIRE_MODEL_CACHE") or ""
+        ).strip().lower() == "true")
+    if sources or require_cache:
+        setup_lines = ["import os\n"]
+    else:
+        setup_lines = []
+    if sources:
+        dataset_name = sources[0].split("/", 1)[1]
+        cache_dir = "/kaggle/input/" + dataset_name
+        setup_lines.extend([
+            f"ACE_MODEL_CACHE_DIR = {json.dumps(cache_dir)}\n",
+            "if not os.path.isdir(ACE_MODEL_CACHE_DIR):\n",
+            "    raise RuntimeError('configured ACE model-cache dataset "
+            "mount missing; refusing 9-10GB redownload')\n",
+            "os.environ['ACE_MODEL_CACHE_DIR'] = ACE_MODEL_CACHE_DIR\n",
+            "print('ACE model cache dataset attached')\n"])
+    if require_cache:
+        setup_lines.append("os.environ['ACE_REQUIRE_MODEL_CACHE'] = 'true'\n")
+    if setup_lines:
+        setup = "".join(setup_lines)
+        index = next(
+            i for i, cell in enumerate(cells)
+            if isinstance(cell, dict)
+            and cell.get("cell_type") == "code"
+            and isinstance(cell.get("source"), list)
+            and "".join(str(x) for x in cell["source"])
+            == jobs_src)
+        cells.insert(index + 1, {
+            "cell_type": "code", "execution_count": None,
+            "metadata": {}, "outputs": [],
+            "source": setup.splitlines(keepends=True)})
     try:
         return json.dumps(nb, ensure_ascii=False, allow_nan=False)
     except Exception as e:
@@ -345,8 +382,10 @@ def dataset_data_sources(env):
     hua — reject, invent nahi kiya. Set par galat form ho toh
     fail-closed RuntimeError (chup-chaap purana raasta nahi, typo
     chhupna nahi chahiye; nakli gaana bhi nahi). Ye secret nahi hai.
-    Notebook ka /kaggle/input se load karna is lane mein NAHI joda —
-    notebook file chhuna manzoor nahi tha; woh NOT VERIFIED hai."""
+    build_notebook() mounted dataset root ko ACE_MODEL_CACHE_DIR se jodta
+    hai; ace_kaggle_generate cache completeness verify karke checkpoint
+    directories symlink karta hai. Managed workflow ka require-cache flag
+    absent cache par fail-fast karta hai."""
     env = _env_or_default(env)
     if not isinstance(env, collections.abc.Mapping):
         return []
@@ -377,7 +416,7 @@ def push_kernel(env, job, opener=None):
     payload = {
         "slug": f"{env['KAGGLE_USERNAME']}/{KERNEL_SLUG}",
         "newTitle": "Channel Manager ACE Song",
-        "text": build_notebook(job),
+        "text": build_notebook(job, env=env),
         "language": "python", "kernelType": "notebook",
         "isPrivate": True, "enableGpu": True, "enableInternet": True,
         "datasetDataSources": dataset_data_sources(env),

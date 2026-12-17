@@ -1,4 +1,4 @@
-"""Current runtime invariants: FrameWala cadence, Kaggle-only song route,
+"""Current runtime invariants: FrameWala cadence, Kaggle-first song route,
 Chotu Worker. Offline assertions; every test is invoked below."""
 import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -20,9 +20,7 @@ def test_framewala_quota():
     # posting taala waisa hi band
     assert not cm.posting_allowed("2026-12-15", {"POSTING_ENABLED": "true"})[0]
 
-def test_kaggle_only_until_zero_gpu_reset():
-    # Provider preference remains historical metadata only. Runtime
-    # hard-disables HF submitters until an explicit owner-approved change.
+def test_kaggle_primary_with_configured_hf_backup():
     assert song_factory.SONG_PROVIDER_ORDER == (
         "kaggle", "hf_official", "hf_fallback_spaces")
     assert cm.MANIFEST["quota"]["song"] == ["kaggle"]
@@ -34,16 +32,21 @@ def test_kaggle_only_until_zero_gpu_reset():
     assert 'requested_route in ("official", "fallback")' in src
     assert '"hf_official": False' in src
     assert '"hf_fallback_spaces": False' in src
-    assert "no HF submitter loop" in src
-    # Scheduled and manual workflows cannot spend HF ZeroGPU quota.
+    song = src.split("def _run_song(", 1)[1].split("\ndef _run_image(", 1)[0]
+    assert 'ACE_SUBMITTERS["fallback"]' in song
+    assert "fallback_allowed" in song and "kaggle_still_running" in song
+    # Backup token is explicitly wired; publishing remains disabled.
     nightly = open(os.path.join(ROOT, ".github/workflows/nightly.yml"),
                    encoding="utf-8").read()
     assert 'ACE_ROUTE: "kaggle"' in nightly
+    assert "HF_TOKEN: ${{ secrets.HF_TOKEN }}" in nightly
+    assert "ACE_MODEL_DATASET_SLUG" in nightly
     manual = open(os.path.join(ROOT, ".github/workflows/ace-song.yml"),
                   encoding="utf-8").read()
     assert 'default: "kaggle"' in manual
     assert 'options: ["kaggle"]' in manual
-    assert ("HF_TOKEN: " + "${{ secrets.HF_TOKEN }}") not in manual
+    assert "HF_TOKEN: ${{ secrets.HF_TOKEN }}" in manual
+    assert "fallback-spaces" in manual
 
 def test_chotu_worker():
     w = open(os.path.join(ROOT, "worker/chotu-worker.js"), encoding="utf-8").read()
@@ -59,7 +62,7 @@ def test_chotu_worker():
 
 def main():
     test_framewala_quota()
-    test_kaggle_only_until_zero_gpu_reset()
+    test_kaggle_primary_with_configured_hf_backup()
     test_chotu_worker()
     print("faisle-15dec: 3/3 PASS")
 

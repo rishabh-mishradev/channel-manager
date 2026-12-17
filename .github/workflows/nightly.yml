@@ -6,7 +6,9 @@
 # GROQ_API_KEY, GEMINI_API_KEY, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN,
 # ZHIPU_API_KEY (gen_images CogView portrait route — secret abhi banana hai,
 #   bina iske Zhipu route nightly mein bhi band rahega; 14 Dec jaanch),
-# HF_TOKEN, PIXABAY_API_KEY, TELEGRAM_BOT_TOKEN,
+# HF_TOKEN (Kaggle song failure par optional HF Spaces backup),
+# ACE_MODEL_DATASET_SLUG (model-cache dataset slug; public, for Kaggle),
+# PIXABAY_API_KEY, TELEGRAM_BOT_TOKEN,
 # YOUTUBE_API_KEY, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
 # YT_REFRESH_SNAP, YT_REFRESH_RAMTECH, YT_REFRESH_EDITING,
 # IG_TOKEN_SNAP, IG_TOKEN_RAMTECH, IG_TOKEN_EDITING,
@@ -71,10 +73,10 @@ concurrency:
 jobs:
   trends-and-prompts:
     runs-on: ubuntu-latest
-    # Cap hai, kharcha asal runtime ka: deps 8 + main 70 + probe 5 +
-    # ACE gate 65 + artifacts ~2 = 150, isliye 155. Schedule par ACE
+    # Cap hai, kharcha asal runtime ka: deps 8 + main 75 + probe 5 +
+    # ACE gate 65 + artifacts ~2 = 155, isliye 160. Schedule par ACE
     # gate skip hai; lamba run sirf song-queued raat hoga.
-    timeout-minutes: 155
+    timeout-minutes: 160
     steps:
       - uses: actions/checkout@v5
         with:
@@ -165,22 +167,24 @@ jobs:
           PYEOF
 
       - name: Nightly chakkar (pack + queued job + Supabase sync)
-        # Song budget hisaab: Kaggle-only poll max 2400s (40m) +
-        # audio QA/Whisper/photo derivatives/render + baaki queued jobs
-        # ke liye jagah mila kar 70m. HF/Spaces fallback disabled.
+        # Song budget: Kaggle poll max 2400s + configured HF Spaces
+        # backup (per-space cap) + audio QA/Whisper/render.
         # (default 2700s) beech mein kill ho jaata tha, MP3 download
         # hi nahi hota tha.
-        timeout-minutes: 70
+        timeout-minutes: 75
         env:
           POSTING_ENABLED: "false"
           POSTING_NOT_BEFORE: "2026-12-17"
-          # Rishabh 16 Dec: Kaggle-only while HF ZeroGPU exhausted.
-          # No automatic HF/Spaces fallback and no quota-burning retries.
-          # Exact Kaggle API failure remains visible in job summary.
+          # Kaggle primary; HF Spaces is only a credential-gated backup
+          # after a Kaggle provider failure. A still-running Kaggle job
+          # is never duplicated, and audio QA/gates remain mandatory.
           # ACE_ENABLED bina HF dono route dry-run the (network hi
           # nahi) — 16 Dec jad, ab pakka true.
           ACE_ENABLED: "true"
           ACE_ROUTE: "kaggle"
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          ACE_MODEL_DATASET_SLUG: ${{ vars.ACE_MODEL_DATASET_SLUG }}
+          ACE_REQUIRE_MODEL_CACHE: "true"
           ACE_SONGS_PER_NIGHT: "1"
           # Dispatch lyrics: weekly song seed + _run_song dono yahi
           # padhte hain. Schedule par khaali — queued job ke apne
@@ -223,6 +227,9 @@ jobs:
           # ek baar Kaggle API token bana kar ye do secret dalo.
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          ACE_MODEL_DATASET_SLUG: ${{ vars.ACE_MODEL_DATASET_SLUG }}
+          ACE_REQUIRE_MODEL_CACHE: "true"
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
@@ -375,6 +382,9 @@ jobs:
         timeout-minutes: 65
         env:
           ACE_ENABLED: "true"
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          ACE_MODEL_DATASET_SLUG: ${{ vars.ACE_MODEL_DATASET_SLUG }}
+          ACE_REQUIRE_MODEL_CACHE: "true"
           ACE_LYRICS: ${{ inputs.lyrics }}
           ACE_TIMEOUT: "420"
           ACE_FALLBACK_TIMEOUT: "180"
@@ -494,8 +504,8 @@ jobs:
               # Kaggle only: HF ZeroGPU quota exhausted. Never call HF.
               # Song job summary mein ho toh dobara nahi; single attempt only.
               print("Summary mein song job nahi, par dispatch lyrics "
-                    "mile — ACE generation Kaggle-only mode mein "
-                    "(HF route disabled).", flush=True)
+                    "mile — ACE Kaggle primary + configured HF backup "
+                    "route mein.", flush=True)
               sys.path.insert(0, "pipeline")
               import generation_jobs as gj
               import reel_factory as rf

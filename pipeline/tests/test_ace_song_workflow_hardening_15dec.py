@@ -140,20 +140,21 @@ def test_concurrency_group():
     assert wf["concurrency"]["group"] == "ace-song"
     assert wf["concurrency"]["cancel-in-progress"] is False
 
-def test_default_route_is_kaggle_only():
+def test_default_route_is_kaggle_primary_with_hf_backup():
     wf = load_workflow()
     inputs = wf["on"]["workflow_dispatch"]["inputs"]
     route = inputs["route"]
     assert route["default"] == "kaggle"
     assert route["options"] == ["kaggle"]
     raw = raw_workflow()
-    assert 'route != "kaggle"' in raw
-    assert "HF ZeroGPU routes are disabled" in raw
-    assert 'elif job is None and route == "kaggle"' in raw
+    assert 'route not in ("kaggle", "fallback")' in raw
+    assert 'if job is None and route in ("fallback", "kaggle")' in raw
+    assert "kaggle_error" in raw
     assert 'ACE_ROUTE: ${{ inputs.route }}' in raw
-    # Generation job never receives HF_TOKEN; no accidental ZeroGPU call.
+    # HF token is explicit in the generation environment for the backup.
     step = get_step(wf, "ACE-Step generation")
-    assert "HF_TOKEN" not in (step.get("env") or {})
+    assert "HF_TOKEN" in (step.get("env") or {})
+    assert "ACE_MODEL_DATASET_SLUG" in (step.get("env") or {})
     assert step["env"]["KAGGLE_POLL_MAX_SECONDS"] == "2400"
 
 
@@ -283,8 +284,10 @@ def test_workflow_contains_hardening():
     assert 'not job.get("timed_out")' in run_script
     assert '"official_error")}' in run_script or '"official_error")' in run_script
     # env secret asal roop (redacted mangling nahi)
-    # HF ZeroGPU disabled: no step receives an HF token while route is Kaggle-only.
-    assert run_script.count("HF_TOKEN: ${{ secrets.HF_TOKEN }}") == 0
+    # Credential is wired only for the explicitly chosen backup.
+    assert run_script.count("HF_TOKEN: ${{ secrets.HF_TOKEN }}") == 2
+    assert "HF_TOKEN" in (get_step(load_workflow(),
+                                   "Secret jaanch").get("env") or {})
     assert "KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}" in run_script
     assert "<redacted>" not in run_script
 

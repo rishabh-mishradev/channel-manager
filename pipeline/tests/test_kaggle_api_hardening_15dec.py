@@ -265,6 +265,28 @@ class TestBuildNotebook(unittest.TestCase):
         self.assertIn("test", src)
         self.assertIn("1", src)
 
+    def test_build_notebook_mounts_configured_model_cache(self):
+        out = ka.build_notebook(
+            {"id": "song", "lyrics": "test"},
+            env={"ACE_MODEL_DATASET_SLUG": "rishabh/ace-model-cache"})
+        nb = json.loads(out)
+        sources = ["".join(cell["source"]) for cell in nb["cells"]]
+        cache_cell = next(src for src in sources
+                          if "ACE_MODEL_CACHE_DIR" in src)
+        self.assertIn("/kaggle/input/ace-model-cache", cache_cell)
+        self.assertIn("refusing 9-10GB redownload", cache_cell)
+
+    def test_build_notebook_enforces_cache_when_dataset_unset(self):
+        out = ka.build_notebook(
+            {"id": "song", "lyrics": "test"},
+            env={"ACE_REQUIRE_MODEL_CACHE": "true"})
+        nb = json.loads(out)
+        sources = ["".join(cell["source"]) for cell in nb["cells"]]
+        cache_cell = next(src for src in sources
+                          if "ACE_REQUIRE_MODEL_CACHE" in src)
+        self.assertIn("os.environ['ACE_REQUIRE_MODEL_CACHE'] = 'true'",
+                      cache_cell)
+
 
 class TestCall(unittest.TestCase):
     def test_path_traversal_rejected(self):

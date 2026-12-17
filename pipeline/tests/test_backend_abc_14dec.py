@@ -222,13 +222,12 @@ class TestAceSongJob(unittest.TestCase):
                           r["generation_error"])
         self.assertEqual(self.calls, [])
 
-    def test_kaggle_quota_wait_never_calls_hf(self):
+    def test_kaggle_failure_uses_configured_hf_spaces_backup(self):
         import kaggle_api
-        gj.ACE_SUBMITTERS["official"] = self._fake("official")
         gj.ACE_SUBMITTERS["fallback"] = self._fake("fallback")
         env = {"ACE_ENABLED": "true", "ACE_ROUTE": "kaggle",
                "KAGGLE_USERNAME": "testuser", "KAGGLE_KEY": "testkey123",
-               "HF_TOKEN": "must-not-be-used"}
+               "HF_TOKEN": "test-hf-token"}
         with tempfile.TemporaryDirectory() as td:
             with patch.object(kaggle_api, "configured", return_value=True), \
                  patch.object(kaggle_api, "run_song_job", return_value={
@@ -241,9 +240,64 @@ class TestAceSongJob(unittest.TestCase):
             jobs = json.load(open(kaggle, encoding="utf-8"))["jobs"]
             self.assertEqual(jobs[0]["id"], "s4")
             self.assertIn("मोहब्बत", jobs[0]["lyrics"])
-        self.assertEqual(r["generation_status"], "WAITING_FOR_FREE_GPU")
-        self.assertIn("HTTP Error 429", r["generation_error"])
+        self.assertEqual(r["generation_status"], "done")
+        self.assertEqual([call[0] for call in self.calls], ["fallback"])
+        self.assertEqual(r["route"], "ace-step-hf-spaces-fallback")
+        self.assertTrue(any("hf fallback" in a for a in r["attempts"]))
+
+    def test_failed_hf_backup_preserves_kaggle_quota_wait(self):
+        import kaggle_api
+        gj.ACE_SUBMITTERS["fallback"] = self._fake(
+            "fallback", status="error", error="Space unavailable")
+        env = {"ACE_ENABLED": "true", "ACE_ROUTE": "kaggle",
+               "KAGGLE_USERNAME": "testuser", "KAGGLE_KEY": "testkey123",
+               "HF_TOKEN": "test-hf-token"}
+        with tempfile.TemporaryDirectory() as td:
+            with patch.object(kaggle_api, "configured", return_value=True), \
+                 patch.object(kaggle_api, "run_song_job", return_value={
+                     "status": "error",
+                     "error": "Kaggle API: HTTP Error 429: quota rate limit"}):
+                result = gj._run_song(
+                    {"id": "s6", "lyrics": ["मोहब्बत"]}, td, env)
+        self.assertEqual(result["generation_status"],
+                         "WAITING_FOR_FREE_GPU")
+        self.assertIn("HF Spaces backup", result["generation_error"])
+        self.assertIn("Space unavailable", result["generation_error"])
+        self.assertEqual([call[0] for call in self.calls], ["fallback"])
+
+    def test_running_kaggle_timeout_never_duplicates_hf_generation(self):
+        import kaggle_api
+        gj.ACE_SUBMITTERS["fallback"] = self._fake("fallback")
+        env = {"ACE_ENABLED": "true", "ACE_ROUTE": "kaggle",
+               "KAGGLE_USERNAME": "testuser", "KAGGLE_KEY": "testkey123",
+               "HF_TOKEN": "test-hf-token"}
+        with tempfile.TemporaryDirectory() as td:
+            with patch.object(kaggle_api, "configured", return_value=True), \
+                 patch.object(kaggle_api, "run_song_job", return_value={
+                     "status": "error", "existing_state": "running_timeout",
+                     "error": "Kaggle poll budget khatm; kernel running"}):
+                result = gj._run_song(
+                    {"id": "s7", "lyrics": ["मोहब्बत"]}, td, env)
+        self.assertEqual(result["generation_status"],
+                         "WAITING_FOR_FREE_GPU")
         self.assertEqual(self.calls, [])
+        self.assertIn("still active", result["generation_error"])
+
+    def test_kaggle_failure_without_hf_credentials_skips_backup(self):
+        import kaggle_api
+        gj.ACE_SUBMITTERS["fallback"] = self._fake("fallback")
+        env = {"ACE_ENABLED": "true", "ACE_ROUTE": "kaggle",
+               "KAGGLE_USERNAME": "testuser", "KAGGLE_KEY": "testkey123"}
+        with tempfile.TemporaryDirectory() as td:
+            with patch.object(kaggle_api, "configured", return_value=True), \
+                 patch.object(kaggle_api, "run_song_job", return_value={
+                     "status": "error", "error": "Kaggle unavailable"}):
+                result = gj._run_song(
+                    {"id": "s5", "lyrics": ["मोहब्बत"]}, td, env)
+        self.assertNotEqual(result.get("route"),
+                            "ace-step-hf-spaces-fallback")
+        self.assertEqual(self.calls, [])
+        self.assertIn("backup not configured", result["generation_error"])
 
     def test_kaggle_html_audio_never_passes_qa(self):
         import kaggle_api

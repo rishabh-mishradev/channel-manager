@@ -2,9 +2,9 @@
 
 Nightly (nightly_run.py) state se generation_status == 'queued' wale
 item uthata hai aur yahan bhejta hai:
-  kind song   -> ACE-Step asal raasta: official HF Space, fail ho toh
-                 fallback Spaces (ACE_ROUTE=auto pakka; quota khatm
-                 par fallback nahi — quota caller-wise ek hi hai).
+  kind song   -> Kaggle primary; Kaggle fail ho toh explicitly
+                 configured HF Spaces backup. Har route ke audio par
+                 wahi sakht QA/vocal/alignment/video gates chalte hain.
                  Lyrics job mein na hon toh blocked — purana gaana
                  chup-chaap dobara nahi gayega. Ek raat mein ek hi
                  gaana (ACE_SONGS_PER_NIGHT, ZeroGPU quota).
@@ -601,9 +601,8 @@ def _kaggle_jobs_file(item, payload, out_dir):
 
 
 def _run_song(item, out_dir, env):
-    """Phase5 order: canonical lyrics -> provider route (execution
-    order preserve HF official->fallback->Kaggle; explicit route par
-    Kaggle nahi) -> provider attempt -> audio QA ek baar. Vocal/
+    """Phase5 order: canonical lyrics -> Kaggle primary, configured HF
+    Spaces backup only when Kaggle is unavailable -> audio QA once. Vocal/
     alignment/photo/render/derivative/acceptance/linkage song_reel
     package raaste mein (_run_reel + run_queued_jobs)."""
     if str(env.get("ACE_ENABLED") or "").strip().lower() == "false":
@@ -644,9 +643,9 @@ def _run_song(item, out_dir, env):
         _singing or lines, bpm=item.get("bpm"),
         duration=item.get("duration"),
         style=item.get("style") or item.get("ace_style"), env=env)
-    # Hard Kaggle-only policy while HF ZeroGPU quota is unavailable.
-    # Legacy "auto" is normalized to Kaggle. Explicit HF routes fail closed;
-    # no HF token is read and no Hugging Face submitter is reachable.
+    # Kaggle is primary. Legacy "auto" means Kaggle first; a configured
+    # HF Spaces backup is attempted only after Kaggle is unavailable.
+    # Explicit direct HF routes remain blocked.
     requested_route = str(env.get("ACE_ROUTE") or "kaggle").strip().lower()
     if requested_route == "auto":
         requested_route = "kaggle"
@@ -772,8 +771,8 @@ def _run_song(item, out_dir, env):
                                f"Kaggle API gaana (primary), {len(lines)} line"), ""
         return None, _kaggle_jobs_file(item, payload, out_dir) or ""
 
-    # Exactly one Kaggle attempt. A failed/queued Kaggle result is surfaced
-    # as WAITING/BLOCKED; there is deliberately no HF submitter loop.
+    # Exactly one Kaggle attempt. On provider failure, only an explicitly
+    # enabled/authenticated HF Spaces backup may run; audio QA remains same.
     kaggle_file = ""
     done, kaggle_file = _try_kaggle()
     if done is not None:
@@ -781,20 +780,101 @@ def _run_song(item, out_dir, env):
     status = str(kaggle_result.get("status") or "").lower()
     reason = str(kaggle_result.get("error") or
                  kaggle_result.get("detail") or "").strip()
+    fallback_reason = ""
+    kaggle_still_running = (
+        status in ("queued", "running")
+        or str(kaggle_result.get("existing_state") or "").lower()
+        == "running_timeout")
+    if status != "audio-ready" and not kaggle_still_running:
+        fallback_allowed = (
+            str(env.get("ACE_ENABLED") or "").strip().lower() == "true"
+            and bool(str(env.get("HF_TOKEN") or "").strip()
+                     or str(env.get("ACE_ANONYMOUS") or "").strip().lower()
+                     == "true"))
+        if fallback_allowed:
+            try:
+                fallback = ACE_SUBMITTERS["fallback"](
+                    payload, out_dir, env)
+            except Exception as e:
+                fallback = {"status": "error",
+                            "error": str(e)}
+            if not isinstance(fallback, dict):
+                fallback = {"status": "error",
+                            "error": f"invalid fallback result: "
+                                     f"{type(fallback).__name__}"}
+            fallback_status = str(fallback.get("status") or "unknown").lower()
+            fallback_error = str(
+                fallback.get("error") or fallback.get("detail") or "").strip()
+            token = str(env.get("HF_TOKEN") or "")
+            if token:
+                fallback_error = fallback_error.replace(token, "[REDACTED]")
+            fb_attempts = fallback.get("attempts")
+            fallback_attempt_details = []
+            if isinstance(fb_attempts, list) and fb_attempts:
+                for attempt in fb_attempts:
+                    if not isinstance(attempt, dict):
+                        continue
+                    part = "hf fallback " + str(
+                        attempt.get("space") or "space") + ": " + str(
+                            attempt.get("status") or "unknown")
+                    if attempt.get("error"):
+                        attempt_error = str(attempt["error"])
+                        if token:
+                            attempt_error = attempt_error.replace(
+                                token, "[REDACTED]")
+                        part += " — " + attempt_error
+                    fallback_attempt_details.append(part)
+                    attempts.append(part[:420])
+            else:
+                attempts.append("hf fallback: " + fallback_status
+                                + ((" — " + fallback_error[:300])
+                                   if fallback_error else ""))
+            if fallback_status == "audio-ready":
+                fallback_audio = fallback.get("audio_file")
+                if _nonempty_audio_artifact(fallback_audio):
+                    return _audio_done(
+                        fallback_audio, "ace-step-hf-spaces-fallback",
+                        f"HF Spaces backup after Kaggle failure, "
+                        f"{len(lines)} lyric lines")
+                fallback_error = (
+                    "audio-ready status par file missing/empty"
+                    + (("; " + fallback_error) if fallback_error else ""))
+            fallback_reason = (fallback_error
+                               or "; ".join(fallback_attempt_details)[:600]
+                               or fallback_status)
+        else:
+            attempts.append(
+                "hf fallback: skipped (ACE_ENABLED=true and HF_TOKEN or "
+                "ACE_ANONYMOUS=true required)")
+            fallback_reason = "HF Spaces backup not configured"
+    elif kaggle_still_running:
+        attempts.append("hf fallback: skipped (Kaggle run still active)")
+        fallback_reason = "backup skipped: Kaggle run still active"
+    else:
+        reason = reason or "Kaggle audio-ready par audio file missing/empty"
+        fallback_reason = "backup skipped: Kaggle returned audio-ready"
     reason_low = reason.lower()
     quota_wait = any(mark in reason_low for mark in (
         "quota", "rate limit", "too many requests", "http error 429",
         "gpu unavailable", "no gpu available", "gpu limit",
         "poll budget", "still running", "resource exhausted"))
+    quota_wait = quota_wait or kaggle_still_running
     credential_fault = any(mark in reason_low for mark in (
         "credential", "username", "kaggle_key", "unauthorized",
         "http error 401", "http error 403", "forbidden"))
     message = "Kaggle primary: " + (reason or status or "unknown")
+    if fallback_reason:
+        message += "; HF Spaces backup: " + fallback_reason
+    fallback_low = fallback_reason.lower()
+    quota_wait = quota_wait or any(mark in fallback_low for mark in (
+        "quota", "rate limit", "too many requests", "http 429",
+        "zero gpu", "zerogpu", "402", "resource exhausted"))
     if quota_wait or (status == "waiting" and not credential_fault):
         out = _waiting("WAITING_FOR_FREE_GPU",
-                       message + " — Kaggle GPU quota/queue wait; HF route disabled")
+                       message + " — verified audio nahi mila; GPU/queue wait")
     else:
-        out = _blocked(message + " — Kaggle API/credentials fix required; HF route disabled")
+        out = _blocked(message
+                        + " — Kaggle/HF Spaces provider ya credentials fix required")
     if kaggle_file:
         out["artifact"] = os.path.basename(kaggle_file)
         out["file"] = kaggle_file
@@ -1904,18 +1984,32 @@ def _run_reel(item, out_dir, env):
                 f"attempt {_attempt}: "
                 + _safe_join(_attempt_reasons,
                              fallback="render result invalid"))
+            if isinstance(meta, dict):
+                break
 
         if not isinstance(meta, dict):
             return _with_snap_plan(
-                _blocked("song_video render failed after 2 attempts: "
+                _blocked(f"song_video render failed after "
+                         f"{len(_song_render_errors)} attempts: "
                          + _safe_join(
                              _song_render_errors,
                              fallback="render returned non-dict")), job)
 
         outs = meta.get("outputs")
         if not isinstance(outs, dict):
+            _output_reasons = [
+                f"song_video outputs missing/malformed after "
+                f"{len(_song_render_errors)} render attempts"]
+            _quality = meta.get("quality")
+            if isinstance(_quality, dict) and isinstance(
+                    _quality.get("reasons"), list):
+                _output_reasons.extend(
+                    str(x) for x in _quality["reasons"] if x)
+            _output_reasons.extend(_song_render_errors)
             return _with_snap_plan(_blocked(
-                "song_video outputs missing/malformed"), job)
+                _safe_join(_output_reasons,
+                           fallback="song_video outputs missing/malformed")),
+                job)
 
         teaser = outs.get("teaser")
         long_ = outs.get("long")
@@ -2150,7 +2244,7 @@ def _run_reel(item, out_dir, env):
             render_errors.append(
                 f"attempt {attempt} quality gate: "
                 f"{_safe_join(reasons, fallback='quality gate fail')}")
-            continue
+            break
 
         f = meta.get("file")
         if not isinstance(f, str) or not f:
@@ -2172,9 +2266,13 @@ def _run_reel(item, out_dir, env):
                 f"attempt {attempt} MP4 ffprobe acceptance fail: {ptext}")
             continue
         break
-    else:
+    if (not isinstance(meta, dict)
+            or meta.get("status") != "preview-ready"
+            or not isinstance(f, str) or not f
+            or not isinstance(probe, dict) or probe.get("ok") is not True):
         reason = _safe_join(render_errors, fallback="unknown render failure")
-        out = _blocked("render failed after 2 attempts: " + reason)
+        out = _blocked(f"render failed after {len(render_errors)} attempts: "
+                       + reason)
         if isinstance(meta, dict):
             q = meta.get("quality")
             out["quality"] = q if isinstance(q, dict) else None
