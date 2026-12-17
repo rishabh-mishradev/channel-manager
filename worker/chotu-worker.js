@@ -732,7 +732,7 @@ async function openAICompat(url, key, model, prompt, opts = {}) {
 }
 
 async function gemini(key, prompt, opts = {}) {
-  const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent", {
+  const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent", {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": key },
     body: JSON.stringify({

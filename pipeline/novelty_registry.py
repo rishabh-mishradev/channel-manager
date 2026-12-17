@@ -671,17 +671,23 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
         if _lm_fields and _derivative_legacy_skip(kind, e, _lm_fields):
             continue
         if _lm_fields:
+            _lm_detail = (
+                "legacy signature match: "
+                + "+".join(_lm_fields)
+                + f" purane job {e.get('job_id') or '?'}"
+                + f" ({e.get('kind') or 'kind?'}) se takraya"
+                + " — wahi content dobara band, naya content do")
             best = {
                 "verdict": "EXACT_DUPLICATE", "allowed": False,
                 "allowed_as_derivative": False,
                 "allowed_as_new_master": False,
                 "reason_code": "EXACT_DUPLICATE",
-                "reason_detail": "legacy signature match",
+                "reason_detail": _lm_detail,
                 "matched_creative_id": e.get("creative_id") or e.get("job_id"),
                 "matched_job_id": e.get("job_id"),
                 "similarity": 1.0, "dimension_scores": {},
                 "missing_dimensions": [],
-                "reasons": ["legacy signature match"],
+                "reasons": [_lm_detail],
                 "policy_version": POLICY_VERSION,
                 "fingerprint_version": FP_SCHEMA_VERSION,
             }
@@ -689,19 +695,25 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
         hist_fp = e.get("_fp")
         if not hist_fp:
             if _legacy_match(filled, e):
+                _lm_detail = (
+                    "legacy signature match: "
+                    + "+".join(_legacy_match_fields(filled, e))
+                    + f" purane job {e.get('job_id') or '?'}"
+                    + f" ({e.get('kind') or 'kind?'}) se takraya"
+                    + " — wahi content dobara band, naya content do")
                 best = {
                     "verdict": "EXACT_DUPLICATE",
                     "allowed": False,
                     "allowed_as_derivative": False,
                     "allowed_as_new_master": False,
                     "reason_code": "EXACT_DUPLICATE",
-                    "reason_detail": "legacy signature match",
+                    "reason_detail": _lm_detail,
                     "matched_creative_id": e.get("creative_id") or e.get("job_id"),
                 "matched_job_id": e.get("job_id"),
                     "similarity": 1.0,
                     "dimension_scores": {},
                     "missing_dimensions": [d for d in WEIGHTS if not _dim_available(filled["_fp"].get(d + "_fingerprint"))],
-                    "reasons": ["legacy signature match"],
+                    "reasons": [_lm_detail],
                     "policy_version": POLICY_VERSION,
                     "fingerprint_version": FP_SCHEMA_VERSION,
                 }

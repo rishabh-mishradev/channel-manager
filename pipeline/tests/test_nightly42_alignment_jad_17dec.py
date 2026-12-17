@@ -67,6 +67,8 @@ def main():
     # Har line ki timing asal mile shabdon se bandhi hai.
     assert a["lines"][1]["start"] is not None
     assert a["lines"][3]["end"] is not None
+    assert all(item["matched_words"] * 3 >= item["expected_words"] * 2
+               for item in m["line_matches"])
 
     # Lamba intro (filler shabd) phir poora gaana — ALIGNED.
     _check("intro-lamba", "la " * 15 + FULL, "ALIGNED")
@@ -107,6 +109,7 @@ def main():
         "hoon kal yehi mohabbat ban jayegi",
         "WAITING_FOR_LYRIC_ALIGNMENT")
     assert m["matched_words"] == 18, m
+    assert m["missing_lines"] == [LINES[0]], m
     assert any("line 0" in p and "3/6" in p for p in a["problems"])
     assert not any("line 1" in p and "mile shabd" in p
                    for p in a["problems"])

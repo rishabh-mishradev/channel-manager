@@ -649,7 +649,7 @@ def _openai_chat(url, key, model, prompt):
 
 
 def _gemini_generate(prompt):
-    model = _resolve_model("GEMINI_MODEL", "gemini-2.5-flash",
+    model = _resolve_model("GEMINI_MODEL", "gemini-3.5-flash-lite",
                            _GEMINI_MODEL_RE, "GEMINI_MODEL")
     key = _env_value("GEMINI_API_KEY")
     url = (f"https://generativelanguage.googleapis.com/v1beta/models/"

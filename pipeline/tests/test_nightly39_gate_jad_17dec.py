@@ -74,7 +74,7 @@ def nvidia_resp(v):
 def opener_third_route(req, timeout):
     body = json.loads(req.data.decode())
     if "generativelanguage" in req.full_url:
-        if "flash-lite" in req.full_url:
+        if "gemini-3.8-flash" in req.full_url:
             return gemini_resp(GOOD)
         raise urllib.error.HTTPError(
             req.full_url, 429, "quota", {}, io.BytesIO(b"{}"))

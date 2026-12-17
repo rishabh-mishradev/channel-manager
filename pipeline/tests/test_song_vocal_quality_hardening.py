@@ -53,6 +53,10 @@ class TestValidateSongVocals(unittest.TestCase):
                 "matched_words": 6,
                 "expected_words": 14,
                 "missing_lines": ["Kal yehi mohabbat ban jayegi"],
+                "line_matches": [{
+                    "line": "Kal yehi mohabbat ban jayegi",
+                    "matched_words": 2, "expected_words": 5,
+                }],
             },
         }, {"status": "NOT_ALIGNED", "problems": ["not persisted"]})
 
@@ -65,6 +69,8 @@ class TestValidateSongVocals(unittest.TestCase):
         self.assertEqual(summary["lyric_match"]["expected_words"], 14)
         self.assertEqual(summary["lyric_match"]["missing_lines"],
                          ["Kal yehi mohabbat ban jayegi"])
+        self.assertEqual(summary["lyric_match"]["line_matches"][0][
+            "matched_words"], 2)
         self.assertEqual(summary["alignment_status"], "NOT_ALIGNED")
         self.assertEqual(_compact_vocal_qa({"status": "bad"}, None),
                          {"status": "bad"})
@@ -91,6 +97,44 @@ class TestValidateSongVocals(unittest.TestCase):
         self.assertTrue(any("singing confidence 0.58" in r
                             and "human vocal review" in r
                             for r in result["reasons"]), result["reasons"])
+
+    def test_high_global_score_cannot_hide_undercovered_lyric_line(self):
+        path = self._make_file()
+        pitch = {
+            "voiced_ratio": 0.8, "median_f0_hz": 180.0,
+            "f0_std_semitones": 2.0, "sustained_note_ratio": 0.8,
+            "frame_count": 1500, "avg_jitter_st": 1.0,
+            "movement_ratio": 0.5,
+        }
+        lines = [
+            "Abhi shok ke liye likhta hu",
+            "Kabhi jarurat ban jayegi",
+            "Aaj lafzon mein bayaan karta hoon",
+            "Kal yehi mohabbat ban jayegi",
+        ]
+        transcript = (
+            "shok liye likhta kabhi jarurat ban jayegi "
+            "aaj lafzon mein bayaan karta hoon "
+            "kal yehi mohabbat ban jayegi"
+        )
+        words = [{"word": token} for token in transcript.split()]
+        with patch("song_vocal_quality._analyze_pitch", return_value=pitch), \
+                patch("song_vocal_quality.subprocess.run",
+                      return_value=MagicMock(
+                          returncode=0, stdout=self._make_pcm())):
+            result = validate_song_vocals(
+                path, expected_lines=lines,
+                transcriber=lambda _: {"words": words},
+                audio_report=self._make_audio_report())
+
+        self.assertAlmostEqual(result["lyric_match"]["score"], 18 / 21)
+        self.assertEqual(result["lyric_match"]["missing_lines"], [lines[0]])
+        self.assertEqual(
+            result["lyric_match"]["line_matches"][0],
+            {"line": lines[0], "matched_words": 3, "expected_words": 6})
+        self.assertEqual(result["status"], "WAITING_FOR_VOCAL_REVIEW")
+        self.assertTrue(any("line coverage below 2/3" in reason
+                            for reason in result["reasons"]))
 
     def test_waiting_song_summary_includes_vocal_qa(self):
         state = {

@@ -521,6 +521,21 @@ def _compact_vocal_qa(report, alignment=None):
                 str(line)[:120] for line in missing[:4]
                 if isinstance(line, str)
             ]
+        line_matches = match.get("line_matches")
+        if isinstance(line_matches, list):
+            compact_match["line_matches"] = [
+                {
+                    "line": str(line.get("line") or "")[:120],
+                    "matched_words": line.get("matched_words"),
+                    "expected_words": line.get("expected_words"),
+                }
+                for line in line_matches[:4]
+                if isinstance(line, dict)
+                and isinstance(line.get("matched_words"), int)
+                and not isinstance(line.get("matched_words"), bool)
+                and isinstance(line.get("expected_words"), int)
+                and not isinstance(line.get("expected_words"), bool)
+            ]
         compact["lyric_match"] = compact_match
 
     if isinstance(alignment, dict):
@@ -2418,25 +2433,39 @@ _DEFAULT_RUNNERS = {"song": _run_song, "image": _run_image,
                     "photo_post": _run_photo_post}
 
 
-def _package_ready(result):
+def _package_ready(result, item=None):
     """Song package Approval-ready tabhi jab teaser+long+MP3 teeno
     upload + remote-verified hon. Song na ho toh primary file hi
     package hai (done+media_url par caller bulata hai)."""
     outs = result.get("song_outputs") if isinstance(result, dict) else None
-    if not isinstance(outs, dict) or not outs.get("long"):
-        # Chain audit: non-song par bina upload/verify ke True
-        # jhooth tha — Approval khaali, gate pass.
-        return bool(isinstance(result, dict)
-                    and result.get("media_url")
-                    and result.get("upload_status") == "uploaded"
-                    and result.get("remote_verified") is True)
-    for key in ("teaser", "long", "mp3"):
-        o = outs.get(key)
-        if not isinstance(o, dict) or not o.get("media_url") \
-                or o.get("upload_status") != "uploaded" \
-                or o.get("remote_verified") is not True:
+    is_song = False
+    for source in (result, item):
+        if not isinstance(source, dict):
+            continue
+        kinds = (source.get("generation_kind"), source.get("kind"),
+                 source.get("reel_kind"))
+        if any(str(value or "").strip().lower() in
+               ("song", "song_reel", "song_master", "song_video",
+                "gaana_video")
+               for value in kinds):
+            is_song = True
+            break
+    if is_song or (isinstance(outs, dict) and outs):
+        if not isinstance(outs, dict):
             return False
-    return True
+        for key in ("teaser", "long", "mp3"):
+            o = outs.get(key)
+            if not isinstance(o, dict) or not o.get("media_url") \
+                    or o.get("upload_status") != "uploaded" \
+                    or o.get("remote_verified") is not True:
+                return False
+        return True
+    # Non-song par bina upload/verify ke True jhooth hota — Approval
+    # khaali hote hue gate pass na ho.
+    return bool(isinstance(result, dict)
+                and result.get("media_url")
+                and result.get("upload_status") == "uploaded"
+                and result.get("remote_verified") is True)
 
 
 def _upload_with_retry(uploader, fpath, object_path, bucket, env,
@@ -2947,7 +2976,7 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
             "probe_ok": (result.get("probe") or {}).get("ok") is True
             if isinstance(result.get("probe"), dict) else False,
             "remote_verified": result.get("remote_verified") is True,
-            "package_ready": _package_ready(result),
+            "package_ready": _package_ready(result, item),
             "status": "pending",
             "created_at": datetime.datetime.now(
                 datetime.timezone.utc).isoformat()}
@@ -4007,7 +4036,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 vocal_qa=_compact_vocal_qa(
                     result.get("vocal_report"), result.get("alignment")),
                 upload_status=result.get("upload_status"),
-                package_ready=_package_ready(result),
+                package_ready=_package_ready(result, item),
                 remote_verified=result.get("remote_verified"),
                 approval_pending=result.get("approval_pending"),
                 preview_only=result.get("preview_only"),

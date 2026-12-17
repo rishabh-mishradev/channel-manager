@@ -3366,7 +3366,7 @@ def _gemini_review_one(img_b64, line, kind, env, opener, model=None):
     if not isinstance(key, str) or not key.strip() \
             or "\n" in key or "\r" in key:
         return None, "GEMINI_API_KEY env mein nahi"
-    model = model or env.get("GEMINI_MODEL") or "gemini-2.5-flash"
+    model = model or env.get("GEMINI_MODEL") or "gemini-3.5-flash-lite"
     if not isinstance(model, str) \
             or not _GEMINI_MODEL_RE.match(model.strip()):
         return None, "GEMINI_MODEL galat hai"
@@ -3506,7 +3506,7 @@ def _vision_review_one_detailed(img, line, kind, env, opener,
             ("nvidia-llama-vision", _nvidia_review_one,
              "meta/llama-3.2-90b-vision-instruct"),
             ("gemini-lite", _gemini_review_one,
-             "gemini-2.5-flash-lite")):
+             "gemini-3.8-flash")):
         if dead_routes is not None and route in dead_routes:
             wajahs.append(f"{route} pehle hi fail (quota/auth) — skip")
             continue
@@ -3530,12 +3530,23 @@ def _vision_review_one_detailed(img, line, kind, env, opener,
             wajahs.append(f"{route} negative verdict: "
                           + str(verdict.get("reason") or "")[:120])
             continue
+        # Wajah mein route ka naam pakka: gemini-lite/llama ki
+        # wajah bhi 'gemini/nvidia HTTP' bolti thi, kaun sa
+        # route mara pehchana nahi jaata tha (nightly #42).
+        if not wajah.startswith(route):
+            wajah = f"{route}: {wajah}"
         wajahs.append(wajah)
         # Sirf auth/quota/not-found par route dead; 5xx/timeout
         # transient hai, agli line par mauka milega. 429 provider
         # level hai — wahi key wala dusra route bhi marega.
         if dead_routes is not None:
-            if any(f"HTTP {c}" in wajah for c in (401,403,404)):
+            if any(f"HTTP {c}" in wajah for c in (401, 403)):
+                if route.startswith("gemini"):
+                    dead_routes.update(("gemini", "gemini-lite"))
+                elif route.startswith("nvidia"):
+                    dead_routes.update(
+                        ("nvidia", "nvidia-llama-vision"))
+            elif any(f"HTTP {c}" in wajah for c in (404, 410)):
                 dead_routes.add(route)
             elif "HTTP 429" in wajah:
                 dead_routes.add(route)

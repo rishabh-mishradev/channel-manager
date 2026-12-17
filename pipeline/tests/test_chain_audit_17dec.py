@@ -1,5 +1,7 @@
 # Chain audit 17 Dec regression — har gali jo band ki, uska saboot.
 import json, os, sys
+import io
+import urllib.error
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import generation_jobs as gj
 import nightly_run as nr
@@ -24,6 +26,23 @@ def test_package_ready_non_song_sach():
     assert gj._package_ready({"media_url": "x",
         "upload_status": "uploaded",
         "remote_verified": True}) is True
+    verified = {
+        key: {"media_url": f"https://media/{key}",
+              "upload_status": "uploaded", "remote_verified": True}
+        for key in ("teaser", "long", "mp3")
+    }
+    assert gj._package_ready({
+        "kind": "song", "media_url": "https://media/master.wav",
+        "upload_status": "uploaded", "remote_verified": True,
+        "song_outputs": {"mp3": verified["mp3"]},
+    }) is False
+    assert gj._package_ready({
+        "media_url": "https://media/master.wav",
+        "upload_status": "uploaded", "remote_verified": True,
+    }, {"kind": "reel", "reel_kind": "song"}) is False
+    assert gj._package_ready({
+        "kind": "song", "song_outputs": verified,
+    }) is True
 
 def test_verdict_normalize():
     v = rf._parse_vision_verdict(json.dumps({
@@ -54,6 +73,26 @@ def test_negative_second_opinion():
         img, "line", "shayari", env, opener, dead_routes=set())
     assert review is not None and review["subject_match"] is True
     assert len(calls) >= 2
+
+def test_visual_auth_fail_skips_same_provider_routes():
+    img = Image.new("RGB", (64, 64), (10, 20, 30))
+    calls = []
+
+    def opener(req, timeout):
+        calls.append(req.full_url)
+        raise urllib.error.HTTPError(
+            req.full_url, 401, "unauthorized", {},
+            io.BytesIO(b'{"error":"invalid credential"}'))
+
+    dead = set()
+    review, _ = rf._vision_review_one_detailed(
+        img, "line", "shayari",
+        {"GEMINI_API_KEY": "test", "NVIDIA_API_KEY": "test"},
+        opener, dead_routes=dead)
+    assert review is None
+    assert len(calls) == 2
+    assert dead == {"gemini", "gemini-lite", "nvidia",
+                    "nvidia-llama-vision"}
 
 def test_cleanup_default_off():
     src = open(os.path.join(os.path.dirname(__file__), "..",

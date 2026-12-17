@@ -415,18 +415,22 @@ def _token_match(a: str, b: str) -> bool:
 def _lyric_match(expected_lines: List[str], words: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Sequence-aware lyric matching.
 
-    Returns a dict with keys: score, matched_words, expected_words, missing_lines.
-    Fail-closed: returns score=None for malformed input.
+    Returns the same token assignment and per-line coverage used by timed
+    lyric alignment. Malformed input fails closed with score=None.
     """
     if not isinstance(expected_lines, list) or not isinstance(words, list):
-        return {"score": None, "matched_words": None, "expected_words": None, "missing_lines": []}
+        return {"score": None, "matched_words": None, "expected_words": None,
+                "missing_lines": [], "line_matches": []}
 
     if not all(isinstance(line, str) for line in expected_lines):
-        return {"score": None, "matched_words": None, "expected_words": None, "missing_lines": []}
+        return {"score": None, "matched_words": None, "expected_words": None,
+                "missing_lines": [], "line_matches": []}
 
     for w in words:
         if not isinstance(w, dict) or not isinstance(w.get("word"), str):
-            return {"score": None, "matched_words": None, "expected_words": None, "missing_lines": []}
+            return {"score": None, "matched_words": None,
+                    "expected_words": None, "missing_lines": [],
+                    "line_matches": []}
 
     expected_words: List[str] = []
     line_word_counts: List[int] = []
@@ -438,93 +442,39 @@ def _lyric_match(expected_lines: List[str], words: List[Dict[str, Any]]) -> Dict
     observed_words = [_normalize_word(w["word"]) for w in words if w["word"].strip()]
 
     if not expected_words:
-        return {"score": 0.0, "matched_words": 0, "expected_words": 0, "missing_lines": list(expected_lines)}
+        return {"score": 0.0, "matched_words": 0, "expected_words": 0,
+                "missing_lines": list(expected_lines), "line_matches": []}
 
-    # Fuzzy sequence milan (DP): exact shabd hi nahi, awaaz-milan
-    # wala shabd bhi ginna hai — gaya hua Hinglish Whisper par
-    # spelling badal kar aata hai, sahi gaana fail ho jata tha.
-    _n, _m = len(expected_words), len(observed_words)
-    # Jude/tute shabd bhi milen: Whisper "ban jayegi" ko
-    # "banjayegi" ya "banja yegi" likh sakta hai — sahi
-    # gaana is par na ruke.
-    # Jude/tute shabd ka milan sakht (alignment wala hi niyam):
-    # fold barabar + lambai lagbhag wahi, warna ek observed
-    # shabd do expected shabd nigal kar ginati phula deta tha
-    # (shok+ke == shok) aur vocal/alignment alag sach bolte the.
-    def _joined_match(_a, _b):
-        return (abs(len(_a) - len(_b)) <= 1
-                and _phonetic_fold(_a) == _phonetic_fold(_b))
+    if len(expected_words) * max(1, len(observed_words)) > 4_000_000:
+        return {"score": None, "matched_words": None,
+                "expected_words": len(expected_words), "missing_lines": [],
+                "line_matches": [], "error": "lyric input too large"}
 
-    def _merge_match(_i, _j):
-        return _i + 1 < _n and _joined_match(
-            expected_words[_i] + expected_words[_i + 1],
-            observed_words[_j])
-
-    def _pair_match(_i, _j):
-        return _i + 1 < _n and _j + 1 < _m and _joined_match(
-            expected_words[_i] + expected_words[_i + 1],
-            observed_words[_j] + observed_words[_j + 1])
-
-    def _split_match(_i, _j):
-        return _j + 1 < _m and _joined_match(
-            expected_words[_i],
-            observed_words[_j] + observed_words[_j + 1])
-
-    _dp = [[0] * (_m + 1) for _ in range(_n + 1)]
-    for _i in range(_n - 1, -1, -1):
-        for _j in range(_m - 1, -1, -1):
-            _best = max(_dp[_i + 1][_j], _dp[_i][_j + 1])
-            if _token_match(expected_words[_i], observed_words[_j]):
-                _best = max(_best, _dp[_i + 1][_j + 1] + 1)
-            if _merge_match(_i, _j):
-                _best = max(_best, _dp[_i + 2][_j + 1] + 2)
-            if _split_match(_i, _j):
-                _best = max(_best, _dp[_i + 1][_j + 2] + 1)
-            if _pair_match(_i, _j):
-                _best = max(_best, _dp[_i + 2][_j + 2] + 2)
-            _dp[_i][_j] = _best
+    # One assignment is the source of truth for both global score and the
+    # timestamped alignment gate; do not let separate DP tie-breaks disagree.
+    from song_lyric_alignment import _dp_assign
     matched_expected_indices = set()
-    _i = _j = 0
-    while _i < _n and _j < _m:
-        if _merge_match(_i, _j) and \
-                _dp[_i][_j] == _dp[_i + 2][_j + 1] + 2:
-            matched_expected_indices.update((_i, _i + 1))
-            _i += 2
-            _j += 1
-        elif _pair_match(_i, _j) and \
-                _dp[_i][_j] == _dp[_i + 2][_j + 2] + 2 and \
-                not (_token_match(expected_words[_i], observed_words[_j])
-                     and _dp[_i][_j] == _dp[_i + 1][_j + 1] + 1):
-            matched_expected_indices.update((_i, _i + 1))
-            _i += 2
-            _j += 2
-        elif _split_match(_i, _j) and \
-                _dp[_i][_j] == _dp[_i + 1][_j + 2] + 1 and \
-                not (_token_match(expected_words[_i], observed_words[_j])
-                     and _dp[_i][_j] == _dp[_i + 1][_j + 1] + 1):
-            matched_expected_indices.add(_i)
-            _i += 1
-            _j += 2
-        elif _token_match(expected_words[_i], observed_words[_j]) and \
-                _dp[_i][_j] == _dp[_i + 1][_j + 1] + 1:
-            matched_expected_indices.add(_i)
-            _i += 1
-            _j += 1
-        elif _dp[_i + 1][_j] >= _dp[_i][_j + 1]:
-            _i += 1
-        else:
-            _j += 1
+    for expected_index, consumed_expected, _, _ in _dp_assign(
+            expected_words, observed_words):
+        matched_expected_indices.update(
+            range(expected_index, expected_index + consumed_expected))
 
     matched_total = len(matched_expected_indices)
     score = matched_total / len(expected_words)
 
     missing_lines = []
+    line_matches = []
     idx = 0
     for line, count in zip(expected_lines, line_word_counts):
         if count == 0:
             continue
         line_matched = sum(1 for i in range(idx, idx + count) if i in matched_expected_indices)
-        if line_matched / count < 0.5:
+        line_matches.append({
+            "line": line,
+            "matched_words": line_matched,
+            "expected_words": count,
+        })
+        if line_matched * 3 < count * 2:
             missing_lines.append(line)
         idx += count
 
@@ -533,6 +483,7 @@ def _lyric_match(expected_lines: List[str], words: List[Dict[str, Any]]) -> Dict
         "matched_words": matched_total,
         "expected_words": len(expected_words),
         "missing_lines": missing_lines,
+        "line_matches": line_matches,
     }
 
 
@@ -730,6 +681,10 @@ def validate_song_vocals(
                            f"({lyric_result['score']:.2f}, "
                            f"{lyric_result.get('matched_words')}/"
                            f"{lyric_result.get('expected_words')} shabd)")
+        if lyric_result.get("missing_lines"):
+            reasons.append(
+                "lyric line coverage below 2/3: "
+                + ", ".join(lyric_result["missing_lines"][:4]))
     elif expected_lines is not None and not lyric_injected:
         reasons.append("lyric match not verified")
 
@@ -780,6 +735,8 @@ def validate_song_vocals(
         status = "WAITING_FOR_VOCAL_REVIEW"
         reasons.append("lyric match not verified")
     elif lyric_result is not None and lyric_result["score"] is not None and lyric_result["score"] < _LYRIC_MATCH_PASS:
+        status = "WAITING_FOR_VOCAL_REVIEW"
+    elif lyric_result is not None and lyric_result.get("missing_lines"):
         status = "WAITING_FOR_VOCAL_REVIEW"
     elif expected_lines is None and allow_unverified_lyrics is not True:
         status = "WAITING_FOR_VOCAL_REVIEW"
