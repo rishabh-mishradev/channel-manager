@@ -1735,6 +1735,95 @@ def apply_edit_filter(img, format_id):
     return out.filter(ImageFilter.UnsharpMask(radius=2, percent=130))
 
 
+def apply_recipe_effect(img, rendered_effect):
+    """Apply one catalogued recipe effect/intensity to the edited photo."""
+    from PIL import (Image, ImageChops, ImageDraw, ImageEnhance,
+                     ImageFilter, ImageOps)
+    import effect_recipe
+
+    if not isinstance(rendered_effect, dict):
+        raise ValueError("rendered effect must be a dict")
+    effect_id = rendered_effect.get("effect_id")
+    variant = rendered_effect.get("variant")
+    if (effect_id not in effect_recipe.AXES["effect"]
+            or isinstance(variant, bool)
+            or not isinstance(variant, int) or not 0 <= variant < 128):
+        raise ValueError("rendered effect family/variant galat hai")
+    format_id = rendered_effect.get("format")
+    expected_signature = (
+        f"render:v1:{format_id}:{effect_id}:{variant:03d}")
+    if (rendered_effect.get("renderer") != "pillow"
+            or rendered_effect.get("signature") != expected_signature):
+        raise ValueError("rendered effect signature galat hai")
+    im = img.convert("RGB")
+    w, h = im.size
+
+    if effect_id == "beat_pop":
+        out = ImageEnhance.Color(im).enhance(1.05 + variant * 0.004)
+        out = ImageEnhance.Contrast(out).enhance(1.02 + variant * 0.002)
+        return ImageEnhance.Brightness(out).enhance(
+            0.97 + (variant % 16) * 0.002)
+    if effect_id == "zoom_punch":
+        scale = 1.01 + (variant % 16) * 0.004
+        crop_w, crop_h = int(w / scale), int(h / scale)
+        focus_x = (variant % 16) / 15
+        focus_y = (variant // 16) / 7
+        left = int((w - crop_w) * focus_x)
+        top = int((h - crop_h) * focus_y)
+        return im.crop((left, top, left + crop_w, top + crop_h)).resize(
+            (w, h), Image.LANCZOS)
+    if effect_id == "glitch_cut":
+        red, green, blue = im.split()
+        offset = 1 + variant * 2
+        red = ImageChops.offset(red, offset, 0)
+        blue = ImageChops.offset(blue, -offset, 0)
+        out = Image.merge("RGB", (red, green, blue))
+        draw = ImageDraw.Draw(out, "RGBA")
+        for y in range(variant + 2, h, 29 + variant % 37):
+            draw.rectangle((0, y, w, min(h, y + 1 + variant % 4)),
+                           fill=(255, 255, 255, 45))
+        return out
+    if effect_id == "smooth_slide":
+        offset = 1 + variant * 2
+        ghost = ImageChops.offset(im, offset, 0).filter(
+            ImageFilter.GaussianBlur(radius=0.2 + variant * 0.004))
+        return Image.blend(im, ghost, 0.08 + variant * 0.002)
+    if effect_id == "spin_reveal":
+        angle = 0.1 + variant * 0.025
+        rotated = im.rotate(angle, resample=Image.BICUBIC,
+                            expand=False, fillcolor=(0, 0, 0))
+        scale = 1.01 + variant * 0.0005
+        crop_w, crop_h = int(w / scale), int(h / scale)
+        left, top = (w - crop_w) // 2, (h - crop_h) // 2
+        return rotated.crop((left, top, left + crop_w, top + crop_h)).resize(
+            (w, h), Image.LANCZOS)
+    if effect_id == "mask_wipe":
+        posterized = ImageOps.posterize(im, 1 + variant % 8)
+        mask = Image.new("L", (w, h), 0)
+        draw = ImageDraw.Draw(mask)
+        x_top = int(w * (0.18 + (variant % 16) * 0.025))
+        x_bottom = int(w * (0.40 + (variant // 16) * 0.07))
+        draw.polygon(((x_top, 0), (w, 0), (w, h), (x_bottom, h)),
+                     fill=255)
+        out = Image.composite(posterized, im, mask)
+        return ImageEnhance.Contrast(out).enhance(
+            1.0 + variant * 0.0015)
+    if effect_id == "flash_cut":
+        flash = Image.new("RGB", (w, h), (255, 255, 255))
+        out = Image.blend(im, flash, 0.01 + variant * 0.0012)
+        return ImageEnhance.Contrast(out).enhance(
+            1.01 + (variant % 32) * 0.004)
+    if effect_id == "slow_push":
+        scale = 1.005 + variant * 0.0008
+        crop_w, crop_h = int(w / scale), int(h / scale)
+        left, top = (w - crop_w) // 2, (h - crop_h) // 2
+        out = im.crop((left, top, left + crop_w, top + crop_h)).resize(
+            (w, h), Image.LANCZOS)
+        return out.filter(ImageFilter.GaussianBlur(
+            radius=0.1 + variant * 0.005))
+    raise ValueError(f"unsupported rendered effect: {effect_id}")
+
+
 
 def _framewala_template(before, after, fmt, idx, total, label):
     """Har format ka apna render template (16 Dec 13:22 shikayat).
@@ -2048,12 +2137,21 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
     # pehle scrim-wali photo par edit lagta tha, farak dab jata tha.
     before = _cover_image(ai_path, scrim=False)
     after = apply_edit_filter(before, fmt)
+    rendered_effect = job.get("rendered_effect")
+    if rendered_effect is not None:
+        if not isinstance(rendered_effect, dict):
+            raise ValueError("rendered effect must be a dict")
+        if rendered_effect.get("format") != fmt:
+            raise ValueError("rendered effect format does not match job")
+        after = apply_recipe_effect(after, rendered_effect)
     label = str(job.get("format_label") or fmt)
     imgs = [_framewala_template(before, after, fmt, idx, n_lines, label)
             for idx in range(n_lines)]
-    return imgs, (f"AI photo via {route} + asal edit filter "
-                  f"({fmt}/{FRAMEWALA_TEMPLATES.get(fmt, 'split_wipe')}) "
-                  f"before/after")
+    source = (f"AI photo via {route} + asal edit filter "
+              f"({fmt}/{FRAMEWALA_TEMPLATES.get(fmt, 'split_wipe')})")
+    if rendered_effect is not None:
+        source += f" + {rendered_effect['signature']}"
+    return imgs, source + " before/after"
 
 
 # WP2d/WP2e: snap per-line asal photo lazmi — hero/borrowed/drawn
@@ -4117,6 +4215,23 @@ def _transition_for(kind, idx):
     raise ValueError(f"unknown kind: {kind!r}")
 
 
+_FRAMEWALA_TRANSITIONS = (
+    "dissolve", "fade", "wipeleft", "wiperight", "wipeup", "wipedown")
+
+
+def _framewala_transition_for(rendered_effect, idx):
+    if not isinstance(rendered_effect, dict):
+        raise ValueError("FrameWala rendered effect must be a dict")
+    variant = rendered_effect.get("variant")
+    if (isinstance(variant, bool) or not isinstance(variant, int)
+            or not 0 <= variant < 128):
+        raise ValueError("FrameWala rendered effect variant is invalid")
+    if isinstance(idx, bool) or not isinstance(idx, int) or idx < 1:
+        raise ValueError("idx positive int ho")
+    return _FRAMEWALA_TRANSITIONS[
+        (variant + idx - 1) % len(_FRAMEWALA_TRANSITIONS)]
+
+
 def _overlay_pill(img, job, idx, total):
     """Pehle jaisa logo pill (channel + kind), sirf progress
     bindu/dots nahi — Rishabh 14 Dec sudhaar."""
@@ -4159,7 +4274,8 @@ def _overlay_pill(img, job, idx, total):
     return img
 
 
-def _drawtext_chain(job, line, duration, tmp, timings=None):
+def _drawtext_chain(job, line, duration, tmp, timings=None, start_time=0.0,
+                    text_prefix=""):
     """Har shabd apne samay par aata hai (cumulative), current shabd
     sunehra, pehle wale cream — asal word-by-word, daava nahi.
     timings mile toh awaaz-sync wale, warna pace wale."""
@@ -4171,6 +4287,13 @@ def _drawtext_chain(job, line, duration, tmp, timings=None):
         raise ValueError(f"invalid duration: {duration!r}")
     if duration <= 0 or duration > 600:
         raise ValueError(f"duration out of range: {duration}")
+    if (isinstance(start_time, bool)
+            or not isinstance(start_time, (int, float))
+            or not math.isfinite(start_time) or start_time < 0):
+        raise ValueError("start_time finite non-negative hona chahiye")
+    if not isinstance(text_prefix, str) or not re.fullmatch(
+            r"[A-Za-z0-9_-]{0,40}", text_prefix):
+        raise ValueError("text_prefix galat hai")
 
     rows, size = layout_line(line, job["kind"],
                              size=job.get("_caption_size"))
@@ -4196,7 +4319,9 @@ def _drawtext_chain(job, line, duration, tmp, timings=None):
     font = SERIF if job["kind"] in ("song", "shayari") else SANS
     parts = []
     for i, (box, tm) in enumerate(zip(flat, timings)):
-        tf = os.path.join(tmp, f"w{i}.txt")
+        start = float(tm["start"]) + start_time
+        end = float(tm["end"]) + start_time
+        tf = os.path.join(tmp, f"{text_prefix}w{i}.txt")
         # Write textfile atomically, refusing symlinks
         fd, tmp_tf = tempfile.mkstemp(suffix='.txt', dir=tmp)
         with os.fdopen(fd, 'w', encoding='utf-8') as f:
@@ -4208,14 +4333,14 @@ def _drawtext_chain(job, line, duration, tmp, timings=None):
                 f":x={box['x']}:y={box['y']}:shadowcolor=black@0.85"
                 f":shadowx=3:shadowy=4:borderw=2:bordercolor=black@0.45")
         # Shabd fade bhi smoothstep: linear alpha pop lagta tha.
-        _u = f"min(1\\,(t-{tm['start']})/0.22)"
+        _u = f"min(1\\,(t-{start})/0.22)"
         fade = f"({_u})*({_u})*(3-2*({_u}))"
         parts.append(f"{base}:fontcolor=0xFFC860"
-                     f":enable='between(t,{tm['start']},{tm['end']})'"
+                     f":enable='between(t,{start},{end})'"
                      f":alpha='{fade}'")
         if tm["end"] < duration - 1e-9:
             parts.append(f"{base}:fontcolor=0xFFF3DC"
-                         f":enable='between(t,{tm['end']},{duration})'"
+                         f":enable='between(t,{end},{duration + start_time})'"
                          f":alpha='1'")
     return ",".join(parts)
 
@@ -4475,6 +4600,11 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
 
         # Poori reel ek caption size + ek baseline (hilna band).
         job["_caption_size"] = caption_size_for(lines, job["kind"])
+        framewala_post_transition_captions = (
+            job.get("channel") == "editing"
+            and job.get("kind") == "editing"
+            and isinstance(job.get("rendered_effect"), dict))
+        caption_segments = []
         segments = []
         for i, (line, dur) in enumerate(zip(lines, durations)):
             frame = bgs[i].copy()
@@ -4491,10 +4621,16 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
             timings = (word_timings(line, dur, VOICE_LEAD,
                                     voice_parts[i]["duration"])
                        if voice_parts else None)
-            captions = _drawtext_chain(job, line, dur, tmp, timings)
+            if framewala_post_transition_captions:
+                caption_segments.append((
+                    line, dur, timings or word_timings(line, dur)))
+                captions = ""
+            else:
+                captions = _drawtext_chain(job, line, dur, tmp, timings)
+            caption_filter = f"{captions}," if captions else ""
             filter_complex = (
                 f"[0:v]{_reel_motion_vf(i, dur)}[motion];"
-                f"[motion][1:v]overlay=0:0:shortest=1,{captions},"
+                f"[motion][1:v]overlay=0:0:shortest=1,{caption_filter}"
                 "unsharp=5:5:0.55:5:5:0.0,"
                 "eq=saturation=1.06:contrast=1.02,"
                 "format=yuv420p[vout]")
@@ -4524,9 +4660,13 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
             if offset < 0:
                 raise ValueError("segment durations too short for crossfade")
             out = f"vx{i}"
+            transition = (
+                _framewala_transition_for(job["rendered_effect"], i)
+                if framewala_post_transition_captions
+                else _transition_for(job["kind"], i))
             filt.append(
                 f"[{prev}][{i}:v]xfade="
-                f"transition={_transition_for(job['kind'], i)}"
+                f"transition={transition}"
                 f":duration={xfade}:offset={offset:.2f}[{out}]")
             prev = out
 
@@ -4540,7 +4680,24 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
         else:
             af = "loudnorm=I=-14:TP=-1.5:LRA=11"
 
-        if len(segments) == 1:
+        if framewala_post_transition_captions:
+            caption_offset = 0.0
+            caption_chains = []
+            for i, (line, dur, timings) in enumerate(caption_segments):
+                caption_chains.append(_drawtext_chain(
+                    job, line, dur, tmp, timings, start_time=caption_offset,
+                    text_prefix=f"line{i}_"))
+                if i < len(caption_segments) - 1:
+                    caption_offset += dur - xfade
+            caption_chain = ",".join(caption_chains)
+            if len(segments) == 1:
+                filter_complex = (
+                    f"[0:v]{caption_chain},format=yuv420p[vout]")
+            else:
+                filter_complex = (
+                    ";".join(filt)
+                    + f";[{prev}]{caption_chain},format=yuv420p[vout]")
+        elif len(segments) == 1:
             filter_complex = f"[0:v]format=yuv420p[vout]"
         else:
             filter_complex = ";".join(filt) + f";[{prev}]format=yuv420p[vout]"
@@ -4601,6 +4758,7 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
                 "component_fingerprints": component_fingerprints,
                 "quality": gate,
                 "audio": audio_meta,
+                "rendered_effect": job.get("rendered_effect"),
                 "probe": {"ok": probe_ok, "reason": "ok" if probe_ok else "invalid output media"},
                 "status": status}
     except BaseException:

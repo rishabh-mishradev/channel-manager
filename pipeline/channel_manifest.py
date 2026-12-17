@@ -34,10 +34,10 @@ MANIFEST = {
                     "distribution": "per_platform_separate"},
     },
     "novelty_cooldown": 60,
-    # Phase A-C (16 Dec 2026): effect registry + 50-cooldown ledger.
+    # Phase A-C (18 Dec 2026): rendered effect registry + 50-cooldown ledger.
     # Asal suchi pipeline/effect_registry.py se banti hai; yahan sirf
     # version/window/ledger-key ka sach hai taaki UI/manifest sync rahe.
-    "effect_registry": {"version": 1, "cooldown_window": 50,
+    "effect_registry": {"version": 2, "cooldown_window": 50,
                         "ledger_key": "effectCooldownLedger",
                         "source": "pipeline/effect_registry.py"},
     # Phase D-F (16 Dec 2026): channel production + performance
@@ -277,11 +277,16 @@ def effect_registry_snapshot(state=None):
             from pipeline import effect_registry
         return effect_registry.sync_snapshot(state)
     except Exception:
-        return {"version": 1, "cooldown_window": 50,
+        return {"version": 2, "cooldown_window": 50,
                 "ledger_key": "effectCooldownLedger", "effects": [],
+                "rendered_effects_per_format": 1024,
+                "rendered_effect_pool_size": 17408,
                 "ledger": {"window": 50, "total_recorded": 0,
                            "recent_effect_ids": [],
                            "blocked_effect_ids": [],
+                           "recent_rendered_signatures": [],
+                           "rendered_effects_per_format": 1024,
+                           "rendered_effect_pool_size": 17408,
                            "available_recipe_effect_ids": [],
                            "available_style_effect_ids": []}}
 

@@ -1,4 +1,4 @@
-/* Phase A-C (16 Dec 2026): UI effect registry + 50-cooldown sync.
+/* FrameWala rendered-effect registry and 50-output cooldown sync.
    Asal suchi pipeline/effect_registry.py se; python test teeno
    (python/manifest/UI) barabar rakhta hai. Network nahi. */
 const fs = require("fs"), path = require("path"), assert = require("assert");
@@ -16,8 +16,12 @@ for (const f of ["app.js", "deploy/app.js"]) {
   ok(new Set(effects.map((e) => e.id)).size === 18, f + " id alag-alag");
   ok(effects.filter((e) => e.kind === "style").length === 10, f + " 10 style");
   ok(effects.filter((e) => e.kind === "recipe").length === 8, f + " 8 recipe");
-  ok(effects.every((e) => e.renderer === "blueprint_only"),
-     f + " renderer sachha blueprint_only");
+  ok(effects.filter((e) => e.kind === "style")
+      .every((e) => e.renderer === "blueprint_only"),
+     f + " style blueprints labelled honestly");
+  ok(effects.filter((e) => e.kind === "recipe")
+      .every((e) => e.renderer === "pillow"),
+     f + " rendered recipe effects labelled honestly");
   ok(s.includes("effectCooldownLedger:[]"), f + " seed ledger");
   ok(s.includes("effectCooldownLedger:_objs(d.effectCooldownLedger)"),
      f + " migrate ledger bacha");
@@ -28,7 +32,7 @@ const regOf = (f) => read(f).match(/const EFFECT_REGISTRY = (\[.*?\]);/)[1];
 ok(regOf("app.js") === regOf("deploy/app.js"), "app/deploy registry barabar");
 // manifest sync
 const manifest = read("pipeline/channel_manifest.py");
-ok(manifest.includes('"effect_registry": {"version": 1, "cooldown_window": 50,'),
+ok(manifest.includes('"effect_registry": {"version": 2, "cooldown_window": 50,'),
    "manifest effect_registry");
 ok(manifest.includes('"ledger_key": "effectCooldownLedger"'), "manifest ledger key");
 ok(manifest.includes('"novelty_cooldown": 60'), "novelty cooldown 60 barkarar");

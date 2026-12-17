@@ -137,11 +137,89 @@ class TestCaptionSeedhiBaseline(unittest.TestCase):
         self.assertEqual(sizes, {size})
         self.assertLess(size, 82)   # lambi line ne size tay kiya
 
+    def test_all_recipe_effect_intensities_change_the_image(self):
+        import effect_recipe
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as td:
+            path = _photo(os.path.join(td, "source.jpg"))
+            source = Image.open(path).convert("RGB")
+            hashes = set()
+            for effect_id in effect_recipe.AXES["effect"]:
+                family_hashes = set()
+                for variant in range(128):
+                    rendered = {
+                        "effect_id": effect_id,
+                        "format": "portrait_grade",
+                        "variant": variant,
+                        "signature": (
+                            f"render:v1:portrait_grade:"
+                            f"{effect_id}:{variant:03d}"),
+                        "renderer": "pillow",
+                    }
+                    output = rf.apply_recipe_effect(source, rendered)
+                    digest = hashlib.sha256(output.tobytes()).hexdigest()
+                    family_hashes.add(digest)
+                    hashes.add(digest)
+                self.assertEqual(len(family_hashes), 128, effect_id)
+            self.assertEqual(len(hashes), 1024)
+
+    def test_selected_effect_reaches_framewala_backgrounds(self):
+        with tempfile.TemporaryDirectory() as td:
+            photo = _photo(os.path.join(td, "source.jpg"))
+            common = {
+                "id": "effect-test", "kind": "editing",
+                "channel": "editing", "format": "portrait_grade",
+                "format_label": "Portrait grade", "topic": "portrait",
+                "ai_photo_path": photo,
+            }
+            beat = {
+                "effect_id": "beat_pop", "format": "portrait_grade",
+                "variant": 1,
+                "signature": "render:v1:portrait_grade:beat_pop:001",
+                "renderer": "pillow",
+            }
+            glitch = {
+                "effect_id": "glitch_cut", "format": "portrait_grade",
+                "variant": 4,
+                "signature": "render:v1:portrait_grade:glitch_cut:004",
+                "renderer": "pillow",
+            }
+            first, first_source = rf.backgrounds(
+                dict(common, rendered_effect=beat), 4, td)
+            second, second_source = rf.backgrounds(
+                dict(common, rendered_effect=glitch), 4, td)
+            self.assertIn(beat["signature"], first_source)
+            self.assertIn(glitch["signature"], second_source)
+            self.assertNotEqual(
+                hashlib.sha256(first[-1].tobytes()).hexdigest(),
+                hashlib.sha256(second[-1].tobytes()).hexdigest())
+
     def test_transition_slide_nahi_text_hile_na(self):
         for kind in ("song", "shayari", "bakchodi", "editing",
                      "ramtech"):
             self.assertEqual(rf._transition_for(kind, 1), "dissolve")
             self.assertEqual(rf._transition_for(kind, 2), "dissolve")
+
+    def test_framewala_transitions_rotate_and_captions_use_global_time(self):
+        rendered = {"variant": 0}
+        transitions = {
+            rf._framewala_transition_for(rendered, idx)
+            for idx in range(1, 7)
+        }
+        self.assertEqual(transitions, set(rf._FRAMEWALA_TRANSITIONS))
+        rendered["variant"] = 3
+        self.assertEqual(
+            rf._framewala_transition_for(rendered, 1), "wiperight")
+
+        with tempfile.TemporaryDirectory() as td:
+            job = {"kind": "editing"}
+            timings = rf.word_timings("Raw edit", 4.0)
+            chain = rf._drawtext_chain(
+                job, "Raw edit", 4.0, td, timings, start_time=10.0,
+                text_prefix="line0_")
+        self.assertIn("between(t,10.25,", chain)
+        self.assertIn("line0_w0.txt", chain)
 
 
 if __name__ == "__main__":

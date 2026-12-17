@@ -4,6 +4,22 @@ ChatGPT plan ke Phase A-C asal code mein lage. Push/deploy/post kuch nahi.
 Posting taale band barkarar: `POSTING_ENABLED: "false"`,
 `POSTING_NOT_BEFORE: "2026-12-17"`, manifest `enabled_default: False`.
 
+## 18 Dec implementation update
+- The 8 recipe families now have 128 Pillow-rendered variants each: 1,024
+  signatures per format, 17,408 format/family/intensity combinations in
+  total. The selected effect stack modifies the actual FrameWala photo
+  before template composition.
+- Scheduled FrameWala jobs now select from signatures absent in the last
+  50 successful FrameWala generations and record the rendered signature.
+  The picker is global across the 17 formats, so changing format cannot
+  bypass the cooldown.
+- FrameWala cuts rotate through dissolve, fade, four wipes; script captions
+  are composited after transitions to keep their position fixed.
+- Pixel-output tests verify 1,024 distinct variants on a synthetic test
+  image; the FFmpeg integration test verifies a rendered transition.
+- Live nightly execution, deployed Approval review, and actual publishing
+  remain unverified. Posting has not been enabled.
+
 ## Phase A — Effect registry
 - Naya `pipeline/effect_registry.py`: 18 effect (10 style + 8 recipe),
   asal suchi `framewala_variety.STYLES` aur `effect_recipe.AXES` se banti
@@ -46,10 +62,15 @@ Posting taale band barkarar: `POSTING_ENABLED: "false"`,
   effect/framewala/channel-manifest hardening — PASS.
 - Secret scan poora repo exit 0. JS syntax dono file OK.
 
+The test counts above describe the original 16 Dec implementation; the
+18 Dec changes are covered by `pipeline/tests/test_framewala_quality_16dec.py`,
+`pipeline/tests/test_framewala_effect_pipeline_18dec.py`, and the rerun
+registry-sync test.
+
 ## NOT VERIFIED
 - Asal nightly run mein ledger bharna (push ke baad hi chalega).
-- Effect ka asal renderer filter (abhi blueprint_only — ye agla kaam hai,
-  is phase mein daava nahi kiya gaya).
+- At the original 16 Dec snapshot, recipe effects were blueprint-only;
+  the 18 Dec implementation above supersedes this limitation.
 - Windows laptop / CI / live Supabase sync.
 - Note: `app.js`/`deploy/app.js` mein parallel lane ka rightsJournal
   badlaav abhi sirf app.js mein hai (mera badlaav dono mein barabar hai);

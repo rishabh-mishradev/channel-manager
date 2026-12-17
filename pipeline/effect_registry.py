@@ -1,33 +1,19 @@
-"""FrameWala Effect Registry + 50-cooldown ledger (Phase A-C, 16 Dec 2026).
+"""FrameWala rendered-effect registry + 50-reel cooldown ledger.
 
-Phase A — registry: asal effects ka ek hi sach. Style effects
-framewala_variety.STYLES se, recipe effects effect_recipe.AXES se
-bante hain — yahan nakli naam invent nahi hote, isliye registry
-kabhi asal code se alag nahi ho sakti. Sachhi seema: effect abhi
-blueprint/topic star par hai, renderer har effect ko alag ffmpeg
-filter se nahi chalata — har entry mein renderer="blueprint_only"
-saaf likha hai, jhootha daava nahi.
-
-Phase B — 50-cooldown ledger: state["effectCooldownLedger"] mein
-har istemal hua effect seq ke saath darj hota hai. Pichhli 50
-entry mein aaya effect dobara nahi chuna jayega jab tak koi aur
-effect uplabdh hai. Recipe effects sirf 8 hain, isliye 50 ke
-andar sab band ho jayein toh sabse purana (least-recently-used)
-effect cooldown_relaxed=True ke saath chuna jata hai — deadlock
-nahi, aur sach chhupaya bhi nahi jata. Combo-level last-60
-cooldown effect_recipe mein pehle jaisa barkarar hai.
-
-Phase C — UI/manifest sync: registry_snapshot() ek hi JSON-roop
-hai jo channel_manifest aur app.js (EFFECT_REGISTRY) dono se
-milta hai; test teeno ko barabar rakhta hai.
+Recipe effects are rendered through Pillow. Each format/family/intensity
+signature is recorded, while style ideas without a renderer remain
+explicitly marked blueprint_only. The 8 families x 128 intensity values
+provide 1,024 signatures and support the strict 50-output cooldown.
 """
 import hashlib
 import time
 
-REGISTRY_VERSION = 1
+REGISTRY_VERSION = 2
 COOLDOWN_WINDOW = 50
 LEDGER_KEY = "effectCooldownLedger"
 _LEDGER_CAP = 1000
+_RENDER_VARIANTS = 128
+_RENDER_SIGNATURE_PREFIX = "render:v1:"
 _ENTRY_KEYS = {"effect_id", "style", "combo_key", "job_id", "seq", "at"}
 
 
@@ -60,7 +46,7 @@ def _build_registry():
         entries.append({
             "id": eid, "label": _label(eid), "kind": "recipe",
             "style": None, "source": "effect_recipe",
-            "renderer": "blueprint_only",
+            "renderer": "pillow",
         })
     return entries
 
@@ -90,11 +76,83 @@ def registry_snapshot():
         "version": REGISTRY_VERSION,
         "cooldown_window": COOLDOWN_WINDOW,
         "ledger_key": LEDGER_KEY,
+        "rendered_effects_per_format": len(effect_ids("recipe"))
+        * _RENDER_VARIANTS,
+        "rendered_effect_pool_size": (
+            len(_render_format_ids()) * len(effect_ids("recipe"))
+            * _RENDER_VARIANTS),
         "effects": list_effects(),
     }
 
 
 # --- Phase B: 50-cooldown ledger -------------------------------------
+
+def _render_format_ids():
+    try:
+        import weekly_queue
+    except ImportError:
+        from pipeline import weekly_queue
+    return {entry[0] for entry in weekly_queue.FRAMEWALA_FORMATS}
+
+
+def pick_rendered_effect(state, format_id, seed=""):
+    """Pick a rendered signature not used by the last 50 reel outputs."""
+    if not isinstance(seed, str) or len(seed) > 200:
+        raise ValueError("seed galat hai")
+    if not isinstance(format_id, str) or format_id not in _render_format_ids():
+        raise ValueError("unknown FrameWala format")
+
+    ledger = _validate_ledger(state)
+    recent = {
+        entry["combo_key"] for entry in ledger[-COOLDOWN_WINDOW:]
+        if isinstance(entry.get("combo_key"), str)
+        and entry["combo_key"].startswith(_RENDER_SIGNATURE_PREFIX)
+    }
+    candidates = [
+        {
+            "effect_id": effect_id,
+            "format": format_id,
+            "variant": variant,
+            "signature": (
+                f"{_RENDER_SIGNATURE_PREFIX}{format_id}:"
+                f"{effect_id}:{variant:03d}"),
+            "renderer": "pillow",
+        }
+        for effect_id in effect_ids("recipe")
+        for variant in range(_RENDER_VARIANTS)
+    ]
+    available = [item for item in candidates
+                 if item["signature"] not in recent]
+    if not available:
+        raise RuntimeError(
+            "50-reel effect cooldown cannot be met for this format")
+    available.sort(key=lambda item: hashlib.sha256(
+        f"{seed}|{item['signature']}".encode("utf-8")).hexdigest())
+    return dict(available[0])
+
+
+def record_rendered_effect(state, rendered_effect, job_id=None, at=None):
+    """Record the exact rendered signature once the reel succeeds."""
+    if not isinstance(rendered_effect, dict):
+        raise ValueError("rendered_effect must be a dict")
+    effect_id = rendered_effect.get("effect_id")
+    format_id = rendered_effect.get("format")
+    variant = rendered_effect.get("variant")
+    expected = (
+        f"{_RENDER_SIGNATURE_PREFIX}{format_id}:"
+        f"{effect_id}:{variant:03d}"
+        if isinstance(variant, int) and not isinstance(variant, bool)
+        else None)
+    if (format_id not in _render_format_ids()
+            or effect_id not in effect_ids("recipe")
+            or variant not in range(_RENDER_VARIANTS)
+            or rendered_effect.get("signature") != expected
+            or rendered_effect.get("renderer") != "pillow"):
+        raise ValueError("rendered_effect signature is malformed")
+    return record_effect_use(
+        state, effect_id, style=format_id,
+        combo_key=rendered_effect["signature"],
+        job_id=job_id, at=at)
 
 def _validate_ledger(state):
     if not isinstance(state, dict):
@@ -188,12 +246,26 @@ def pick_effect(state, kind="recipe", seed=""):
 def cooldown_status(state):
     """UI/report ke liye sachha haal — kuch chhupaya nahi."""
     ledger = _validate_ledger(state)
+    recent = ledger[-COOLDOWN_WINDOW:]
+    rendered_signatures = [
+        entry["combo_key"] for entry in recent
+        if isinstance(entry.get("combo_key"), str)
+        and entry["combo_key"].startswith(_RENDER_SIGNATURE_PREFIX)
+    ]
     return {
         "window": COOLDOWN_WINDOW,
         "total_recorded": len(ledger),
         "recent_effect_ids": recent_effect_ids(state),
         "blocked_effect_ids": blocked_effect_ids(state),
-        "available_recipe_effect_ids": available_effect_ids(state, "recipe"),
+        "recent_rendered_signatures": rendered_signatures,
+        "rendered_effects_per_format": len(effect_ids("recipe"))
+        * _RENDER_VARIANTS,
+        "rendered_effect_pool_size": (
+            len(_render_format_ids()) * len(effect_ids("recipe"))
+            * _RENDER_VARIANTS),
+        "available_recipe_effect_ids": (
+            effect_ids("recipe") if rendered_signatures
+            else available_effect_ids(state, "recipe")),
         "available_style_effect_ids": available_effect_ids(state, "style"),
     }
 

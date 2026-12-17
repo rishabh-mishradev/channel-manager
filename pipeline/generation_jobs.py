@@ -32,6 +32,7 @@ na hon toh post nahi, 'blocked' wajah milegi.
 Runners inject ho sakte hain (tests ke liye) — default asal module.
 """
 import datetime
+import copy as _copy
 import hashlib
 import json
 import math
@@ -1874,6 +1875,21 @@ def _run_reel(item, out_dir, env):
                "concept_only", "ai_photo_path"):
         if item.get(_k) is not None:
             job[_k] = item.get(_k)
+    if channel == "editing" and job.get("format") in rf.FRAMEWALA_FORMAT_LINES:
+        effect_ledger = item.get("effect_ledger")
+        if effect_ledger is None:
+            effect_ledger = []
+        if not isinstance(effect_ledger, list):
+            return _blocked("FrameWala effect ledger malformed")
+        try:
+            import effect_registry as _er
+            job["rendered_effect"] = _er.pick_rendered_effect(
+                {"effectCooldownLedger": effect_ledger},
+                job["format"], seed=job_id)
+        except Exception as e:
+            return _blocked(
+                "FrameWala rendered-effect selection failed: "
+                + _safe_err(e))
     # blocked-path: retry par purana snap_plan seed (sirf snap)
     if channel == "snap" and isinstance(item.get("snap_plan"), dict):
         job["snap_plan"] = dict(item["snap_plan"])
@@ -2348,6 +2364,8 @@ def _run_reel(item, out_dir, env):
                  {"route": meta.get("background_source") or "",
                   "duration_sec": meta.get("duration_sec"),
                   "probe": probe, "variety": job.get("variety"),
+                  "rendered_effect": meta.get("rendered_effect")
+                  or job.get("rendered_effect"),
                   "quality": meta.get("quality"),
                   "visual_reviews": meta.get("visual_reviews") or [],
                   "photo_manifest": meta.get("photo_manifest")
@@ -3739,10 +3757,44 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                               "worker lease fencing: lease badal gaya "
                               "— purana result commit band"}
                     st = "blocked"
+            _effect_ledger_before = None
+            _effect_ledger_was_present = False
+            _effect_recorded = False
+            _rendered_effect = result.get("rendered_effect")
+            if _fence_ok and ch == "editing" and st == "done" \
+                    and _rendered_effect is not None:
+                _effect_ledger_was_present = (
+                    "effectCooldownLedger" in state)
+                _effect_ledger_before = _copy.deepcopy(
+                    state.get("effectCooldownLedger"))
+                try:
+                    import effect_registry as _er
+                    _er.record_rendered_effect(
+                        state, _rendered_effect, job_id=str(cid))
+                    _effect_recorded = True
+                except Exception as _effect_error:
+                    if _effect_ledger_was_present:
+                        state["effectCooldownLedger"] = (
+                            _effect_ledger_before)
+                    else:
+                        state.pop("effectCooldownLedger", None)
+                    result["generation_status"] = "blocked"
+                    result["generation_error"] = (
+                        "FrameWala rendered-effect ledger commit failed: "
+                        + _redact(
+                            f"{type(_effect_error).__name__}: "
+                            f"{_effect_error}")[:600])
+                    st = "blocked"
             if _fence_ok:
                 try:
                     supabase_sync.apply_job_result(state, cid, result)
                 except Exception:
+                    if _effect_recorded:
+                        if _effect_ledger_was_present:
+                            state["effectCooldownLedger"] = (
+                                _effect_ledger_before)
+                        else:
+                            state.pop("effectCooldownLedger", None)
                     result = {"generation_status": "blocked",
                               "generation_error": "apply_job_result failed"}
                     st = "blocked"

@@ -87,6 +87,11 @@ mein 14/channel tak, 6 ke quota ke liye kaafi. Song cap 1/raat.
   before/after photo de. (a) bina FrameWala ke 6/week kabhi
   nahi banenge.
 - **Generation %: code-chain ~35%, live 0%.**
+- **18 Dec update:** weekly FrameWala format jobs now use the AI-photo edit
+  renderer and the rendered-effect ledger described in
+  `PHASE-ABC-EFFECT-REGISTRY-16DEC.md`. The previous before/after-folder
+  blocker and decision request describe the 16 Dec state, not the current
+  code. A live generation and Approval review are still not verified.
 
 ### RamTech — concept HOLD, generation jaan-boojh kar band
 - Weekly 6 topic seed asal hai (`ramtech_p0.py:270,279`), par
