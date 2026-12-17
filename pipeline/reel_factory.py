@@ -3357,26 +3357,39 @@ def _gemini_review_one(img_b64, line, kind, env, opener, model=None):
     if not isinstance(model, str) \
             or not _GEMINI_MODEL_RE.match(model.strip()):
         return None, "GEMINI_MODEL galat hai"
-    body = json.dumps({
-        "contents": [{"parts": [
-            {"text": _vision_prompt(line, kind)},
-            {"inlineData": {"mimeType": "image/jpeg", "data": img_b64}},
-        ]}],
-        "generationConfig": {"temperature": 0,
-                             "responseMimeType": "application/json",
-                             # Thinking model soch mein token kha kar
-                             # JSON aadha chhod sakta hai (nightly
-                             # #39 parse-fail jad) — review seedha hai.
-                             "thinkingConfig": {"thinkingBudget": 0}},
-    }).encode()
-    req = urllib.request.Request(
-        "https://generativelanguage.googleapis.com/v1beta/models/"
-        + model.strip() + ":generateContent",
-        data=body,
-        headers={"Content-Type": "application/json",
-                 "x-goog-api-key": key.strip()})
+    def _body(with_optional):
+        cfg = {"temperature": 0}
+        if with_optional:
+            cfg["responseMimeType"] = "application/json"
+            # Thinking model soch mein token kha kar JSON aadha
+            # chhod sakta hai (nightly #39 parse-fail jad).
+            cfg["thinkingConfig"] = {"thinkingBudget": 0}
+        return json.dumps({
+            "contents": [{"parts": [
+                {"text": _vision_prompt(line, kind)},
+                {"inlineData": {"mimeType": "image/jpeg",
+                                "data": img_b64}},
+            ]}],
+            "generationConfig": cfg,
+        }).encode()
+
+    def _req(with_optional):
+        return urllib.request.Request(
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            + model.strip() + ":generateContent",
+            data=_body(with_optional),
+            headers={"Content-Type": "application/json",
+                     "x-goog-api-key": key.strip()})
     try:
-        data = _vision_call(req, opener)
+        try:
+            data = _vision_call(_req(True), opener)
+        except Exception as e:
+            # Nightly #40: kuch model optional config (thinking/
+            # mime) par HTTP 400 dete hain — ek retry saade body
+            # se, warna route bina wajah mare. Sirf 400 par.
+            if getattr(e, "code", None) != 400:
+                raise
+            data = _vision_call(_req(False), opener)
         parts = data["candidates"][0]["content"]["parts"]
         text = "\n".join(p["text"] for p in parts
                          if isinstance(p, dict)
@@ -3401,28 +3414,40 @@ def _nvidia_review_one(img_b64, line, kind, env, opener, model=None):
     if not isinstance(model, str) \
             or not _NVIDIA_MODEL_RE.match(model.strip()):
         return None, "NVIDIA_VISION_MODEL galat hai"
-    body = json.dumps({
-        "model": model.strip(),
-        "messages": [{"role": "user", "content": [
-            {"type": "image_url",
-             "image_url": {"url": "data:image/jpeg;base64," + img_b64}},
-            {"type": "text", "text": _vision_prompt(line, kind)},
-        ]}],
-        "temperature": 0,
-        # VL reasoning model hai — 512 par soch mein hi token khatm
-        # hokar JSON aadha reh sakta hai.
-        "max_tokens": 4096,
-        # Reasoning band: verdict JSON chahiye, lambi soch nahi —
-        # soch content khaali chhod deti thi (parse-fail jad).
-        "chat_template_kwargs": {"enable_thinking": False},
-    }).encode()
-    req = urllib.request.Request(
-        "https://integrate.api.nvidia.com/v1/chat/completions",
-        data=body,
-        headers={"Content-Type": "application/json",
-                 "Authorization": "Bearer " + key.strip()})
+    def _req(with_optional):
+        payload = {
+            "model": model.strip(),
+            "messages": [{"role": "user", "content": [
+                {"type": "image_url",
+                 "image_url": {"url": "data:image/jpeg;base64,"
+                                + img_b64}},
+                {"type": "text", "text": _vision_prompt(line, kind)},
+            ]}],
+            "temperature": 0,
+            # VL reasoning model hai — 512 par soch mein hi token
+            # khatm hokar JSON aadha reh sakta hai.
+            "max_tokens": 4096,
+        }
+        if with_optional:
+            # Reasoning band: verdict JSON chahiye, lambi soch
+            # nahi — soch content khaali chhod deti thi.
+            payload["chat_template_kwargs"] = {
+                "enable_thinking": False}
+        return urllib.request.Request(
+            "https://integrate.api.nvidia.com/v1/chat/completions",
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json",
+                     "Authorization": "Bearer " + key.strip()})
     try:
-        data = _vision_call(req, opener)
+        try:
+            data = _vision_call(_req(True), opener)
+        except Exception as e:
+            # Nightly #40: chat_template_kwargs har model par
+            # chalta nahi (Llama Vision HTTP 400 de sakta hai) —
+            # ek retry bina optional field ke. Sirf 400 par.
+            if getattr(e, "code", None) != 400:
+                raise
+            data = _vision_call(_req(False), opener)
         _msg = data["choices"][0]["message"]
         content = _msg.get("content")
         if not (isinstance(content, str) and content.strip()) and \
@@ -3601,7 +3626,7 @@ def ensure_visual_reviews(job, bg_images, lines, env=None, opener=None):
         job.pop("visual_review_error", None)
         return True
     job["visual_review_error"] = _scrub_secrets(
-        "; ".join(wajahs) or "visual review adhoora")[:400]
+        "; ".join(wajahs) or "visual review adhoora")[:600]
     return False
 
 

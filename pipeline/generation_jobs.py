@@ -1638,7 +1638,11 @@ def _run_reel(item, out_dir, env):
         s = re.sub(r'(?i)(token\s*=\s*)[^&\s]+', r'\1***', s)
         s = re.sub(r'(?i)(password\s*=\s*)[^&\s]+', r'\1***', s)
         s = re.sub(r'(?i)(secret\s*=\s*)[^&\s]+', r'\1***', s)
-        return s[:300]
+        # Nightly #40: 300 cap par asal producer wajah (reasons
+        # ke aakhir mein) hamesha kat jaati thi, sirf generic
+        # 'visual review missing' dikhta tha. Cap bada, wajah
+        # neeche sabse pehle bhi rakhi hai.
+        return s[:1200]
 
     def _safe_err(e):
         try:
@@ -1886,6 +1890,13 @@ def _run_reel(item, out_dir, env):
         long_ = outs.get("long")
         reasons = []
 
+        # Visual producer wajah SABSE PEHLE (nightly #40): yehi
+        # asal jad hai (kis route, HTTP kitna, parse fail) — baaki
+        # generic reasons ke peeche dabne se har run andha raha.
+        _vr_err_early = job.get("visual_review_error")
+        if isinstance(_vr_err_early, str) and _vr_err_early.strip():
+            reasons.append("visual review producer fail: "
+                           + _vr_err_early.strip()[:600])
         if meta.get("status") != "preview-ready":
             reasons.append(f"status not preview-ready: {meta.get('status')!r}")
             reasons.extend(_song_render_errors)
@@ -1915,9 +1926,6 @@ def _run_reel(item, out_dir, env):
         # gate reasons meta mein hain par pehle generation_error
         # tak aati hi nahi thi — sirf 'status not preview-ready').
         _vr_err = job.get("visual_review_error")
-        if isinstance(_vr_err, str) and _vr_err.strip():
-            reasons.append("visual review producer fail: "
-                           + _vr_err.strip()[:400])
         _mq = meta.get("quality")
         if isinstance(_mq, dict) and isinstance(
                 _mq.get("reasons"), list):
@@ -1925,7 +1933,7 @@ def _run_reel(item, out_dir, env):
         if reasons:
             reason = _safe_join(reasons, fallback="gaana video gate fail")
             out = _blocked("gaana video gate fail: " + reason)
-            out["visual_review_error"] = str(_vr_err or "")[:400]
+            out["visual_review_error"] = str(_vr_err or "")[:600]
             out["visual_reviews"] = job.get("visual_reviews") or []
             if isinstance(teaser, dict):
                 tf = teaser.get("file")
