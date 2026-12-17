@@ -2,8 +2,73 @@
 # Offline suite: network/GPU/quota kharch bilkul nahi.
 name: tests
 on:
+  # Path filter (17 Dec, lane D): suite tabhi chale jab aisi file
+  # badle jise tests asal mein padhte/chalate hain. Repo ki aadhi
+  # se zyada files docs/ packages hain jinhe koi test nahi padhta
+  # (sirf neeche wale khaas docs) — docs-only push par poori suite
+  # chalana minutes barbaad tha. Coverage nahi girti: pipeline/app/
+  # worker/tools/workflows/root-config badle toh suite pakki chalegi,
+  # aur workflow_dispatch se kabhi bhi poori suite haath se chala
+  # sakte ho. Ek asar: docs-only push par secret scan bhi skip hota
+  # hai, par scan har run mein poora repo (--root .) jaanchta hai,
+  # isliye docs mein gaya secret agle sambandhit push par pakda
+  # jayega — hamesha ke liye chhootta nahi.
   push:
+    paths:
+      - "pipeline/**"
+      - "tests/**"
+      - "worker/**"
+      - "tools/**"
+      - "deploy/**"
+      - "remotion/**"
+      - "icons/**"
+      - ".github/workflows/**"
+      - "app.js"
+      - "boot.js"
+      - "index.html"
+      - "styles.css"
+      - "sw.js"
+      - "manifest.webmanifest"
+      - "_headers"
+      - "netlify.toml"
+      - "schema.sql"
+      - "README.md"
+      - "requirements-render.txt"
+      - "icon.svg"
+      - "channel-manager.ico"
+      - "channel-manager-live.html"
+      - "channel-manager-phone-v7.html"
+      - "docs/MASTER-CHECKLIST-STATUS.md"
+      - "docs/MERCURY-*.md"
+      - "docs/profile-drafts/**"
   pull_request:
+    paths:
+      - "pipeline/**"
+      - "tests/**"
+      - "worker/**"
+      - "tools/**"
+      - "deploy/**"
+      - "remotion/**"
+      - "icons/**"
+      - ".github/workflows/**"
+      - "app.js"
+      - "boot.js"
+      - "index.html"
+      - "styles.css"
+      - "sw.js"
+      - "manifest.webmanifest"
+      - "_headers"
+      - "netlify.toml"
+      - "schema.sql"
+      - "README.md"
+      - "requirements-render.txt"
+      - "icon.svg"
+      - "channel-manager.ico"
+      - "channel-manager-live.html"
+      - "channel-manager-phone-v7.html"
+      - "docs/MASTER-CHECKLIST-STATUS.md"
+      - "docs/MERCURY-*.md"
+      - "docs/profile-drafts/**"
   workflow_dispatch:
 
 # Cancel older runs on same ref (safe for tests)
@@ -31,6 +96,13 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+          # pip cache (17 Dec, lane D): pillow/numpy/edge-tts/
+          # websockets ke wheel har run dobara download na hon.
+          # Cache key requirements-render.txt ke hash se banta hai,
+          # pin badle toh cache khud naya banega — purana wheel
+          # chup-chaap istemal nahi hoga.
+          cache: pip
+          cache-dependency-path: requirements-render.txt
 
       - uses: actions/setup-node@v5
         with:
