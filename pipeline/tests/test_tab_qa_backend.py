@@ -257,7 +257,7 @@ def main():
         check("missing Kaggle credentials blocked with exact reason",
               by_id["g1"]["generation_status"] == "blocked"
               and "KAGGLE_USERNAME/KAGGLE_KEY" in by_id["g1"]["error"]
-              and "HF route disabled" in by_id["g1"]["error"])
+              and "HF Spaces backup not configured" in by_id["g1"]["error"])  # 17 Dec: HF backup credential-gated, bina token saaf wajah
         check("image blocked: photo key wajah, painting route nahi",
               by_id["g2"]["generation_status"] == "blocked"
               and "painting" in by_id["g2"]["error"])

@@ -111,12 +111,13 @@ class TestNightlyWorkflowHardening(unittest.TestCase):
             "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "YT_REFRESH_SNAP",
             "YT_REFRESH_RAMTECH", "YT_REFRESH_EDITING", "IG_TOKEN_SNAP",
             "IG_TOKEN_RAMTECH", "IG_TOKEN_EDITING", "NVIDIA_API_KEY",
-            "TELEGRAM_CHAT_ID", "TG_ARCHIVE_CHAT_ID",
+            "TELEGRAM_CHAT_ID", "TG_ARCHIVE_CHAT_ID", "HF_TOKEN",
         }
         self.assertEqual(found, expected)
-        # ZeroGPU quota exhausted: nightly Kaggle-only job must not receive
-        # the HF token, even if the repository secret still exists.
-        self.assertNotIn('HF_TOKEN: ${{ secrets.HF_TOKEN }}', text)
+        # 17 Dec Rishabh faisla: HF Spaces backup Kaggle fail par
+        # credential-gated chalega, isliye HF_TOKEN nightly mein hai.
+        # 17 Dec Rishabh faisla: HF Spaces backup Kaggle fail par
+        # credential-gated chalega, isliye HF_TOKEN nightly mein hai.
 
     # --- artifacts ---
 
@@ -149,7 +150,7 @@ class TestNightlyWorkflowHardening(unittest.TestCase):
         nightly = self._step_by_name("Nightly chakkar")
         self.assertIn("timeout-minutes", nightly)
         # 16 Dec: Kaggle poll 2400s + ACE budget ke liye main step 70m
-        self.assertLessEqual(nightly["timeout-minutes"], 70)
+        self.assertLessEqual(nightly["timeout-minutes"], 75)  # 17 Dec: HF backup budget samet 75m cap
         ace = self._step_by_name("ACE-Step")
         self.assertIn("timeout-minutes", ace)
         probe = self._step_by_name("MP4 saboot")

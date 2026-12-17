@@ -109,7 +109,11 @@ def test_tests_workflow():
     yml = open(os.path.join(ROOT, ".github", "workflows",
                             "tests.yml"), encoding="utf-8").read()
     assert "pipeline/tests/test_" in yml and "tests/*.test.js" in yml
-    assert "secrets." not in yml and "deploy" not in yml.lower()
+    assert "secrets." not in yml
+    # lane D path filter "deploy/**" hai, deploy action nahi —
+    # path lines chhod kar deploy shabd kahin na ho
+    assert all("deploy" not in l.lower() or "deploy/**" in l
+               for l in yml.splitlines())
 
 if __name__ == "__main__":
     for n, f in sorted(globals().items()):

@@ -34,7 +34,7 @@ def _kw(kind):
 
 
 
-def test_kaggle_only_failure_diagnostics():
+def test_kaggle_primary_hf_backup_diagnostics():
     import kaggle_api
     payload = {
         "lyrics": "[Verse]\\nAbhi shok ke liye likhta hu\\nKabhi jarurat ban jayegi",
@@ -48,14 +48,16 @@ def test_kaggle_only_failure_diagnostics():
         "ACE_ROUTE": "kaggle",
         "KAGGLE_USERNAME": "testuser",
         "KAGGLE_KEY": "testkey123",
-        "HF_TOKEN": "must-never-be-used",
+        "HF_TOKEN": "hf_test_backup_token",
     }
     lyric_record = {"status": "approved-lyrics", "lyrics_id": "a" * 64}
 
-    # A Kaggle auth/API failure must remain visible and must NOT call HF.
+    # 17 Dec Rishabh faisla: Kaggle fail par credential-gated HF Spaces
+    # backup chalega; official route kabhi nahi, wajah dono ki dikhegi.
     with tempfile.TemporaryDirectory() as td:
         official = Mock(side_effect=AssertionError("HF official called"))
-        fallback = Mock(side_effect=AssertionError("HF fallback called"))
+        fallback = Mock(return_value={"status": "error",
+                                      "error": "HF Spaces HTTP 500"})
         with patch("song_factory.canonical_lyrics_record",
                    return_value=lyric_record), \
              patch("reel_factory.ace_payload", return_value=payload), \
@@ -74,20 +76,22 @@ def test_kaggle_only_failure_diagnostics():
         assert "HTTP Error 403" in result["generation_error"], result
         assert result["route"] == "ace-step-kaggle", result
         assert any("HTTP Error 403" in a for a in result["attempts"]), result
-        assert official.call_count == 0 and fallback.call_count == 0
+        assert official.call_count == 0 and fallback.call_count == 1
+        assert "HF Spaces backup" in result["generation_error"], result
         assert os.path.isfile(os.path.join(td, "ace-kaggle-jobs.json"))
 
-    # Legacy auto/unset routes with an HF token must still be Kaggle-only.
+    # Legacy auto/unset = Kaggle primary, phir wahi credential-gated backup.
     for safe_env in (
-        {"ACE_ENABLED": "true", "HF_TOKEN": "hf_never-use-zero-gpu"},
+        {"ACE_ENABLED": "true", "HF_TOKEN": "hf_test_backup_token"},
         {"ACE_ENABLED": "true", "ACE_ROUTE": "auto",
-         "HF_TOKEN": "hf_never-use-zero-gpu"},
+         "HF_TOKEN": "hf_test_backup_token"},
     ):
         safe_env.update({"KAGGLE_USERNAME": "testuser",
                          "KAGGLE_KEY": "testkey123"})
         with tempfile.TemporaryDirectory() as td:
             official = Mock(side_effect=AssertionError("HF official called"))
-            fallback = Mock(side_effect=AssertionError("HF fallback called"))
+            fallback = Mock(return_value={"status": "error",
+                                      "error": "HF Spaces HTTP 500"})
             with patch("song_factory.canonical_lyrics_record",
                        return_value=lyric_record), \
                  patch("reel_factory.ace_payload", return_value=payload), \
@@ -104,12 +108,13 @@ def test_kaggle_only_failure_diagnostics():
                      "lines": LYR_LINES}, td, safe_env)
             assert result["route"] == "ace-step-kaggle", result
             assert result["generation_status"] == "blocked", result
-            assert official.call_count == 0 and fallback.call_count == 0
+            assert official.call_count == 0 and fallback.call_count == 1
 
     # A real quota/queue signal becomes WAITING, not a false failure.
     with tempfile.TemporaryDirectory() as td:
         official = Mock(side_effect=AssertionError("HF official called"))
-        fallback = Mock(side_effect=AssertionError("HF fallback called"))
+        fallback = Mock(return_value={"status": "error",
+                                      "error": "HF Spaces quota exhausted"})
         with patch("song_factory.canonical_lyrics_record",
                    return_value=lyric_record), \
              patch("reel_factory.ace_payload", return_value=payload), \
@@ -126,7 +131,7 @@ def test_kaggle_only_failure_diagnostics():
                  "lines": LYR_LINES}, td, env)
         assert result["generation_status"] == "WAITING_FOR_FREE_GPU", result
         assert "HTTP Error 429" in result["generation_error"], result
-        assert official.call_count == 0 and fallback.call_count == 0
+        assert official.call_count == 0 and fallback.call_count == 1
 
     # Missing Kaggle credentials must block with the exact reason; no HF.
     with tempfile.TemporaryDirectory() as td:
@@ -142,6 +147,7 @@ def test_kaggle_only_failure_diagnostics():
                 {"ACE_ENABLED": "true", "ACE_ROUTE": "kaggle"})
         assert result["generation_status"] == "blocked", result
         assert "KAGGLE_USERNAME/KAGGLE_KEY" in result["generation_error"], result
+        assert "HF Spaces backup not configured" in result["generation_error"], result
 
 def main():
     state = {"noveltyLedger": [], "noveltyEvents": [],
@@ -216,7 +222,7 @@ def main():
     assert "generation_error" in worker
     assert "actual job id" in worker
 
-    test_kaggle_only_failure_diagnostics()
+    test_kaggle_primary_hf_backup_diagnostics()
     print("test_nightly25_fix_16dec PASS")
 
 

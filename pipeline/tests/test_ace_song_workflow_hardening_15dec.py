@@ -306,7 +306,7 @@ def test_secret_check_step_no_value_print():
     assert 'echo "$HF_TOKEN"' not in run_script
     assert 'echo "$KAGGLE_KEY"' not in run_script
     assert 'echo "$KAGGLE_USERNAME"' not in run_script
-    assert "value nahi dikhayi" in run_script
+    assert "values hidden" in run_script  # 17 Dec Copilot: phrase badla, value print ab bhi band
 
 
 def test_lyrics_cap_newline_lines():
