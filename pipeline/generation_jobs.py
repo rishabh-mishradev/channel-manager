@@ -749,11 +749,17 @@ def _run_song(item, out_dir, env):
         if not isinstance(report, dict) or report.get("ok") is not True:
             probs = "; ".join(str(x) for x in
                               (report or {}).get("problems") or ["unknown"])
+            print(f"[ace-step] audio QA FAIL route={route_name} "
+                  f"wajah={probs[:300]}", flush=True)
             return _song_wait(
                 "QA_FAILED",
                 f"audio QA fail ({route_name}): {probs}"[:400], env,
                 {"file": path, "artifact": os.path.basename(path),
                  "audio_report": report, "route": route_name})
+        print(f"[ace-step] audio QA PASS route={route_name} "
+              f"duration={report.get('duration')} "
+              f"codec={report.get('codec')} "
+              f"channels={report.get('channels')}", flush=True)
         return _done(path, os.path.basename(path),
                      {"route": route_name, "generation_note": note,
                       "audio_report": report,

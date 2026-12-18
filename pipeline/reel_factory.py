@@ -3678,15 +3678,16 @@ def _cloudflare_vision_review_one(img_b64, line, kind, env, opener,
         return None, "Cloudflare vision model whitelist mismatch"
     url = (f"https://api.cloudflare.com/client/v4/accounts/"
            f"{account.strip()}/ai/run/{model}")
+    # Cloudflare llama-vision schema: messages mein sirf text,
+    # image alag field mein data URI (image_url content 403/400
+    # deta tha, run #48 jad).
     payload = {
         "messages": [
-            {"role": "system", "content": _vision_prompt("", kind)},
-            {"role": "user", "content": [
-                {"type": "image_url", "image_url":
-                 {"url": "data:image/jpeg;base64," + img_b64}},
-                {"type": "text", "text": _vision_prompt(line, kind)},
-            ]},
+            {"role": "user",
+             "content": _vision_prompt(line, kind)},
         ],
+        "image": "data:image/jpeg;base64," + img_b64,
+        "max_tokens": 1024,
     }
     def _req():
         return urllib.request.Request(
@@ -3695,7 +3696,29 @@ def _cloudflare_vision_review_one(img_b64, line, kind, env, opener,
                      "Authorization": "Bearer " + token.strip()},
             method="POST")
     try:
-        data = _vision_call(_req(), opener, timeout=15)
+        try:
+            data = _vision_call(_req(), opener, timeout=60)
+        except Exception as _e:
+            # Meta license agreement (403/5016): ek baar agree
+            # bhej kar asal call dobara; warna asal wajah bahar.
+            _detail = ""
+            try:
+                _raw = _e.read(2048)
+                if isinstance(_raw, (bytes, bytearray)):
+                    _detail = bytes(_raw).decode("utf-8", "replace")
+            except Exception:
+                _detail = ""
+            if not (getattr(_e, "code", None) == 403
+                    and ("5016" in _detail
+                         or "agreement" in _detail.lower())):
+                raise
+            _agree = urllib.request.Request(
+                url, data=json.dumps({"prompt": "agree"}).encode(),
+                headers={"Content-Type": "application/json",
+                         "Authorization": "Bearer " + token.strip()},
+                method="POST")
+            _vision_call(_agree, opener, timeout=60)
+            data = _vision_call(_req(), opener, timeout=60)
         if isinstance(data, dict) and data.get("success") is False:
             raise RuntimeError(str(data.get("errors") or "cloudflare fail")[:200])
         result = data.get("result") if isinstance(data, dict) else None

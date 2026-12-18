@@ -39,7 +39,7 @@ except ImportError:  # package-style import par bhi chale
 
 TIMEOUT = 10
 VISION_LIVE_TIMEOUT = 60
-VISION_LIVE_PHOTO_SIDE = 32
+VISION_LIVE_PHOTO_SIDE = 512
 VISION_LIVE_MAX_CALLS = 20
 VISION_LIVE_MAX_PER_ROUTE = 3
 _LIVE_CALL_COUNT = 0
@@ -113,10 +113,12 @@ def _tiny_photo_b64():
     if Image is None:
         return base64.b64encode(b"\xff\xd8\xff").decode("ascii")
     buf = io.BytesIO()
-    image = Image.new("RGB", (VISION_LIVE_PHOTO_SIDE,
-                              VISION_LIVE_PHOTO_SIDE),
-                      (100, 120, 140))
-    image.putpixel((8, 8), (220, 180, 100))
+    side = VISION_LIVE_PHOTO_SIDE
+    image = Image.new("RGB", (side, side))
+    image.putdata([
+        (x * 255 // side, y * 255 // side,
+         (x + y) * 255 // (2 * side))
+        for y in range(side) for x in range(side)])
     image.save(
         buf, format="JPEG", quality=80)
     return base64.b64encode(buf.getvalue()).decode("ascii")
@@ -155,74 +157,77 @@ def live_probe_result(provider, model, env, opener=None):
             flush=True)
     try:
         if provider == "gemini":
-            key = str(env.get("GEMINI_API_KEY") or "")
+            key = str(env.get("GEMINI_API_KEY") or "").strip()
             if not key:
                 _log_missing("GEMINI_API_KEY env mein nahi")
                 return None
             url = ("https://generativelanguage.googleapis.com/v1beta/models/"
                    + model + ":generateContent")
-            data = {"contents": [{"parts": [
+            data = {"contents": [{"role": "user", "parts": [
                 {"text": prompt},
                 {"inlineData": {"mimeType": "image/jpeg", "data": photo}},
-            ]}]}
+            ]}], "generationConfig": {"temperature": 0,
+                                      "responseMimeType":
+                                          "application/json"}}
             req = urllib.request.Request(url, data=json.dumps(data).encode(),
                 headers={"Content-Type": "application/json",
                          "x-goog-api-key": key}, method="POST")
         elif provider == "zhipu":
-            key = str(env.get("ZHIPU_API_KEY") or "")
+            key = str(env.get("ZHIPU_API_KEY") or "").strip()
             if not key:
                 _log_missing("ZHIPU_API_KEY env mein nahi")
                 return None
             url = ZHIPU_ENDPOINTS[0]
             data = {"model": model, "messages": [{"role": "user",
-                "content": [{"type": "text", "text": prompt},
-                            {"type": "image_url", "image_url":
-                             {"url": "data:image/jpeg;base64," + photo}}]}],
-                "temperature": 0, "max_tokens": 512}
+                "content": [{"type": "image_url", "image_url":
+                             {"url": "data:image/jpeg;base64," + photo}},
+                            {"type": "text", "text": prompt}]}],
+                "temperature": 0, "max_tokens": 1024,
+                "thinking": {"type": "disabled"}}
             req = urllib.request.Request(url, data=json.dumps(data).encode(),
                 headers={"Content-Type": "application/json",
                          "Authorization": "Bearer " + key}, method="POST")
         elif provider == "cloudflare":
-            account = str(env.get("CLOUDFLARE_ACCOUNT_ID") or "")
-            token = str(env.get("CLOUDFLARE_API_TOKEN") or "")
+            account = str(env.get("CLOUDFLARE_ACCOUNT_ID") or "").strip()
+            token = str(env.get("CLOUDFLARE_API_TOKEN") or "").strip()
             if not account or not token:
                 _log_missing("CLOUDFLARE account/token env mein nahi")
                 return None
             url = (f"https://api.cloudflare.com/client/v4/accounts/"
                    f"{account}/ai/run/{model}")
-            data = {"messages": [{"role": "user", "content": [
-                {"type": "text", "text": prompt},
-                {"type": "image_url", "image_url":
-                 {"url": "data:image/jpeg;base64," + photo}},
-            ]}]}
+            data = {"messages": [{"role": "user",
+                                  "content": prompt}],
+                    "image": "data:image/jpeg;base64," + photo,
+                    "max_tokens": 512}
             req = urllib.request.Request(url, data=json.dumps(data).encode(),
                 headers={"Content-Type": "application/json",
                          "Authorization": "Bearer " + token}, method="POST")
         elif provider == "nvidia":
-            key = str(env.get("NVIDIA_API_KEY") or "")
+            key = str(env.get("NVIDIA_API_KEY") or "").strip()
             if not key:
                 _log_missing("NVIDIA_API_KEY env mein nahi")
                 return None
             url = "https://integrate.api.nvidia.com/v1/chat/completions"
             data = {"model": model, "messages": [{"role": "user",
-                "content": [{"type": "text", "text": prompt},
-                            {"type": "image_url", "image_url":
-                             {"url": "data:image/jpeg;base64," + photo}}]}],
-                "temperature": 0, "max_tokens": 512}
+                "content": [{"type": "image_url", "image_url":
+                             {"url": "data:image/jpeg;base64," + photo}},
+                            {"type": "text", "text": prompt}]}],
+                "temperature": 0, "max_tokens": 2048,
+                "chat_template_kwargs": {"enable_thinking": False}}
             req = urllib.request.Request(url, data=json.dumps(data).encode(),
                 headers={"Content-Type": "application/json",
                          "Authorization": "Bearer " + key}, method="POST")
         elif provider == "openrouter":
-            key = str(env.get("OPENROUTER_API_KEY") or "")
+            key = str(env.get("OPENROUTER_API_KEY") or "").strip()
             if not key:
                 _log_missing("OPENROUTER_API_KEY env mein nahi")
                 return None
             url = "https://openrouter.ai/api/v1/chat/completions"
             data = {"model": model, "messages": [{"role": "user",
-                "content": [{"type": "text", "text": prompt},
-                            {"type": "image_url", "image_url":
-                             {"url": "data:image/jpeg;base64," + photo}}]}],
-                "temperature": 0, "max_tokens": 512}
+                "content": [{"type": "image_url", "image_url":
+                             {"url": "data:image/jpeg;base64," + photo}},
+                            {"type": "text", "text": prompt}]}],
+                "temperature": 0, "max_tokens": 1024}
             req = urllib.request.Request(url, data=json.dumps(data).encode(),
                 headers={"Content-Type": "application/json",
                          "Authorization": "Bearer " + key}, method="POST")
@@ -294,7 +299,7 @@ def live_probe_result(provider, model, env, opener=None):
                             return value
             return json.dumps(payload, ensure_ascii=False)
 
-        def _call_once():
+        def _call_once(req_obj=None, raw_only=False):
             global _LIVE_CALL_COUNT, _LIVE_ROUTE_COUNTS
             _LIVE_CALL_COUNT += 1
             _LIVE_ROUTE_COUNTS[route_key] = (
@@ -307,14 +312,15 @@ def live_probe_result(provider, model, env, opener=None):
                 raise RuntimeError("LIVE_CALL_CAP")
             if _LIVE_ROUTE_COUNTS[route_key] > VISION_LIVE_MAX_PER_ROUTE:
                 raise RuntimeError("ROUTE_CALL_CAP")
-            value = opener(req, timeout=VISION_LIVE_TIMEOUT) \
+            _r = req_obj if req_obj is not None else req
+            value = opener(_r, timeout=VISION_LIVE_TIMEOUT) \
                 if opener is not None else \
-                urllib.request.urlopen(req, timeout=VISION_LIVE_TIMEOUT)
+                urllib.request.urlopen(_r, timeout=VISION_LIVE_TIMEOUT)
             if hasattr(value, "getcode"):
                 code = value.getcode()
                 if code != 200:
                     raise urllib.error.HTTPError(
-                        req.full_url, code, "HTTP non-200", {},
+                        _r.full_url, code, "HTTP non-200", {},
                         io.BytesIO(b"{}"))
                 raw = value.read()
             elif isinstance(value, (dict, bytes, bytearray)):
@@ -324,6 +330,8 @@ def live_probe_result(provider, model, env, opener=None):
                 raw = value
             payload = json.loads(raw.decode("utf-8") if isinstance(
                 raw, bytes) else str(raw))
+            if raw_only:
+                return payload if isinstance(payload, dict) else {}
             if not isinstance(payload, dict):
                 return None
             raw_text = json.dumps(payload, ensure_ascii=False)
@@ -376,6 +384,7 @@ def live_probe_result(provider, model, env, opener=None):
         # Zhipu: pehla endpoint auth/balance fail toh dusra endpoint
         # (key jis platform ki hai wahi chalega) — cap ke andar.
         _zhipu_tried_second = [False]
+        _cf_agree_tried = [False]
         for attempt in range(3):
             start = time.time()
             try:
@@ -408,15 +417,53 @@ def live_probe_result(provider, model, env, opener=None):
                 code = getattr(exc, "code", None)
                 status = _http_status(exc)
                 elapsed = round(time.time() - start, 3)
+                # Provider error body hi asal wajah hai (1113/5016/
+                # API key not valid) — scrub karke log karo, key nahi.
+                _detail = ""
+                try:
+                    _raw = exc.read(2048)
+                    if isinstance(_raw, (bytes, bytearray)):
+                        _detail = _scrub_log(
+                            bytes(_raw).decode("utf-8", "replace"))
+                except Exception:
+                    _detail = ""
                 print(
                     f"vision-preflight route={provider} "
                     f"model={model} attempt={attempt + 1} "
                     f"http={status} elapsed={elapsed}s status="
                     f"{'retry' if attempt == 0 and (_is_timeout(exc) or code in retryable_codes) else 'dead'} "
-                    f"wajah={_scrub_log(exc)}",
+                    f"wajah={_scrub_log(exc)}"
+                    + (f" body={_detail}" if _detail else ""),
                     flush=True)
                 if code in (402, 404, 410, 401, 403):
                     mark_route_error(provider, model, code)
+                # Cloudflare Meta license: 403 agreement/5016 par
+                # ek baar {"prompt":"agree"} phir asal call dobara.
+                if (provider == "cloudflare" and code == 403
+                        and not _cf_agree_tried[0]
+                        and ("5016" in _detail
+                             or "agreement" in _detail.lower())):
+                    _cf_agree_tried[0] = True
+                    try:
+                        _agree_req = urllib.request.Request(
+                            req.full_url,
+                            data=json.dumps(
+                                {"prompt": "agree"}).encode(),
+                            headers=dict(req.header_items()),
+                            method="POST")
+                        _call_once(_agree_req, raw_only=True)
+                        print("vision-preflight route=cloudflare "
+                              "wajah=Meta license agree bhej diya, "
+                              "asal call dobara", flush=True)
+                        continue
+                    except Exception as _ae:
+                        print("vision-preflight route=cloudflare "
+                              f"wajah=agree call fail: "
+                              f"{_scrub_log(_ae)}", flush=True)
+                        return None
+                # Key dusre platform ki ho toh dusra endpoint hi
+                # chalega (429/1113 bhi wahi sanket ho sakta hai);
+                # ek call cap ke andar hai, body log wajah bolega.
                 if (provider == "zhipu" and not _zhipu_tried_second[0]
                         and code in (401, 403, 404, 429)):
                     _zhipu_tried_second[0] = True
