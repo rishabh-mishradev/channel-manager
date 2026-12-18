@@ -4833,6 +4833,12 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
         # Producer fail ki saaf wajah gate tak (16 Dec): sirf
         # 'exact-image visual review missing' se jad nahi dikhti thi
         # — key/HTTP/parse, jo bhi hua, generation_error mein jaye.
+        if voice_err:
+            gate = dict(gate)
+            gate["ok"] = False
+            gate["reasons"] = list(gate.get("reasons") or []) + [
+                "awaaz fail asal wajah: "
+                + _scrub_secrets(str(voice_err))[:300]]
         _vr_err = job.get("visual_review_error")
         if isinstance(_vr_err, str) and _vr_err.strip():
             gate = dict(gate)

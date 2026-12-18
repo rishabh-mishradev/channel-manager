@@ -757,7 +757,7 @@ def _run_song(item, out_dir, env):
                 {"file": path, "artifact": os.path.basename(path),
                  "audio_report": report, "route": route_name})
         print(f"[ace-step] audio QA PASS route={route_name} "
-              f"duration={report.get('duration')} "
+              f"duration={report.get('duration_seconds')} "
               f"codec={report.get('codec')} "
               f"channels={report.get('channels')}", flush=True)
         return _done(path, os.path.basename(path),
@@ -2192,6 +2192,18 @@ def _run_reel(item, out_dir, env):
         # / QA_FAILED (flag-off purana safe status, asal naam field mein)
         _voc = _verify_song_vocals(audio_path, lines, env,
                                    audio_report=song.get("audio_report"))
+        # Run #48/49: vocal QA pass/wait log mein dikhta hi
+        # nahi tha. Har haal mein ek saaf line.
+        try:
+            _vr = _voc.get("vocal_report") or {}
+            _al = _voc.get("alignment") or {}
+            print("[song-qa] status=" + str(_voc.get("status"))
+                  + " vocal=" + str(_vr.get("status"))
+                  + " alignment=" + str(_al.get("status"))
+                  + " wajah=" + str(_voc.get("reason") or "-")[:200],
+                  flush=True)
+        except Exception:
+            pass
         job["voice"] = _voc.get("voice") is True
         job["vocal_verified"] = _voc.get("vocal_verified") is True
         job["lyric_alignment_verified"] = \
