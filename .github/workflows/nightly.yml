@@ -134,8 +134,8 @@ jobs:
 
       # Gehri jaanch 17 Dec: mara model generation kharch se pehle
       # pakda jaye (gemini-2.5-flash 1 Dec band tha, #42 andha
-      # fail hua). Step run nahi rokta — warning sabse pehle
-      # dikhegi, fallback chalega.
+      # fail hua). Muse 18 Dec live-call proof: koi alive vision
+      # route na ho toh exact FATAL VISION_ROUTE_DEAD par run roke.
       - name: Preflight — model health-check (mara model pehle)
         timeout-minutes: 3
         env:

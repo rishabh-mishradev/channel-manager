@@ -1,0 +1,97 @@
+"""18 Dec vision route addendum: strict chain, live verdict, quota and fail-close."""
+import base64
+import hashlib
+import os
+import sys
+import unittest
+from unittest.mock import patch
+
+from PIL import Image
+import io
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+
+import model_preflight
+import reel_factory
+import vision_models
+
+
+def _tiny_photo_b64():
+    buf = io.BytesIO()
+    Image.new("RGB", (1, 1), (100, 120, 140)).save(
+        buf, format="JPEG", quality=80)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+class VisionRouteAddendumTests(unittest.TestCase):
+    def test_dead_model_filter(self):
+        routes = vision_models.active_vision_routes({})
+        joined = "|".join(routes)
+        self.assertNotIn("zhipu:glm-4.6v-flash", joined)
+        self.assertNotIn("nvidia:nemotron-nano-12b-v2-vl", joined)
+        self.assertNotIn("nvidia-llama-vision", routes)
+
+    def test_alive_route_verdict_persistence(self):
+        image = Image.new("RGB", (8, 8), (80, 100, 120))
+        _, image_b64 = reel_factory._vision_thumb(image)
+        sha = hashlib.sha256(
+            base64.b64decode(image_b64)).hexdigest()
+        verdict = reel_factory._parse_vision_verdict(
+            '{"subject_match":true,"photorealistic":true,"detail_ok":true,'
+            '"natural_appearance":true,"anatomy_ok":true,"text_free":true,'
+            '"face_status":"uncropped","reason":"clear"}')
+        proof = reel_factory.build_visual_proof(
+            verdict, "gemini-3.5-flash-lite", sha)
+        self.assertTrue(proof["verified"])
+        self.assertEqual(proof["model"], "gemini-3.5-flash-lite")
+        self.assertEqual(proof["sha256"], sha)
+        self.assertTrue(proof["verdict"])
+
+    def test_all_routes_dead_stops_run(self):
+        self.assertIsNone(model_preflight.live_probe_result(
+            "gemini", "gemini-3.5-flash-lite", {}, opener=lambda *a, **k:
+            (_ for _ in ()).throw(RuntimeError("dead"))))
+        verdict = model_preflight.all_routes_dead(
+            {"gemini": "dead", "zhipu": "dead",
+             "cloudflare": "dead", "nvidia": "dead"})
+        self.assertFalse(verdict["ok"])
+        self.assertIn(
+            "FATAL: VISION_ROUTE_DEAD. No alive vision route.",
+            verdict["error"])
+
+    def test_quota_limit_enforced(self):
+        calls = {"n": 0}
+        cap = vision_models.cloudflare_vision_call_limit(
+            env={"VISION_CLOUDFLARE_MAX_CALLS": "25"})
+        for _ in range(26):
+            allowed = vision_models.cloudflare_vision_allow(
+                calls["n"], cap)
+            if allowed:
+                calls["n"] += 1
+        self.assertEqual(calls["n"], 25)
+        self.assertFalse(
+            vision_models.cloudflare_vision_allow(calls["n"], cap))
+
+    def test_preflight_http_200_required(self):
+        class Http500(Exception):
+            code = 500
+        def opener(*args, **kwargs):
+            raise Http500("server")
+        result = model_preflight.live_probe_result(
+            "gemini", "gemini-3.5-flash-lite", {
+                "GEMINI_API_KEY": "test",
+            }, opener=opener)
+        self.assertIsNone(result)
+
+    def test_muse_chain_order(self):
+        names = vision_models.vision_chain_names({})
+        self.assertEqual(names[:4], [
+            "gemini-3.5-flash-lite",
+            "glm-4.6v-flash",
+            "@cf/meta/llama-3.2-11b-vision-instruct",
+            "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        ])
+
+
+if __name__ == "__main__":
+    unittest.main()

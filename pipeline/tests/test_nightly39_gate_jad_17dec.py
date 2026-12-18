@@ -60,6 +60,9 @@ GOOD = {"subject_match": True, "photorealistic": True,
         "face_status": "uncropped", "detail_ok": True, "natural_appearance": True, "anatomy_ok": True, "text_free": True,
         "reason": "asal photo, subject saaf"}
 ENV = {"GEMINI_API_KEY": "test-gemini",
+       "ZHIPU_API_KEY": "test-zhipu",
+       "CLOUDFLARE_ACCOUNT_ID": "test",
+       "CLOUDFLARE_API_TOKEN": "test",
        "NVIDIA_API_KEY": "test-nvidia"}
 
 def gemini_resp(v):
@@ -70,15 +73,19 @@ def nvidia_resp(v):
     return json.dumps({"choices": [{"message": {
         "content": json.dumps(v)}}]}).encode()
 
-# Pehle do route marein, teesra (llama vision) chal jaye
+# Primary aur first fallback marein, Zhipu fallback chal jaye
 def opener_third_route(req, timeout):
     body = json.loads(req.data.decode())
     if "generativelanguage" in req.full_url:
-        if "gemini-3.8-flash" in req.full_url:
-            return gemini_resp(GOOD)
         raise urllib.error.HTTPError(
             req.full_url, 429, "quota", {}, io.BytesIO(b"{}"))
-    if body.get("model") == "nvidia/nemotron-nano-12b-v2-vl":
+    if "api.z.ai" in req.full_url:
+        return json.dumps({"choices": [{"message": {
+            "content": json.dumps(GOOD)}}]}).encode()
+    if "cloudflare" in req.full_url:
+        raise urllib.error.HTTPError(
+            req.full_url, 503, "down", {}, io.BytesIO(b"{}"))
+    if "nvidia" in req.full_url:
         return nvidia_resp(GOOD)
     raise urllib.error.HTTPError(
         req.full_url, 503, "down", {}, io.BytesIO(b"{}"))
@@ -89,13 +96,13 @@ job = {"id": "snap-song-test", "channel": "snap", "kind": "song",
                            "photorealistic": True,
                            "face_status": "uncropped",
                            "detail_ok": True, "natural_appearance": True, "anatomy_ok": True, "text_free": True}]}
-chk("stale review badla + teesra fallback route chala",
+chk("stale review badla + Zhipu fallback route chala",
     rf.ensure_visual_reviews(job, bgs, song_lines, env=ENV,
                              opener=opener_third_route) is True
     and len(job["visual_reviews"]) == 4
     and job["visual_reviews"][0]["image_sha256"]
     == rf.photo_review_key(bgs[0])
-    and job["visual_reviews"][0]["route"] == "nvidia-llama-vision")
+    and job["visual_reviews"][0]["route"] == "zhipu-vision")
 
 # Partial: sirf line 0 bane, baaki marein -> partial bache,
 # dobara ensure sirf missing try kare (line 0 dobara nahi)

@@ -3341,12 +3341,19 @@ try:
     from vision_models import (ZHIPU_VISION_MODEL as _ZHIPU_VISION_MODEL,
                                gemini_review_models,
                                nvidia_review_models,
-                               active_vision_routes)
+                               active_vision_routes,
+                               CLOUDFLARE_VISION_MODEL_DEFAULT,
+                               cloudflare_vision_allow,
+                               cloudflare_vision_call_limit,
+                               cloudflare_vision_count,
+                               increment_cloudflare_vision_count)
 except ImportError:  # package-style import par bhi chale
     from pipeline.vision_models import (
         ZHIPU_VISION_MODEL as _ZHIPU_VISION_MODEL,
         gemini_review_models, nvidia_review_models,
-        active_vision_routes)
+        active_vision_routes, CLOUDFLARE_VISION_MODEL_DEFAULT,
+        cloudflare_vision_allow, cloudflare_vision_call_limit,
+        cloudflare_vision_count, increment_cloudflare_vision_count)
 _NVIDIA_VISION_MODEL = nvidia_review_models({})[0]
 # Global review lock (17 Dec Copilot finding 4): Zhipu concurrency
 # 1 hai aur baaki provider quota bhi — review ek samay par ek hi
@@ -3394,6 +3401,24 @@ def _vision_thumb(img):
     buf = io.BytesIO()
     thumb.save(buf, format="JPEG", quality=82)
     return review_key, base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def build_visual_proof(verdict, model, sha256):
+    """API fields ko system-proof object mein badlo.
+    Vision API sha256 return na kare, isliye input review key khud
+    image ke exact-pixel hash se banaya jata hai."""
+    if (not isinstance(verdict, dict)
+            or not isinstance(model, str) or not model.strip()
+            or not re.fullmatch(r"[a-fA-F0-9]{64}",
+                               str(sha256 or ""))):
+        raise ValueError("verified visual proof incomplete")
+    reason = str(verdict.get("reason") or "").strip()
+    return {
+        "verified": True,
+        "model": model.strip(),
+        "sha256": str(sha256).lower(),
+        "verdict": reason or "parsed vision verdict",
+    }
 
 
 def _parse_vision_verdict(text):
@@ -3600,6 +3625,54 @@ def _nvidia_review_one(img_b64, line, kind, env, opener, model=None):
 
 
 
+def _cloudflare_vision_review_one(img_b64, line, kind, env, opener,
+                                  model=None):
+    """Cloudflare llama vision fallback; FLUX neuron pool ke saath cap."""
+    account = env.get("CLOUDFLARE_ACCOUNT_ID")
+    token = env.get("CLOUDFLARE_API_TOKEN")
+    if (not isinstance(account, str) or not account.strip()
+            or not isinstance(token, str) or not token.strip()):
+        return None, "CLOUDFLARE_API_TOKEN/CLOUDFLARE_ACCOUNT_ID env mein nahi"
+    model = model or CLOUDFLARE_VISION_MODEL_DEFAULT
+    if model != CLOUDFLARE_VISION_MODEL_DEFAULT:
+        return None, "Cloudflare vision model whitelist mismatch"
+    url = (f"https://api.cloudflare.com/client/v4/accounts/"
+           f"{account.strip()}/ai/run/{model}")
+    payload = {
+        "messages": [
+            {"role": "system", "content": _vision_prompt("", kind)},
+            {"role": "user", "content": [
+                {"type": "image_url", "image_url":
+                 {"url": "data:image/jpeg;base64," + img_b64}},
+                {"type": "text", "text": _vision_prompt(line, kind)},
+            ]},
+        ],
+    }
+    def _req():
+        return urllib.request.Request(
+            url, data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json",
+                     "Authorization": "Bearer " + token.strip()},
+            method="POST")
+    try:
+        data = _vision_call(_req(), opener, timeout=15)
+        if isinstance(data, dict) and data.get("success") is False:
+            raise RuntimeError(str(data.get("errors") or "cloudflare fail")[:200])
+        result = data.get("result") if isinstance(data, dict) else None
+        content = None
+        if isinstance(result, dict):
+            content = result.get("response")
+        if not isinstance(content, str):
+            content = json.dumps(result, ensure_ascii=False) \
+                if result is not None else None
+    except Exception as exc:
+        return None, _vision_http_wajah("cloudflare-vision", exc)
+    verdict = _parse_vision_verdict(content)
+    if verdict is None:
+        return None, "cloudflare-vision verdict parse/validate fail"
+    return verdict, ""
+
+
 def _zhipu_review_one(img_b64, line, kind, env, opener, model=None):
     """Zhipu free vision backup (17 Dec 2026 Rishabh faisla).
 
@@ -3698,18 +3771,24 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
     _gemini_models = gemini_review_models(env)
     _nvidia_models = nvidia_review_models(env)
     _active_routes = set(active_vision_routes(env))
+    _cf_count = cloudflare_vision_count()
+    _cf_cap = cloudflare_vision_call_limit(env)
     _route_chain = (
         ("gemini", _gemini_review_one, _gemini_models[0]),
-        ("nvidia", _nvidia_review_one, _nvidia_models[0]),
-        ("nvidia-llama-vision", _nvidia_review_one,
-         _nvidia_models[1]),
-        ("gemini-lite", _gemini_review_one,
-         _gemini_models[1]),
-        ("zhipu-vision", _zhipu_review_one, None))
+        ("zhipu-vision", _zhipu_review_one, None),
+        ("cloudflare-vision", _cloudflare_vision_review_one,
+         CLOUDFLARE_VISION_MODEL_DEFAULT),
+        ("nvidia", _nvidia_review_one, _nvidia_models[0]))
     for route, fn, _model in _route_chain:
         if route not in _active_routes:
             wajahs.append(f"{route} preflight missing model — skipped")
             continue
+        if route == "cloudflare-vision":
+            if not cloudflare_vision_allow(_cf_count, _cf_cap):
+                wajahs.append(
+                    f"cloudflare-vision quota cap {_cf_count}/{_cf_cap} — skipped")
+                continue
+            _cf_count = increment_cloudflare_vision_count(env=env)
         if dead_routes is not None and route in dead_routes:
             wajahs.append(f"{route} pehle hi fail (quota/auth) — skip")
             continue

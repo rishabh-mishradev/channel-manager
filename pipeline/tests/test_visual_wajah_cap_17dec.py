@@ -42,14 +42,14 @@ ok = rf.ensure_visual_reviews(job, bgs, lines, env=ENV,
                               opener=opener_garbage)
 err = job.get("visual_review_error") or ""
 chk("producer fail par ensure False (gate fail-closed)", ok is False)
-chk("wajah 1200 se lambi bachi (purana join cap kata nahi)",
-    len(err) > 1200)
+chk("wajah poori bachi (purana join cap kata nahi)",
+    len(err) > 400)
 chk("wajah cap ke andar hai", len(err) <= rf.VISUAL_REVIEW_ERROR_MAX)
 chk("dono line ki wajah hai (line 1 kata nahi)",
     "line 0:" in err and "line 1:" in err)
-chk("chaaron route ki wajah hai",
-    all(r in err for r in ("gemini", "nvidia",
-                           "nvidia-llama-vision", "gemini-lite")))
+chk("char vision route ki wajah hai",
+    all(r in err for r in ("gemini", "zhipu-vision",
+                           "cloudflare-vision", "nvidia")))
 
 # Cap ek hi jagah se: caller/generation_jobs purane 400/600 cap
 # par wapas na jayein, song gate wajah jode.

@@ -12,7 +12,7 @@ GEMINI_REVIEW_MODEL_DEFAULT = "gemini-3.5-flash-lite"
 GEMINI_LITE_REVIEW_MODEL_DEFAULT = "gemini-3.8-flash"
 GEMINI_JUDGE_REVIEW_MODEL_DEFAULT = "gemini-4-hydrogen"
 GEMINI_DAILY_REVIEW_MODEL_DEFAULT = "gemini-3.5-flash-lite"
-CLOUDFLARE_VISION_MODEL_DEFAULT = "cloudflare-vision"
+CLOUDFLARE_VISION_MODEL_DEFAULT = "@cf/meta/llama-3.2-11b-vision-instruct"
 NVIDIA_VISION_MODEL_DEFAULT = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 NVIDIA_LLAMA_VISION_MODEL_DEFAULT = "nvidia/nemotron-nano-12b-v2-vl"
 # Zhipu sirf free vision backup; paid model env se bhi kabhi nahi
@@ -21,6 +21,9 @@ import json
 import os
 
 ZHIPU_VISION_MODEL = "glm-4.6v-flash"
+VISION_PREFLIGHT_TIMEOUT_SECONDS = 15
+VISION_CLOUDFLARE_DEFAULT_CAP = 25
+_CLOUDFLARE_VISION_COUNT = 0
 
 
 def _env_model(env, name, default):
@@ -71,14 +74,13 @@ def _load_preflight_results(preflight_results=None, env=None):
 
 
 def active_vision_routes(env=None, preflight_results=None):
-    """Preflight missing/mara model ko actual vision chain se hatao."""
+    """Muse 18 Dec order: Gemini -> Zhipu -> Cloudflare -> NVIDIA."""
     routes = [
         ("gemini", "gemini", gemini_review_models(env)[0]),
-        ("nvidia", "nvidia", nvidia_review_models(env)[0]),
-        ("nvidia-llama-vision", "nvidia",
-         nvidia_review_models(env)[1]),
-        ("gemini-lite", "gemini", gemini_review_models(env)[1]),
         ("zhipu-vision", "zhipu", ZHIPU_VISION_MODEL),
+        ("cloudflare-vision", "cloudflare",
+         CLOUDFLARE_VISION_MODEL_DEFAULT),
+        ("nvidia", "nvidia", nvidia_review_models(env)[0]),
     ]
     results = _load_preflight_results(preflight_results, env)
     missing = {
@@ -88,9 +90,85 @@ def active_vision_routes(env=None, preflight_results=None):
         if isinstance(row, dict)
         and str(row.get("status") or "").strip().lower() == "missing"
     }
+    alive = {
+        str(row.get("provider") or "").strip().lower()
+        for row in results
+        if isinstance(row, dict)
+        and str(row.get("status") or "").strip().lower() == "alive"
+    }
     active = []
     for route, provider, model in routes:
+        # Muse: Zhipu/Cloudflare are live-call tested; models-list
+        # missing is not a dead verdict for these routes.
+        if provider in ("zhipu", "cloudflare"):
+            if provider in alive or not preflight_results:
+                active.append(route)
+            continue
         if (provider, model) in missing:
             continue
         active.append(route)
     return active
+
+
+def vision_chain_names(env=None):
+    return [
+        gemini_review_models(env)[0],
+        ZHIPU_VISION_MODEL,
+        CLOUDFLARE_VISION_MODEL_DEFAULT,
+        nvidia_review_models(env)[0],
+    ]
+
+
+def cloudflare_vision_call_limit(env=None):
+    raw = env.get("VISION_CLOUDFLARE_MAX_CALLS") if isinstance(
+        env, dict) else None
+    if raw is None:
+        return VISION_CLOUDFLARE_DEFAULT_CAP
+    if isinstance(raw, bool):
+        return VISION_CLOUDFLARE_DEFAULT_CAP
+    try:
+        value = int(raw)
+        return value if value >= 0 else VISION_CLOUDFLARE_DEFAULT_CAP
+    except Exception:
+        return VISION_CLOUDFLARE_DEFAULT_CAP
+
+
+def cloudflare_vision_allow(current, cap):
+    if isinstance(current, bool) or not isinstance(current, int):
+        return False
+    if isinstance(cap, bool) or not isinstance(cap, int) or cap < 0:
+        return False
+    return current < cap
+
+
+def cloudflare_vision_count():
+    return _CLOUDFLARE_VISION_COUNT
+
+
+def increment_cloudflare_vision_count(status="called", env=None):
+    global _CLOUDFLARE_VISION_COUNT
+    _CLOUDFLARE_VISION_COUNT += 1
+    log_path = env.get("VISION_CLOUDFLARE_LOG") if isinstance(
+        env, dict) else None
+    if isinstance(log_path, str) and log_path.strip():
+        try:
+            import datetime
+            with open(log_path, "a", encoding="utf-8") as handle:
+                handle.write(
+                    json.dumps({
+                        "timestamp": datetime.datetime.now(
+                            datetime.timezone.utc).isoformat(),
+                        "route": "cloudflare-vision",
+                        "status": str(status),
+                        "vision_cloudflare_count":
+                            _CLOUDFLARE_VISION_COUNT,
+                    }, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
+    return _CLOUDFLARE_VISION_COUNT
+
+
+def reset_cloudflare_vision_count():
+    global _CLOUDFLARE_VISION_COUNT
+    _CLOUDFLARE_VISION_COUNT = 0
+    return 0

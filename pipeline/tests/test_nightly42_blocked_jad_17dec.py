@@ -34,8 +34,8 @@ for rel in ("pipeline/vision_models.py",
         "gemini-3.5-flash-lite" in src)
 rf_src = open(os.path.join(ROOT, "pipeline/vision_models.py"),
               encoding="utf-8").read()
-chk("lite route gemini-3.8-flash (alag quota pool)",
-    '"gemini-3.8-flash"' in rf_src)
+chk("judge route gemini-4-hydrogen taala rakhe",
+    "gemini-4-hydrogen" in rf_src)
 
 def noise_img(seed):
     r = random.Random(seed)
@@ -78,10 +78,11 @@ reviews2, wajah2 = rf.produce_visual_reviews_detailed(
     bgs, lines, "shayari", env=BOTH, opener=opener_all_404)
 chk("chaaron fail: reviews None (gate fail-closed)",
     reviews2 is None)
-chk("chaaron route ki wajah ek saath dikhi",
+chk("chaaron vision route ki wajah ek saath dikhi",
     "gemini HTTP 404" in wajah2
-    and "nvidia HTTP 404" in wajah2
-    and "gemini-lite" in wajah2)
+    and "zhipu-vision" in wajah2
+    and "cloudflare-vision" in wajah2
+    and "nvidia HTTP 404" in wajah2)
 chk("wajah 400 cap se badi hai phir bhi poori (dabna band)",
     len(wajah2) > 400)
 job = {"id": "reel-x", "channel": "snap", "kind": "shayari"}
