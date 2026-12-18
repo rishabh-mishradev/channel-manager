@@ -134,9 +134,13 @@ try:
 finally:
     model_preflight._get_json = _orig_get
 z = [r for r in out if r["provider"] == "zhipu"]
+# 18 Dec model-health: models-list row ke saath live-call row
+# bhi aata hai (har route parkha jata hai) — models-list wala
+# row ok hona chahiye, live row alag se verified field rakhta hai.
+z_list = [r for r in z if "verified" not in r]
 chk("preflight zhipu vision backup models-list ok",
-    len(z) == 1 and z[0]["model"] == "glm-4.6v-flash"
-    and z[0]["status"] == "ok"
+    len(z_list) == 1 and z_list[0]["model"] == "glm-4.6v-flash"
+    and z_list[0]["status"] == "ok"
     and _seen_url == ["https://api.z.ai/api/paas/v4/models"]
     and "cogview" not in json.dumps(out).lower())
 

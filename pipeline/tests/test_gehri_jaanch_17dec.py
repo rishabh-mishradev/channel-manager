@@ -168,9 +168,25 @@ class PreflightTest(unittest.TestCase):
         self.assertEqual(out[1]["status"], "missing")
 
     def test_bina_key_unverified_crash_nahi(self):
+        # 18 Dec model-health: bina key models-list unverified,
+        # live-call row dead + wajah; OpenRouter list public hai
+        # isliye ok/missing aa sakta hai. Koi route alive sabit
+        # nahi hona chahiye, crash bhi nahi.
         out = model_preflight.run({})
         self.assertTrue(out)
-        self.assertTrue(all(r["status"] == "unverified" for r in out))
+        for r in out:
+            if r["provider"] == "openrouter" and "verified" not in r:
+                self.assertIn(r["status"],
+                              ("unverified", "ok", "missing"), r)
+            elif "verified" in r:
+                self.assertEqual(r["status"], "dead", r)
+                self.assertIsNot(r.get("verified"), True, r)
+                self.assertTrue(r.get("wajah"), r)
+            elif r["provider"] == "groq" and \
+                    r["provider"] == "groq" and "http" in r:
+                self.assertEqual(r["status"], "dead", r)
+            else:
+                self.assertEqual(r["status"], "unverified", r)
 
 
 class DeadRouteTest(unittest.TestCase):

@@ -113,6 +113,9 @@ class TestNightlyWorkflowHardening(unittest.TestCase):
             "IG_TOKEN_RAMTECH", "IG_TOKEN_EDITING", "NVIDIA_API_KEY",
             "TELEGRAM_CHAT_ID", "TG_ARCHIVE_CHAT_ID", "HF_TOKEN",
             "OPENROUTER_API_KEY",
+            # 18 Dec: Pexels wire hua (key_health jad) aur IG
+            # token umar jaanch ke liye META_TOKEN_ISSUED_AT.
+            "PEXELS_API_KEY", "META_TOKEN_ISSUED_AT",
         }
         self.assertEqual(found, expected)
         # 17 Dec Rishabh faisla: HF Spaces backup Kaggle fail par

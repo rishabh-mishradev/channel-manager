@@ -183,8 +183,9 @@ class ThirdRunRootFixTests(unittest.TestCase):
         }
         jobs = [
             dict(reviewable, channel="snap", kind="reel"),
-            dict(reviewable, channel="editing", kind="reel",
-                 photo_proof=[]),
+            # 18 Dec gate: editing real-photo proof + visual
+            # review lazmi hai, isliye proof rakha hai.
+            dict(reviewable, channel="editing", kind="reel"),
             dict(reviewable, channel="ramtech", kind="reel",
                  photo_proof=[]),
             dict(reviewable, channel="snap", kind="reel",
@@ -204,6 +205,15 @@ class ThirdRunRootFixTests(unittest.TestCase):
         verdict = nightly_run.gate_verdict(summary, event="workflow_dispatch")
         self.assertEqual(verdict["exit_code"], 1, verdict)
         self.assertIn("song video package", verdict["wajah"])
+
+        # Editing bina real-photo proof gate pass nahi hoga.
+        no_proof = [dict(j) for j in jobs]
+        no_proof[1]["photo_proof"] = []
+        summary["generation_jobs"] = no_proof
+        verdict = nightly_run.gate_verdict(summary, event="workflow_dispatch")
+        self.assertEqual(verdict["exit_code"], 1, verdict)
+        self.assertIn("editing short missing verified real-photo proof",
+                      verdict["wajah"])
 
     def test_hindi_song_payload_uses_singing_pronunciation(self):
         import song_factory
