@@ -250,6 +250,8 @@ class VisionRouteAddendumTests(unittest.TestCase):
         self.assertEqual(names, [
             "gemini-3.5-flash-lite",
             "glm-4.6v-flash",
+            "stepfun-ai/step-5-preview",
+            "z-ai/glm-5.3-flash",
             "nvidia/nemotron-3.5-super-vl-120b-a12b",
             "nvidia/nemotron-3.5-super-vl:free",
             "google/gemma-4-31b-it:free",

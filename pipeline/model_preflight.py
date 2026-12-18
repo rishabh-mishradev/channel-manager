@@ -158,7 +158,10 @@ def live_probe_result(provider, model, env, opener=None):
               "status=dead wajah=total live-call cap reached",
               flush=True)
         return None
-    route_key = str(provider).lower()
+    # Cap per model-route hai, provider par nahi: Step-5 probe
+    # retry mein cap kha le toh GLM/Nemotron probe rukna nahi
+    # chahiye (18 Dec best-first chain).
+    route_key = str(provider).lower() + ":" + str(model)
     route_calls = int(_LIVE_ROUTE_COUNTS.get(route_key, 0))
     if route_calls >= VISION_LIVE_MAX_PER_ROUTE:
         print(f"vision-preflight live-call-budget route={provider} "
@@ -422,6 +425,7 @@ def live_probe_result(provider, model, env, opener=None):
         # (key jis platform ki hai wahi chalega) — cap ke andar.
         _zhipu_tried_second = [False]
         _cf_agree_tried = [False]
+        _nv_no_optional_tried = [False]
         for attempt in range(3):
             start = time.time()
             try:
@@ -474,6 +478,25 @@ def live_probe_result(provider, model, env, opener=None):
                     flush=True)
                 if code in (402, 404, 410, 401, 403):
                     mark_route_error(provider, model, code)
+                # NVIDIA: chat_template_kwargs har model par
+                # nahi chalta (Step-5/GLM 400 de sakte hain) --
+                # ek retry bina optional field ke, reel_factory
+                # jaisa hi. Sirf 400 par, cap ke andar.
+                if (provider == "nvidia" and code == 400
+                        and not _nv_no_optional_tried[0]):
+                    _nv_no_optional_tried[0] = True
+                    try:
+                        _payload = json.loads(
+                            req.data.decode("utf-8"))
+                        _payload.pop("chat_template_kwargs", None)
+                        req = urllib.request.Request(
+                            req.full_url,
+                            data=json.dumps(_payload).encode(),
+                            headers=dict(req.header_items()),
+                            method="POST")
+                        continue
+                    except Exception:
+                        pass
                 # Cloudflare Meta license: 403 agreement/5016 par
                 # ek baar {"prompt":"agree"} phir asal call dobara.
                 if (provider == "cloudflare" and code == 403
@@ -625,6 +648,8 @@ def run(env=None):
         ("gemini", gemini_review_models(env)[0]),
         ("zhipu", ZHIPU_VISION_MODEL),
         ("nvidia", nvidia_review_models(env)[0]),
+        ("nvidia", nvidia_review_models(env)[1]),
+        ("nvidia", nvidia_review_models(env)[2]),
         ("openrouter", OPENROUTER_VISION_MODELS[0]),
         ("openrouter", OPENROUTER_VISION_MODELS[1]),
         ("cloudflare", CLOUDFLARE_VISION_MODEL_DEFAULT),

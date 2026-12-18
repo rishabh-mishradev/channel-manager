@@ -3898,6 +3898,8 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
         ("gemini", _gemini_review_one, _gemini_models[0]),
         ("zhipu-vision", _zhipu_review_one, None),
         ("nvidia", _nvidia_review_one, _nvidia_models[0]),
+        ("nvidia-glm", _nvidia_review_one, _nvidia_models[1]),
+        ("nvidia-nemotron", _nvidia_review_one, _nvidia_models[2]),
         ("openrouter-nemotron", _openrouter_review_one,
          OPENROUTER_VISION_MODELS[0]),
         ("openrouter-gemma", _openrouter_review_one,
@@ -3955,7 +3957,7 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
                     dead_routes.update(("gemini", "gemini-lite"))
                 elif route.startswith("nvidia"):
                     dead_routes.update(
-                        ("nvidia", "nvidia-llama-vision"))
+                        ("nvidia", "nvidia-glm", "nvidia-nemotron"))
                 elif route.startswith("zhipu"):
                     # Auth fail = key hi galat; baaki lineon par
                     # bekaar retry kabhi nahi (concurrency 1 bhi).
@@ -3966,7 +3968,7 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
                 dead_routes.add(route)
                 if route.startswith("nvidia"):
                     dead_routes.update(
-                        ("nvidia", "nvidia-llama-vision"))
+                        ("nvidia", "nvidia-glm", "nvidia-nemotron"))
                 elif route.startswith("gemini"):
                     dead_routes.update(("gemini", "gemini-lite"))
             elif "env mein nahi" in wajah:

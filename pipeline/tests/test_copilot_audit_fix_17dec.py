@@ -261,7 +261,8 @@ class TestModelSingleSource(unittest.TestCase):
                "NVIDIA_LLAMA_VISION_MODEL": "nv/b"}
         self.assertEqual(vm.gemini_review_models(env),
                          ("gemini-x", "gemini-y"))
-        self.assertEqual(vm.nvidia_review_models(env), ("nv/a", "nv/b"))
+        self.assertEqual(vm.nvidia_review_models(env),
+                         ("nv/a", "z-ai/glm-5.3-flash", "nv/b"))
         self.assertEqual(vm.gemini_review_models({}),
                          ("gemini-3.5-flash-lite", "gemini-3.8-flash"))
         self.assertEqual(vm.ZHIPU_VISION_MODEL, "glm-4.6v-flash")

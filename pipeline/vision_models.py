@@ -13,8 +13,22 @@ GEMINI_LITE_REVIEW_MODEL_DEFAULT = "gemini-3.8-flash"
 GEMINI_JUDGE_REVIEW_MODEL_DEFAULT = "gemini-4-hydrogen"
 GEMINI_DAILY_REVIEW_MODEL_DEFAULT = "gemini-3.5-flash-lite"
 CLOUDFLARE_VISION_MODEL_DEFAULT = "@cf/meta/llama-3.2-11b-vision-instruct"
-NVIDIA_VISION_MODEL_DEFAULT = "nvidia/nemotron-3.5-super-vl-120b-a12b"
-NVIDIA_LLAMA_VISION_MODEL_DEFAULT = NVIDIA_VISION_MODEL_DEFAULT
+# 18 Dec 2026 Rishabh aadesh: jo best vision model available ho
+# wahi use mein. NVIDIA catalogue (build.nvidia.com, free
+# endpoint) se exact ID: Step-5 Preview ~600B/27B active sabse
+# bada, phir GLM-5.3-Flash 320B/18B active 1M context, phir
+# Nemotron 3.5 Super VL backup. Ek mare toh dusra zinda rahe.
+NVIDIA_VISION_MODELS_DEFAULT = (
+    "stepfun-ai/step-5-preview",
+    "z-ai/glm-5.3-flash",
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",
+)
+NVIDIA_VISION_ROUTES = ("nvidia", "nvidia-glm", "nvidia-nemotron")
+NVIDIA_VISION_MODEL_DEFAULT = NVIDIA_VISION_MODELS_DEFAULT[0]
+NVIDIA_SECOND_VISION_MODEL_DEFAULT = NVIDIA_VISION_MODELS_DEFAULT[1]
+NVIDIA_NEMOTRON_VISION_MODEL_DEFAULT = NVIDIA_VISION_MODELS_DEFAULT[2]
+# Purana naam sirf compat ke liye; asal teesra route Nemotron hai.
+NVIDIA_LLAMA_VISION_MODEL_DEFAULT = NVIDIA_NEMOTRON_VISION_MODEL_DEFAULT
 # Zhipu sirf free vision backup; paid model env se bhi kabhi nahi
 # (balance $0, no-card niyam) — naam yahan band hai.
 import json
@@ -60,12 +74,19 @@ def gemini_review_models(env=None):
 
 
 def nvidia_review_models(env=None):
-    """(nemotron, dusra) — dusra default wahi zinda model hai;
-    mara llama naam 18 Dec hata diya gaya."""
+    """(best, dusra, nemotron-backup) -- 18 Dec best-first kram.
+    Env override: NVIDIA_VISION_MODEL pehla, NVIDIA_SECOND_
+    VISION_MODEL dusra, NVIDIA_NEMOTRON_VISION_MODEL teesra;
+    purana NVIDIA_LLAMA_VISION_MODEL teesre ka legacy override."""
+    third = _env_model(env, "NVIDIA_NEMOTRON_VISION_MODEL", None)
+    if third is None:
+        third = _env_model(env, "NVIDIA_LLAMA_VISION_MODEL",
+                           NVIDIA_NEMOTRON_VISION_MODEL_DEFAULT)
     return (_env_model(env, "NVIDIA_VISION_MODEL",
                        NVIDIA_VISION_MODEL_DEFAULT),
-            _env_model(env, "NVIDIA_LLAMA_VISION_MODEL",
-                       NVIDIA_LLAMA_VISION_MODEL_DEFAULT))
+            _env_model(env, "NVIDIA_SECOND_VISION_MODEL",
+                       NVIDIA_SECOND_VISION_MODEL_DEFAULT),
+            third)
 
 
 def _load_preflight_results(preflight_results=None, env=None):
@@ -97,6 +118,8 @@ def active_vision_routes(env=None, preflight_results=None):
         ("gemini", "gemini", gemini_review_models(env)[0]),
         ("zhipu-vision", "zhipu", ZHIPU_VISION_MODEL),
         ("nvidia", "nvidia", nvidia_review_models(env)[0]),
+        ("nvidia-glm", "nvidia", nvidia_review_models(env)[1]),
+        ("nvidia-nemotron", "nvidia", nvidia_review_models(env)[2]),
         ("openrouter-nemotron", "openrouter",
          OPENROUTER_VISION_MODELS[0]),
         ("openrouter-gemma", "openrouter",
@@ -118,7 +141,17 @@ def active_vision_routes(env=None, preflight_results=None):
         if isinstance(row, dict)
         and str(row.get("status") or "").strip().lower() == "alive"
     }
+    alive_exact = {
+        (str(row.get("provider") or "").strip().lower(),
+         str(row.get("model") or "").strip())
+        for row in results
+        if isinstance(row, dict)
+        and str(row.get("status") or "").strip().lower() == "alive"
+    }
     if alive:
+        for route, provider, model in routes:
+            if (provider, model) in alive_exact:
+                return [route]
         for route, provider, model in routes:
             if provider in alive:
                 return [route]
@@ -141,7 +174,7 @@ def vision_chain_names(env=None):
     return [
         gemini_review_models(env)[0],
         ZHIPU_VISION_MODEL,
-        nvidia_review_models(env)[0],
+        *nvidia_review_models(env),
         OPENROUTER_VISION_MODELS[0],
         OPENROUTER_VISION_MODELS[1],
         CLOUDFLARE_VISION_MODEL_DEFAULT,

@@ -56,7 +56,7 @@ def opener_429_then_nvidia(req, timeout):
                 b'{"error": {"message": "quota exceeded"}}'))
     assert "integrate.api.nvidia.com" in req.full_url
     body = json.loads(req.data.decode())
-    assert body["model"] == "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    assert body["model"] == "stepfun-ai/step-5-preview"
     assert body["messages"][0]["content"][0]["image_url"]["url"] \
         .startswith("data:image/jpeg;base64,")
     return nvidia_resp({**GOOD, "image_sha256": "f" * 64})
