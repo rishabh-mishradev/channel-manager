@@ -378,5 +378,152 @@
     "Real wedding/party footage intake needed; templates and lyric families are generatable now",
     "Character consistency gate for animation families",
     "Duration/BPM analyser needed for exact beat sync"
-  ]
+  ],
+  "updated_18dec2026": "own reels 3x + related 100 reels 3x ke baad method update",
+  "common_method": {
+    "method_not_copy": "JSON mein tareeka hai, exact copy nahi. Script, photo, gaana, shabd har reel mein naye/unique honge. Sirf look, clarity, hook banane ka tareeka, transition ka tareeka, pacing aur quality level reference jaisa rakho.",
+    "watching_proof": {
+      "own_reels": "har reel 3 baar dekhi",
+      "related_reels_per_channel": 100,
+      "related_each": "3 baar dekhi",
+      "non_playing": "jo reel chali nahi woh chhod di, guess nahi kiya",
+      "unknowns": "exact font name, source resolution, exact transition duration, music ke neeche SFX jahan screen par nahi dikha wahan unknown rakha"
+    },
+    "render_specs": {
+      "canvas": "1080x1920",
+      "fps": 30,
+      "safe_zone": "upar 220px aur neeche 340px mein zaroori text nahi, caption/UI wahan aata hai",
+      "export": "H.264 MP4, audio AAC, loudness lagbhag -14 LUFS",
+      "text_rule": "ek frame par ek hi main text, 3-7 shabd, mute par bhi samajh aaye",
+      "loop_rule": "aakhri frame pehle frame se jud sake ya sawaal adhura chhode taaki dobara chale"
+    },
+    "no_repeat_engine": {
+      "fingerprint_fields": [
+        "family",
+        "hook_formula",
+        "visual_motif",
+        "palette",
+        "font_style",
+        "transition_set",
+        "audio_type",
+        "cta_type",
+        "caption_opening_word"
+      ],
+      "cooldown_reels": 60,
+      "rule": "ek effect/motif/hook-formula 60 reel se pehle repeat nahi; fingerprint ka koi bhi bada hissa pichli 60 mein mila toh combination badlo",
+      "novelty_gate": "nayi reel ka script/photo/gaana pichli reels se alag ho, sirf rang badal kar same reel nahi chalegi"
+    },
+    "analytics_loop": {
+      "after_24h": [
+        "views",
+        "average watch time",
+        "shares",
+        "saves",
+        "comments",
+        "profile visits",
+        "follows"
+      ],
+      "hook_judgement": "pehle 3 second mein rukna = watch time aur shares se parkho, sirf likes se nahi",
+      "improve": "jo family 3 baar lagatar kamzor, use 30 din band; jo chale uska tareeka naye topic par, copy nahi",
+      "weekly": "hafte mein ek baar top 3 aur bottom 3 ka kaaran likho, agle hafte ke combination usi se badlo"
+    },
+    "system_steps": [
+      "1 topic/problem chuno jo channel niche mein ho",
+      "2 family chuno jo cooldown mein na ho",
+      "3 hook formula se pehli line banao",
+      "4 scene-by-scene script timing ke saath",
+      "5 photo/video prompt se naye visuals banao, real photo quality gate",
+      "6 awaaz/gaana banao ya chuno, shabd saaf sunai dein",
+      "7 text font/colour/jagah/shabd-timing lagao",
+      "8 transition beat ya shabd par lagao",
+      "9 caption pehli line hook, phir CTA, phir hashtags",
+      "10 render karke khud dekho: kaala frame, freeze, kata gaana, galat shabd ho toh reject",
+      "11 Approval mein Rishabh ki haan ke bina post nahi"
+    ]
+  },
+  "evidence": {
+    "own_supplied": 28,
+    "own_played": 26,
+    "own_not_played": [
+      "DfR82Mph3OJ profile unavailable",
+      "De9hYrzyciC age-restricted login"
+    ],
+    "related_watched_3x": 100,
+    "highs": [
+      "Hanuman illustration 956.1K likes/2.5K comments",
+      "eye motif 917K/2K",
+      "Barsaat illustration 525.4K/329",
+      "Nazar Lagi 299.4K/278",
+      "faceless couple 256.3K/221"
+    ],
+    "lows": [
+      "sideways wedding bina hook text 17-169 likes",
+      "AI animation bina text hook 109 likes"
+    ]
+  },
+  "families": [
+    {
+      "name": "lyric_illustration",
+      "tareeka": "ek surreal motif (aankh, aaina, titli, chaand) + gaane ki line shabd-shabd staggered serif mein, slow zoom/dissolve",
+      "hook": "pehle frame mein motif close-up + pehli lyric line",
+      "palette": [
+        "teal-gold-cream",
+        "purple-indigo-cream",
+        "warm orange-cream",
+        "red-cream"
+      ],
+      "font": "elegant serif, ek shabd alag rang mein",
+      "transition": [
+        "dissolve 0.4-0.8s",
+        "slow zoom",
+        "blur fade"
+      ],
+      "audio": "romantic gaana 70-95 BPM feel, cut lyric phrase par"
+    },
+    {
+      "name": "devotional_emotion",
+      "tareeka": "bhagwan/bhakti emotion + haath ki likhai jaisa lyric text, tyohar/mausam timing",
+      "hook": "rote bacche ko sambhalta roop jaisa emotional frame",
+      "font": "yellow handwritten",
+      "cta": "comment mein jaikara apne aap aata hai, zabardasti nahi"
+    },
+    {
+      "name": "faceless_couple",
+      "tareeka": "chehra nahi dikhna, jagah aur pose kahani bole, staggered lyric",
+      "cta": "tag your person"
+    },
+    {
+      "name": "wedding_cinematic",
+      "tareeka": "sideways chalega par naam/hook text zaroor, warna likes double digit",
+      "hook": "rotate-phone card ya villain entry ya mehendi haath close-up",
+      "galti": "bina text sirf achhi footage = kamzor"
+    },
+    {
+      "name": "template_funnel",
+      "tareeka": "template dikhao, comment keyword/QR/DM se template do",
+      "cta": "comment TEMPLATE / Code, QR neeche-left",
+      "sach": "likes kam, comments hazaron - funnel hi product hai"
+    },
+    {
+      "name": "party_recap",
+      "tareeka": "B&W se colour, neon, beat cut 120+ BPM, group energy pehla frame"
+    },
+    {
+      "name": "photo_collage",
+      "tareeka": "cutout/stacked photo, comment-template CTA, saal/mausam template"
+    }
+  ],
+  "effect_bank_axes": {
+    "motif": 20,
+    "palette": 12,
+    "font_style": 10,
+    "transition": 12,
+    "layout": 8,
+    "audio_mood": 8,
+    "hook_formula": 12,
+    "cta": 6,
+    "note": "20x12x10x12x8x8x12x6 = 13,271,040 combinations, 1000 se kahin zyada; cooldown 60 ke saath har reel alag"
+  },
+  "prompt_template": "Vertical 9:16 {style} illustration, {motif} close-up pehle frame mein, {palette} palette, {font} lyric text shabd-shabd gaane ke saath, slow zoom, {transition} phrase ke ant par, saaf grain, real clarity, koi watermark nahi, chehra kata nahi",
+  "caption_tareeka": "pehli line ek emotional line ya sawaal, dusri line tag/keyword CTA, phir 5-8 niche hashtags"
 }

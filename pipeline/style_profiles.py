@@ -67,5 +67,68 @@ def pick_template(channel, week_key, slot, topic="",
                 "style_fingerprint": fingerprint,
                 "style_no_repeat": profile.get("no_repeat_rules") or {},
                 "style_profile_channel": profile.get("channel"),
-                "style_profile_reels": len(profile.get("reels") or [])}
+                "style_profile_reels": len(profile.get("reels") or []),
+                **style_detail(channel, week_key, slot, topic)}
     return None
+
+
+def _effect_signature(channel, profile, week_key, slot, topic):
+    """effect_bank_axes se deterministic signature; cooldown ke liye.
+
+    Har axis ka index hash se chuna jata hai taaki combination
+    (lakhon mein) har hafta/slot/topic par alag bane, repeat
+    signature ledger se pakda jaye.
+    """
+    axes = profile.get("effect_bank_axes") or {}
+    parts = []
+    for name in sorted(axes):
+        count = axes[name]
+        if name == "note" or not isinstance(count, int) or count <= 0:
+            continue
+        raw = "|".join([str(channel), name, str(week_key),
+                        str(slot), str(topic or "")])
+        idx = int(hashlib.sha256(raw.encode()).hexdigest()[:8], 16)
+        parts.append(f"{name}:{idx % count}")
+    return "|".join(parts)
+
+
+def style_detail(channel, week_key, slot, topic=""):
+    """Naye detail JSON (18 Dec) ka generation detail.
+
+    families ghumti hain, prompt_template/caption_tareeka/
+    render_specs job ke saath jate hain taaki script/photo/
+    caption banane wala inhe asal mein istemal kare.
+    """
+    profile = load_profile(channel)
+    if not profile:
+        return {}
+    families = [f for f in profile.get("families") or []
+                if isinstance(f, dict) and f.get("name")]
+    detail = {}
+    if families:
+        start = _rotation(week_key, slot + 3, len(families))
+        fam = families[start]
+        detail["style_family"] = fam.get("name")
+        detail["style_family_tareeka"] = str(
+            fam.get("tareeka") or "")[:600]
+        for key in ("hook", "cta", "font", "audio", "palette",
+                    "transition", "script", "sach", "galti"):
+            if fam.get(key):
+                detail[f"style_family_{key}"] = fam[key]
+    if profile.get("prompt_template"):
+        detail["style_prompt_template"] = str(
+            profile["prompt_template"])[:600]
+    if profile.get("caption_tareeka"):
+        detail["style_caption_tareeka"] = str(
+            profile["caption_tareeka"])[:300]
+    method = profile.get("common_method") or {}
+    if method.get("render_specs"):
+        detail["style_render_specs"] = method["render_specs"]
+    if method.get("method_not_copy"):
+        detail["style_method_not_copy"] = str(
+            method["method_not_copy"])[:400]
+    sig = _effect_signature(channel, profile, week_key, slot, topic)
+    if sig:
+        detail["style_effect_signature"] = sig
+        detail["style_effect_cooldown"] = 60
+    return detail

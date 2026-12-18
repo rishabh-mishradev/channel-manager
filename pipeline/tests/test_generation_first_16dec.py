@@ -33,21 +33,21 @@ def week_plan():
 class TestWeeklySeedTopic(unittest.TestCase):
     def test_quota_cadence_16dec(self):
         self.assertEqual(weekly_queue._WEEKLY_TARGETS["editing"],
-                         {"reels": 6})
+                         {"reels": 6, "photo_post": 2})
         self.assertEqual(weekly_queue._WEEKLY_TARGETS["ramtech"],
-                         {"reels": 6})
+                         {"reels": 6, "photo_post": 2})
         self.assertEqual(weekly_queue._WEEKLY_TARGETS["snap"],
-                         {"shayari": 3, "comedy": 3, "song_master": 1})
+                         {"shayari": 3, "comedy": 3, "song_master": 1, "photo_post": 2})
 
     def test_seed_has_real_rotating_topic(self):
         plan = week_plan()
-        # Snap 6 short + 1 song long, baaki 6+6 = 19 job
-        self.assertEqual(len(plan), 19)
+        # 19 video job + 6 photo_post = 25
+        self.assertEqual(len(plan), 25)
         for job in plan:
             self.assertTrue(job["topic"].strip(), job["id"])
             self.assertNotIn("SEED PENDING", job["topic"])
         editing_topics = [j["topic"] for j in plan
-                          if j["channel"] == "editing"]
+                          if j["channel"] == "editing" and j["kind"] == "reels"]
         self.assertEqual(len(set(editing_topics)), 6)
 
 
@@ -69,7 +69,8 @@ class TestCadenceDays16Dec(unittest.TestCase):
         self.assertEqual(song[0]["scheduled_weekday"], 5)  # Shanivaar
         for ch in ("editing", "ramtech"):
             days = sorted(j["scheduled_weekday"] for j in plan
-                          if j["channel"] == ch)
+                          if j["channel"] == ch
+                          and j["kind"] == "reels")
             self.assertEqual(days, [0, 1, 2, 3, 4, 5], ch)  # Sun rest
 
 

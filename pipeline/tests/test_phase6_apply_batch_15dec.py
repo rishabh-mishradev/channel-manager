@@ -40,13 +40,15 @@ class Batch11(unittest.TestCase):
         mon = datetime.datetime(2026, 12, 14, 4, 0,
                                 tzinfo=datetime.timezone.utc)
         plan = wq.compute_weekly_plan({}, env, mon)
-        self.assertEqual(len(plan), 3)
+        # Somvaar: 3 reel + RamTech post (18 Dec post cadence)
+        self.assertEqual(len(plan), 4)
         st = {"posts": [], "generation_jobs": []}
         for day in range(14, 21):
             now = datetime.datetime(2026, 12, day, 4, 0,
                                     tzinfo=datetime.timezone.utc)
             wq.apply_weekly_plan(st, env, now)
-        self.assertEqual(len(st["posts"]), 19)
+        # 19 video + 6 photo_post (har channel hafte 2)
+        self.assertEqual(len(st["posts"]), 25)
         from collections import Counter
         c = Counter((j["channel"], j["kind"]) for j in st["posts"])
         self.assertEqual(c[("snap", "shayari")], 3)
@@ -54,14 +56,17 @@ class Batch11(unittest.TestCase):
         self.assertEqual(c[("snap", "song_master")], 1)
         self.assertEqual(c[("editing", "reels")], 6)
         self.assertEqual(c[("ramtech", "reels")], 6)
+        self.assertEqual(c[("snap", "photo_post")], 2)
+        self.assertEqual(c[("editing", "photo_post")], 2)
+        self.assertEqual(c[("ramtech", "photo_post")], 2)
         song = [j for j in st["posts"] if j["kind"] == "song_master"][0]
         self.assertEqual(song["generation_status"], "WAITING_FOR_LYRICS")
         self.assertEqual(song["derivatives"],
                          ["song_teaser_ig", "song_long_yt"])
         st2 = {"posts": [], "generation_jobs": []}
-        self.assertEqual(wq.apply_weekly_plan(st2, env, mon), 3)
+        self.assertEqual(wq.apply_weekly_plan(st2, env, mon), 4)
         self.assertEqual(wq.apply_weekly_plan(st2, env, mon), 0)
-        self.assertEqual(len(st2["posts"]), 3)
+        self.assertEqual(len(st2["posts"]), 4)
 
     def test_waiting_skip_guard_runner_zero(self):
         item = {"id": "snap-song_master-x-0", "channel": "snap",
@@ -170,8 +175,8 @@ class Batch11(unittest.TestCase):
                                "NIGHTLY_REPORT_ENABLED": "true"},
                           pack={"posts": []}, client=c2, runners=fake,
                           out_dir=d, summary_path=os.path.join(d, "s2.json"))
-            # Din-wise: aaj ke slot hi (Ravivaar 1, baaki din 3)
-            self.assertIn(out2["weekly_queue_applied"], (1, 3))
+            # Din-wise + post cadence: Ravi 1, baaki 3 reel + post din 4
+            self.assertIn(out2["weekly_queue_applied"], (1, 3, 4))
             self.assertIn("phase6_report", out2)
             # pehle upsert mein hi seeded posts persist hue
             self.assertEqual(len(c2.upserts[0]["posts"]),

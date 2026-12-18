@@ -462,6 +462,8 @@ def map_job(job):
         k = kind_raw.strip().lower()
         if k in _LONG_KINDS:
             kind = "long_song"
+        elif k in ("photo_post", "photo-post"):
+            kind = "photo_post"
         elif k in _SHORT_KINDS and k not in _LONG_KINDS:
             kind = "short"
         # else remains None

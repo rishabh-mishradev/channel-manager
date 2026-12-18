@@ -41,7 +41,7 @@ class TestFrameWalaRotation(unittest.TestCase):
                     "potter_flash", "cpl_glass_bangles",
                     "aperture_old_delhi", "kite_silhouette"):
             self.assertIn(pkg, ids)
-        editing = [j for j in _plan() if j["channel"] == "editing"]
+        editing = [j for j in _plan() if j["channel"] == "editing" and j["kind"] == "reels"]
         self.assertEqual(len(editing), 6)
         self.assertEqual(len({j["format"] for j in editing}), 6)
         self.assertEqual(len({j["topic"] for j in editing}), 6)
@@ -51,7 +51,7 @@ class TestFrameWalaRotation(unittest.TestCase):
 
 class TestRamTechRotation(unittest.TestCase):
     def test_occupation_service_problem_distinct(self):
-        ram = [j for j in _plan() if j["channel"] == "ramtech"]
+        ram = [j for j in _plan() if j["channel"] == "ramtech" and j["kind"] == "reels"]
         self.assertEqual(len(ram), 6)
         self.assertEqual(len({j["occupation"] for j in ram}), 6)
         for j in ram:
@@ -62,7 +62,7 @@ class TestRamTechRotation(unittest.TestCase):
             self.assertEqual(j["visual_source"], "concept_demo")
 
     def test_gate_concept_demo_label_passes(self):
-        ram = [j for j in _plan() if j["channel"] == "ramtech"][0]
+        ram = [j for j in _plan() if j["channel"] == "ramtech" and j["kind"] == "reels"][0]
         g = ramtech_p0.gate(ram)
         self.assertTrue(g["ok"], g)
         self.assertEqual(g["status"], "concept_demo")

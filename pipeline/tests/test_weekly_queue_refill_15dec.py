@@ -29,12 +29,12 @@ def manual(iid, status="done", when="2026-12-14"):
 class WeeklyQueueRefillTests(unittest.TestCase):
     def seeded(self):
         state = {"posts": [], "generation_jobs": []}
-        self.assertEqual(w.apply_weekly_plan(state, ENV, NOW), 3)
+        self.assertEqual(w.apply_weekly_plan(state, ENV, NOW), 4)
         return state
 
     def test_seed_din_wise_3(self):
         # Hafta bhar ke 20 ek saath nahi, sirf Somvaar ke 3
-        self.assertEqual(len(self.seeded()["posts"]), 3)
+        self.assertEqual(len(self.seeded()["posts"]), 4)
 
     def test_idempotent(self):
         state = self.seeded()
@@ -76,17 +76,17 @@ class WeeklyQueueRefillTests(unittest.TestCase):
         state = {"posts": [manual("snap-shayari-2026-W51-0"), manual("m2")],
                  "generation_jobs": []}
         self.assertEqual(shayari_plan(state), [])
-        self.assertEqual(w.apply_weekly_plan(state, ENV, NOW), 2)
+        self.assertEqual(w.apply_weekly_plan(state, ENV, NOW), 3)
 
     def test_manual_count(self):
         state = {"posts": [manual("a"), manual("b")], "generation_jobs": []}
-        self.assertEqual(len(w.compute_weekly_plan(state, ENV, NOW)), 2)
+        self.assertEqual(len(w.compute_weekly_plan(state, ENV, NOW)), 3)
         self.assertEqual(len(shayari_plan(state)), 0)
 
     def test_unhashable_id_no_crash_not_counted(self):
         state = {"posts": [manual(["x"])],
                  "generation_jobs": [{"id": {"a": 1}}]}
-        self.assertEqual(w.apply_weekly_plan(state, ENV, NOW), 3)
+        self.assertEqual(w.apply_weekly_plan(state, ENV, NOW), 4)
 
     def test_int_id_dedupe_and_none_id_ignored(self):
         # Hardened (batch22): bina valid id wala item existing nahi gina
@@ -131,7 +131,7 @@ class WeeklyQueueRefillTests(unittest.TestCase):
 
     def test_plan_ids_unique(self):
         plan = w.compute_weekly_plan({"posts": []}, ENV, NOW)
-        self.assertEqual(len({j["id"] for j in plan}), 3)
+        self.assertEqual(len({j["id"] for j in plan}), 4)
 
     def test_targets_shape(self):
         plan = w.compute_weekly_plan({"posts": []}, ENV, NOW)
@@ -142,7 +142,8 @@ class WeeklyQueueRefillTests(unittest.TestCase):
         # Somvaar ka din-wise hisaab, hafta bhar ka nahi
         self.assertEqual(kinds, {("snap", "shayari"): 1,
                                  ("editing", "reels"): 1,
-                                 ("ramtech", "reels"): 1})
+                                 ("ramtech", "reels"): 1,
+                                 ("ramtech", "photo_post"): 1})
 
 
 if __name__ == "__main__":

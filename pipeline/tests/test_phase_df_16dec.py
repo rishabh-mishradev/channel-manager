@@ -9,8 +9,9 @@ import phase_df
 
 # Phase D: weekly aakar asal target se (snap 8, editing 6, ramtech 6)
 plan = phase_df.channel_production_plan({}, seed_prefix="t-d")
-assert plan["counts"] == {"snap": 7, "editing": 6, "ramtech": 6}, plan["counts"]
-assert plan["total"] == 19 and plan["publishing_permission"] is False
+# 18 Dec post cadence: har channel hafte 2 photo_post jud gaye
+assert plan["counts"] == {"snap": 9, "editing": 8, "ramtech": 8}, plan["counts"]
+assert plan["total"] == 25 and plan["publishing_permission"] is False
 assert plan["posting"]["enabled_default"] is False
 assert plan["posting"]["not_before"] == "2026-12-17"
 for item in plan["items"]:
@@ -23,9 +24,9 @@ assert all(i["concept_only"] and i["privacy_gate"]["status"] == "hold"
            for i in ram), ram
 # deterministic + idempotent apply
 state = {}
-assert phase_df.apply_production_plan(state, seed_prefix="t-d") == 19
+assert phase_df.apply_production_plan(state, seed_prefix="t-d") == 25
 assert phase_df.apply_production_plan(state, seed_prefix="t-d") == 0
-assert len(state["posts"]) == 19
+assert len(state["posts"]) == 25
 # galat count fail-closed
 for bad in ({"snap": -1}, {"snap": True}, {"snap": 999}):
     try:

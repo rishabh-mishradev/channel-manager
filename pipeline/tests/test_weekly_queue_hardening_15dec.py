@@ -42,7 +42,8 @@ class WeeklyQueueHardeningTests(unittest.TestCase):
                     kinds.get((j["channel"], j["kind"]), 0) + 1
             self.assertEqual(kinds, {("snap", "shayari"): 1,
                                      ("editing", "reels"): 1,
-                                     ("ramtech", "reels"): 1})
+                                     ("ramtech", "reels"): 1,
+                                 ("ramtech", "photo_post"): 1})
             sat = datetime.datetime(2026, 12, 19, 10, 0,
                                     tzinfo=datetime.timezone.utc)
             song = [j for j in w.compute_weekly_plan(
@@ -124,8 +125,8 @@ class WeeklyQueueHardeningTests(unittest.TestCase):
         inner = {"posts": []}
         state = MappingProxyType(inner)
         # Cannot assign to MappingProxyType, but posts list exists -> append works
-        self.assertEqual(w.apply_weekly_plan(state, ENV, NOW), 3)
-        self.assertEqual(len(inner["posts"]), 3)
+        self.assertEqual(w.apply_weekly_plan(state, ENV, NOW), 4)
+        self.assertEqual(len(inner["posts"]), 4)
         # Immutable without posts -> return 0
         state2 = MappingProxyType({})
         self.assertEqual(w.apply_weekly_plan(state2, ENV, NOW), 0)

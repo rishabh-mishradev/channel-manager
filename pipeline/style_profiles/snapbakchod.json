@@ -283,5 +283,136 @@
     "1000 relatable capacity via relation x situation x reversal x format combinations with fingerprint gate",
     "Cadence: shayari every 2 days, relatable comedy other days, 1 long song/week",
     "Filter-rant correction (18 Dec 2026 recheck): teeno own Shorts par sirf 3/2/3 likes, 0/0/1 comments, views screen par nahi dikhe. Purani badi-likes wali 'AI-dard romantic se zyada chala' seekh GALAT thi, hata di gayi. Topic ranking sirf owner analytics (views, retention, shares) se hogi, andaze se nahi."
-  ]
+  ],
+  "updated_18dec2026": "own reels 3x + related 100 reels 3x ke baad method update",
+  "common_method": {
+    "method_not_copy": "JSON mein tareeka hai, exact copy nahi. Script, photo, gaana, shabd har reel mein naye/unique honge. Sirf look, clarity, hook banane ka tareeka, transition ka tareeka, pacing aur quality level reference jaisa rakho.",
+    "watching_proof": {
+      "own_reels": "har reel 3 baar dekhi",
+      "related_reels_per_channel": 100,
+      "related_each": "3 baar dekhi",
+      "non_playing": "jo reel chali nahi woh chhod di, guess nahi kiya",
+      "unknowns": "exact font name, source resolution, exact transition duration, music ke neeche SFX jahan screen par nahi dikha wahan unknown rakha"
+    },
+    "render_specs": {
+      "canvas": "1080x1920",
+      "fps": 30,
+      "safe_zone": "upar 220px aur neeche 340px mein zaroori text nahi, caption/UI wahan aata hai",
+      "export": "H.264 MP4, audio AAC, loudness lagbhag -14 LUFS",
+      "text_rule": "ek frame par ek hi main text, 3-7 shabd, mute par bhi samajh aaye",
+      "loop_rule": "aakhri frame pehle frame se jud sake ya sawaal adhura chhode taaki dobara chale"
+    },
+    "no_repeat_engine": {
+      "fingerprint_fields": [
+        "family",
+        "hook_formula",
+        "visual_motif",
+        "palette",
+        "font_style",
+        "transition_set",
+        "audio_type",
+        "cta_type",
+        "caption_opening_word"
+      ],
+      "cooldown_reels": 60,
+      "rule": "ek effect/motif/hook-formula 60 reel se pehle repeat nahi; fingerprint ka koi bhi bada hissa pichli 60 mein mila toh combination badlo",
+      "novelty_gate": "nayi reel ka script/photo/gaana pichli reels se alag ho, sirf rang badal kar same reel nahi chalegi"
+    },
+    "analytics_loop": {
+      "after_24h": [
+        "views",
+        "average watch time",
+        "shares",
+        "saves",
+        "comments",
+        "profile visits",
+        "follows"
+      ],
+      "hook_judgement": "pehle 3 second mein rukna = watch time aur shares se parkho, sirf likes se nahi",
+      "improve": "jo family 3 baar lagatar kamzor, use 30 din band; jo chale uska tareeka naye topic par, copy nahi",
+      "weekly": "hafte mein ek baar top 3 aur bottom 3 ka kaaran likho, agle hafte ke combination usi se badlo"
+    },
+    "system_steps": [
+      "1 topic/problem chuno jo channel niche mein ho",
+      "2 family chuno jo cooldown mein na ho",
+      "3 hook formula se pehli line banao",
+      "4 scene-by-scene script timing ke saath",
+      "5 photo/video prompt se naye visuals banao, real photo quality gate",
+      "6 awaaz/gaana banao ya chuno, shabd saaf sunai dein",
+      "7 text font/colour/jagah/shabd-timing lagao",
+      "8 transition beat ya shabd par lagao",
+      "9 caption pehli line hook, phir CTA, phir hashtags",
+      "10 render karke khud dekho: kaala frame, freeze, kata gaana, galat shabd ho toh reject",
+      "11 Approval mein Rishabh ki haan ke bina post nahi"
+    ]
+  },
+  "evidence": {
+    "own_relatable": 14,
+    "own_shayari": 2,
+    "own_shorts": 3,
+    "related_watched_3x": 100,
+    "highs": [
+      "powercut nostalgia 5.4M likes/9.4K comments",
+      "eye contact auto 1.7M/4.2K",
+      "stumper ball 1M/2.7K",
+      "SHE jealousy question 689.2K/1.4K",
+      "Barsaat yaad 630.8K/1.7K",
+      "school pen-pass 482.9K/997"
+    ],
+    "lows": [
+      "generic angry mom 372 likes",
+      "object montage bina kahani 173 likes",
+      "preachy dikhawa 1 comment"
+    ],
+    "own_shorts_sach": "2-3 likes hi the, pehle galat number bola gaya tha, sudhaar diya"
+  },
+  "cadence": "shayari har 2 din, beech din relatable comedy, hafte 1 long gaana YouTube (lyrics Rishabh), gaane ka short sirf Instagram",
+  "families": [
+    {
+      "name": "shared_memory_nostalgia",
+      "tareeka": "sabki yaad wala ek pal (powercut terrace, stumper ball, school pen pass) + white pill mein yaad ka naam + Part 2/tag CTA",
+      "hook": "pill pehle frame mein yaad naam de",
+      "audio": "Woh Din jaisi nostalgia dhun",
+      "galti": "sirf cheezon ki list bina scene = flop"
+    },
+    {
+      "name": "eye_contact_longing",
+      "tareeka": "aankh close-up ya random eye contact + ek shabd caption (Khair/Kaash/Yaad/Bohot)",
+      "font": "chhota safed/kaala text ya bold condensed lyric"
+    },
+    {
+      "name": "one_reversal_comedy",
+      "tareeka": "situation upar pill mein, ek ulta punchline, tag/question CTA",
+      "script": "0-3s situation, 3-8s reversal, aakhri frame tag sawaal"
+    },
+    {
+      "name": "talking_object",
+      "tareeka": "doodh ka bartan/cockroach jaisi ghar ki cheez bole, bina bhasha ke bhi samajh aaye"
+    },
+    {
+      "name": "shayari_mushaira",
+      "tareeka": "asal mushaira stage, Devanagari subtitle strip, dheere sher, audience reaction cut, caption mein sabse mazboot line",
+      "voice": "script padhne jaisi nahi, mehfil wali delivery, ek line shabd-shabd"
+    },
+    {
+      "name": "filter_rant_own",
+      "tareeka": "Rishabh camera par, Snapchat filter badi aankhein + do pink bow, upar Hindi caption, tez ek-take rant, title hi hook"
+    },
+    {
+      "name": "song_long",
+      "tareeka": "lyrics Rishabh ke, per-line real photo, autotune/instrument sunai de, crackling nahi, anime nahi"
+    }
+  ],
+  "effect_bank_axes": {
+    "situation": 50,
+    "relation": 20,
+    "reversal_type": 15,
+    "visual_style": 8,
+    "pill_style": 8,
+    "audio_type": 8,
+    "cta": 6,
+    "note": "50x20x15x8x8x8x6 = 18,432,000 combinations"
+  },
+  "prompt_template": "2D cartoon Indian {jagah}, {character} consistent chehra har scene mein, {situation}, upar white pill mein hook line, ek reversal punchline, bade expression, saaf rang, 9:16",
+  "caption_tareeka": "ek shabd ya punchline pehle, tag sawaal dusra, keyword wale hashtags baad mein"
 }

@@ -211,5 +211,129 @@
     "Demos are for site visitors, do not repost demo videos; generate unique problem-solution reels",
     "Every strong reel: single-word comment keyword CTA tied to free check/prompt/files/consultation, DM second step",
     "6 reels/week; occupation rotation with fingerprint cooldown"
-  ]
+  ],
+  "updated_18dec2026": "own reels 3x + related 100 reels 3x ke baad method update",
+  "common_method": {
+    "method_not_copy": "JSON mein tareeka hai, exact copy nahi. Script, photo, gaana, shabd har reel mein naye/unique honge. Sirf look, clarity, hook banane ka tareeka, transition ka tareeka, pacing aur quality level reference jaisa rakho.",
+    "watching_proof": {
+      "own_reels": "har reel 3 baar dekhi",
+      "related_reels_per_channel": 100,
+      "related_each": "3 baar dekhi",
+      "non_playing": "jo reel chali nahi woh chhod di, guess nahi kiya",
+      "unknowns": "exact font name, source resolution, exact transition duration, music ke neeche SFX jahan screen par nahi dikha wahan unknown rakha"
+    },
+    "render_specs": {
+      "canvas": "1080x1920",
+      "fps": 30,
+      "safe_zone": "upar 220px aur neeche 340px mein zaroori text nahi, caption/UI wahan aata hai",
+      "export": "H.264 MP4, audio AAC, loudness lagbhag -14 LUFS",
+      "text_rule": "ek frame par ek hi main text, 3-7 shabd, mute par bhi samajh aaye",
+      "loop_rule": "aakhri frame pehle frame se jud sake ya sawaal adhura chhode taaki dobara chale"
+    },
+    "no_repeat_engine": {
+      "fingerprint_fields": [
+        "family",
+        "hook_formula",
+        "visual_motif",
+        "palette",
+        "font_style",
+        "transition_set",
+        "audio_type",
+        "cta_type",
+        "caption_opening_word"
+      ],
+      "cooldown_reels": 60,
+      "rule": "ek effect/motif/hook-formula 60 reel se pehle repeat nahi; fingerprint ka koi bhi bada hissa pichli 60 mein mila toh combination badlo",
+      "novelty_gate": "nayi reel ka script/photo/gaana pichli reels se alag ho, sirf rang badal kar same reel nahi chalegi"
+    },
+    "analytics_loop": {
+      "after_24h": [
+        "views",
+        "average watch time",
+        "shares",
+        "saves",
+        "comments",
+        "profile visits",
+        "follows"
+      ],
+      "hook_judgement": "pehle 3 second mein rukna = watch time aur shares se parkho, sirf likes se nahi",
+      "improve": "jo family 3 baar lagatar kamzor, use 30 din band; jo chale uska tareeka naye topic par, copy nahi",
+      "weekly": "hafte mein ek baar top 3 aur bottom 3 ka kaaran likho, agle hafte ke combination usi se badlo"
+    },
+    "system_steps": [
+      "1 topic/problem chuno jo channel niche mein ho",
+      "2 family chuno jo cooldown mein na ho",
+      "3 hook formula se pehli line banao",
+      "4 scene-by-scene script timing ke saath",
+      "5 photo/video prompt se naye visuals banao, real photo quality gate",
+      "6 awaaz/gaana banao ya chuno, shabd saaf sunai dein",
+      "7 text font/colour/jagah/shabd-timing lagao",
+      "8 transition beat ya shabd par lagao",
+      "9 caption pehli line hook, phir CTA, phir hashtags",
+      "10 render karke khud dekho: kaala frame, freeze, kata gaana, galat shabd ho toh reject",
+      "11 Approval mein Rishabh ki haan ke bina post nahi"
+    ]
+  },
+  "evidence": {
+    "own_watched_3x": 14,
+    "related_watched_3x": 100,
+    "highs": [
+      "PORTFOLIO keyword 64.2K likes/61.1K comments",
+      "website keyword 3K/615",
+      "PROMPT 70.4K/14.9K",
+      "Curd 25.5K/8.4K",
+      "school AUTO 8.4K comments"
+    ],
+    "lows": [
+      "link-in-bio generic DM bina keyword",
+      "mascot/culture post 3-50 likes",
+      "portfolio bina dard/keyword 22-23 likes"
+    ],
+    "sach": "demo site ke 6-7 demo baar-baar nahi, nayi problem nayi video; members program site par nahi hai, reel mein daava jhooth hoga"
+  },
+  "families": [
+    {
+      "name": "pain_kinetic_text",
+      "tareeka": "kaale par kinetic text, dard pehli line mein, ek shabd comment keyword",
+      "hook": "PATA NAHI / QUOTE / WEBSITE jaisa keyword free check se juda"
+    },
+    {
+      "name": "price_truth",
+      "tareeka": "15,000 vs 1.5 lakh jaisa daam contrast + checklist kya maango paisa dene se pehle",
+      "cta": "share us dost ko jiska kaam ban raha hai"
+    },
+    {
+      "name": "automation_pain_stack",
+      "tareeka": "roz ke kaam gin kar automation dikhao, SYNC/AUTO keyword"
+    },
+    {
+      "name": "niche_build_proof",
+      "tareeka": "ek occupation, uski ek problem, bana hua system dikhao, concept ho toh saaf label"
+    },
+    {
+      "name": "template_lead_magnet",
+      "tareeka": "do line contrast (Resume shortlist, Portfolio hired) + exact template/guide keyword",
+      "sach": "keyword comments likes ke barabar aa sakte hain, ye lead machine hai"
+    },
+    {
+      "name": "founder_talking_head",
+      "tareeka": "asal chehra, only-big-brands jaisa sawaal, DEMO keyword, collab"
+    },
+    {
+      "name": "free_tools_listicle",
+      "tareeka": "number wali free tools list, ek hairaan karne wali cheez, save CTA"
+    }
+  ],
+  "effect_bank_axes": {
+    "occupation": 30,
+    "problem": 40,
+    "hook_formula": 15,
+    "visual_grammar": 8,
+    "palette": 8,
+    "cta_keyword_type": 8,
+    "proof_type": 6,
+    "note": "30x40x15x8x8x8x6 = 55,296,000 combinations"
+  },
+  "prompt_template": "9:16 {visual_grammar}, pehle 3 second mein {occupation} ka dard bade Hindi shabdon mein, phir system ka asal demo/mockup label ke saath, aakhir mein ek shabd comment keyword bada sa, saaf text mute par samajh aaye",
+  "caption_tareeka": "pehli line dard ya daam, dusri line keyword CTA, phir niche hashtags, SEO shabd caption mein"
 }
