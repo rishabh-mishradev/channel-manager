@@ -2278,6 +2278,28 @@ def _maybe_requeue_blocked(item, now=None):
     return True
 
 
+def _fill_job_destinations(item):
+    """Channel/kind se destination khud bharo; legacy Test reel
+    destination khaali/chori ki copy queue mein na atke."""
+    if not isinstance(item, dict):
+        return
+    channel = str(item.get("channel") or "").strip().lower()
+    kind = str(item.get("reel_kind") or item.get("generation_kind")
+               or item.get("kind") or "").strip().lower()
+    if kind in ("photo_post", "photo-post"):
+        item["destinations"] = ["instagram"]
+        item["platform"] = "instagram"
+        return
+    if channel not in ("snap", "editing", "ramtech"):
+        return
+    if kind in ("song", "song_reel", "song_master", "gaana"):
+        item["destinations"] = ["youtube", "instagram"]
+        item["platform"] = "both"
+    else:
+        item["destinations"] = ["youtube", "instagram"]
+        item["platform"] = "both"
+
+
 def find_queued_jobs(state):
     """Queued kaam uthao: pehle generation_jobs (canonical), phir woh
     post jiska job nahi hai. Post + uska job dono queued hon toh kaam
@@ -2293,6 +2315,7 @@ def find_queued_jobs(state):
              if isinstance(p, dict) and _job_id(p.get("id"))}
     queued_post_ids, seen_ids, seen_post_ids = set(), set(), set()
     for job in state["generation_jobs"]:
+        _fill_job_destinations(job)
         if job.get("generation_status") == "running":
             _handle_stale_running(job)
         _maybe_requeue_blocked(job)
@@ -2348,6 +2371,7 @@ def find_queued_jobs(state):
     for post in state.get("posts") or []:
         if not isinstance(post, dict):
             continue
+        _fill_job_destinations(post)
         if post.get("generation_status") == "running":
             _handle_stale_running(post)
         _maybe_requeue_blocked(post)

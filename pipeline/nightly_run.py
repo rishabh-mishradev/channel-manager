@@ -741,6 +741,34 @@ def ensure_reel_job(state, env, force=False):
         return None
     if not isinstance(state, dict):
         return {"seeded": False, "id": "", "wajah": "invalid state"}
+    # Fourth-run proof bundle needs all three shorts. Seed all three
+    # regardless of the old single ENSURE_REEL_CHANNEL selector, while
+    # preserving that selector for manual one-channel test dispatch.
+    _proof = str(_env_get(env, "GENERATION_PROOF_BUNDLE") or "").strip().lower() in (
+        "true", "1", "yes")
+    if _proof:
+        ids = []
+        seeded_any = False
+        for _channel in ("snap", "editing", "ramtech"):
+            _one_env = dict(env)
+            _one_env["GENERATION_PROOF_BUNDLE"] = "false"
+            _one_env["ENSURE_REEL_CHANNEL"] = _channel
+            _one = ensure_reel_job(state, _one_env, force=force)
+            if isinstance(_one, dict):
+                if _one.get("seeded") is True:
+                    seeded_any = True
+                if _one.get("id"):
+                    ids.append(str(_one["id"]))
+        return {
+            "seeded": seeded_any,
+            "id": ids[0] if len(ids) == 1 else "",
+            "ids": ids,
+            "seeded_channels": [
+                str(p.get("channel")) for p in (state.get("posts") or [])
+                if isinstance(p, dict)
+                and str(p.get("id") or "") in ids
+            ],
+        }
     # Batch27: manual seed channel chuna ja sakta hai (FrameWala/
     # RamTech saboot bhi); default snap = purana vyavhaar. Galat
     # channel fail-closed, snap fallback kabhi nahi.
@@ -1112,6 +1140,40 @@ def gate_verdict(summary, event="schedule"):
                     return False
             return True
 
+        def _verified_visual_review_proof(job, photo_proof):
+            reviews = job.get("visual_reviews")
+            if not isinstance(reviews, list) or len(reviews) != len(photo_proof):
+                return False
+            by_line = {}
+            for review in reviews:
+                if not isinstance(review, dict):
+                    return False
+                line_id = review.get("line_id")
+                if (isinstance(line_id, bool)
+                        or not isinstance(line_id, int)
+                        or line_id < 0
+                        or line_id in by_line):
+                    return False
+                by_line[line_id] = review
+            for index in range(len(photo_proof)):
+                review = by_line.get(index)
+                if not isinstance(review, dict):
+                    return False
+                if not re.fullmatch(
+                        r"[a-fA-F0-9]{64}",
+                        str(review.get("image_sha256") or "")):
+                    return False
+                if (review.get("subject_match") is not True
+                        or review.get("photorealistic") is not True
+                        or review.get("detail_ok") is not True
+                        or review.get("natural_appearance") is not True
+                        or review.get("anatomy_ok") is not True
+                        or review.get("text_free") is not True
+                        or review.get("face_status") not in
+                        ("not_present", "uncropped")):
+                    return False
+            return True
+
         def _reviewable(job):
             return (job.get("package_ready") is True
                     and job.get("remote_verified") is True
@@ -1139,6 +1201,12 @@ def gate_verdict(summary, event="schedule"):
                     and not _verified_photo_proof(reel)):
                 missing.append(
                     "Snap short missing verified per-line photo proof")
+                continue
+            if (channel == "snap"
+                    and not _verified_visual_review_proof(
+                        reel, reel.get("photo_proof"))):
+                missing.append(
+                    "Snap short missing verified visual review")
 
         songs = [j for j in done if _is_song_job(j)]
         song = next((j for j in songs if _reviewable(j)), None)
@@ -1156,6 +1224,9 @@ def gate_verdict(summary, event="schedule"):
                     missing.append("song " + name + " missing verified upload")
             if not _verified_photo_proof(song):
                 missing.append("song missing verified per-line photo proof")
+            elif not _verified_visual_review_proof(
+                    song, song.get("photo_proof")):
+                missing.append("song missing verified visual review")
         if missing:
             return {"exit_code": 1, "verdict": "fail",
                     "wajah": "proof bundle incomplete: " + "; ".join(missing),
@@ -1507,9 +1578,13 @@ def run(env=None, pack=None, client=None, runners=None,
             for j in jobs if isinstance(j, dict)):
         summary["test_reel_seed"] = ensure_reel_job(state, env, force=True)
         try:
+            _proof_limit = 4 if (
+                str(_env_get(env, "GENERATION_PROOF_BUNDLE")
+                    or "").strip().lower() in ("true", "1", "yes")
+            ) else 1
             extra = generation_jobs.run_queued_jobs(
                 state, out_dir, env=env, runners=runners,
-                uploader=uploader, limit=1,
+                uploader=uploader, limit=_proof_limit,
                 on_status=lambda st: client.upsert(st))
             if not isinstance(extra, list):
                 extra = []

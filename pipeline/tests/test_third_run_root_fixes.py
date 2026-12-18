@@ -168,6 +168,17 @@ class ThirdRunRootFixTests(unittest.TestCase):
                 "model": "flux-2-klein-4b", "sha256": "a" * 64,
                 "prompt_sha256": "b" * 64,
             }],
+            "visual_reviews": [{
+                "line_id": 0,
+                "image_sha256": "c" * 64,
+                "subject_match": True,
+                "photorealistic": True,
+                "detail_ok": True,
+                "face_status": "uncropped",
+                "natural_appearance": True,
+                "anatomy_ok": True,
+                "text_free": True,
+            }],
         }
         jobs = [
             dict(reviewable, channel="snap", kind="reel"),

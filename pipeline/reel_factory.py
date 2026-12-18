@@ -3340,11 +3340,13 @@ _NVIDIA_MODEL_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 try:
     from vision_models import (ZHIPU_VISION_MODEL as _ZHIPU_VISION_MODEL,
                                gemini_review_models,
-                               nvidia_review_models)
+                               nvidia_review_models,
+                               active_vision_routes)
 except ImportError:  # package-style import par bhi chale
     from pipeline.vision_models import (
         ZHIPU_VISION_MODEL as _ZHIPU_VISION_MODEL,
-        gemini_review_models, nvidia_review_models)
+        gemini_review_models, nvidia_review_models,
+        active_vision_routes)
 _NVIDIA_VISION_MODEL = nvidia_review_models({})[0]
 # Global review lock (17 Dec Copilot finding 4): Zhipu concurrency
 # 1 hai aur baaki provider quota bhi — review ek samay par ek hi
@@ -3695,14 +3697,19 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
     # Zhipu free vision glm-4.6v-flash (17 Dec backup, aakhri).
     _gemini_models = gemini_review_models(env)
     _nvidia_models = nvidia_review_models(env)
-    for route, fn, _model in (
-            ("gemini", _gemini_review_one, _gemini_models[0]),
-            ("nvidia", _nvidia_review_one, _nvidia_models[0]),
-            ("nvidia-llama-vision", _nvidia_review_one,
-             _nvidia_models[1]),
-            ("gemini-lite", _gemini_review_one,
-             _gemini_models[1]),
-            ("zhipu-vision", _zhipu_review_one, None)):
+    _active_routes = set(active_vision_routes(env))
+    _route_chain = (
+        ("gemini", _gemini_review_one, _gemini_models[0]),
+        ("nvidia", _nvidia_review_one, _nvidia_models[0]),
+        ("nvidia-llama-vision", _nvidia_review_one,
+         _nvidia_models[1]),
+        ("gemini-lite", _gemini_review_one,
+         _gemini_models[1]),
+        ("zhipu-vision", _zhipu_review_one, None))
+    for route, fn, _model in _route_chain:
+        if route not in _active_routes:
+            wajahs.append(f"{route} preflight missing model — skipped")
+            continue
         if dead_routes is not None and route in dead_routes:
             wajahs.append(f"{route} pehle hi fail (quota/auth) — skip")
             continue
