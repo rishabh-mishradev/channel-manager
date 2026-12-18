@@ -4,6 +4,9 @@ import hashlib
 import os
 import sys
 import unittest
+import json
+import socket
+import urllib.error
 from unittest.mock import patch
 
 from PIL import Image
@@ -24,6 +27,37 @@ def _tiny_photo_b64():
 
 
 class VisionRouteAddendumTests(unittest.TestCase):
+    def test_timeout_first_retry_second_alive(self):
+        calls = {"n": 0}
+        payload = json.dumps({
+            "choices": [{"message": {"content":
+                '{"subject_match":true,"photorealistic":true}'
+            }}]
+        }).encode("utf-8")
+        def opener(req, timeout):
+            calls["n"] += 1
+            self.assertEqual(timeout, 60)
+            if calls["n"] == 1:
+                raise socket.timeout("slow route")
+            return payload
+        result = model_preflight.live_probe_result(
+            "nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b",
+            {"NVIDIA_API_KEY": "test"}, opener=opener)
+        self.assertEqual(calls["n"], 2)
+        self.assertEqual(result["status"], "alive")
+
+    def test_both_timeouts_dead(self):
+        calls = {"n": 0}
+        def opener(req, timeout):
+            calls["n"] += 1
+            self.assertEqual(timeout, 60)
+            raise TimeoutError("timeout")
+        result = model_preflight.live_probe_result(
+            "nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b",
+            {"NVIDIA_API_KEY": "test"}, opener=opener)
+        self.assertEqual(calls["n"], 2)
+        self.assertIsNone(result)
+
     def test_dead_model_filter(self):
         routes = vision_models.active_vision_routes({})
         joined = "|".join(routes)
@@ -82,6 +116,37 @@ class VisionRouteAddendumTests(unittest.TestCase):
                 "GEMINI_API_KEY": "test",
             }, opener=opener)
         self.assertIsNone(result)
+
+    def test_http_500_then_200_retries(self):
+        calls = {"n": 0}
+        payload = json.dumps({
+            "choices": [{"message": {"content":
+                '{"subject_match":true,"photorealistic":true}'
+            }}]
+        }).encode("utf-8")
+        class Http500(Exception):
+            code = 500
+        def opener(*args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise Http500("server")
+            return payload
+        result = model_preflight.live_probe_result(
+            "gemini", "gemini-3.5-flash-lite",
+            {"GEMINI_API_KEY": "test"}, opener=opener)
+        self.assertEqual(calls["n"], 2)
+        self.assertEqual(result["status"], "alive")
+
+    def test_workflow_preflight_timeout_allows_live_retry_window(self):
+        workflow_path = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)),
+            "..", ".github", "workflows", "nightly.yml")
+        with open(workflow_path, encoding="utf-8") as handle:
+            workflow = handle.read()
+        marker = workflow.find(
+            "- name: Preflight — model health-check")
+        block = workflow[marker:marker + 500]
+        self.assertIn("timeout-minutes: 10", block)
 
     def test_muse_chain_order(self):
         names = vision_models.vision_chain_names({})

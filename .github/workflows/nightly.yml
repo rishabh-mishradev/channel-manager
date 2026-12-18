@@ -137,7 +137,7 @@ jobs:
       # fail hua). Muse 18 Dec live-call proof: koi alive vision
       # route na ho toh exact FATAL VISION_ROUTE_DEAD par run roke.
       - name: Preflight — model health-check (mara model pehle)
-        timeout-minutes: 3
+        timeout-minutes: 10
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}

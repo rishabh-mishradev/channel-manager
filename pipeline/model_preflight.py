@@ -10,6 +10,7 @@ apne fallback se chalti hai. Secret value kabhi print nahi hoti.
 import json
 import os
 import hashlib
+import socket
 import urllib.error
 import urllib.request
 import base64
@@ -31,6 +32,7 @@ except ImportError:  # package-style import par bhi chale
                                         CLOUDFLARE_VISION_MODEL_DEFAULT)
 
 TIMEOUT = 10
+VISION_LIVE_TIMEOUT = 60
 
 
 def extract_names(provider, payload):
@@ -158,15 +160,26 @@ def live_probe_result(provider, model, env, opener=None):
         else:
             return None
 
-        def _call():
-            if opener is not None:
-                value = opener(req, timeout=15)
-            else:
-                value = urllib.request.urlopen(req, timeout=15)
+        def _is_timeout(exc):
+            return isinstance(exc, (
+                TimeoutError, socket.timeout, urllib.error.URLError
+            )) and (
+                isinstance(exc, socket.timeout)
+                or isinstance(exc, TimeoutError)
+                or "timed out" in str(getattr(exc, "reason", exc)).lower()
+                or "timeout" in str(exc).lower()
+            )
+
+        def _call_once():
+            value = opener(req, timeout=VISION_LIVE_TIMEOUT) \
+                if opener is not None else \
+                urllib.request.urlopen(req, timeout=VISION_LIVE_TIMEOUT)
             if hasattr(value, "getcode"):
                 code = value.getcode()
                 if code != 200:
-                    return None
+                    raise urllib.error.HTTPError(
+                        req.full_url, code, "HTTP non-200", {},
+                        io.BytesIO(b"{}"))
                 raw = value.read()
             elif isinstance(value, (dict, bytes, bytearray)):
                 raw = value if isinstance(value, (bytes, bytearray)) \
@@ -175,46 +188,37 @@ def live_probe_result(provider, model, env, opener=None):
                 raw = value
             payload = json.loads(raw.decode("utf-8") if isinstance(
                 raw, bytes) else str(raw))
+            if not isinstance(payload, dict):
+                return None
+            text = json.dumps(payload, ensure_ascii=False)
+            if not re.search(r"subject_match|photorealistic|verdict",
+                             text, re.IGNORECASE):
+                return None
             return payload
 
-        payload = _call()
-        if not isinstance(payload, dict):
-            return None
-        text = json.dumps(payload, ensure_ascii=False)
-        if not re.search(r"subject_match|photorealistic|verdict", text,
-                         re.IGNORECASE):
-            return None
-        sha = hashlib.sha256(base64.b64decode(photo)).hexdigest()
-        return {"provider": provider, "model": model,
-                "status": "alive", "http": 200,
-                "verified": True, "sha256": sha,
-                "verdict": "parseable live vision verdict"}
-    except Exception as exc:
-        code = getattr(exc, "code", None)
-        if code in (429, 500, 502, 503, 504):
+        retryable_codes = (429, 500, 502, 503, 504)
+        last_exc = None
+        for attempt in range(2):
             try:
-                if opener is not None:
-                    payload = opener(req, timeout=15)
-                else:
-                    payload = urllib.request.urlopen(req, timeout=15)
-                if hasattr(payload, "read"):
-                    raw = payload.read()
-                    payload = json.loads(raw.decode("utf-8"))
-                elif isinstance(payload, (bytes, bytearray)):
-                    payload = json.loads(payload.decode("utf-8"))
-                if isinstance(payload, dict):
-                    text = json.dumps(payload, ensure_ascii=False)
-                    if re.search(r"subject_match|photorealistic|verdict",
-                                 text, re.IGNORECASE):
-                        return {
-                            "provider": provider, "model": model,
+                payload = _call_once()
+                if payload is not None:
+                    sha = hashlib.sha256(
+                        base64.b64decode(photo)).hexdigest()
+                    return {"provider": provider, "model": model,
                             "status": "alive", "http": 200,
-                            "verified": True,
-                            "sha256": hashlib.sha256(
-                                base64.b64decode(photo)).hexdigest(),
-                            "verdict": "parseable live vision verdict"}
-            except Exception:
-                pass
+                            "verified": True, "sha256": sha,
+                            "verdict":
+                                "parseable live vision verdict"}
+                return None
+            except Exception as exc:
+                last_exc = exc
+                code = getattr(exc, "code", None)
+                if attempt == 0 and (
+                        _is_timeout(exc) or code in retryable_codes):
+                    continue
+                return None
+        return None
+    except Exception:
         return None
 
 
