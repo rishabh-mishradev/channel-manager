@@ -35,6 +35,10 @@ except ImportError:  # package-style import par bhi chale
 TIMEOUT = 10
 VISION_LIVE_TIMEOUT = 60
 VISION_LIVE_PHOTO_SIDE = 32
+VISION_LIVE_MAX_CALLS = 20
+VISION_LIVE_MAX_PER_ROUTE = 3
+_LIVE_CALL_COUNT = 0
+_LIVE_ROUTE_COUNTS = {}
 
 
 def _scrub_main(value):
@@ -44,6 +48,13 @@ def _scrub_main(value):
         r"(?i)(?:api[_-]?key|authorization|token|secret|password)"
         r"[\s=:]+[^,\s;]+",
         "[REDACTED]", text)
+
+
+def reset_live_call_budget():
+    global _LIVE_CALL_COUNT, _LIVE_ROUTE_COUNTS
+    _LIVE_CALL_COUNT = 0
+    _LIVE_ROUTE_COUNTS = {}
+    return 0
 
 
 def extract_names(provider, payload):
@@ -112,6 +123,20 @@ def live_probe_result(provider, model, env, opener=None):
     import re
     import json
     photo = _tiny_photo_b64()
+    global _LIVE_CALL_COUNT, _LIVE_ROUTE_COUNTS
+    if _LIVE_CALL_COUNT >= VISION_LIVE_MAX_CALLS:
+        print("vision-preflight live-call-budget: 20/20 "
+              "status=dead wajah=total live-call cap reached",
+              flush=True)
+        return None
+    route_key = str(provider).lower()
+    route_calls = int(_LIVE_ROUTE_COUNTS.get(route_key, 0))
+    if route_calls >= VISION_LIVE_MAX_PER_ROUTE:
+        print(f"vision-preflight live-call-budget route={provider} "
+              f"model={model} status=dead "
+              "wajah=per-route live-call cap reached",
+              flush=True)
+        return None
     prompt = ("Return a strict JSON object for this 1x1 photo: "
               "{\"subject_match\":true,\"photorealistic\":true,"
               "\"detail_ok\":true,\"natural_appearance\":true,"
@@ -251,6 +276,18 @@ def live_probe_result(provider, model, env, opener=None):
             return json.dumps(payload, ensure_ascii=False)
 
         def _call_once():
+            global _LIVE_CALL_COUNT, _LIVE_ROUTE_COUNTS
+            _LIVE_CALL_COUNT += 1
+            _LIVE_ROUTE_COUNTS[route_key] = (
+                int(_LIVE_ROUTE_COUNTS.get(route_key, 0)) + 1)
+            if _LIVE_CALL_COUNT > VISION_LIVE_MAX_CALLS:
+                print("vision-preflight live-call-budget: "
+                      f"{_LIVE_CALL_COUNT}/{VISION_LIVE_MAX_CALLS} "
+                      "status=dead wajah=total live-call cap reached",
+                      flush=True)
+                raise RuntimeError("LIVE_CALL_CAP")
+            if _LIVE_ROUTE_COUNTS[route_key] > VISION_LIVE_MAX_PER_ROUTE:
+                raise RuntimeError("ROUTE_CALL_CAP")
             value = opener(req, timeout=VISION_LIVE_TIMEOUT) \
                 if opener is not None else \
                 urllib.request.urlopen(req, timeout=VISION_LIVE_TIMEOUT)
@@ -270,6 +307,34 @@ def live_probe_result(provider, model, env, opener=None):
                 raw, bytes) else str(raw))
             if not isinstance(payload, dict):
                 return None
+            raw_text = json.dumps(payload, ensure_ascii=False)
+            raw_text = re.sub(
+                r"(?i)(?:inlineData|image_url|data)\s*[\"']?\s*[:=]\s*"
+                r"(?:\{[^}]*\}|[\"'][^\"']*[\"'])",
+                "[REDACTED_IMAGE]", raw_text)
+            raw_text = re.sub(
+                r"(?i)\bAuthorization\s*[:=]?\s*(?:Bearer\s+)?[A-Za-z0-9_.-]+",
+                "Authorization: [REDACTED]", raw_text)
+            raw_text = re.sub(
+                r"(?i)\bBearer\s+[A-Za-z0-9_.-]+",
+                "Bearer [REDACTED]", raw_text)
+            raw_text = re.sub(
+                r"(?i)(?:authorization|api[_-]?key|token|secret|password)"
+                r"\s*[\"']?\s*[:=]\s*[\"']?[A-Za-z0-9_.-]+",
+                "[REDACTED]", raw_text)
+            raw_text = re.sub(
+                r"(?i)\bBearer\s+[A-Za-z0-9_.-]+",
+                "Bearer [REDACTED]", raw_text)
+            raw_text = re.sub(
+                r"(?i)\bAuthorization\s*[:=]\s*Bearer\s+[A-Za-z0-9_.-]+",
+                "Authorization: Bearer [REDACTED]", raw_text)
+            raw_text = re.sub(
+                r"(?i)\bAuthorization\s*[:=]?\s*(?:Bearer\s+)?[A-Za-z0-9_.-]+",
+                "Authorization: [REDACTED]", raw_text)
+            print(
+                f"vision-preflight raw-response route={route_key} "
+                f"model={model} data={raw_text[:200]}",
+                flush=True)
             text = _extract_verdict_text(payload)
             low = text.lower()
             # Parsing semantic nahi: strict JSON verdict pass;
@@ -352,6 +417,7 @@ def all_routes_dead(results):
 def run(env=None):
     env = os.environ if env is None else env
     results = []
+    reset_live_call_budget()
 
     def key(name):
         return str(env.get(name) or "").strip()
@@ -435,6 +501,7 @@ def run(env=None):
         live = live_probe_result(provider, model, env)
         if live is not None:
             results.append(live)
+            break
     return results
 
 

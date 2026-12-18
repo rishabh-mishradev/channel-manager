@@ -96,6 +96,11 @@ def active_vision_routes(env=None, preflight_results=None):
         if isinstance(row, dict)
         and str(row.get("status") or "").strip().lower() == "alive"
     }
+    if alive:
+        for route, provider, model in routes:
+            if provider in alive:
+                return [route]
+        return []
     active = []
     for route, provider, model in routes:
         # Muse: Zhipu/Cloudflare are live-call tested; models-list

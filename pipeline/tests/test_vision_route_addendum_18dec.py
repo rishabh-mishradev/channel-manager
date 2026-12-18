@@ -33,6 +33,45 @@ def _tiny_photo_b64():
 
 
 class VisionRouteAddendumTests(unittest.TestCase):
+    def setUp(self):
+        model_preflight.reset_live_call_budget()
+
+    def test_live_call_cap_and_secret_redaction(self):
+        model_preflight.reset_live_call_budget()
+        calls = {"n": 0}
+        def opener(req, timeout):
+            calls["n"] += 1
+            return json.dumps({
+                "choices": [{"message": {"content":
+                    "Authorization: Bearer FAKESECRET "
+                    '{"subject_match":true,"photorealistic":true}'
+                }}]
+            }).encode("utf-8")
+        log = io.StringIO()
+        with redirect_stdout(log):
+            for i in range(25):
+                model_preflight.live_probe_result(
+                    "nvidia", "nvidia/test-model",
+                    {"NVIDIA_API_KEY": "test"}, opener=opener)
+        self.assertEqual(calls["n"], 3)
+        self.assertNotIn("FAKESECRET", log.getvalue())
+        self.assertIn("live-call-budget", log.getvalue())
+
+    def test_first_alive_route_stops_chain(self):
+        env = {
+            "GEMINI_API_KEY": "test",
+            "ZHIPU_API_KEY": "test",
+            "CLOUDFLARE_API_TOKEN": "test",
+            "CLOUDFLARE_ACCOUNT_ID": "test",
+            "NVIDIA_API_KEY": "test",
+        }
+        routes = vision_models.active_vision_routes(
+            env, preflight_results=[
+                {"provider": "gemini", "model":
+                 "gemini-3.5-flash-lite", "status": "alive"}
+            ])
+        self.assertEqual(routes, ["gemini"])
+
     def test_timeout_first_retry_second_alive(self):
         calls = {"n": 0}
         payload = json.dumps({
