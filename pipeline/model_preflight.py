@@ -548,6 +548,17 @@ def live_probe_result(provider, model, env, opener=None):
                         _is_timeout(exc) or code in retryable_codes):
                     if code == 429:
                         mark_route_error(provider, model, code)
+                    # DeepSeek sujhav parkh 18 Dec: retry turant
+                    # hota tha, 429 par wahi rate-limit dobara.
+                    # Chhota backoff, env se band/badla ja sakta hai.
+                    try:
+                        _backoff = float(
+                            (env or {}).get(
+                                "VISION_RETRY_BACKOFF_SECONDS", 4))
+                    except Exception:
+                        _backoff = 4
+                    if _backoff > 0:
+                        time.sleep(min(_backoff, 30))
                     continue
                 return None
         return None
