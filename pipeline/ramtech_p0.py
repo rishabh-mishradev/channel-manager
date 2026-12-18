@@ -148,6 +148,40 @@ def _is_media_file(path):
         return True
     return any(head.startswith(magic) for magic in _MEDIA_MAGIC)
 
+# Andar ke field display text nahi hain — run #51 jad: history /
+# attempts / generation_error mein run-id, timestamp aur hash ke
+# lambe ank bank_account pattern pakad kar asal RamTech job rok
+# dete the. Ye field scan se bahar; display aur ajnabee field
+# ab bhi poori tarah scan honge (PII chhupana band).
+_INTERNAL_KEYS = {
+    "screenshot", "screen_record", "id", "post_id", "job_id",
+    "fix_resume_history", "effect_ledger", "attempts",
+    "photo_attempts", "generation_error", "generation_note",
+    "generation_status", "status", "requested_at", "created_at",
+    "updated_at", "waiting_since", "lease_owner", "version",
+    "sha256", "sha256_hex", "component_fingerprints",
+    "novelty", "reservation", "reservation_id", "lease_version",
+    "used_topic_key", "week_key", "scheduled_weekday",
+}
+
+def _is_internal_key(k):
+    if not isinstance(k, str):
+        return False
+    low = k.strip().lower()
+    if low.startswith("_") or low in _INTERNAL_KEYS:
+        return True
+    if low.endswith(("history", "sha256", "fingerprint",
+                     "fingerprints", "_sig", "_hash", "_hashes",
+                     "_id", "_at", "_url")):
+        return True
+    return any(x in low for x in
+               ("novelty", "reservation", "fingerprint", "ledger"))
+
+def _scan_pairs(item):
+    """Scan ke layak (key, value) — andar ke field chhod kar."""
+    return [(k, v) for k, v in item.items()
+            if not _is_internal_key(k)]
+
 # --- gate ---
 def gate(item):
     """RamTech job chalega ya HOLD. Wapas {ok, status, wajah}."""
@@ -164,8 +198,11 @@ def gate(item):
         # Non-RamTech channel: bina scan pass (sirf RamTech gate)
         return {"ok": True}
 
-    # Poora item scan karo (keys samet; depth cap par BLOCK)
-    blob = _norm(" ".join(_flatten(item)))
+    # Display/ajnabee field scan karo (andar ke history/status
+    # field nahi — run #51); depth cap par BLOCK barkarar.
+    _pairs = _scan_pairs(item)
+    blob = _norm(" ".join(
+        _flatten({k: v for k, v in _pairs})))
     if _TOO_DEEP in blob:
         return {"ok": False, "status": "blocked",
                 "wajah": "item bahut gehra nested hai — scan nahi ho paya"}
@@ -174,16 +211,7 @@ def gate(item):
                 "wajah": "72 ghante ka daava band hai — line badlo"}
 
     hits = []
-    for k, v in item.items():
-        if k in ("screenshot", "screen_record", "id"):
-            continue
-        # hash/fingerprint hex display text nahi — bank_account
-        # pattern uspar false-hit deta tha
-        if isinstance(k, str) and (k.endswith("sha256")
-                                   or k.endswith("fingerprint")
-                                   or k in ("sha256", "sha256_hex",
-                                            "component_fingerprints")):
-            continue
+    for k, v in _pairs:
         # top-level numeric metadata (views/timestamp) text nahi;
         # nested number phir bhi _flatten se scan hota hai
         if isinstance(v, (int, float)) and not isinstance(v, bool):

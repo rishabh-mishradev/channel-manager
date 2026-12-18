@@ -201,6 +201,68 @@ FIELD_MAP = {
 }
 
 
+def _candidate_fields(item, channel=""):
+    """Novelty candidate ke asal field — ek hi source.
+
+    Run #51 jad: seed job ka script placeholder ("SEED PENDING...")
+    aur title ("Test reel...") har baar ek jaisa tha, aur gate
+    koi ek field legacy sig match par block karta hai — isliye
+    har naya test-reel purane job se takra kar blocked hota tha,
+    asal script banne se pehle hi. Placeholder asal content nahi
+    hai: seed job ka candidate uske iraade (topic + kind +
+    format/occupation) se banega. Topic repeat ho toh ab bhi
+    block hoga. Asal lyrics/lines hon toh wahi chalenge, kabhi
+    override nahi. visual_source constant (concept_demo /
+    ai_photo_edit_filter) bhi candidate nahi hai — asal
+    visual_prompt ho toh wahi, warna topic-based visual.
+    """
+    fields = {name: FIELD_MAP[name](item) for name in
+              ("script", "visual", "audio", "hook", "topic",
+               "title", "caption", "cta")}
+    fields["structure"] = FIELD_MAP["structure"](item)
+    script_raw = _coerce_str(item.get("script"))
+    asal_lines = _coerce_str(item.get("lyrics") or item.get("lines"))
+    is_seed = (item.get("seed_placeholder") is True
+               or script_raw.strip().upper().startswith(
+                   "SEED PENDING"))
+    if asal_lines.strip():
+        # Asal lyrics/lines hi candidate hain, placeholder
+        # script unhe kabhi nahi dabayega.
+        fields["script"] = asal_lines
+        return fields
+    if not is_seed:
+        return fields
+    topic = _coerce_str(item.get("topic")).strip()
+    kind = _coerce_str(item.get("reel_kind")
+                       or item.get("generation_kind")
+                       or item.get("kind")).strip()
+    iraada = " ".join(x for x in (topic, kind) if x).strip()
+    if not iraada:
+        return fields
+    fields["script"] = iraada
+    fields["hook"] = topic or iraada
+    fields["title"] = topic or iraada
+    fields["caption"] = topic or iraada
+    fields["topic"] = topic or iraada
+    asal_visual = _coerce_str(item.get("visual_prompt")
+                              or item.get("image_prompt")).strip()
+    if asal_visual:
+        fields["visual"] = asal_visual
+    else:
+        visual_bits = [topic, kind,
+                       _coerce_str(item.get("format_label")
+                                   or item.get("format")).strip(),
+                       _coerce_str(item.get("occupation")).strip(),
+                       _coerce_str(item.get("service")).strip(),
+                       _coerce_str(item.get("problem")).strip()]
+        fields["visual"] = " ".join(
+            x for x in visual_bits if x).strip()
+    # Placeholder job ki awaaz abhi bani nahi — voice naam constant
+    # hota hai, woh bhi legacy takraav banata tha.
+    fields["audio"] = _coerce_str(item.get("audio_prompt")).strip()
+    return fields
+
+
 def _dim_value(fp, dim_name):
     d = fp.get(dim_name + "_fingerprint")
     if isinstance(d, dict):
@@ -273,21 +335,22 @@ def build_candidate(item, channel):
         raise ValueError("item must be dict")
     if not isinstance(channel, str) or not channel.strip():
         raise ValueError("channel must be non-empty str")
-    script = FIELD_MAP["script"](item)
-    visual = FIELD_MAP["visual"](item)
-    audio = FIELD_MAP["audio"](item)
-    hook = FIELD_MAP["hook"](item)
-    topic = FIELD_MAP["topic"](item)
-    structure = FIELD_MAP["structure"](item)
-    title = FIELD_MAP["title"](item)
-    caption = FIELD_MAP["caption"](item)
-    cta = FIELD_MAP["cta"](item)
+    _f = _candidate_fields(item, channel)
+    script = _f["script"]
+    visual = _f["visual"]
+    audio = _f["audio"]
+    hook = _f["hook"]
+    topic = _f["topic"]
+    structure = _f["structure"]
+    title = _f["title"]
+    caption = _f["caption"]
+    cta = _f["cta"]
     kind = (item.get("kind") or item.get("generation_kind")
             or item.get("reel_kind") or "")
     cand = _get_registry_candidate()(script, visual, audio, hook, topic, structure,
                                      title, caption, cta, kind)
     if channel == "ramtech":
-        demo = item.get("visual_source") or visual
+        demo = visual or item.get("visual_source")
         attach_shingles(cand, script, hook, topic=topic, demo=demo, cta=cta)
     else:
         attach_shingles(cand, script, hook)
@@ -580,17 +643,18 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
                 "message": "build_candidate failed"}
 
     # ---------- canonical gate ----------
-    script = FIELD_MAP["script"](item)
-    visual = FIELD_MAP["visual"](item)
-    audio = FIELD_MAP["audio"](item)
-    hook = FIELD_MAP["hook"](item)
+    _cf = _candidate_fields(item, channel)
+    script = _cf["script"]
+    visual = _cf["visual"]
+    audio = _cf["audio"]
+    hook = _cf["hook"]
     master_id = item.get("master_id")
 
     try:
         gate_res = _get_manifest_gate()(
             state, channel, script, visual, audio, hook,
-            topic=FIELD_MAP["topic"](item), title=FIELD_MAP["title"](item),
-            caption=FIELD_MAP["caption"](item), cta=FIELD_MAP["cta"](item),
+            topic=_cf["topic"], title=_cf["title"],
+            caption=_cf["caption"], cta=_cf["cta"],
             kind=str(item.get("kind") or item.get("generation_kind")
                      or item.get("reel_kind") or ""),
             master_id=str(master_id or ""),

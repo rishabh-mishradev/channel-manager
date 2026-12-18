@@ -392,6 +392,144 @@ def test_snap_thumbnail_quota_par_runner_nahi():
     assert "5:30 AM IST" in snap["note"], snap
 
 
+
+def test_seed_placeholder_legacy_takraav_nahi():
+    # Run #51 snap jad: seed script/title har baar ek jaisa tha,
+    # legacy sig purane job se takra kar blocked. Ab candidate
+    # topic se banta hai -- naya topic chalega, wahi topic
+    # repeat ab bhi block hoga.
+    import novelty_integration as ni
+    import novelty_registry as nreg
+    purana = {"id": "test-reel-20261217", "channel": "snap",
+              "seed_placeholder": True,
+              "script": "SEED PENDING \u2014 asal script topic se "
+                        "banegi; purani di hui shayari dobara nahi",
+              "title": "Test reel \u2014 asal MP4 saboot",
+              "topic": "purana topic dost ki shaadi",
+              "reel_kind": "shayari", "generation_kind": "reel"}
+    state = {"posts": [purana], "generation_jobs": [],
+             "noveltyLedger": [], "noveltyReservations": []}
+    # Purane job ka ledger record asal reserve raaste se.
+    r0 = ni.reserve_before_generation(
+        state, purana, "snap", purana["id"],
+        "2026-12-17T00:00:00+00:00", ttl_seconds=21600)
+    assert r0.get("ok") is True, r0
+    _cf = ni._candidate_fields(purana, "snap")
+    rec = nreg.record(
+        state, "snap", job_id=purana["id"], post_id=purana["id"],
+        candidate_bag=r0["candidate"], reserved=True,
+        script=_cf["script"], visual=_cf["visual"],
+        audio=_cf["audio"], hook=_cf["hook"], topic=_cf["topic"],
+        title=_cf["title"], caption=_cf["caption"],
+        cta=_cf["cta"], kind="reel")
+    assert rec.get("ok") is True, rec
+    # Naya din, naya topic, wahi placeholder script/title.
+    naya = dict(purana, id="test-reel-20261219",
+                topic="hostel ki raat wali chai aur dost")
+    state["posts"].append(naya)
+    r1 = ni.reserve_before_generation(
+        state, naya, "snap", naya["id"],
+        "2026-12-19T00:00:00+00:00", ttl_seconds=21600)
+    assert r1.get("ok") is True, r1
+    # Wahi topic dobara = asal duplicate, ab bhi block.
+    dup = dict(purana, id="test-reel-20261220")
+    state["posts"].append(dup)
+    r2 = ni.reserve_before_generation(
+        state, dup, "snap", dup["id"],
+        "2026-12-20T00:00:00+00:00", ttl_seconds=21600)
+    assert r2.get("ok") is not True, r2
+
+
+def test_seed_asal_lyrics_override_nahi():
+    # Asal lyrics hon toh candidate wahi rahega (Mercury audit).
+    import novelty_integration as ni
+    item = {"id": "s1", "channel": "snap",
+            "seed_placeholder": True,
+            "script": "SEED PENDING placeholder",
+            "lyrics": "abhi shok ke liye likhta hu kabhi "
+                      "jarurat ban jayegi",
+            "title": "Test reel", "topic": "koi topic",
+            "reel_kind": "song", "generation_kind": "song_reel"}
+    f = ni._candidate_fields(item, "snap")
+    assert "shok" in f["script"], f
+
+
+def test_ramtech_history_bank_account_false_hit_nahi():
+    # Run #51 ramtech jad: history/status field ke lambe ank
+    # bank_account pakad kar job rok dete the.
+    import ramtech_p0 as rp
+    item = {"channel": "ramtech", "title": "Cafe billing demo",
+            "topic": "cafe ke liye billing software",
+            "occupation": "cafe malik", "service": "billing",
+            "problem": "haath se bill banta hai",
+            "concept_label": "concept demo",
+            "visual_source": "concept_demo",
+            "fix_resume_history": [
+                {"run_id": "50366216956",
+                 "at": "2026-12-18T18:58:00"}],
+            "_prompt_history": ["a" * 64, "123456789012"],
+            "variety_history": [{"ts": 1797618433000}],
+            "generation_error": "run 50366216956 fail hua tha",
+            "attempts": [{"route": "x", "id": "12345678901"}]}
+    g = rp.gate(item)
+    assert g["ok"] is True, g
+    # Display text mein asal bank number ab bhi block.
+    bura = dict(item, title="account 123456789012 par bhejo")
+    g2 = rp.gate(bura)
+    assert g2["ok"] is False and "bank_account" in g2["wajah"], g2
+    # Ajnabee nested field mein PII ab bhi block.
+    bura2 = dict(item, metadata={"note": "call 9876543210"})
+    assert rp.gate(bura2)["ok"] is False
+
+
+def test_song_quota_photo_dependent():
+    # Run #51 song jad: gaana QA pass, package photo bina
+    # reviewable nahi. Song bhi quota par WAITING hoga,
+    # summary mein asal kind song dikhega.
+    import json as _json
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "model-preflight.json")
+        with open(p, "w", encoding="utf-8") as fh:
+            _json.dump({"results": [
+                {"provider": "cloudflare", "model": "m",
+                 "status": "dead", "http": 429,
+                 "wajah": "neurons quota khatm"}]}, fh)
+        state = {"posts": [
+            {"id": "song1", "channel": "snap",
+             "generation_kind": "song_reel", "reel_kind": "song",
+             "generation_status": "queued"}]}
+        out = nr._apply_cloudflare_quota_stop(
+            state, {"MODEL_PREFLIGHT_PATH": p})
+        assert out["exhausted"] is True, out
+        assert state["posts"][0]["generation_status"] == \
+            "WAITING_FOR_FREE_QUOTA", state
+        assert out["waiting"][0]["kind"] == "song", out
+        # Taiyaar photo-manifest wala song quota par chalega.
+        state2 = {"posts": [
+            {"id": "song2", "channel": "snap",
+             "generation_kind": "song_reel", "reel_kind": "song",
+             "generation_status": "queued",
+             "photo_manifest": [{"status": "ready"}]}]}
+        nr._apply_cloudflare_quota_stop(
+            state2, {"MODEL_PREFLIGHT_PATH": p})
+        assert state2["posts"][0]["generation_status"] == "queued"
+
+
+def test_gate_song_wajah_status_error_saath():
+    summary = {"proof_bundle_required": True,
+               "generation_jobs": [
+                   {"id": "song1", "channel": "snap",
+                    "kind": "song",
+                    "generation_status": "WAITING_FOR_FREE_QUOTA",
+                    "generation_error": "Cloudflare quota khatm "
+                                        "neurons reset 5:30"}]}
+    v = nr.gate_verdict(summary, event="workflow_dispatch")
+    assert v["verdict"] == "fail", v
+    assert "song video package" in v["wajah"], v
+    assert "WAITING_FOR_FREE_QUOTA" in v["wajah"], v
+    assert "neurons" in v["wajah"], v
+
+
 if __name__ == "__main__":
     fns = [(n, f) for n, f in sorted(globals().items())
            if n.startswith("test_")]

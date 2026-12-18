@@ -1038,18 +1038,25 @@ def _cloudflare_quota_wajah(env):
 
 def _photo_dependent(item):
     """Job ko asal FLUX photo chahiye kya. RamTech (local brand),
-    song (Kaggle audio), template/thumbnail (local raasta) quota
-    par bhi chal sakte hain -- unhe rokna galat hoga. Asal
-    before/after ya taiyaar photo-manifest wali reel bhi chalegi."""
+    template/thumbnail (local raasta) quota par bhi chal sakte
+    hain -- unhe rokna galat hoga. Song bhi photo-dependent hai
+    (run #51: gaana QA pass hua par per-line FLUX photo bina
+    video package reviewable nahi bana aur wajah saaf nahi thi)
+    -- quota par WAITING, reset par wahi job uthegi. Asal
+    before/after ya taiyaar photo-manifest wali reel chalegi."""
     try:
         kind = generation_jobs.job_kind(item)
     except Exception:
         return False
     if kind in ("image", "photo_post"):
         return True
-    if kind != "reel":
-        return False
-    if str(item.get("reel_kind") or "").strip().lower() == "song":
+    _is_song = (
+        kind == "song"
+        or str(item.get("reel_kind") or "").strip().lower()
+        in ("song", "song_reel", "song_master")
+        or str(item.get("generation_kind") or "").strip().lower()
+        in ("song", "song_reel", "song_video", "gaana_video"))
+    if kind != "reel" and not _is_song:
         return False
     channel = str(item.get("channel") or "").strip().lower()
     if channel not in ("snap", "editing"):
@@ -1106,10 +1113,17 @@ def _apply_cloudflare_quota_stop(state, env):
                 import datetime as _dt
                 item["waiting_since"] = _dt.datetime.now(
                     _dt.timezone.utc).isoformat(timespec="seconds")
+            try:
+                _wk = generation_jobs.job_kind(item) or "reel"
+            except Exception:
+                _wk = "reel"
+            if str(item.get("reel_kind") or "").strip().lower() \
+                    == "song":
+                _wk = "song"
             waiting.append({
                 "id": jid,
                 "channel": str(item.get("channel") or "").lower(),
-                "kind": "reel"})
+                "kind": _wk})
     return {"exhausted": True, "wajah": wajah, "reset": reset,
             "error": error, "waiting": waiting}
 
@@ -1431,7 +1445,22 @@ def gate_verdict(summary, event="schedule"):
         songs = [j for j in done if _is_song_job(j)]
         song = next((j for j in songs if _reviewable(j)), None)
         if song is None:
-            missing.append("song video package not reviewable in Approval")
+            # Run #51: wajah sirf 'not reviewable' thi, asal karan
+            # (quota/QA/upload) kahin nahi -- status + error saath.
+            _scand = next((j for j in jobs if _is_song_job(j)),
+                          None)
+            _swhy = ""
+            if isinstance(_scand, dict):
+                _swhy = (" [" + str(
+                    _scand.get("generation_status") or "?")
+                    + ": " + str(
+                        _scand.get("ready_blocked_wajah")
+                        or _scand.get("error")
+                        or _scand.get("generation_error")
+                        or "")[:300] + "]")
+            missing.append(
+                "song video package not reviewable in Approval"
+                + _swhy)
         else:
             outputs = song.get("song_outputs")
             for name in ("teaser", "long", "mp3"):

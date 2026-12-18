@@ -3891,23 +3891,26 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 if isinstance(_aud, (dict, list)):
                     _aud = json.dumps(_aud, sort_keys=True,
                                       ensure_ascii=False)
+                # Run #51: candidate field ek hi source se --
+                # seed placeholder script/title novelty candidate
+                # nahi hai (legacy takraav), aur commit par
+                # candidate_kwargs reserve wale sig se mel khana
+                # chahiye, warna "script_sig disagrees" blocked.
+                import novelty_integration as _ni
+                _cf = _ni._candidate_fields(item, ch)
                 _nov_cand = {
-                    "script": str(item.get("script") or _lyr
-                                  or item.get("topic") or ""),
-                    "visual": str(_vis),
-                    "audio": str(_aud),
-                    "hook": str(item.get("hook_line")
-                                or item.get("title") or ""),
-                    "topic": str(item.get("topic")
-                                 or item.get("title") or ""),
-                    "title": str(item.get("title") or ""),
-                    "caption": str(item.get("caption") or ""),
-                    "cta": str(item.get("cta") or ""),
+                    "script": str(_cf.get("script") or ""),
+                    "visual": str(_cf.get("visual") or ""),
+                    "audio": str(_cf.get("audio") or ""),
+                    "hook": str(_cf.get("hook") or ""),
+                    "topic": str(_cf.get("topic") or ""),
+                    "title": str(_cf.get("title") or ""),
+                    "caption": str(_cf.get("caption") or ""),
+                    "cta": str(_cf.get("cta") or ""),
                     "kind": str(kind or ""),
                 }
                 # Phase-3: gate + near-dup + reservation ek saath;
                 # ramtech privacy gate upar pehle chal chuka hai
-                import novelty_integration as _ni
                 _nov_now = datetime.datetime.now(
                     datetime.timezone.utc).isoformat()
                 # Lambi generation (gaana/Kaggle/render) mein 1h TTL
