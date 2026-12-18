@@ -161,9 +161,14 @@ with tempfile.TemporaryDirectory() as td:
         gj.rf = rf
         res = gj.run_job(item, td, env={},
                          uploader=lambda p, o: {"url": "https://x/y.mp4"})
-        chk("blocked reel: media_url khaali (Approval band)",
+        # Run #50: blocked par bana MP4 preview upload hoga taaki
+        # Approval mein player dikhe, par approval_pending/READY
+        # nahi banega -- gate kamzor nahi.
+        chk("blocked reel: preview media, approval_pending nahi",
             res["generation_status"] == "blocked"
-            and res["media_url"] == "")
+            and res.get("preview_only") is True
+            and res["media_url"].startswith("https://")
+            and not res.get("approval_pending"))
         chk("blocked wajah generation_error mein saaf (429 dikha)",
             "gemini HTTP 429" in res["generation_error"]
             and res["visual_review_error"])

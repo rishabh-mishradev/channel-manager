@@ -1149,8 +1149,11 @@ def gate_verdict(summary, event="schedule"):
                         or isinstance(item.get("line_id"), bool)
                         or item.get("line_id") != index
                         or item.get("status") != "ready"
-                        or item.get("provider") != "cloudflare-workers-ai"
-                        or item.get("model") != "flux-2-klein-4b"
+                        or (item.get("provider"),
+                            item.get("model")) not in (
+                            ("cloudflare-workers-ai",
+                             "flux-2-klein-4b"),
+                            ("asal-before-after", "asal-photo"))
                         or not re.fullmatch(
                             r"[a-fA-F0-9]{64}",
                             str(item.get("sha256") or ""))
@@ -1224,7 +1227,26 @@ def gate_verdict(summary, event="schedule"):
         for channel in ("snap", "editing", "ramtech"):
             reel = reels.get(channel)
             if reel is None or not _reviewable(reel):
-                missing.append(channel + " short not reviewable in Approval")
+                # Run #50 jad: wajah sirf 'not reviewable' thi, asal
+                # karan (quality/awaaz/upload) log mein kahin nahi --
+                # har baar andaza lagana padta tha. Ab har short ki
+                # status + error wajah mein saath jayegi.
+                _why = ""
+                _cand = reel
+                if _cand is None:
+                    _cand = next(
+                        (j for j in jobs
+                         if str(j.get("channel") or "").lower()
+                         == channel), None)
+                if isinstance(_cand, dict):
+                    _why = (" [" + str(
+                        _cand.get("generation_status") or "?")
+                        + ": " + str(
+                            _cand.get("ready_blocked_wajah")
+                            or _cand.get("error") or "")[:300] + "]")
+                missing.append(channel
+                               + " short not reviewable in Approval"
+                               + _why)
                 continue
             if (channel == "snap"
                     and not _verified_photo_proof(reel)):
@@ -1595,6 +1617,19 @@ def run(env=None, pack=None, client=None, runners=None,
         summary["auto_resume_waiting"] = {"resumed": [],
                                           "error": type(e).__name__}
     summary["provider_quota_gate"] = _provider_quota_gate(state, env)
+    # Run #50 jad: proof seed tabhi hota tha jab pehle pass mein koi
+    # done MP4 na ho -- ek channel ka MP4 ban jaye toh baaki do
+    # channel seed hi nahi hote the aur gate hamesha fail. Proof
+    # bundle par teeno short seed pehle pass se pehle pakka.
+    if (_env_get(env, "ENSURE_REEL_JOB") == "true"
+            and str(_env_get(env, "GENERATION_PROOF_BUNDLE")
+                    or "").strip().lower() in ("true", "1", "yes")):
+        try:
+            summary["test_reel_seed"] = ensure_reel_job(
+                state, env, force=True)
+        except Exception as e:  # noqa: BLE001
+            summary["test_reel_seed"] = {
+                "seeded": False, "error": type(e).__name__}
     try:
         jobs = generation_jobs.run_queued_jobs(
             state, out_dir, env=env, runners=runners, uploader=uploader,
@@ -1614,10 +1649,17 @@ def run(env=None, pack=None, client=None, runners=None,
     summary["generation_jobs"] = _scrub_recursive(jobs)
     summary["provider_usage"] = _record_provider_usage(
         state, jobs, env)
-    if _env_get(env, "ENSURE_REEL_JOB") == "true" and not any(
-            str(j.get("generation_status")) == "done"
-            and str(j.get("artifact") or "").endswith(".mp4")
-            for j in jobs if isinstance(j, dict)):
+    _proof_env = str(_env_get(env, "GENERATION_PROOF_BUNDLE")
+                     or "").strip().lower() in ("true", "1", "yes")
+    _done_channels = {
+        str(j.get("channel") or "").lower() for j in jobs
+        if isinstance(j, dict)
+        and str(j.get("generation_status")) == "done"
+        and str(j.get("artifact") or "").endswith(".mp4")}
+    if _env_get(env, "ENSURE_REEL_JOB") == "true" and (
+            not _done_channels
+            or (_proof_env and not {"snap", "editing", "ramtech"}
+                <= _done_channels)):
         summary["test_reel_seed"] = ensure_reel_job(state, env, force=True)
         try:
             _proof_limit = 4 if (

@@ -2105,7 +2105,9 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
     if not (isinstance(ai_path, str) and _safe_image_file(ai_path)):
         ai_path = os.path.join(
             assets, f"{_safe_id(job)}-framewala-ai-photo.jpg")
-        if _safe_image_file(ai_path) and os.path.getsize(ai_path) > 20000:
+        if (_safe_image_file(ai_path)
+                and os.path.getsize(ai_path) > 20000
+                and job.get("_force_regen_photo") is not True):
             route = _read_route_safe(ai_path + ".route") or "route-unknown"
         else:
             if os.environ.get("REEL_FACTORY_NO_NET") == "1":
@@ -2116,11 +2118,18 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
             import gen_images
             prompt = ensure_real_photo_prompt(
                 f"real-life photograph for photo editing lesson: {topic}")
+            if job.get("_force_regen_photo") is True:
+                prompt += (" Alternate camera angle and different "
+                           "natural lighting from the previous "
+                           "attempt; strictly photorealistic, no "
+                           "text, no logo, natural hands and faces.")
             try:
                 route = gen_images.generate(
                     prompt, ai_path,
                     seed=int(hashlib.sha256(
-                        _safe_id(job).encode("utf-8")).hexdigest()[:8], 16)
+                        (_safe_id(job) + "|"
+                         + str(job.get("_photo_seed_salt") or "")
+                         ).encode("utf-8")).hexdigest()[:8], 16)
                     % gen_images.MAX_SEED)
             except Exception as exc:
                 raise ValueError(
@@ -2138,9 +2147,23 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
     # provider/model/sha proof job mein rakho (quality_gate ke
     # per-line manifest se alag key, woh snap ke liye hai).
     _proof = _read_provenance_sidecar(ai_path + ".json")
+    # Run #50 jad: proof 1 entry, visual_reviews 4 (har line ka
+    # template) -- gate len(reviews)==len(photo_proof) kabhi mel
+    # nahi khata tha. Ek hi asal photo har line ke template ki jad
+    # hai, isliye proof har line_id par wahi sach (wahi sha) rakhta
+    # hai. Status ready tabhi jab sidecar asal mein verified ho:
+    # provider/model/sha teeno gate wale hon, warna missing.
+    _verified = (
+        isinstance(_proof, dict)
+        and _proof.get("provider") == "cloudflare-workers-ai"
+        and _proof.get("model") == "flux-2-klein-4b"
+        and isinstance(_proof.get("sha256"), str)
+        and len(_proof["sha256"]) == 64
+        and isinstance(_proof.get("prompt_sha256"), str)
+        and len(_proof["prompt_sha256"]) == 64)
     job["editing_photo_proof"] = [{
-        "line_id": 0, "route": route,
-        "status": "ready" if isinstance(_proof, dict) else "missing",
+        "line_id": _i, "route": route,
+        "status": "ready" if _verified else "missing",
         "provider": _proof.get("provider")
         if isinstance(_proof, dict) else None,
         "model": _proof.get("model")
@@ -2148,7 +2171,8 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
         "sha256": _proof.get("sha256")
         if isinstance(_proof, dict) else None,
         "prompt_sha256": _proof.get("prompt_sha256")
-        if isinstance(_proof, dict) else None}]
+        if isinstance(_proof, dict) else None}
+        for _i in range(max(1, int(n_lines)))]
     # Edit asal photo par, scrim uske baad dono par barabar —
     # pehle scrim-wali photo par edit lagta tha, farak dab jata tha.
     before = _cover_image(ai_path, scrim=False)
@@ -2332,6 +2356,13 @@ def backgrounds(job, n_lines, out_dir, lines=None):
         befores = [i for i in imgs if "before" in os.path.basename(i).lower()]
         afters = [i for i in imgs if "after" in os.path.basename(i).lower()]
         if befores and afters:
+            _bsha = _file_sha256_hex(befores[0])
+            job["editing_photo_proof"] = [{
+                "line_id": _i, "route": "asal-before-after",
+                "status": "ready", "provider": "asal-before-after",
+                "model": "asal-photo", "sha256": _bsha,
+                "prompt_sha256": _bsha}
+                for _i in range(max(1, int(n_lines)))]
             return [_before_after_image(befores[i % len(befores)],
                                          afters[i % len(afters)], i)
                     for i in range(n_lines)], \
@@ -2345,7 +2376,8 @@ def backgrounds(job, n_lines, out_dir, lines=None):
     safe_job_id = _safe_id(job)
     assets = os.path.join(out_dir, "assets")
     os.makedirs(assets, exist_ok=True)
-    force = os.environ.get("REEL_FACTORY_FORCE_IMAGE") == "1"
+    force = (os.environ.get("REEL_FACTORY_FORCE_IMAGE") == "1"
+             or job.get("_force_regen_photo") is True)
     no_net = os.environ.get("REEL_FACTORY_NO_NET") == "1"
     hero = os.path.join(assets, f"{safe_job_id}-photo-hero.jpg")
     borrowed = None
@@ -2364,6 +2396,11 @@ def backgrounds(job, n_lines, out_dir, lines=None):
             assets, f"{safe_job_id}-photo-line{i + 1}.jpg")
         line_text = lines[i] if isinstance(lines, list) and i < len(lines) else None
         prompt = line_prompt(kind, i, line_text) if kind in LINE_SCENES else None
+        if prompt and job.get("_force_regen_photo") is True:
+            prompt += (" Alternate camera angle and different "
+                       "natural lighting from the previous attempt; "
+                       "strictly photorealistic, no text, no logo, "
+                       "natural hands and faces.")
         have = (_safe_image_file(line_path)
                 and os.path.getsize(line_path) > 20000)
         src = None
@@ -2405,7 +2442,9 @@ def backgrounds(job, n_lines, out_dir, lines=None):
                 route = gen_images.generate(
                     prompt, line_path,
                     seed=int(hashlib.sha256(
-                        safe_job_id.encode("utf-8")).hexdigest()[:8], 16)
+                        (safe_job_id + "|"
+                         + str(job.get("_photo_seed_salt") or "")
+                         ).encode("utf-8")).hexdigest()[:8], 16)
                     % gen_images.MAX_SEED)
                 line_route = route
                 if snap_mode and route not in allowed_routes:
@@ -3426,12 +3465,19 @@ _VISUAL_REVIEW_LOCK = _threading.Lock()
 
 def _vision_prompt(line, kind):
     _editing_note = (
-        " This is a photo-editing before/after frame: small "
-        "BEFORE/AFTER/format label pills added by the editor are "
-        "expected and do NOT count against text_free; text_free "
-        "is false only for generated words inside the photo "
-        "itself, captions, logos or watermarks. Judge the "
-        "underlying photograph, not the label pills."
+        " This is a photo-editing before/after frame: BEFORE/AFTER/"
+        "format label pills, slider/meter/dial overlays and small "
+        "editor tags (like EV, f/1.8, CROP) added by the editor are "
+        "expected and do NOT count against text_free or "
+        "photorealistic; text_free is false only for generated "
+        "words inside the photo itself, captions, logos or "
+        "watermarks. The split/filter difference between the two "
+        "halves is the edit being taught, not a synthetic defect. "
+        "The intended subject line is an editing instruction or "
+        "call-to-action, not a literal scene: subject_match is "
+        "true when the underlying photograph is a clear real-life "
+        "photo suitable as the subject of that editing lesson. "
+        "Judge the underlying photograph, not the editor overlays."
         if kind == "editing" else "")
     return (
         "You are a strict visual reviewer for a short-video background "

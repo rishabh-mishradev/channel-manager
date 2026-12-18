@@ -2515,7 +2515,12 @@ def _run_reel(item, out_dir, env):
     meta = None
     probe = None
     f = None
-    for attempt in range(1, 3):
+    preview_file = None
+    # Run #50 jad: quality gate fail hote hi loop break ho jata tha --
+    # regeneration kabhi hua hi nahi (Rishabh ka aadesh: bigdi photo
+    # wajah sudhar kar dobara, 3 koshish), aur bana hua MP4 bhi
+    # phenk diya jata tha isliye preview_ready/approval_ready dono 0.
+    for attempt in range(1, 4):
         try:
             meta = rf.render_with_meta(
                 job, lines, out_dir, audio_path=audio_path)
@@ -2548,6 +2553,21 @@ def _run_reel(item, out_dir, env):
             render_errors.append(
                 f"attempt {attempt} quality gate: "
                 f"{_safe_join(reasons, fallback='quality gate fail')}")
+            _mf = meta.get("file")
+            if isinstance(_mf, str) and _mf:
+                preview_file = _mf
+            if attempt < 3:
+                # Wajah sudhar kar regeneration: purani photo/review
+                # phenko, nayi photo naye seed se bane, review nayi
+                # image par ho. Wahi cached bigdi photo dobara
+                # parkhna regeneration nahi hai.
+                job["visual_reviews"] = []
+                job["visual_review_error"] = ""
+                job.pop("photo_manifest", None)
+                job.pop("editing_photo_proof", None)
+                job["_force_regen_photo"] = True
+                job["_photo_seed_salt"] = attempt
+                continue
             break
 
         f = meta.get("file")
@@ -2584,9 +2604,11 @@ def _run_reel(item, out_dir, env):
                 meta.get("visual_review_error")
                 or job.get("visual_review_error") or "")[:rf.VISUAL_REVIEW_ERROR_MAX]
             out["visual_reviews"] = meta.get("visual_reviews") or []
-        if isinstance(f, str) and f:
-            out["file"] = f
-            out["artifact"] = os.path.basename(f)
+            out["photo_manifest"] = meta.get("photo_manifest") or []
+        _out_file = f if (isinstance(f, str) and f) else preview_file
+        if isinstance(_out_file, str) and _out_file:
+            out["file"] = _out_file
+            out["artifact"] = os.path.basename(_out_file)
         if isinstance(probe, dict):
             out["probe"] = probe
         return _with_snap_plan(out, job)
