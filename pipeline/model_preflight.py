@@ -51,7 +51,7 @@ def _scrub_main(value):
     text = str(value or "").replace("\n", " ")[:200]
     return re.sub(
         r"(?i)(?:api[_-]?key|authorization|token|secret|password)"
-        r"[\s=:]+[^,\s;]+",
+        r"\s*[:=]\s*[^,\s;]+",
         "[REDACTED]", text)
 
 
@@ -654,11 +654,41 @@ def run(env=None):
         ("openrouter", OPENROUTER_VISION_MODELS[1]),
         ("cloudflare", CLOUDFLARE_VISION_MODEL_DEFAULT),
     )
+    # 18 Dec Rishabh aadesh: pehle zinda route par rukna band —
+    # HAR route par chhoti asal call, naam + zinda/mara + wajah
+    # run se pehle dikhe (model_health.live_check).
+    try:
+        import model_health as _mh
+    except ImportError:
+        from pipeline import model_health as _mh
+    # OpenRouter models-list bhi fetch (public hai) — naam
+    # list mein hai ya nahi apne aap pata chale.
+    _or_names, _or_wajah = _mh.fetch_model_names("openrouter", env)
+    for _m in OPENROUTER_VISION_MODELS:
+        if _or_names is None:
+            results.append({"provider": "openrouter", "model": _m,
+                            "status": "unverified",
+                            "wajah": _or_wajah})
+        else:
+            results.append({
+                "provider": "openrouter", "model": _m,
+                "status": "ok" if _m in _or_names else "missing",
+                "wajah": "" if _m in _or_names else
+                         "models-list mein naam nahi"})
     for provider, model in live_models:
-        live = live_probe_result(provider, model, env)
-        if live is not None:
-            results.append(live)
-            break
+        row = _mh.live_check(provider, model, env,
+                             probe=live_probe_result)
+        results.append({
+            "provider": provider, "model": model,
+            "status": row.get("live"),
+            "http": row.get("http"),
+            "verified": row.get("live") == "alive",
+            "wajah": row.get("wajah") or ""})
+    _groq = _mh.groq_live_check(env)
+    results.append({"provider": "groq", "model": _groq["model"],
+                    "status": _groq.get("live"),
+                    "http": _groq.get("http"),
+                    "wajah": _groq.get("wajah") or ""})
     return results
 
 
@@ -680,21 +710,19 @@ def main():
               "nahi — generation chalegi, media banega, par visual "
               "review/Approval gate band rahega jab tak route zinda "
               "na ho. Per-route wajah neeche hai.")
-        for provider in ("gemini", "zhipu", "nvidia", "openrouter",
-                         "cloudflare"):
-            row = next((r for r in results
-                        if r.get("provider") == provider
-                        and r.get("status") in ("alive", "missing",
-                                                "unverified")),
-                       None)
-            if row:
-                print(
-                    f"vision-route-summary route={provider} "
-                    f"model={row.get('model')} status={row.get('status')} "
-                    f"wajah={_scrub_main(row.get('wajah') or '')}",
-                    flush=True)
+        for row in results:
+            print(
+                f"vision-route-summary route={row.get('provider')} "
+                f"model={row.get('model')} status={row.get('status')} "
+                f"wajah={_scrub_main(row.get('wajah') or '')}",
+                flush=True)
         try:
             with open("model-preflight.json", "w",
+                      encoding="utf-8") as fh:
+                json.dump({"results": results,
+                           "vision_alive": False}, fh,
+                          ensure_ascii=False)
+            with open("model-health.json", "w",
                       encoding="utf-8") as fh:
                 json.dump({"results": results,
                            "vision_alive": False}, fh,
@@ -715,7 +743,14 @@ def main():
                   f"fallback chalega")
     try:
         with open("model-preflight.json", "w", encoding="utf-8") as fh:
-            json.dump({"results": results}, fh, ensure_ascii=False)
+            json.dump({"results": results,
+                       "vision_alive": True}, fh,
+                      ensure_ascii=False)
+        with open("model-health.json", "w",
+                  encoding="utf-8") as fh:
+            json.dump({"results": results,
+                       "vision_alive": True}, fh,
+                      ensure_ascii=False)
     except OSError:
         pass
     return 0
