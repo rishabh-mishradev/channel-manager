@@ -1,0 +1,5 @@
+#!/bin/sh
+# Push se pehle poori jaanch (secret scan + saari test file + JS).
+# Fail ho toh push ruk jayega — CI mein jaakar fail hone se pehle
+# yahin pata chal jayega. Emergency: CM_SKIP_PREPUSH=1 git push
+exec python tools/prepush_check.py
