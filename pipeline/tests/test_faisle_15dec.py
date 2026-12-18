@@ -50,13 +50,13 @@ def test_kaggle_primary_with_configured_hf_backup():
 
 def test_chotu_worker():
     w = open(os.path.join(ROOT, "worker/chotu-worker.js"), encoding="utf-8").read()
-    assert w.index("NVIDIA Nemotron") < w.index("Groq gpt-oss") < w.index("Gemini 2.5")
+    assert w.index("Gemini 3.5 Flash-Lite") < w.index("Groq gpt-oss") < w.index("NVIDIA Nemotron")
     assert "verifyOwner" in w and "SUPABASE_URL" in w
     y = open(os.path.join(ROOT, ".github/workflows/deploy-chotu-worker.yml"),
              encoding="utf-8").read()
     assert "wrangler@4 deploy" in y and "secret put" in y
     app = open(os.path.join(ROOT, "app.js"), encoding="utf-8").read()
-    assert "NVIDIA Nemotron → Groq → Gemini" in app
+    assert "Gemini → Groq → NVIDIA Nemotron" in app
     assert "Authorization" in app
 
 

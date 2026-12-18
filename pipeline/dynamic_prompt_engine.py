@@ -687,8 +687,53 @@ def _gemini_generate(prompt):
     return "\n".join(texts)
 
 
+
+# 18 Dec latest text chain: Gemini primary, Groq hadd ke saath,
+# NVIDIA fallback, Gemini 3.8 sirf mushkil sawal.
+TEXT_CHAIN = ("gemini", "groq", "nvidia", "gemini-hard")
+GROQ_RPM_CAP = 10
+GROQ_DAY_CAP = 100
+GROQ_TOKEN_PER_MIN = 8000
+_GROQ_CALLS = []
+
+
+def estimate_tokens(text):
+    return max(1, (len(str(text or "")) + 3) // 4)
+
+
+def chunk_prompt(prompt, max_tokens=7000):
+    """Lambi script token-hadd ke tukdon mein, shabd na kate."""
+    text = str(prompt or "")
+    limit = max(100, int(max_tokens)) * 4
+    if len(text) <= limit:
+        return [text] if text else []
+    chunks, cur = [], ""
+    for word in text.split(" "):
+        piece = word if not cur else cur + " " + word
+        if len(piece) > limit and cur:
+            chunks.append(cur + " ")
+            cur = word
+        else:
+            cur = piece
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def _groq_allow(now=None):
+    import time as _t
+    now = _t.time() if now is None else now
+    recent = [t for t in _GROQ_CALLS if now - t < 60]
+    day = [t for t in _GROQ_CALLS if now - t < 86400]
+    return len(recent) < GROQ_RPM_CAP and len(day) < GROQ_DAY_CAP
+
+
+def _groq_record(now=None):
+    import time as _t
+    _GROQ_CALLS.append(_t.time() if now is None else now)
+
 def _llm(prompt):
-    """Chotu ka dimaag: NVIDIA Nemotron -> Groq -> Gemini fallback (15 Dec faisla).
+    """Chotu ka dimaag: Gemini -> Groq (tukde+hadd) -> NVIDIA -> Gemini 3.8 (18 Dec).
     Ek fail ho toh agla; key env se, code mein kabhi nahi. Madhav ki
     keys alag hain — yahan sirf channel-manager wali keys aati hain."""
     if not isinstance(prompt, str):
@@ -700,6 +745,32 @@ def _llm(prompt):
     prompt = _scrub_secrets(prompt)
 
     errors = []
+    gem_key = _env_value("GEMINI_API_KEY")
+    if gem_key:
+        try:
+            return "gemini", _gemini_generate(prompt)
+        except Exception as e:
+            errors.append("gemini: " + _scrub_secrets(str(e)))
+
+    groq_key = _env_value("GROQ_API_KEY")
+    if groq_key and _groq_allow():
+        try:
+            model = _resolve_model("GROQ_MODEL", "openai/gpt-oss-120b",
+                                   _OPENAI_LIKE_MODEL_RE, "GROQ_MODEL")
+            parts = []
+            for chunk in chunk_prompt(prompt, max_tokens=7000):
+                if not _groq_allow():
+                    raise RuntimeError("Groq hadd khatm (10/min ya 100/day)")
+                _groq_record()
+                parts.append(_openai_chat(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    groq_key, model, chunk))
+            return "groq", "\n".join(parts)
+        except Exception as e:
+            errors.append("groq: " + _scrub_secrets(str(e)))
+    elif groq_key:
+        errors.append("groq: hadd khatm (10/min ya 100/day)")
+
     nv_key = _env_value("NVIDIA_API_KEY")
     if nv_key:
         try:
@@ -712,23 +783,20 @@ def _llm(prompt):
         except Exception as e:
             errors.append("nvidia: " + _scrub_secrets(str(e)))
 
-    groq_key = _env_value("GROQ_API_KEY")
-    if groq_key:
-        try:
-            model = _resolve_model("GROQ_MODEL", "openai/gpt-oss-120b",
-                                   _OPENAI_LIKE_MODEL_RE, "GROQ_MODEL")
-            return "groq", _openai_chat(
-                "https://api.groq.com/openai/v1/chat/completions",
-                groq_key, model, prompt)
-        except Exception as e:
-            errors.append("groq: " + _scrub_secrets(str(e)))
-
-    gem_key = _env_value("GEMINI_API_KEY")
     if gem_key:
         try:
-            return "gemini", _gemini_generate(prompt)
+            import os as _os
+            _old = _os.environ.get("GEMINI_MODEL")
+            _os.environ["GEMINI_MODEL"] = "gemini-3.8-flash"
+            try:
+                return "gemini-hard", _gemini_generate(prompt)
+            finally:
+                if _old is None:
+                    _os.environ.pop("GEMINI_MODEL", None)
+                else:
+                    _os.environ["GEMINI_MODEL"] = _old
         except Exception as e:
-            errors.append("gemini: " + _scrub_secrets(str(e)))
+            errors.append("gemini-hard: " + _scrub_secrets(str(e)))
 
     raise RuntimeError("koi LLM key kaam nahi ki: "
                        + ("; ".join(errors)

@@ -379,16 +379,14 @@ class TestLLM(unittest.TestCase):
 
         calls = []
 
-        # 15 Dec faisla kram: NVIDIA -> Groq -> Gemini
+        # 18 Dec kram: Gemini -> Groq -> NVIDIA; Gemini fail, Groq jawab
         def fake_openai(url, key, model, prompt):
             calls.append(("openai", url))
-            if "nvidia" in url:
-                raise RuntimeError("nvidia fail")
             return "groq script"
 
         def fake_gemini(prompt):
             calls.append(("gemini",))
-            return "gemini script"
+            raise RuntimeError("gemini fail")
 
         dpe._openai_chat = fake_openai
         dpe._gemini_generate = fake_gemini
@@ -398,7 +396,7 @@ class TestLLM(unittest.TestCase):
             self.assertEqual(src, "groq")
             self.assertEqual(text, "groq script")
             self.assertEqual(len(calls), 2)
-            self.assertIn("nvidia", calls[0][1])
+            self.assertEqual(calls[0][0], "gemini")
             self.assertIn("groq", calls[1][1])
         finally:
             dpe._openai_chat = original_openai
@@ -421,8 +419,12 @@ class TestLLM(unittest.TestCase):
             calls.append(("openai", url))
             raise RuntimeError("fail")
 
+        _gem_calls = {"n": 0}
         def fake_gemini(prompt):
             calls.append(("gemini",))
+            _gem_calls["n"] += 1
+            if _gem_calls["n"] == 1:
+                raise RuntimeError("gemini fail")
             return "gemini script"
 
         dpe._openai_chat = fake_openai
@@ -430,12 +432,13 @@ class TestLLM(unittest.TestCase):
 
         try:
             src, text = dpe._llm("test prompt")
-            self.assertEqual(src, "gemini")
+            self.assertEqual(src, "gemini-hard")
             self.assertEqual(text, "gemini script")
-            self.assertEqual(len(calls), 3)
-            self.assertIn("nvidia", calls[0][1])
+            self.assertEqual(len(calls), 4)
+            self.assertEqual(calls[0][0], "gemini")
             self.assertIn("groq", calls[1][1])
-            self.assertEqual(calls[2][0], "gemini")
+            self.assertIn("nvidia", calls[2][1])
+            self.assertEqual(calls[3][0], "gemini")
         finally:
             dpe._openai_chat = original_openai
             dpe._gemini_generate = original_gemini

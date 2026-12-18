@@ -52,6 +52,8 @@ from collections.abc import Mapping
 
 GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 GROQ_MODEL = "whisper-large-v3-turbo"
+WHISPER_DAY_CAP = 100
+_WHISPER_DAY_CALLS = []
 MAX_BYTES = 24 * 1024 * 1024          # Groq seema 25MB, buffer ke saath
 
 # Safe patterns
@@ -318,6 +320,13 @@ def _bound_text(text, words):
 
 
 def _groq_words(path, env, opener=None):
+    # 18 Dec: din cap 100 asal ginati se (cache hit yahan aata hi nahi)
+    import time as _time
+    _now = _time.time()
+    _day = [t for t in _WHISPER_DAY_CALLS if _now - t < 86400]
+    if len(_day) >= WHISPER_DAY_CAP:
+        return None, f"Whisper din cap {WHISPER_DAY_CAP} khatm — local fallback chalega"
+    _WHISPER_DAY_CALLS.append(_now)
     key, key_err = _resolve_groq_key(env)
     if key is None:
         return None, key_err

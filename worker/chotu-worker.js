@@ -1,5 +1,5 @@
 // Chotu instant backend — Cloudflare Worker (free), faisla 15 Dec 2026.
-// Kram: NVIDIA Nemotron pehla, Groq dusra, Gemini teesra.
+// Kram (18 Dec): Gemini 3.5 Flash-Lite pehla, Groq dusra, NVIDIA teesra.
 // Key sirf Worker secrets mein, browser mein kabhi nahi.
 // Auth: Supabase login + CHOTU_OWNER_EMAIL secret lazmi (na ho toh 503
 // fail-closed), sirf confirmed owner email, CORS sirf app origin.
@@ -1037,8 +1037,8 @@ export default {
       temperature: hard ? 0.1 : 0.2,
     });
     const routes = [
+      ["Gemini 3.5 Flash-Lite", env.GEMINI_API_KEY, () => gemini(env.GEMINI_API_KEY, prompt, optsFor(hard ? 30000 : 18000))],
       ["Groq gpt-oss-120b", env.GROQ_API_KEY, () => openAICompat("https://api.groq.com/openai/v1/chat/completions", env.GROQ_API_KEY, "openai/gpt-oss-120b", prompt, optsFor(hard ? 40000 : 20000))],
-      ["Gemini 2.5 Flash", env.GEMINI_API_KEY, () => gemini(env.GEMINI_API_KEY, prompt, optsFor(hard ? 30000 : 18000))],
       ["NVIDIA Nemotron", env.NVIDIA_API_KEY, () => openAICompat("https://integrate.api.nvidia.com/v1/chat/completions", env.NVIDIA_API_KEY, "nvidia/nemotron-3-super-120b-a12b", prompt, optsFor(hard ? 30000 : 20000))],
     ];
 

@@ -548,6 +548,11 @@ def inspect_song_audio(
     )
     if fact_problems:
         report["problems"].extend(fact_problems)
+    # Asal probe wajah chhupe nahi (18 Dec: sirf "ok is not True"
+    # dikhta tha, jad andhere mein thi).
+    for _pp in probe_problems:
+        if _pp and _pp not in report["problems"]:
+            report["problems"].append(_pp)
 
     # Determine if we can proceed with full analysis
     facts_failed = (not valid_facts) or bool(probe_problems) or (probed.get("ok") is not True)

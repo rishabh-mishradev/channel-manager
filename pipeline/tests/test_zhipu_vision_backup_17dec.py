@@ -80,7 +80,7 @@ chk("zhipu timeout cap 60", seen and all(t == 60 for _, t in seen))
 #    gate fail-closed (nakli review kabhi nahi)
 calls = {"zhipu": 0}
 def opener_401(req, timeout):
-    if "api.z.ai" in req.full_url:
+    if "api.z.ai" in req.full_url or "open.bigmodel.cn" in req.full_url:
         calls["zhipu"] += 1
         raise urllib.error.HTTPError(
             req.full_url, 401, "unauthorized", {}, io.BytesIO(
@@ -102,9 +102,9 @@ ok = rf.ensure_visual_reviews(
 chk("ensure fail par bhi chain nahi rukti, wajah job mein",
     ok is False and "visual_reviews" not in job
     and "zhipu-vision HTTP 401" in job.get("visual_review_error", ""))
-chk("auth fail par bekaar retry nahi (2 line, kul 2 call: "
-    "pehli jaanch + ensure ki pehli line)",
-    calls["zhipu"] == 2)
+chk("auth fail par dusra endpoint ek baar, phir dead route "
+    "(2 line, kul 4 call: 2 jaanch x 2 endpoint)",
+    calls["zhipu"] == 4)
 
 # 4) Paid model env se bhi kabhi call nahi
 paid_calls = {"n": 0}

@@ -46,6 +46,8 @@ _dead_routes = {}  # route name -> timestamp when marked dead
 _opener = None
 _last_cf_model = "flux-2-klein-4b"
 CF_PHOTO_MODEL = "flux-2-klein-4b"
+CF_FALLBACK_MODEL = "flux-1-schnell"
+_PHOTO_DAY_CALLS = []
 
 _INVISIBLE_REJECT = {
     0x200B, 0x200E, 0x200F,
@@ -592,10 +594,34 @@ def cloudflare(prompt, w=768, h=1344, seed=42):
         return img
     except Exception as primary_exc:
         _primary_detail = _cf_err_detail(primary_exc)
-        _last_cf_model = CF_PHOTO_MODEL
-        raise RuntimeError(
-            f"cloudflare FLUX.2 {CF_PHOTO_MODEL} failed: "
-            f"{_primary_detail}; no older-model fallback") from primary_exc
+        # 18 Dec: Klein fail toh Schnell fallback (provenance sach
+        # rahegi, draft nahi hai par Klein proof se alag dikhega).
+        try:
+            body2, boundary2 = _multipart_form(
+                [("prompt", prompt), ("width", str(w)),
+                 ("height", str(h)), ("seed", str(seed))])
+            data2 = _urlopen(
+                base + "@cf/black-forest-labs/" + CF_FALLBACK_MODEL,
+                data=body2,
+                headers={
+                    "Authorization": f"Bearer {tok}",
+                    "Content-Type":
+                        f"multipart/form-data; boundary={boundary2}",
+                },
+                max_bytes=MAX_JSON_BYTES)
+            obj2 = _parse_json_object(data2)
+            img2 = _b64_strict(obj2["result"]["image"])
+            _check_image(img2)
+            _check_geometry(img2, w, h)
+            _check_real_photo_image(img2, prompt)
+            _last_cf_model = CF_FALLBACK_MODEL
+            return img2
+        except Exception as fb_exc:
+            _last_cf_model = CF_PHOTO_MODEL
+            raise RuntimeError(
+                f"cloudflare FLUX.2 {CF_PHOTO_MODEL} failed: "
+                f"{_primary_detail}; Schnell fallback bhi fail: "
+                f"{_cf_err_detail(fb_exc)}") from primary_exc
 
 
 
@@ -692,6 +718,29 @@ def _is_permanent(exc):
 PHOTO_QUALITY_ROUTES = {"cloudflare"}
 
 
+def photo_day_cap():
+    try:
+        return max(1, int(os.environ.get("PHOTO_DAY_CAP", "90")))
+    except Exception:
+        return 90
+
+
+def reset_photo_day_count():
+    _PHOTO_DAY_CALLS.clear()
+    return 0
+
+
+def photo_allow(now=None):
+    now = time.time() if now is None else now
+    day = [t for t in _PHOTO_DAY_CALLS if now - t < 86400]
+    return len(day) < photo_day_cap()
+
+
+def photo_record(now=None):
+    _PHOTO_DAY_CALLS.append(time.time() if now is None else now)
+    return len(_PHOTO_DAY_CALLS)
+
+
 def _route_provenance_model(name, fn):
     model = getattr(fn, "_provenance_model", None)
     if model is None:
@@ -776,7 +825,14 @@ def generate(prompt, out_path, seed=42):
                 errors.append(f"{name}: skipped (permanent failure)")
                 continue
 
+        if name == "cloudflare" and not photo_allow():
+            errors.append(
+                f"cloudflare: din photo cap {photo_day_cap()} khatm "
+                "— quota bachaya, draft pass nahi hoga")
+            continue
         try:
+            if name == "cloudflare":
+                photo_record()
             data = fn(prompt, seed=seed)
             _check_image(data)
             dw, dh = _ROUTE_DEFAULTS.get(name, (768, 1344))

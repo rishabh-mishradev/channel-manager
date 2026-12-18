@@ -82,7 +82,7 @@ const PLATFORM_HI = { youtube:"YouTube", instagram:"Instagram", both:"YouTube + 
 const STAGES = ["IDEA","SCRIPT","MAKING","READY","APPROVED","POSTED","ANALYSED","IMPROVE"];
 const STAGE_HI = {IDEA:"Idea",SCRIPT:"Script",MAKING:"Ban rahi",READY:"Ready",APPROVED:"Approved",POSTED:"Posted",ANALYSED:"Analysis",IMPROVE:"Sudhaar"};
 /* Text route asal code (dynamic_prompt_engine._llm) se mila hua:
- NVIDIA Nemotron -> Groq -> Gemini. GLM/OpenRouter ka asal route/key
+ Gemini -> Groq -> NVIDIA Nemotron. GLM/OpenRouter ka asal route/key
  nahi hai, isliye naam bhi nahi dikhega — route bane toh naam judega. */
 const AI_ROUTING = [
  ["Har channel ke liye content/trend dhoondhna","Groq","Gemini","NVIDIA Nemotron"],
@@ -3618,7 +3618,7 @@ function ansPowers(){
  `Nahi kar sakta, aur kyun:\n`+
  `• Khud code nahi badalta — naya feature Muse banayega, main plan+queue pakka karta hoon.\n`+
  `• Bina tumhari haan post/upload/reply/delete nahi karta. Key nahi maangta, nahi deta.\n`+
- `• Bada AI (NVIDIA Nemotron → Groq → Gemini) backend/nightly se chalega. Backend ${backendOn?"juda hai":"abhi juda nahi — mushkil sawal nightly queue mein jata hai, jawab raat ke pack se aata hai"}. Key GitHub Secrets/backend mein, browser/chat mein kabhi nahi.`;
+ `• Bada AI (Gemini → Groq → NVIDIA Nemotron) backend/nightly se chalega. Backend ${backendOn?"juda hai":"abhi juda nahi — mushkil sawal nightly queue mein jata hai, jawab raat ke pack se aata hai"}. Key GitHub Secrets/backend mein, browser/chat mein kabhi nahi.`;
 }
 function ansSearchPost(t){
  const words=normText(t).split(" ").filter(w=>w.length>2&&!["reel","video","wali","wala","kahan","hai","kya","stage","post","batao","kaunsi","meri"].includes(w));
@@ -3720,7 +3720,7 @@ function destructiveGuard(t){
 /* Asal text route dynamic_prompt_engine._llm wala hi hai. ACE-Step sirf
  gaana generation hai, text ka fallback bilkul nahi. */
 const AI_ROUTER_CHAIN=[
- {name:"NVIDIA Nemotron",role:"pehla dimaag, sabse powerful free (Nemotron 120B)",where:"Worker secret / GitHub Secrets"},
+ {name:"NVIDIA Nemotron",role:"backup dimaag, powerful free (Nemotron 120B)",where:"Worker secret / GitHub Secrets"},
  {name:"Groq",role:"dusra, sabse tez (gpt-oss-120b)",where:"Worker secret / GitHub Secrets"},
  {name:"Gemini",role:"teesra, gehri Hindi/planning ke liye bachakar (3.5 Flash-Lite)",where:"Worker secret / GitHub Secrets"},
  {name:"ACE-Step 1.5 Turbo",role:"sirf gaana generation — lyrics se gaya gaana, Hindi (text fallback nahi)",where:"HF token GitHub Secrets mein, ace-song workflow"},
@@ -3944,11 +3944,11 @@ function aiRouterAsk(question){
  chatAdd(`Backend AI se jawab nahi aaya (${err.message}). Sawal AI queue mein surakshit hai — raat ke nightly pack se jawab aayega, jhootha jawab main nahi bana raha.`,"bot");
  });
  return `Ye sawal mere local data se pakka nahi banta, isliye smart AI router ko bhej diya hai:\n“${question}”\n\n`+
- `Kram: Groq gpt-oss-120b → Gemini → NVIDIA Nemotron (sab free, key backend/GitHub Secrets mein, browser mein nahi). Jawab aate hi yahi suna dunga.`;
+ `Kram: Gemini → Groq gpt-oss-120b → NVIDIA Nemotron (sab free, key backend/GitHub Secrets mein, browser mein nahi). Jawab aate hi yahi suna dunga.`;
  }
  return `Ye baat app ke data mein nahi hai, isliye andaze se jawab nahi dunga.\n\n`+
  `Mushkil sawal AI queue mein laga diya hai (${loadAIQueue().filter(x=>x.status!=="answered").length} intezaar mein):\n“${question}”\n\n`+
- `Router kram: Groq gpt-oss-120b → Gemini → NVIDIA Nemotron. Key browser mein nahi hai (suraksha pakki), isliye jawab raat ke nightly pack se aayega — pack import karte hi main suna dunga. `+
+ `Router kram: Gemini → Groq gpt-oss-120b → NVIDIA Nemotron. Key browser mein nahi hai (suraksha pakki), isliye jawab raat ke nightly pack se aayega — pack import karte hi main suna dunga. `+
  `Backend endpoint Settings mein jod do toh jawab turant wahi se aayega.\n\n`+
  `Tab tak app ki baat puchho — “briefing do”, “sabse zaroori kaam”, “approval kitne”.`;
 }
@@ -3968,7 +3968,7 @@ function renderAIBackendState(){
  const el=document.getElementById("aiBackendState"); if(!el) return;
  const cfg=aiBackendCfg();
  el.textContent=validBackendUrl(cfg.url)
- ?`Backend juda hai: ${cfg.url} — mushkil sawal NVIDIA Nemotron → Groq → Gemini kram se, evidence saar ke saath wahi jayega. Key backend mein hai, yahan sirf URL hai.`
+ ?`Backend juda hai: ${cfg.url} — mushkil sawal Gemini → Groq → NVIDIA Nemotron kram se, evidence saar ke saath wahi jayega. Key backend mein hai, yahan sirf URL hai.`
  :"Backend abhi nahi juda — mushkil sawal nightly-pack AI queue mein jata hai. Backend bane toh uska HTTPS URL yahan daalo, API key yahan kabhi mat daalo.";
 }
 (function wireAIBackendForm(){

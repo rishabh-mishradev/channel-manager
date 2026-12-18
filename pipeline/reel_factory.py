@@ -3055,6 +3055,37 @@ def validate_voice_part(part, line):
     return problems
 
 
+
+def _kokoro_voice_fallback(spoken, voice, mp3_path):
+    """Edge-TTS fail par Kokoro-82M Hindi (Apache-2.0) fallback.
+    Package na ho toh saaf wajah — nakli awaaz kabhi nahi."""
+    try:
+        from kokoro import KPipeline
+    except Exception as e:
+        raise RuntimeError(
+            "Kokoro fallback uplabdh nahi (package nahi): "
+            + type(e).__name__)
+    pipeline = KPipeline(lang_code="h")
+    kokoro_voice = "hf_alpha" if "Swara" in str(voice) else "hm_omega"
+    chunks = []
+    for _gs, _ps, audio in pipeline(spoken, voice=kokoro_voice):
+        chunks.append(audio)
+    if not chunks:
+        raise RuntimeError("Kokoro ne audio nahi diya")
+    import numpy as _np
+    import subprocess as _sp
+    samples = _np.concatenate(
+        [_np.asarray(c, dtype=_np.float32) for c in chunks])
+    pcm = (_np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes()
+    _sp.run(["ffmpeg", "-y", "-v", "error", "-f", "s16le",
+             "-ar", "24000", "-ac", "1", "-i", "-",
+             "-codec:a", "libmp3lame", mp3_path],
+            input=pcm, check=True, capture_output=True, timeout=120)
+    if not os.path.isfile(mp3_path) or os.path.getsize(mp3_path) <= 2000:
+        raise RuntimeError("Kokoro MP3 khaali bani")
+    return mp3_path
+
+
 def synth_voice(lines, kind, assets_dir):
     """Har line poori EK saans mein Edge TTS se. Returns list of
     {samples(float32 mono), duration, peak, spoken}. Cache assets/voice
@@ -3120,7 +3151,12 @@ def synth_voice(lines, kind, assets_dir):
                     last = e
                     time.sleep(2 + attempt * 2)
             else:
-                raise RuntimeError(f"TTS fail ({spoken!r}): {last}")
+                try:
+                    _kokoro_voice_fallback(spoken, prof["voice"], mp3)
+                except Exception as _ke:
+                    raise RuntimeError(
+                        f"TTS fail ({spoken!r}): {last}; "
+                        f"Kokoro fallback bhi fail: {_ke}")
         else:
             # Make sure mp3 is not a symlink and regenerate if it is
             if os.path.islink(mp3):
@@ -3343,6 +3379,8 @@ try:
                                nvidia_review_models,
                                active_vision_routes,
                                CLOUDFLARE_VISION_MODEL_DEFAULT,
+                               OPENROUTER_VISION_MODELS, ZHIPU_ENDPOINTS,
+                               openrouter_allow, openrouter_record,
                                cloudflare_vision_allow,
                                cloudflare_vision_call_limit,
                                cloudflare_vision_count,
@@ -3352,6 +3390,8 @@ except ImportError:  # package-style import par bhi chale
         ZHIPU_VISION_MODEL as _ZHIPU_VISION_MODEL,
         gemini_review_models, nvidia_review_models,
         active_vision_routes, CLOUDFLARE_VISION_MODEL_DEFAULT,
+                               OPENROUTER_VISION_MODELS, ZHIPU_ENDPOINTS,
+                               openrouter_allow, openrouter_record,
         cloudflare_vision_allow, cloudflare_vision_call_limit,
         cloudflare_vision_count, increment_cloudflare_vision_count)
 _NVIDIA_VISION_MODEL = nvidia_review_models({})[0]
@@ -3692,7 +3732,7 @@ def _zhipu_review_one(img_b64, line, kind, env, opener, model=None):
             or model.strip().lower() != _ZHIPU_VISION_MODEL:
         return None, ("ZHIPU_VISION_MODEL sirf free glm-4.6v-flash "
                       "chalega, paid model band hai")
-    def _req(with_optional):
+    def _req(with_optional, endpoint=None):
         payload = {
             "model": _ZHIPU_VISION_MODEL,
             "messages": [{"role": "user", "content": [
@@ -3708,7 +3748,7 @@ def _zhipu_review_one(img_b64, line, kind, env, opener, model=None):
             # Thinking band: verdict JSON chahiye, lambi soch nahi.
             payload["thinking"] = {"type": "disabled"}
         return urllib.request.Request(
-            "https://api.z.ai/api/paas/v4/chat/completions",
+            endpoint or ZHIPU_ENDPOINTS[0],
             data=json.dumps(payload).encode(),
             headers={"Content-Type": "application/json",
                      "Authorization": "Bearer " + key.strip()})
@@ -3719,9 +3759,14 @@ def _zhipu_review_one(img_b64, line, kind, env, opener, model=None):
             # thinking field har deployment par chale ye pakka
             # nahi — ek retry bina optional field ke. Sirf 400 par,
             # auth/quota par bekaar retry kabhi nahi.
-            if getattr(e, "code", None) != 400:
+            if getattr(e, "code", None) == 400:
+                data = _vision_call(_req(False), opener, timeout=60)
+            elif getattr(e, "code", None) in (401, 403, 404, 429):
+                # Key dusre platform ki ho sakti hai — dusra endpoint
+                data = _vision_call(
+                    _req(True, ZHIPU_ENDPOINTS[1]), opener, timeout=60)
+            else:
                 raise
-            data = _vision_call(_req(False), opener, timeout=60)
         _msg = data["choices"][0]["message"]
         content = _msg.get("content")
         if not (isinstance(content, str) and content.strip()) and \
@@ -3740,6 +3785,53 @@ def _zhipu_review_one(img_b64, line, kind, env, opener, model=None):
                       + _scrub_secrets(
                           content if isinstance(content, str)
                           else "")[:200])
+    return verdict, ""
+
+
+
+def _openrouter_review_one(img_b64, line, kind, env, opener,
+                           model=None):
+    """OpenRouter free vision (18 Dec): 20 RPM + 50/day cap,
+    key na ho toh wajah ke saath skip — chain rukti nahi."""
+    key = env.get("OPENROUTER_API_KEY")
+    if not isinstance(key, str) or not key.strip() \
+            or "\n" in key or "\r" in key:
+        return None, "OPENROUTER_API_KEY env mein nahi"
+    model = model or OPENROUTER_VISION_MODELS[0]
+    if model not in OPENROUTER_VISION_MODELS:
+        return None, "OpenRouter model whitelist mismatch"
+    if not openrouter_allow():
+        return None, "openrouter cap khatm (20/min ya 50/day)"
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": [
+            {"type": "image_url",
+             "image_url": {"url": "data:image/jpeg;base64,"
+                            + img_b64}},
+            {"type": "text", "text": _vision_prompt(line, kind)},
+        ]}],
+        "temperature": 0, "max_tokens": 1024,
+    }
+    req = urllib.request.Request(
+        "https://openrouter.ai/api/v1/chat/completions",
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json",
+                 "Authorization": "Bearer " + key.strip()})
+    try:
+        openrouter_record()
+        data = _vision_call(req, opener, timeout=60)
+        _msg = data["choices"][0]["message"]
+        content = _msg.get("content")
+        if isinstance(content, list):
+            content = "\n".join(
+                p["text"] for p in content
+                if isinstance(p, dict)
+                and isinstance(p.get("text"), str))
+    except Exception as e:
+        return None, _vision_http_wajah("openrouter", e)
+    verdict = _parse_vision_verdict(content)
+    if verdict is None:
+        return None, "openrouter verdict parse/validate fail"
     return verdict, ""
 
 
@@ -3776,9 +3868,13 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
     _route_chain = (
         ("gemini", _gemini_review_one, _gemini_models[0]),
         ("zhipu-vision", _zhipu_review_one, None),
+        ("nvidia", _nvidia_review_one, _nvidia_models[0]),
+        ("openrouter-nemotron", _openrouter_review_one,
+         OPENROUTER_VISION_MODELS[0]),
+        ("openrouter-gemma", _openrouter_review_one,
+         OPENROUTER_VISION_MODELS[1]),
         ("cloudflare-vision", _cloudflare_vision_review_one,
-         CLOUDFLARE_VISION_MODEL_DEFAULT),
-        ("nvidia", _nvidia_review_one, _nvidia_models[0]))
+         CLOUDFLARE_VISION_MODEL_DEFAULT))
     for route, fn, _model in _route_chain:
         if route not in _active_routes:
             wajahs.append(f"{route} preflight missing model — skipped")

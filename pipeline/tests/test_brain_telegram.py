@@ -20,9 +20,9 @@ class BrainFallback(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             dpe._llm("hi")
 
-    def test_fallback_chain_nvidia_groq_gemini(self):
-        # 15 Dec faisla: NVIDIA -> Groq -> Gemini. Pehle do fail,
-        # teesra (Gemini) jawab de — kram aur teeno try saboot ke saath.
+    def test_fallback_chain_gemini_groq_nvidia(self):
+        # 18 Dec faisla: Gemini -> Groq -> NVIDIA. Gemini jawab de,
+        # pehla hi safal — baaki call nahi.
         os.environ.update(GROQ_API_KEY="x", GEMINI_API_KEY="x",
                           NVIDIA_API_KEY="x")
         calls = []
@@ -37,10 +37,8 @@ class BrainFallback(unittest.TestCase):
             src, text = dpe._llm("script likho")
         self.assertEqual(src, "gemini")
         self.assertEqual(text, "gemini jawab")
-        self.assertEqual(len(calls), 3)
-        self.assertIn("nvidia", calls[0])
-        self.assertIn("groq", calls[1])
-        self.assertIn("generativelanguage", calls[2])
+        self.assertEqual(len(calls), 1)
+        self.assertIn("generativelanguage", calls[0])
 
     def test_groq_first(self):
         os.environ["GROQ_API_KEY"] = "x"

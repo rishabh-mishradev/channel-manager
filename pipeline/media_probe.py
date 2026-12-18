@@ -33,7 +33,9 @@ _VOLUMEDETECT_RE = re.compile(
     r"(?P<key>max_volume|mean_volume): "
     r"(?P<value>-?(?:inf|nan|[0-9]+(?:\.[0-9]+)?)) dB"
 )
-_FALLBACK_CODECS = ("mp3", "aac", "opus", "vorbis", "flac", "pcm_s16le")
+_FALLBACK_CODECS = ("mp3", "aac", "opus", "vorbis", "flac",
+                    "pcm_s16le", "pcm_f32le", "pcm_s24le",
+                    "pcm_s32le")  # ACE float WAV asal gaana hai
 
 # Hardened constants
 _ALLOWED_FORMAT_TOKENS = {"mp4", "mov", "m4a", "3gp", "3g2", "mj2"}
@@ -76,6 +78,9 @@ _AUDIO_CODEC_CONTAINER_OK = {
     "vorbis": {"ogg"},
     "flac": {"flac", "mov", "mp4", "m4a"},
     "pcm_s16le": {"wav", "mov", "mp4", "m4a"},
+    "pcm_f32le": {"wav", "mov", "mp4", "m4a"},
+    "pcm_s24le": {"wav", "mov", "mp4", "m4a"},
+    "pcm_s32le": {"wav", "mov", "mp4", "m4a"},
 }
 
 

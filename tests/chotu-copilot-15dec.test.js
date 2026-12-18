@@ -139,7 +139,7 @@ const tick = () => new Promise(r => setTimeout(r, 30));
     });
     const reply = t.aiRouterAsk("Approval ka haal kya hai?");
     check("aiRouterAsk — turant jawab string, chain asal", () => {
-      assert.ok(reply.includes("Groq gpt-oss-120b → Gemini → NVIDIA Nemotron"), reply);
+      assert.ok(reply.includes("Gemini → Groq gpt-oss-120b → NVIDIA Nemotron"), reply);
       assert.ok(!reply.includes("GLM"), reply);
     });
     await tick();

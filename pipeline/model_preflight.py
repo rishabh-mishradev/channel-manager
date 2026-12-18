@@ -22,14 +22,19 @@ except Exception:
     Image = None
 
 try:
-    from vision_models import (ZHIPU_VISION_MODEL,
+    from vision_models import (ZHIPU_VISION_MODEL, ZHIPU_ENDPOINTS,
+                               OPENROUTER_VISION_MODELS,
                                gemini_review_models,
                                nvidia_review_models,
+                               mark_route_error,
                                CLOUDFLARE_VISION_MODEL_DEFAULT)
 except ImportError:  # package-style import par bhi chale
     from pipeline.vision_models import (ZHIPU_VISION_MODEL,
+                                        ZHIPU_ENDPOINTS,
+                                        OPENROUTER_VISION_MODELS,
                                         gemini_review_models,
                                         nvidia_review_models,
+                                        mark_route_error,
                                         CLOUDFLARE_VISION_MODEL_DEFAULT)
 
 TIMEOUT = 10
@@ -66,7 +71,7 @@ def extract_names(provider, payload):
         for m in payload.get("models") or []:
             if isinstance(m, dict) and isinstance(m.get("name"), str):
                 names.append(m["name"].removeprefix("models/"))
-    elif provider in ("nvidia", "groq", "zhipu"):
+    elif provider in ("nvidia", "groq", "zhipu", "openrouter"):
         for m in payload.get("data") or []:
             if isinstance(m, dict) and isinstance(m.get("id"), str):
                 names.append(m["id"])
@@ -168,7 +173,7 @@ def live_probe_result(provider, model, env, opener=None):
             if not key:
                 _log_missing("ZHIPU_API_KEY env mein nahi")
                 return None
-            url = "https://api.z.ai/api/paas/v4/chat/completions"
+            url = ZHIPU_ENDPOINTS[0]
             data = {"model": model, "messages": [{"role": "user",
                 "content": [{"type": "text", "text": prompt},
                             {"type": "image_url", "image_url":
@@ -199,6 +204,20 @@ def live_probe_result(provider, model, env, opener=None):
                 _log_missing("NVIDIA_API_KEY env mein nahi")
                 return None
             url = "https://integrate.api.nvidia.com/v1/chat/completions"
+            data = {"model": model, "messages": [{"role": "user",
+                "content": [{"type": "text", "text": prompt},
+                            {"type": "image_url", "image_url":
+                             {"url": "data:image/jpeg;base64," + photo}}]}],
+                "temperature": 0, "max_tokens": 512}
+            req = urllib.request.Request(url, data=json.dumps(data).encode(),
+                headers={"Content-Type": "application/json",
+                         "Authorization": "Bearer " + key}, method="POST")
+        elif provider == "openrouter":
+            key = str(env.get("OPENROUTER_API_KEY") or "")
+            if not key:
+                _log_missing("OPENROUTER_API_KEY env mein nahi")
+                return None
+            url = "https://openrouter.ai/api/v1/chat/completions"
             data = {"model": model, "messages": [{"role": "user",
                 "content": [{"type": "text", "text": prompt},
                             {"type": "image_url", "image_url":
@@ -255,7 +274,7 @@ def live_probe_result(provider, model, env, opener=None):
                     return "\n".join(
                         str(p.get("text") or "") for p in parts
                         if isinstance(p, dict))
-            if provider in ("zhipu", "nvidia"):
+            if provider in ("zhipu", "nvidia", "openrouter"):
                 choices = payload.get("choices") or []
                 if choices and isinstance(choices[0], dict):
                     message = choices[0].get("message") or {}
@@ -354,7 +373,10 @@ def live_probe_result(provider, model, env, opener=None):
 
         retryable_codes = (429, 500, 502, 503, 504)
         last_exc = None
-        for attempt in range(2):
+        # Zhipu: pehla endpoint auth/balance fail toh dusra endpoint
+        # (key jis platform ki hai wahi chalega) — cap ke andar.
+        _zhipu_tried_second = [False]
+        for attempt in range(3):
             start = time.time()
             try:
                 payload = _call_once()
@@ -393,8 +415,20 @@ def live_probe_result(provider, model, env, opener=None):
                     f"{'retry' if attempt == 0 and (_is_timeout(exc) or code in retryable_codes) else 'dead'} "
                     f"wajah={_scrub_log(exc)}",
                     flush=True)
+                if code in (402, 404, 410, 401, 403):
+                    mark_route_error(provider, model, code)
+                if (provider == "zhipu" and not _zhipu_tried_second[0]
+                        and code in (401, 403, 404, 429)):
+                    _zhipu_tried_second[0] = True
+                    req = urllib.request.Request(
+                        ZHIPU_ENDPOINTS[1], data=req.data,
+                        headers=dict(req.header_items()),
+                        method="POST")
+                    continue
                 if attempt == 0 and (
                         _is_timeout(exc) or code in retryable_codes):
+                    if code == 429:
+                        mark_route_error(provider, model, code)
                     continue
                 return None
         return None
@@ -494,8 +528,10 @@ def run(env=None):
     live_models = (
         ("gemini", gemini_review_models(env)[0]),
         ("zhipu", ZHIPU_VISION_MODEL),
-        ("cloudflare", CLOUDFLARE_VISION_MODEL_DEFAULT),
         ("nvidia", nvidia_review_models(env)[0]),
+        ("openrouter", OPENROUTER_VISION_MODELS[0]),
+        ("openrouter", OPENROUTER_VISION_MODELS[1]),
+        ("cloudflare", CLOUDFLARE_VISION_MODEL_DEFAULT),
     )
     for provider, model in live_models:
         live = live_probe_result(provider, model, env)
@@ -515,9 +551,16 @@ def main():
     alive = [r for r in results
              if isinstance(r, dict) and r.get("status") == "alive"]
     if not alive:
-        print("FATAL: VISION_ROUTE_DEAD. No alive vision route. "
-              "Aborting run 4. Gate not weakened.")
-        for provider in ("gemini", "zhipu", "cloudflare", "nvidia"):
+        # 18 Dec jad: FATAL gate se poora chakkar skip ho gaya,
+        # media bana hi nahi (#46/#47). Vision mare toh generation
+        # chalegi, media banega; Approval/proof gate fail-closed
+        # rahega — review bina kuch reviewable/post nahi hoga.
+        print("::error::VISION_ROUTE_DEAD: koi zinda vision route "
+              "nahi — generation chalegi, media banega, par visual "
+              "review/Approval gate band rahega jab tak route zinda "
+              "na ho. Per-route wajah neeche hai.")
+        for provider in ("gemini", "zhipu", "nvidia", "openrouter",
+                         "cloudflare"):
             row = next((r for r in results
                         if r.get("provider") == provider
                         and r.get("status") in ("alive", "missing",
@@ -529,7 +572,15 @@ def main():
                     f"model={row.get('model')} status={row.get('status')} "
                     f"wajah={_scrub_main(row.get('wajah') or '')}",
                     flush=True)
-        return 1
+        try:
+            with open("model-preflight.json", "w",
+                      encoding="utf-8") as fh:
+                json.dump({"results": results,
+                           "vision_alive": False}, fh,
+                          ensure_ascii=False)
+        except OSError:
+            pass
+        return 0
     for r in results:
         line = (f"model-preflight: {r['provider']} {r['model']} "
                 f"{r['status'].upper()}")

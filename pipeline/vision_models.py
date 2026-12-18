@@ -14,13 +14,28 @@ GEMINI_JUDGE_REVIEW_MODEL_DEFAULT = "gemini-4-hydrogen"
 GEMINI_DAILY_REVIEW_MODEL_DEFAULT = "gemini-3.5-flash-lite"
 CLOUDFLARE_VISION_MODEL_DEFAULT = "@cf/meta/llama-3.2-11b-vision-instruct"
 NVIDIA_VISION_MODEL_DEFAULT = "nvidia/nemotron-3.5-super-vl-120b-a12b"
-NVIDIA_LLAMA_VISION_MODEL_DEFAULT = "nvidia/nemotron-nano-12b-v2-vl"
+NVIDIA_LLAMA_VISION_MODEL_DEFAULT = NVIDIA_VISION_MODEL_DEFAULT
 # Zhipu sirf free vision backup; paid model env se bhi kabhi nahi
 # (balance $0, no-card niyam) — naam yahan band hai.
 import json
 import os
 
 ZHIPU_VISION_MODEL = "glm-4.6v-flash"
+# 18 Dec latest chain: Zhipu key jis platform ki hai wahi endpoint
+# chalega — pehle international, auth/balance fail par China.
+ZHIPU_ENDPOINTS = (
+    "https://api.z.ai/api/paas/v4/chat/completions",
+    "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+)
+OPENROUTER_VISION_MODELS = (
+    "nvidia/nemotron-3.5-super-vl:free",
+    "google/gemma-4-31b-it:free",
+)
+OPENROUTER_RPM_CAP = 20
+OPENROUTER_DAY_CAP = 50
+_OPENROUTER_CALLS = []
+_SESSION_DISABLED = set()
+_INVALID_MODELS = set()
 VISION_PREFLIGHT_TIMEOUT_SECONDS = 15
 VISION_CLOUDFLARE_DEFAULT_CAP = 25
 _CLOUDFLARE_VISION_COUNT = 0
@@ -45,7 +60,8 @@ def gemini_review_models(env=None):
 
 
 def nvidia_review_models(env=None):
-    """(nemotron, llama) — chain ke dono NVIDIA route ke model."""
+    """(nemotron, dusra) — dusra default wahi zinda model hai;
+    mara llama naam 18 Dec hata diya gaya."""
     return (_env_model(env, "NVIDIA_VISION_MODEL",
                        NVIDIA_VISION_MODEL_DEFAULT),
             _env_model(env, "NVIDIA_LLAMA_VISION_MODEL",
@@ -74,13 +90,19 @@ def _load_preflight_results(preflight_results=None, env=None):
 
 
 def active_vision_routes(env=None, preflight_results=None):
-    """Muse 18 Dec order: Gemini -> Zhipu -> Cloudflare -> NVIDIA."""
+    """18 Dec latest order: Gemini -> Zhipu -> NVIDIA ->
+    OpenRouter nemotron:free -> OpenRouter gemma:free ->
+    Cloudflare emergency (sabse aakhir)."""
     routes = [
         ("gemini", "gemini", gemini_review_models(env)[0]),
         ("zhipu-vision", "zhipu", ZHIPU_VISION_MODEL),
+        ("nvidia", "nvidia", nvidia_review_models(env)[0]),
+        ("openrouter-nemotron", "openrouter",
+         OPENROUTER_VISION_MODELS[0]),
+        ("openrouter-gemma", "openrouter",
+         OPENROUTER_VISION_MODELS[1]),
         ("cloudflare-vision", "cloudflare",
          CLOUDFLARE_VISION_MODEL_DEFAULT),
-        ("nvidia", "nvidia", nvidia_review_models(env)[0]),
     ]
     results = _load_preflight_results(preflight_results, env)
     missing = {
@@ -105,7 +127,7 @@ def active_vision_routes(env=None, preflight_results=None):
     for route, provider, model in routes:
         # Muse: Zhipu/Cloudflare are live-call tested; models-list
         # missing is not a dead verdict for these routes.
-        if provider in ("zhipu", "cloudflare"):
+        if provider in ("zhipu", "cloudflare", "openrouter"):
             if provider in alive or not preflight_results:
                 active.append(route)
             continue
@@ -119,9 +141,63 @@ def vision_chain_names(env=None):
     return [
         gemini_review_models(env)[0],
         ZHIPU_VISION_MODEL,
-        CLOUDFLARE_VISION_MODEL_DEFAULT,
         nvidia_review_models(env)[0],
+        OPENROUTER_VISION_MODELS[0],
+        OPENROUTER_VISION_MODELS[1],
+        CLOUDFLARE_VISION_MODEL_DEFAULT,
     ]
+
+
+def reset_openrouter_budget():
+    _OPENROUTER_CALLS.clear()
+    return 0
+
+
+def openrouter_allow(now=None):
+    """20 RPM + 50/day — saare free model milakar ek budget."""
+    import time as _time
+    now = _time.time() if now is None else now
+    recent = [t for t in _OPENROUTER_CALLS if now - t < 60]
+    day = [t for t in _OPENROUTER_CALLS if now - t < 86400]
+    return len(recent) < OPENROUTER_RPM_CAP and \
+        len(day) < OPENROUTER_DAY_CAP
+
+
+def openrouter_record(now=None):
+    import time as _time
+    now = _time.time() if now is None else now
+    _OPENROUTER_CALLS.append(now)
+    return len(_OPENROUTER_CALLS)
+
+
+def reset_route_registry():
+    _SESSION_DISABLED.clear()
+    _INVALID_MODELS.clear()
+    return 0
+
+
+def mark_route_error(provider, model, code):
+    """402 = provider session band; 404 = model invalid;
+    429 = ek backoff retry, phir route band (caller karega)."""
+    provider = str(provider or "").strip().lower()
+    if code == 402:
+        _SESSION_DISABLED.add(provider)
+        return "session_disabled"
+    if code in (404, 410):
+        _INVALID_MODELS.add((provider, str(model or "")))
+        return "invalid_model"
+    if code == 429:
+        return "backoff_retry"
+    if code in (401, 403):
+        _SESSION_DISABLED.add(provider)
+        return "session_disabled"
+    return "transient"
+
+
+def route_blocked(provider, model):
+    provider = str(provider or "").strip().lower()
+    return provider in _SESSION_DISABLED or \
+        (provider, str(model or "")) in _INVALID_MODELS
 
 
 def cloudflare_vision_call_limit(env=None):

@@ -271,10 +271,11 @@ class TestGenerateSuccess(_CleanDead):
                  }):
                 with self.assertRaises(RuntimeError) as ctx:
                     gen_images.generate("test prompt", out, seed=42)
-                self.assertIn("no older-model fallback",
+                self.assertIn("Schnell fallback bhi fail",
                               str(ctx.exception))
-                self.assertEqual(len(calls), 1)
+                self.assertEqual(len(calls), 2)
                 self.assertIn("flux-2-klein-4b", calls[0])
+                self.assertIn("flux-1-schnell", calls[1])
 
 
 class TestOutputPathSafety(unittest.TestCase):

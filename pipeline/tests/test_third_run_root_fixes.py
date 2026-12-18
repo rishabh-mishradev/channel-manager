@@ -43,8 +43,9 @@ class ThirdRunRootFixTests(unittest.TestCase):
              }):
             with self.assertRaises(RuntimeError):
                 gen_images.cloudflare("ordinary Indian person", 768, 1344, 2)
-        self.assertEqual(len(attempted), 1)
+        self.assertEqual(len(attempted), 2)  # Klein, phir Schnell fallback
         self.assertIn("flux-2-klein-4b", attempted[0])
+        self.assertIn("flux-1-schnell", attempted[1])
 
     def test_unverified_legacy_photo_provenance_is_not_backfilled(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -116,12 +117,12 @@ class ThirdRunRootFixTests(unittest.TestCase):
 
     def test_vision_models_are_live_chain_defaults(self):
         self.assertEqual(vision_models.NVIDIA_LLAMA_VISION_MODEL_DEFAULT,
-                         "nvidia/nemotron-nano-12b-v2-vl")
+                         "nvidia/nemotron-3.5-super-vl-120b-a12b")
         self.assertNotEqual(vision_models.NVIDIA_LLAMA_VISION_MODEL_DEFAULT,
                             "meta/llama-3.2-90b-vision-instruct")
         def fake_models(url, headers):
             return {"data": [
-                {"id": "nvidia/nemotron-nano-12b-v2-vl"},
+                {"id": "nvidia/nemotron-3.5-super-vl-120b-a12b"},
                 {"id": "glm-4.6v-flash"},
             ]}
 
@@ -131,7 +132,7 @@ class ThirdRunRootFixTests(unittest.TestCase):
                 "NVIDIA_API_KEY": "test",
                 "ZHIPU_API_KEY": "test",
             })
-        self.assertIn("nvidia/nemotron-nano-12b-v2-vl",
+        self.assertIn("nvidia/nemotron-3.5-super-vl-120b-a12b",
                       [r["model"] for r in wanted])
 
     def test_nightly_limit_can_fit_three_channels_plus_song(self):

@@ -112,6 +112,7 @@ class TestNightlyWorkflowHardening(unittest.TestCase):
             "YT_REFRESH_RAMTECH", "YT_REFRESH_EDITING", "IG_TOKEN_SNAP",
             "IG_TOKEN_RAMTECH", "IG_TOKEN_EDITING", "NVIDIA_API_KEY",
             "TELEGRAM_CHAT_ID", "TG_ARCHIVE_CHAT_ID", "HF_TOKEN",
+            "OPENROUTER_API_KEY",
         }
         self.assertEqual(found, expected)
         # 17 Dec Rishabh faisla: HF Spaces backup Kaggle fail par

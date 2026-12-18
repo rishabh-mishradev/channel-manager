@@ -246,11 +246,14 @@ class VisionRouteAddendumTests(unittest.TestCase):
 
     def test_muse_chain_order(self):
         names = vision_models.vision_chain_names({})
-        self.assertEqual(names[:4], [
+        # 18 Dec latest chain: Cloudflare emergency sabse aakhir
+        self.assertEqual(names, [
             "gemini-3.5-flash-lite",
             "glm-4.6v-flash",
-            "@cf/meta/llama-3.2-11b-vision-instruct",
             "nvidia/nemotron-3.5-super-vl-120b-a12b",
+            "nvidia/nemotron-3.5-super-vl:free",
+            "google/gemma-4-31b-it:free",
+            "@cf/meta/llama-3.2-11b-vision-instruct",
         ])
 
 

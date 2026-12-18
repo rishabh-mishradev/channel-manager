@@ -36,7 +36,7 @@ function setup(e, state, opts = {}) {
     }
     if (u.includes("generativelanguage")) {
       if (opts.geminiStatus) return jr(null, opts.geminiStatus);
-      return jr({ candidates: [{ content: { parts: [{ text: "Gemini jawab" }] } }] });
+      return jr({ candidates: [{ content: { parts: [{ text: opts.geminiText || "Gemini jawab" }] } }] });
     }
     if (u.includes("nvidia.com")) return jr({ choices: [{ message: { content: "NVIDIA jawab" } }] });
     return new Response(null, { status: 404 });
@@ -52,7 +52,8 @@ async function ask(e, question, evidence) {
   return { status: res.status, data: await res.json() };
 }
 const groqPrompt = (calls) => JSON.parse(
-  calls.find(c => c.url.includes("groq.com")).options.body).messages[0].content;
+  calls.find(c => c.url.includes("generativelanguage")).options.body)
+  .contents[0].parts[0].text;
 const llmCalled = (calls) => calls.some(c =>
   /groq\.com|generativelanguage|nvidia\.com/.test(c.url));
 
@@ -85,20 +86,21 @@ test("CRT hisab sawal backend ginati/queue mein nahi ghusta", async () => {
   const e = env(); const calls = setup(e, STATE);
   const { data } = await ask(e,
     "Ek sankhya ko 3 se bhaag dene par remainder 2, 5 se remainder 3, 7 se remainder 2 bachta hai. Sabse chhoti sankhya kitni hai? Queue mein khade logon jaisa socho.");
-  assert.equal(data.provider, "Groq gpt-oss-120b");
+  assert.equal(data.provider, "Gemini 3.5 Flash-Lite");
   const p = groqPrompt(calls);
   assert.match(p, /hisab\/tark ka sawal hai/);
   assert.match(p, /Final jawab/);
   assert.ok(!p.includes("App evidence"));
-  const body = JSON.parse(calls.find(c => c.url.includes("groq.com")).options.body);
-  assert.equal(body.temperature, 0.1);
-  assert.equal(body.max_tokens, 3000);
+  const body = JSON.parse(calls.find(
+    c => c.url.includes("generativelanguage")).options.body);
+  assert.equal(body.generationConfig.temperature, 0.1);
+  assert.equal(body.generationConfig.maxOutputTokens, 3000);
 });
 
 test("aam hisab 'kul yog kitna' clarification nahi, LLM solve", async () => {
   const e = env(); const calls = setup(e, STATE);
   const { data } = await ask(e, "12 + 30 ka kul yog kitna hoga?");
-  assert.equal(data.provider, "Groq gpt-oss-120b");
+  assert.equal(data.provider, "Gemini 3.5 Flash-Lite");
   assert.ok(llmCalled(calls));
 });
 
@@ -186,7 +188,7 @@ test("multi-intent: post kar do + queue kitne — guard aur ginati dono", async 
 test("hypothetical salah action nahi hai", async () => {
   const e = env(); const calls = setup(e, STATE);
   const { data } = await ask(e, "Agar main kal post karun toh kya hoga?");
-  assert.equal(data.provider, "Groq gpt-oss-120b");
+  assert.equal(data.provider, "Gemini 3.5 Flash-Lite");
   assert.ok(llmCalled(calls));
 });
 
@@ -216,10 +218,10 @@ test("memory relevance: FrameWala sawal par wahi yaad, secret kabhi nahi", async
   assert.ok(!/taala khol/.test(p));
 });
 
-test("provider fallback: Groq 429 -> Gemini, class saaf", async () => {
-  const e = env(); setup(e, STATE, { groqStatus: 429 });
+test("provider fallback: Gemini 429 -> Groq, class saaf", async () => {
+  const e = env(); setup(e, STATE, { geminiStatus: 429 });
   const { data } = await ask(e, "Thumbnail kaise sudharun?");
-  assert.equal(data.provider, "Gemini 2.5 Flash");
+  assert.equal(data.provider, "Groq gpt-oss-120b");
 });
 
 test("sab provider fail: jawab mein wajah class, andaza nahi", async () => {
@@ -235,7 +237,7 @@ test("sab provider fail: jawab mein wajah class, andaza nahi", async () => {
 });
 
 test("LLM jhootha 'post kar diya' daava sudhaar note ke saath", async () => {
-  const e = env(); setup(e, STATE, { groqText: "Video post kar diya hai, sab ho gaya." });
+  const e = env(); setup(e, STATE, { geminiText: "Video post kar diya hai, sab ho gaya." });
   const { data } = await ask(e, "Video ka kya karun, salah do?");
   assert.match(data.answer, /Sudhaar: maine asal mein koi post/);
 });
