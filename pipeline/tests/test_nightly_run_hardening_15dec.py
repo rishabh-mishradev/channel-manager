@@ -482,7 +482,12 @@ class TestWeeklySongBuffer(unittest.TestCase):
         self.assertEqual(fourth["status"], "WAITING_FOR_OWNER_REVIEW")
         self.assertEqual(state["generation_jobs"], [])
 
-    def test_kaggle_wait_requeues_only_below_three_attempts(self):
+    def test_kaggle_wait_requeue_attempts_nahi_khata(self):
+        # Run #51 nayi sach (2ed06aa): quota/GPU wait infra ka
+        # intezaar hai, gaane ki koshish nahi -- requeue par
+        # song_buffer_attempts nahi badhega aur 3 attempts par
+        # bhi gaana owner-review mein nahi atkega. Sirf 7 din
+        # se zyada wait par owner review hoga.
         job_id = "snap-song-2026-W52"
         state = {
             "posts": [{"id": job_id, "generation_status":
@@ -498,13 +503,25 @@ class TestWeeklySongBuffer(unittest.TestCase):
         result = nightly_run.ensure_weekly_song_buffer(
             state, self.env, monday)
         self.assertEqual(result["status"], "REQUEUED")
+        self.assertEqual(result["attempts"], 1)
         self.assertEqual(state["generation_jobs"][0]["status"], "queued")
         self.assertEqual(
-            state["generation_jobs"][0]["song_buffer_attempts"], 2)
+            state["generation_jobs"][0]["song_buffer_attempts"], 1)
 
         for item in state["posts"] + state["generation_jobs"]:
             item["generation_status"] = "WAITING_FOR_FREE_QUOTA"
             item["song_buffer_attempts"] = 3
+        still = nightly_run.ensure_weekly_song_buffer(
+            state, self.env, monday)
+        self.assertEqual(still["status"], "REQUEUED")
+        self.assertEqual(
+            state["generation_jobs"][0]["song_buffer_attempts"], 3)
+        self.assertFalse(
+            state["generation_jobs"][0]["song_buffer_exhausted"])
+
+        for item in state["posts"] + state["generation_jobs"]:
+            item["generation_status"] = "WAITING_FOR_FREE_QUOTA"
+            item["waiting_since"] = "2026-12-12T20:30:00+00:00"
         exhausted = nightly_run.ensure_weekly_song_buffer(
             state, self.env, monday)
         self.assertEqual(exhausted["status"], "WAITING_FOR_OWNER_REVIEW")
