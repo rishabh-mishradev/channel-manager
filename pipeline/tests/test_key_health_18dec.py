@@ -44,7 +44,7 @@ def test_galat_format_pakda():
 
 
 def test_value_kabhi_print_nahi():
-    secret = "nvapi-ye-value-print-na-ho-123456"
+    secret = "nvapi-" + "FAKE" + "x" * 20
     lines = kh.report_lines(_env(NVIDIA_API_KEY=secret))
     assert all(secret not in l for l in lines)
 
