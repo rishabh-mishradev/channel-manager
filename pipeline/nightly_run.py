@@ -826,6 +826,26 @@ def ensure_reel_job(state, env, force=False):
     else:
         _kind = "ramtech"
         _topic = "software demo"
+    # Run #48 jad: proof seed haath se banta tha, gate ke field
+    # (RamTech occupation/service/problem/concept_label, editing
+    # format/visual_source) gayab the, isliye RamTech HOLD aur
+    # editing bina format ke render tak gaya. Ek hi source:
+    # weekly_queue ka seed-builder.
+    _seed_extra = {}
+    if _ch in ("editing", "ramtech"):
+        try:
+            _seeded_job = weekly_queue._generate_job(
+                _ch, "reels", _week_key, today, _weekday,
+                used_keys=weekly_queue.used_topic_keys(state))
+            for _k in ("format", "format_label", "visual_source",
+                       "occupation", "service", "problem",
+                       "concept_label", "concept_only", "topic"):
+                if _seeded_job.get(_k) not in (None, ""):
+                    _seed_extra[_k] = _seeded_job[_k]
+            if _seed_extra.get("topic"):
+                _topic = _seed_extra.pop("topic")
+        except Exception:
+            _seed_extra = {}
     post = {"id": job_id, "channel": _ch, "platform": "",
             "destinations": ["youtube", "instagram"],
             "title": "Test reel — asal MP4 saboot",
@@ -839,7 +859,7 @@ def ensure_reel_job(state, env, force=False):
             "source": "workflow_dispatch test", "rights": "yellow",
             "status": "MAKING", "generation_status": "queued",
             "generation_kind": "reel", "reel_kind": _kind,
-            "requested_at": today}
+            "requested_at": today, **_seed_extra}
     posts = state.get("posts")
     if not isinstance(posts, list):
         posts = []
@@ -1187,11 +1207,20 @@ def gate_verdict(summary, event="schedule"):
                     or (isinstance(outputs, dict)
                         and "long" in outputs))
 
-        reels = {
-            str(j.get("channel") or "").lower(): j
-            for j in done
-            if not _is_song_job(j)
-        }
+        reels = {}
+        for j in done:
+            if _is_song_job(j):
+                continue
+            # photo_post/thumbnail asal short ko na hataye; ek
+            # channel par reviewable reel hi jeete (last-wins band).
+            if str(j.get("kind") or "").lower() not in (
+                    "reel", "reels", ""):
+                continue
+            _ch_key = str(j.get("channel") or "").lower()
+            _prev = reels.get(_ch_key)
+            if _prev is None or (_reviewable(j)
+                                 and not _reviewable(_prev)):
+                reels[_ch_key] = j
         for channel in ("snap", "editing", "ramtech"):
             reel = reels.get(channel)
             if reel is None or not _reviewable(reel):
@@ -1207,6 +1236,19 @@ def gate_verdict(summary, event="schedule"):
                         reel, reel.get("photo_proof"))):
                 missing.append(
                     "Snap short missing verified visual review")
+            if channel == "editing":
+                # Run #48 jad: editing bina real-photo proof ke
+                # gate pass ho jata tha. Ek asal photo, usi ka
+                # proof + visual review lazmi.
+                if not _verified_photo_proof(reel):
+                    missing.append(
+                        "editing short missing verified "
+                        "real-photo proof")
+                elif not _verified_visual_review_proof(
+                        reel, reel.get("photo_proof")):
+                    missing.append(
+                        "editing short missing verified "
+                        "visual review")
 
         songs = [j for j in done if _is_song_job(j)]
         song = next((j for j in songs if _reviewable(j)), None)

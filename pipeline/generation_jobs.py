@@ -3522,6 +3522,19 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             })
         return proof
 
+    def _visual_reviews_summary(reviews):
+        if not isinstance(reviews, list):
+            return []
+        out = []
+        for r in reviews[:24]:
+            if not isinstance(r, dict):
+                continue
+            out.append({k: r.get(k) for k in (
+                "line_id", "image_sha256", "subject_match",
+                "photorealistic", "detail_ok", "natural_appearance",
+                "anatomy_ok", "text_free", "face_status")})
+        return out
+
     def _row(cid, container, kind, status, error="", channel=None,
              media_url="", thumb_url="", artifact="", route="",
              media_note="", song_outputs=None, note="", lifecycle=None,
@@ -3531,7 +3544,8 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
              vocal_qa=None, upload_status=None,
              package_ready=None, remote_verified=None,
              approval_pending=None, preview_only=None,
-             ready_blocked_wajah="", photo_proof=None):
+             ready_blocked_wajah="", photo_proof=None,
+             visual_reviews=None):
         if song_outputs is None:
             song_outputs = {}
         if lifecycle is None:
@@ -3548,6 +3562,10 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             "media_note": _redact(media_note or ""),
             "song_outputs": song_outputs,
             "photo_proof": photo_proof if isinstance(photo_proof, list) else [],
+            # Run #48/49 jad: gate summary mein visual_reviews
+            # maangta tha par _row use daalta hi nahi tha, isliye
+            # snap/song reviewable kabhi ho hi nahi sakte the.
+            "visual_reviews": _visual_reviews_summary(visual_reviews),
             "note": _redact(note or ""),
             # WP10: saboot summary tak — probe/quality/qa/flags/plan
             "probe": probe if isinstance(probe, dict) else None,
@@ -4384,7 +4402,8 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 ready_blocked_wajah=result.get(
                     "ready_blocked_wajah") or "",
                 photo_proof=_photo_proof_summary(
-                    result.get("photo_manifest"))))
+                    result.get("photo_manifest")),
+                visual_reviews=result.get("visual_reviews")))
         except Exception as _outer_e:
             summary.append(_row("", "", None, "blocked",
                                 f"queue orchestrator entry fail: {_outer_e}"))

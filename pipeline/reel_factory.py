@@ -2133,6 +2133,22 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
                 f"FrameWala render blocked: AI photo draft route "
                 f"{route} se aayi — sirf Cloudflare photo "
                 f"route chalegi, painting/draft band")
+    # Run #48 jad: editing photo ka proof banta hi nahi tha,
+    # summary mein photo_proof hamesha khaali. Sidecar se asal
+    # provider/model/sha proof job mein rakho (quality_gate ke
+    # per-line manifest se alag key, woh snap ke liye hai).
+    _proof = _read_provenance_sidecar(ai_path + ".json")
+    job["editing_photo_proof"] = [{
+        "line_id": 0, "route": route,
+        "status": "ready" if isinstance(_proof, dict) else "missing",
+        "provider": _proof.get("provider")
+        if isinstance(_proof, dict) else None,
+        "model": _proof.get("model")
+        if isinstance(_proof, dict) else None,
+        "sha256": _proof.get("sha256")
+        if isinstance(_proof, dict) else None,
+        "prompt_sha256": _proof.get("prompt_sha256")
+        if isinstance(_proof, dict) else None}]
     # Edit asal photo par, scrim uske baad dono par barabar —
     # pehle scrim-wali photo par edit lagta tha, farak dab jata tha.
     before = _cover_image(ai_path, scrim=False)
@@ -2962,8 +2978,14 @@ def pronunciation_missing(lines):
     Bakchodi ki azaad lines par ye laagu nahi (wahan fallback hai)."""
     if not isinstance(lines, list):
         return ["<lines list nahi hai>"]
+    # Run #48 jad: nayi shayari line map mein na ho toh awaaz
+    # hi band thi. Devanagari line Hindi TTS seedha bolta hai;
+    # sirf Roman/Hinglish line ko spoken roop chahiye.
     return [line for line in lines
-            if not isinstance(line, str) or line not in SHAYARI_SPOKEN]
+            if not isinstance(line, str)
+            or (line not in SHAYARI_SPOKEN
+                and not any("\u0900" <= ch <= "\u097f"
+                            for ch in line))]
 
 
 def _tts_python():
@@ -3403,6 +3425,14 @@ _VISUAL_REVIEW_LOCK = _threading.Lock()
 
 
 def _vision_prompt(line, kind):
+    _editing_note = (
+        " This is a photo-editing before/after frame: small "
+        "BEFORE/AFTER/format label pills added by the editor are "
+        "expected and do NOT count against text_free; text_free "
+        "is false only for generated words inside the photo "
+        "itself, captions, logos or watermarks. Judge the "
+        "underlying photograph, not the label pills."
+        if kind == "editing" else "")
     return (
         "You are a strict visual reviewer for a short-video background "
         "photo. The intended subject line is: "
@@ -3425,7 +3455,7 @@ def _vision_prompt(line, kind):
         "and detailed, not blank, blurred or a plain gradient), "
         '"reason" (one short sentence saying what the image actually '
         "shows and why it passes or fails). "
-        "When unsure, answer false / uncertain.")
+        "When unsure, answer false / uncertain." + _editing_note)
 
 
 def _vision_thumb(img):
@@ -4967,7 +4997,9 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
                 "visual_reviews": list(job.get("visual_reviews") or []),
                 "visual_review_error":
                     job.get("visual_review_error") or "",
-                "photo_manifest": list(job.get("photo_manifest") or []),
+                "photo_manifest": list(
+                    job.get("photo_manifest")
+                    or job.get("editing_photo_proof") or []),
                 "component_fingerprints": component_fingerprints,
                 "quality": gate,
                 "audio": audio_meta,

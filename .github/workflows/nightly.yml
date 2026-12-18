@@ -424,7 +424,7 @@ jobs:
             output/generation/**/*.png
             output/generation/**/*.json
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 3
 
       # ACE-Step saboot gate (16 Dec 2026 fix): asal generation
       # main nightly step karta hai (queued song job, Kaggle pehle
@@ -517,6 +517,18 @@ jobs:
               wajah = j.get("error") or j.get("note") or ""
               if wajah:
                   print("  wajah:", scrub(wajah), flush=True)
+              # Run #48/49: ACE step success par QA pass sabit
+              # nahi hota tha. Vocal + alignment dono verified
+              # hon tabhi QA PASS, warna wajah saaf.
+              _qa_ok = (j.get("vocal_verified") is True
+                        and j.get("lyric_alignment_verified") is True)
+              print("  GAANA QA:", "PASS" if _qa_ok else "PASS NAHI",
+                    "| vocal_verified:",
+                    scrub(j.get("vocal_verified")),
+                    "| lyric_alignment_verified:",
+                    scrub(j.get("lyric_alignment_verified")),
+                    "| vocal_qa:", scrub(j.get("vocal_qa")),
+                    flush=True)
           done = [j for j in songs
                   if j.get("generation_status") == "done"]
           if done:
