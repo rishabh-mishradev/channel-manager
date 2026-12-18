@@ -2442,7 +2442,7 @@ def backgrounds(job, n_lines, out_dir, lines=None):
                 route = gen_images.generate(
                     prompt, line_path,
                     seed=int(hashlib.sha256(
-                        (safe_job_id + "|"
+                        (safe_job_id + "|line" + str(i + 1) + "|"
                          + str(job.get("_photo_seed_salt") or "")
                          ).encode("utf-8")).hexdigest()[:8], 16)
                     % gen_images.MAX_SEED)

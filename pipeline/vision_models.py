@@ -149,13 +149,18 @@ def active_vision_routes(env=None, preflight_results=None):
         and str(row.get("status") or "").strip().lower() == "alive"
     }
     if alive:
-        for route, provider, model in routes:
-            if (provider, model) in alive_exact:
-                return [route]
-        for route, provider, model in routes:
-            if provider in alive:
-                return [route]
-        return []
+        # Run #50 jad: pehla zinda route milte hi chain ek route par
+        # sikud jati thi -- Gemini+Cloudflare dono zinda hon toh bhi
+        # Cloudflare dusri raay kabhi chalti hi nahi thi, ek model
+        # ka false-negative poori reel blocked kar deta tha. Ab
+        # saare zinda route kram mein rahenge, producer negative
+        # par dusri raay lega.
+        exact = [route for route, provider, model in routes
+                 if (provider, model) in alive_exact]
+        if exact:
+            return exact
+        return [route for route, provider, model in routes
+                if provider in alive]
     active = []
     for route, provider, model in routes:
         # Muse: Zhipu/Cloudflare are live-call tested; models-list

@@ -127,6 +127,21 @@ def test_quality_fail_blocked_preview_file_bache():
     assert out["generation_status"] == "blocked", out
     assert out.get("file") == mp4, out
 
+def test_dono_zinda_vision_route_chain_mein():
+    # Run #50: Gemini+Cloudflare dono zinda, par chain ek route par
+    # sikud jati thi, dusri raay kabhi chalti hi nahi thi.
+    import vision_models as vm
+    pre = [
+        {"provider": "gemini", "model": vm.gemini_review_models({})[0],
+         "status": "alive"},
+        {"provider": "cloudflare",
+         "model": vm.CLOUDFLARE_VISION_MODEL_DEFAULT,
+         "status": "alive"},
+    ]
+    routes = vm.active_vision_routes({}, preflight_results=pre)
+    assert routes == ["gemini", "cloudflare-vision"], routes
+
+
 if __name__ == "__main__":
     fns = [(n, f) for n, f in sorted(globals().items())
            if n.startswith("test_")]
