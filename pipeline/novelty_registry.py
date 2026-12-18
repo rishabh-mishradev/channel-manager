@@ -292,24 +292,39 @@ def _legacy_match(filled, entry):
 # match blocked). Asal master duplicate scan mein aage pakda jayega.
 _DERIVATIVE_KINDS = {"photo_post", "thumbnail", "image"}
 _MASTER_KINDS = {"song", "song_reel", "song_master", "reel", "video", "long_video"}
+# Run #51 jad: weekly snap job ka kind "shayari"/"comedy" hota hai
+# (weekly_queue kind_field), editing/ramtech ka "reels" -- ye sab
+# master reel hain par _MASTER_KINDS mein nahi the, isliye purani
+# photo_post entry ka hook/visual sig nayi reel ko legacy match
+# bolkar rok deta tha (mxpra8vvilpmd3). Alias ek hi jagah saaf.
+_MASTER_ALIASES = {
+    "shayari": "reel", "bakchodi": "reel", "comedy": "reel",
+    "editing": "reel", "ramtech": "reel", "reels": "reel",
+    "song_video": "song", "gaana_video": "song",
+}
+
+
+def _canon_kind(kind):
+    k = str(kind or "").strip().lower()
+    return _MASTER_ALIASES.get(k, k)
 
 
 def _is_cross_kind_derivative(candidate_kind, entry_kind):
     """True only for master<->visual derivative pairs; same-kind jobs
     with the same post_id are still duplicate candidates, not retries."""
-    ck = str(candidate_kind or "")
-    ek = str(entry_kind or "")
+    ck = _canon_kind(candidate_kind)
+    ek = _canon_kind(entry_kind)
     return ((ck in _MASTER_KINDS and ek in _DERIVATIVE_KINDS)
             or (ck in _DERIVATIVE_KINDS and ek in _MASTER_KINDS))
 
 
 def _derivative_legacy_skip(kind, entry, fields):
-    ekind = str(entry.get("kind") or "")
-    if ekind in _DERIVATIVE_KINDS and str(kind or "") in _MASTER_KINDS:
+    ekind = _canon_kind(entry.get("kind"))
+    if ekind in _DERIVATIVE_KINDS and _canon_kind(kind) in _MASTER_KINDS:
         return True
     # Derivative candidate ka sirf hook/visual (title) match script
     # duplicate nahi hai — photo apne master ke title se takrayegi hi.
-    if str(kind or "") in _DERIVATIVE_KINDS and "script" not in fields:
+    if _canon_kind(kind) in _DERIVATIVE_KINDS and "script" not in fields:
         return True
     return False
 

@@ -518,6 +518,15 @@ def ensure_weekly_song_buffer(state, env, moment=None):
         if not waiting:
             return None
 
+        # Run #51 jad: quota/GPU wait infrastructure ka intezaar
+        # hai, gaane ki koshish nahi -- har pre-reset run requeue
+        # par song_buffer_attempts badh jata tha aur 3 par gaana
+        # owner-review mein atak jata, reset se pehle hi. Quota/
+        # GPU requeue attempts nahi khayega, exhausted nahi hoga;
+        # quota ab bhi khatm ho toh quota-stop use phir WAITING
+        # karega saaf wajah ke saath.
+        _infra_wait = waiting in ("waiting_for_free_quota",
+                                  "waiting_for_free_gpu")
         if waiting in ("waiting_for_vocal_review",
                        "waiting_for_lyric_alignment"):
             attempts = max(
@@ -531,7 +540,36 @@ def ensure_weekly_song_buffer(state, env, moment=None):
                  if isinstance(item.get("song_buffer_attempts"), int)
                  and not isinstance(item.get("song_buffer_attempts"), bool)
                  else 1) for item in entries)
-        if attempts >= SONG_BUFFER_MAX_ATTEMPTS:
+        if _infra_wait:
+            _since_raw = [str(item.get("waiting_since") or "")
+                          for item in entries
+                          if item.get("waiting_since")]
+            _too_long = False
+            for _raw in _since_raw:
+                try:
+                    _since = datetime.datetime.fromisoformat(
+                        _raw.replace("Z", "+00:00"))
+                    if _since.tzinfo is None:
+                        _since = _since.replace(
+                            tzinfo=datetime.timezone.utc)
+                except ValueError:
+                    continue
+                if (now - _since).total_seconds() > 7 * 86400:
+                    _too_long = True
+            if _too_long:
+                for item in entries:
+                    item["song_buffer_exhausted"] = True
+                    item["generation_error"] = (
+                        str(item.get("generation_error") or "")[:220]
+                        + " — quota/GPU wait 7 din se zyada;"
+                          " owner review required"
+                    ).strip(" —")
+                return {"seeded": False, "id": week_id,
+                        "status": "WAITING_FOR_OWNER_REVIEW",
+                        "attempts": attempts,
+                        "wajah": "quota/GPU wait 7 din se zyada;"
+                                 " owner review required"}
+        if not _infra_wait and attempts >= SONG_BUFFER_MAX_ATTEMPTS:
             for item in entries:
                 item["song_buffer_exhausted"] = True
                 item["generation_error"] = (
@@ -548,12 +586,19 @@ def ensure_weekly_song_buffer(state, env, moment=None):
             item["generation_status"] = "queued"
             item["status"] = "queued"
             item["song_wait_status"] = ""
+            if not _infra_wait:
+                item.pop("waiting_since", None)
+            # Infra wait par waiting_since preserve: quota-stop
+            # phir WAITING kare toh auto-resume ka reset-boundary
+            # hisaab asal samay se chale, har run refresh na ho.
             if waiting not in ("waiting_for_vocal_review",
-                               "waiting_for_lyric_alignment"):
+                               "waiting_for_lyric_alignment",
+                               "waiting_for_free_quota",
+                               "waiting_for_free_gpu"):
                 item["song_buffer_attempts"] = next_attempt
             item["song_buffer_exhausted"] = False
         return {"seeded": False, "id": week_id, "status": "REQUEUED",
-                "attempts": next_attempt}
+                "attempts": attempts if _infra_wait else next_attempt}
 
     # Existing work for this week takes precedence. A completed Saturday
     # song lets Sunday's run fill next week's cloud buffer.

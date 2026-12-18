@@ -2150,6 +2150,10 @@ def auto_resume_waiting(state, env=None, now=None, min_wait_hours=12):
         now = _dt.datetime.now(_dt.timezone.utc)
     elif now.tzinfo is None:
         now = now.replace(tzinfo=_dt.timezone.utc)
+    else:
+        # Mercury audit: reset boundary 00:00 UTC hai; IST caller
+        # aaye toh bhi hisaab UTC par hi hoga.
+        now = now.astimezone(_dt.timezone.utc)
     normalize_generation_jobs(state)
     resumed = []
     for container in JOB_CONTAINERS:
@@ -2169,8 +2173,23 @@ def auto_resume_waiting(state, env=None, now=None, min_wait_hours=12):
                     since = since.replace(tzinfo=_dt.timezone.utc)
             except ValueError:
                 continue  # samay anjaan = auto resume nahi
-            if (now - since).total_seconds() < min_wait_hours * 3600:
-                continue
+            # Run #51 jad: Cloudflare quota roz 00:00 UTC (5:30 AM
+            # IST) reset hota hai. Raat 1 baje WAITING hua job
+            # 5:30 wale run mein sirf ~4.5 ghante purana hota tha,
+            # 12-ghante shart use resume hi nahi karti thi -- reset
+            # ke baad bhi package reviewable nahi banta tha. QUOTA
+            # wait reset-boundary paar hote hi resume; GPU wait par
+            # purani min_wait_hours shart barkarar.
+            _status = str(job.get("generation_status") or "").upper()
+            _waited = (now - since).total_seconds()
+            if _waited < min_wait_hours * 3600:
+                _reset = now.replace(hour=0, minute=0, second=0,
+                                      microsecond=0)
+                _quota_reset_passed = (
+                    _status == "WAITING_FOR_FREE_QUOTA"
+                    and since < _reset <= now)
+                if not _quota_reset_passed:
+                    continue
             if not _free_provider_ready(job, env):
                 continue
             job["resume_count"] = _safe_counter(

@@ -530,6 +530,149 @@ def test_gate_song_wajah_status_error_saath():
     assert "neurons" in v["wajah"], v
 
 
+
+def test_shayari_kind_photo_post_legacy_takraav_nahi():
+    # Run #51 asal wajah: snap weekly kind "shayari" master list
+    # mein nahi tha, purani photo_post entry (mxpra8vvilpmd3) ka
+    # hook sig nayi reel ko legacy match bolkar rokta tha.
+    import novelty_registry as nreg
+    state = {"posts": [], "generation_jobs": [],
+             "noveltyLedger": [], "noveltyReservations": []}
+    rec = nreg.record(
+        state, "snap", job_id="mxpra8vvilpmd3",
+        post_id="mxpra8vvilpmd3", script="purani photo caption",
+        visual="photo visual", audio="",
+        hook="hostel ki raat wali chai", topic="chai",
+        title="chai photo", caption="chai", cta="",
+        kind="photo_post")
+    assert rec.get("ok") is True, rec
+    for kind in ("shayari", "bakchodi", "comedy", "reels"):
+        g = nreg.gate(
+            state, "snap", script="bilkul nayi line dost par",
+            visual="naya visual prompt", audio="",
+            hook="hostel ki raat wali chai",
+            topic="hostel chai dost", title="naya title",
+            caption="naya", cta="", kind=kind)
+        assert g.get("ok") is True, (kind, g)
+    # No-repeat kamzor nahi: master vs master wahi script block.
+    state2 = {"posts": [], "generation_jobs": [],
+              "noveltyLedger": [], "noveltyReservations": []}
+    rec2 = nreg.record(
+        state2, "snap", job_id="purani-reel", post_id="purani-reel",
+        script="wahi shayari line dobara", visual="v1", audio="",
+        hook="hook ek", topic="t1", title="t", caption="c",
+        cta="", kind="comedy")
+    assert rec2.get("ok") is True, rec2
+    g2 = nreg.gate(
+        state2, "snap", script="wahi shayari line dobara",
+        visual="v2 alag", audio="", hook="hook do alag",
+        topic="t2", title="t2", caption="c2", cta="",
+        kind="shayari")
+    assert g2.get("ok") is not True, g2
+
+
+def test_ramtech_nested_history_false_hit_nahi():
+    # metadata ke andar history/hash field ke lambe ank bhi
+    # bank_account false-hit nahi denge; asal PII ab bhi block.
+    import ramtech_p0 as rp
+    item = {"channel": "ramtech", "title": "Cafe billing demo",
+            "topic": "cafe billing", "occupation": "cafe malik",
+            "service": "billing", "problem": "haath se bill",
+            "concept_label": "concept demo",
+            "visual_source": "concept_demo",
+            "metadata": {"snap_history": ["123456789012"],
+                         "_prompt_history": ["50366216956"],
+                         "_photo_post_seen_hashes": ["12345678901"]}}
+    assert rp.gate(item)["ok"] is True, rp.gate(item)
+    bura = dict(item, metadata={"note": "account 123456789012"})
+    g = rp.gate(bura)
+    assert g["ok"] is False and "bank_account" in g["wajah"], g
+
+
+def test_quota_waiting_reset_boundary_par_resume():
+    # Raat 1 baje IST WAITING, 5:45 AM IST (reset 5:30 ke baad)
+    # run: 12 ghante nahi hue phir bhi resume. Reset se pehle
+    # nahi, GPU wait par bhi nahi.
+    import supabase_sync as ss
+    env = {"KAGGLE_USERNAME": "u", "KAGGLE_KEY": "k" * 10,
+           "CLOUDFLARE_API_TOKEN": "x"}
+    def _state(status):
+        return {"generation_jobs": [
+            {"id": "song1", "generation_status": status,
+             "generation_kind": "song_reel",
+             "waiting_since": "2026-12-18T19:30:00+00:00"}],
+            "posts": []}
+    after = datetime.datetime(2026, 12, 19, 0, 15,
+                              tzinfo=datetime.timezone.utc)
+    before = datetime.datetime(2026, 12, 18, 23, 0,
+                               tzinfo=datetime.timezone.utc)
+    st = _state("WAITING_FOR_FREE_QUOTA")
+    out = ss.auto_resume_waiting(st, env=env, now=after)
+    assert out["resumed"] == ["song1"], out
+    assert st["generation_jobs"][0]["generation_status"] == "queued"
+    st = _state("WAITING_FOR_FREE_QUOTA")
+    out = ss.auto_resume_waiting(st, env=env, now=before)
+    assert out["resumed"] == [], out
+    st = _state("WAITING_FOR_FREE_GPU")
+    out = ss.auto_resume_waiting(st, env=env, now=after)
+    assert out["resumed"] == [], out
+
+
+def test_song_buffer_quota_requeue_attempts_nahi_khata():
+    # Quota wait par baar-baar requeue se gaana 3 attempts par
+    # owner-review mein nahi atkega; attempts wahi rahenge.
+    now = datetime.datetime(2026, 12, 19, 6, 0,
+                            tzinfo=datetime.timezone.utc)
+    week = f"{now.isocalendar()[0]}-W{now.isocalendar()[1]:02d}"
+    state = {"posts": [
+        {"id": "song-week", "channel": "snap", "kind": "song_master",
+         "reel_kind": "song", "generation_kind": "song_reel",
+         "week_key": week,
+         "generation_status": "WAITING_FOR_FREE_QUOTA",
+         "song_buffer_attempts": 3,
+         "waiting_since": "2026-12-18T19:30:00+00:00"}],
+        "generation_jobs": []}
+    out = nr.ensure_weekly_song_buffer(
+        state, {"WEEKLY_QUEUE_ENABLED": "true"}, moment=now)
+    assert out.get("status") == "REQUEUED", out
+    assert state["posts"][0]["generation_status"] == "queued"
+    assert state["posts"][0]["song_buffer_attempts"] == 3
+
+
+def test_quota_resume_ist_now_par_bhi():
+    # Mercury audit: caller IST now de toh bhi reset 00:00 UTC
+    # (5:30 AM IST) se hisaab hoga.
+    import supabase_sync as ss
+    env = {"CLOUDFLARE_API_TOKEN": "x"}
+    st = {"generation_jobs": [
+        {"id": "snap1", "generation_status": "WAITING_FOR_FREE_QUOTA",
+         "generation_kind": "reel",
+         "waiting_since": "2026-12-18T19:30:00+00:00"}],
+        "posts": []}
+    ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+    now_ist = datetime.datetime(2026, 12, 19, 5, 45, tzinfo=ist)
+    out = ss.auto_resume_waiting(st, env=env, now=now_ist)
+    assert out["resumed"] == ["snap1"], out
+
+
+def test_song_buffer_infra_wait_7din_owner_review():
+    # Quota kabhi na khule toh anant chakkar nahi: 7 din se
+    # zyada infra wait owner review mein jayega.
+    now = datetime.datetime(2026, 12, 19, 6, 0,
+                            tzinfo=datetime.timezone.utc)
+    week = f"{now.isocalendar()[0]}-W{now.isocalendar()[1]:02d}"
+    state = {"posts": [
+        {"id": "song-week", "channel": "snap", "kind": "song_master",
+         "reel_kind": "song", "generation_kind": "song_reel",
+         "week_key": week,
+         "generation_status": "WAITING_FOR_FREE_QUOTA",
+         "song_buffer_attempts": 1,
+         "waiting_since": "2026-12-10T19:30:00+00:00"}],
+        "generation_jobs": []}
+    out = nr.ensure_weekly_song_buffer(
+        state, {"WEEKLY_QUEUE_ENABLED": "true"}, moment=now)
+    assert out.get("status") == "WAITING_FOR_OWNER_REVIEW", out
+
 if __name__ == "__main__":
     fns = [(n, f) for n, f in sorted(globals().items())
            if n.startswith("test_")]

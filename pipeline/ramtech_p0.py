@@ -182,6 +182,30 @@ def _scan_pairs(item):
     return [(k, v) for k, v in item.items()
             if not _is_internal_key(k)]
 
+
+def _flatten_scan(value, depth=0):
+    """_flatten jaisa, par andar ke (internal) key har gehrai par
+    chhod kar. Run #51: metadata ke andar snap_history /
+    _prompt_history ke lambe ank bank_account false-hit dete the,
+    top-level chhodna kaafi nahi tha. Display/ajnabee nested
+    field ab bhi poora scan hoga."""
+    if depth > 50:
+        yield _TOO_DEEP
+        return
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            if _is_internal_key(k):
+                continue
+            yield str(k)
+            yield from _flatten_scan(v, depth + 1)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from _flatten_scan(v, depth + 1)
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        yield str(value)
+
 # --- gate ---
 def gate(item):
     """RamTech job chalega ya HOLD. Wapas {ok, status, wajah}."""
@@ -202,7 +226,7 @@ def gate(item):
     # field nahi — run #51); depth cap par BLOCK barkarar.
     _pairs = _scan_pairs(item)
     blob = _norm(" ".join(
-        _flatten({k: v for k, v in _pairs})))
+        _flatten_scan({k: v for k, v in _pairs})))
     if _TOO_DEEP in blob:
         return {"ok": False, "status": "blocked",
                 "wajah": "item bahut gehra nested hai — scan nahi ho paya"}
@@ -216,7 +240,7 @@ def gate(item):
         # nested number phir bhi _flatten se scan hota hai
         if isinstance(v, (int, float)) and not isinstance(v, bool):
             continue
-        r = privacy_scan(" ".join(_flatten(v)))
+        r = privacy_scan(" ".join(_flatten_scan(v)))
         hits.extend(f"{k}:{h}" for h in r["hits"])
     if hits:
         return {"ok": False, "status": "blocked",
