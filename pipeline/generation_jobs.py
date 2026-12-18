@@ -3762,9 +3762,17 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             # seed cadence mein nahi atkega; per-channel seema sirf
             # seed_placeholder par hai. Kul seema sab par rahegi.
             _manual = not item.get("seed_placeholder")
-            if total_limit == 0 or (_total_run >= total_limit) or \
-               (not _manual and _ch_run.get(ch, 0) >= _ch_lim) or \
-               (is_song and _songs_run >= song_cap):
+            _reserved_seed = (
+                item.get("seed_placeholder") is True
+                or kind in ("photo_post", "photo-post")
+                or is_song
+                or str(cid).startswith("test-reel-"))
+            if ((not _reserved_seed
+                 and (total_limit == 0
+                      or _total_run >= total_limit))
+                or (not _manual
+                    and _ch_run.get(ch, 0) >= _ch_lim)
+                or (is_song and _songs_run >= song_cap)):
                 if is_song and _songs_run >= song_cap:
                     _why = (f"ek raat mein {song_cap} gaana ki seema "
                             "(ACE_SONGS_PER_NIGHT, HF ZeroGPU quota) — "
@@ -3934,7 +3942,8 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                     _on_status_error = _redact(
                         f"{type(_ose).__name__}: {_ose}")[:200]
 
-            _total_run += 1
+            if not _reserved_seed:
+                _total_run += 1
             if item.get("seed_placeholder"):
                 _ch_run[ch] = _ch_run.get(ch, 0) + 1
             if is_song:

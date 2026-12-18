@@ -338,8 +338,28 @@ def weekly_seed(state, today=None):
             jid = f"{prefix}{i}-{slug}-{tag}"
             if jid in have:
                 continue
-            chk = ledger_check(state, topic=topic, cta=cta)
+            try:
+                chk = ledger_check(state, topic=topic, cta=cta)
+            except Exception as exc:
+                chk = {"ok": False, "wajah": f"ledger check error: {exc}"[:300]}
             if not chk["ok"]:
+                state.setdefault("posts", []).append({
+                    "id": jid, "channel": "ramtech",
+                    "platform": plat, "destinations": [plat],
+                    "title": topic, "topic": topic, "cta": cta,
+                    "script": "", "description": "", "caption": "",
+                    "rights": "NOT_VERIFIED", "status": "SKIPPED",
+                    "generation_status": "blocked",
+                    "generation_error": str(
+                        chk.get("wajah") or chk.get("reason")
+                        or "RamTech ledger skip")[:500],
+                    "generation_kind": "reel", "reel_kind": "ramtech",
+                    "concept_only": True, "visual_source": "concept_demo",
+                    "concept_label": "concept demo",
+                    "scheduled_weekday": weekday,
+                    "source": "din-wise weekly seed (ledger skip)",
+                    "ledger_ok": "fail", "requested_at": today.isoformat()})
+                seeded.append(jid)
                 continue
             state.setdefault("posts", []).append({
                 "id": jid, "channel": "ramtech",

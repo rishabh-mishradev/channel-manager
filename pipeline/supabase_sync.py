@@ -2647,12 +2647,23 @@ def apply_job_result(state, job_id, result, now=None):
             item["preview_only"] = result.get("preview_only") is True
             if isinstance(result.get("visual_reviews"), list):
                 item["visual_reviews"] = [
-                    {k: r.get(k) for k in (
+                    {k: r[k] for k in (
                         "line_id", "line", "image_sha256",
                         "subject_match", "photorealistic",
-                        "face_status", "detail_ok", "route", "reason")}
+                        "face_status", "detail_ok",
+                        "natural_appearance", "anatomy_ok",
+                        "text_free", "route", "reason")
+                     if k in r}
                     for r in result["visual_reviews"][:24]
                     if isinstance(r, dict)]
+            if isinstance(result.get("photo_manifest"), list):
+                item["photo_manifest"] = copy.deepcopy(
+                    result["photo_manifest"][:24])
+            if isinstance(result.get("photo_report"), list):
+                item["photo_report"] = copy.deepcopy(
+                    result["photo_report"][:24])
+            if isinstance(result.get("photo_proof"), dict):
+                item["photo_proof"] = copy.deepcopy(result["photo_proof"])
             _va = result.get("vocal_attempts")
             if isinstance(_va, int) and not isinstance(_va, bool) \
                     and 0 <= _va <= 99:
