@@ -43,6 +43,7 @@ MIN_RELATIVE_DIM = 0.25
 
 _last_pollinations = 0.0
 _dead_routes = {}  # route name -> timestamp when marked dead
+_dead_route_ttls = {}  # route name -> TTL seconds (quota = lamba)
 _opener = None
 _last_cf_model = "flux-2-klein-4b"
 CF_PHOTO_MODEL = "flux-2-klein-4b"
@@ -594,6 +595,18 @@ def cloudflare(prompt, w=768, h=1344, seed=42):
         return img
     except Exception as primary_exc:
         _primary_detail = _cf_err_detail(primary_exc)
+        # Run #51: quota/neurons 429 par Schnell fallback bhi wahi
+        # Cloudflare pool hai -- doosri call pakki fail, faltu
+        # chakkar band. Saaf quota wajah ke saath turant rukho.
+        _low = _primary_detail.lower()
+        if getattr(primary_exc, "code", None) == 429 or \
+                "neuron" in _low or "quota" in _low:
+            _last_cf_model = CF_PHOTO_MODEL
+            raise RuntimeError(
+                f"cloudflare FLUX.2 {CF_PHOTO_MODEL} quota fail: "
+                f"{_primary_detail} -- roz neurons quota khatm, "
+                "Schnell fallback bhi wahi pool hai isliye nahi "
+                "chalaya") from primary_exc
         # 18 Dec: Klein fail toh Schnell fallback (provenance sach
         # rahegi, draft nahi hai par Klein proof se alag dikhega).
         try:
@@ -819,8 +832,10 @@ def generate(prompt, out_path, seed=42):
             continue
 
         if name in _dead_routes:
-            if now - _dead_routes[name] > DEAD_ROUTE_TTL:
+            if now - _dead_routes[name] > _dead_route_ttls.get(
+                    name, DEAD_ROUTE_TTL):
                 del _dead_routes[name]
+                _dead_route_ttls.pop(name, None)
             else:
                 errors.append(f"{name}: skipped (permanent failure)")
                 continue
@@ -885,6 +900,12 @@ def generate(prompt, out_path, seed=42):
             errors.append(f"{name}: {_redact_exc(exc)}")
             if _is_permanent(exc):
                 _dead_routes[name] = time.time()
+                # Run #51: roz quota (neurons) 5 minute mein wapas
+                # nahi aata -- dead TTL lamba, warna lambe run mein
+                # har 5 minute wahi 429 dobara jalta tha.
+                _msg = str(exc).lower()
+                if "neuron" in _msg or "quota" in _msg:
+                    _dead_route_ttls[name] = 6 * 3600
             continue
 
         for bak in backups.values():

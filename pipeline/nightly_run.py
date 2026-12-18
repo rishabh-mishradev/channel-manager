@@ -240,6 +240,24 @@ def _nightly_thumbnails(pack, env, uploader, out_dir, runner=None):
                 pr["thumbnail_url"] = prev["thumbnail_url"]
             continue
         seen.add(key)
+        # Run #51: Snap thumbnail ka FLUX bg bhi wahi Cloudflare
+        # neurons pool hai -- quota khatm par 12 attempt tak wahi
+        # 429 jalana band, saaf waiting note. RamTech/FrameWala
+        # brand-rang local hai, woh chalega.
+        if channel == "snap":
+            _qw = _cloudflare_quota_wajah(env)
+            if _qw:
+                r = {"channel": channel,
+                     "generation_status": "WAITING_FOR_FREE_QUOTA",
+                     "route": "",
+                     "note": ("Cloudflare quota khatm -- Snap "
+                              "thumbnail FLUX bg roka, reset "
+                              + _cf_quota_reset_text()
+                              + f". Preflight: {_qw}"),
+                     "artifact": "", "thumbnail_url": ""}
+                seen_results[key] = r
+                results.append(r)
+                continue
         attempts += 1
         thumb_dir = os.path.join(out_dir, "thumbnails", channel)
         try:
@@ -724,7 +742,7 @@ def ensure_weekly_song_buffer(state, env, moment=None):
                         + datetime.timedelta(days=5) - now.date()).days)}
 
 
-def ensure_reel_job(state, env, force=False):
+def ensure_reel_job(state, env, force=False, skip_ids=None):
     """ENSURE_REEL_JOB=true (workflow_dispatch) aur queue mein koi
     reel job na ho toh ek asal test-reel job seed karo — warna khaali
     queue par run 'success' hokar bhi koi MP4 nahi banta tha aur
@@ -753,7 +771,8 @@ def ensure_reel_job(state, env, force=False):
             _one_env = dict(env)
             _one_env["GENERATION_PROOF_BUNDLE"] = "false"
             _one_env["ENSURE_REEL_CHANNEL"] = _channel
-            _one = ensure_reel_job(state, _one_env, force=force)
+            _one = ensure_reel_job(state, _one_env, force=force,
+                                   skip_ids=skip_ids)
             if isinstance(_one, dict):
                 if _one.get("seeded") is True:
                     seeded_any = True
@@ -781,6 +800,13 @@ def ensure_reel_job(state, env, force=False):
     today = datetime.datetime.now(IST).date().isoformat()
     job_id = (f"test-reel-{today.replace('-', '')}" if _ch == "snap"
               else f"test-reel-{_ch}-{today.replace('-', '')}")
+    # Run #51 jad: jo test-reel is run ke pehle pass mein chal
+    # chuki (blocked bhi), use doosre pass mein force re-seed karke
+    # poora chakkar dobara chalana samay/quota dugna karta tha.
+    if skip_ids and job_id in skip_ids:
+        return {"seeded": False, "id": job_id,
+                "wajah": "is run mein chal chuki -- doosra pass "
+                         "dobara nahi chalega"}
     for container in ("generation_jobs", "posts"):
         items = state.get(container)
         if not isinstance(items, list):
@@ -796,7 +822,7 @@ def ensure_reel_job(state, env, force=False):
                 continue
             # done/queued/running ke saath unknown/None status bhi:
             # same-id duplicate seed kabhi nahi (batch22).
-            return {"seeded": False,
+            return {"seeded": False, "id": job_id,
                     "wajah": "aaj ki test reel pehle se hai"}
     # Din-wise + seen topic (16 Dec 13:11): test-reel alag saaf
     # rahega (source workflow_dispatch test), par snap par wahi
@@ -956,6 +982,136 @@ def _provider_quota_gate(state, env):
                     or entry.get("warning"):
                 decisions.append(entry)
     return decisions
+
+
+def _cf_quota_reset_text(now=None):
+    """Cloudflare roz quota UTC midnight reset hota hai = 5:30 AM
+    IST. Agla reset saaf shabdon mein (run #51 report)."""
+    import datetime as _dt
+    utc = _dt.timezone.utc
+    ist = _dt.timezone(_dt.timedelta(hours=5, minutes=30))
+    cur = now or _dt.datetime.now(utc)
+    if cur.tzinfo is None:
+        cur = cur.replace(tzinfo=utc)
+    nxt = (cur.astimezone(utc).replace(hour=0, minute=0, second=0,
+                                       microsecond=0)
+           + _dt.timedelta(days=1))
+    return (nxt.astimezone(ist).strftime("%d %b %Y 5:30 AM IST")
+            + " (UTC midnight)")
+
+
+def _cloudflare_quota_wajah(env):
+    """Model preflight ki asal khabar: Cloudflare 429 neurons/quota
+    khatm ho toh wajah, warna None. Run #51 jad: preflight mein
+    CF vision 429 (10,000 neurons/day khatm) saaf tha, par nightly
+    generation use padhta hi nahi tha -- FLUX photo bhi wahi pool
+    hai, phir bhi har job photo maangne gaya, media bana nahi aur
+    wajah summary mein kahin saaf nahi thi."""
+    path = _env_get(env, "MODEL_PREFLIGHT_PATH") or os.environ.get(
+        "MODEL_PREFLIGHT_PATH") or os.path.join(
+            os.getcwd(), "model-preflight.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except Exception:
+        return None
+    rows = data.get("results") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return None
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if str(row.get("provider") or "").strip().lower() \
+                != "cloudflare":
+            continue
+        if str(row.get("status") or "").strip().lower() == "alive":
+            continue
+        wajah = str(row.get("wajah") or "")
+        low = wajah.lower()
+        if row.get("http") == 429 or "neuron" in low \
+                or "quota" in low:
+            return _scrub_secrets(
+                f"{row.get('model') or 'cloudflare'} "
+                f"http {row.get('http') or 429}: {wajah}")[:300]
+    return None
+
+
+def _photo_dependent(item):
+    """Job ko asal FLUX photo chahiye kya. RamTech (local brand),
+    song (Kaggle audio), template/thumbnail (local raasta) quota
+    par bhi chal sakte hain -- unhe rokna galat hoga. Asal
+    before/after ya taiyaar photo-manifest wali reel bhi chalegi."""
+    try:
+        kind = generation_jobs.job_kind(item)
+    except Exception:
+        return False
+    if kind in ("image", "photo_post"):
+        return True
+    if kind != "reel":
+        return False
+    if str(item.get("reel_kind") or "").strip().lower() == "song":
+        return False
+    channel = str(item.get("channel") or "").strip().lower()
+    if channel not in ("snap", "editing"):
+        return False
+    if "asal" in str(item.get("visual_source") or "").lower():
+        return False
+    manifest = item.get("photo_manifest")
+    if isinstance(manifest, list) and manifest and all(
+            isinstance(m, dict) and m.get("status") == "ready"
+            for m in manifest):
+        return False
+    return True
+
+
+def _apply_cloudflare_quota_stop(state, env):
+    """CF quota khatm: photo-dependent queued job WAITING_FOR_
+    FREE_QUOTA, saaf wajah + reset samay ke saath. Backup photo
+    route quality niyam mein koi nahi hai (17 Dec faisla: photo
+    sirf Cloudflare; Pollinations/OVH draft band, Zhipu image
+    band) -- isliye draft photo se reel banana nahi, saaf rukna
+    aur report karna hi asal fix hai. Faltu chakkar band."""
+    wajah = _cloudflare_quota_wajah(env)
+    if not wajah or not isinstance(state, dict):
+        return {"exhausted": False, "waiting": []}
+    reset = _cf_quota_reset_text()
+    error = (
+        "Cloudflare roz quota khatm (10,000 neurons/day) -- FLUX "
+        "photo aur Cloudflare vision ek hi pool hai, isliye asal "
+        f"photo nahi banegi. Reset: {reset}. Backup photo route "
+        "quality niyam mein koi nahi (Pollinations/OVH draft "
+        "band, Zhipu image band) -- generation roka gaya, faltu "
+        f"chakkar nahi. Preflight: {wajah}")
+    waiting = []
+    seen = set()
+    for container in ("generation_jobs", "posts"):
+        items = state.get(container)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            if item.get("generation_status") != "queued":
+                continue
+            jid = str(item.get("id") or "")
+            if not jid or jid in seen or not _photo_dependent(item):
+                continue
+            seen.add(jid)
+            item["generation_status"] = "WAITING_FOR_FREE_QUOTA"
+            item["generation_error"] = error
+            # auto_resume_waiting waiting_since bina resume nahi
+            # karta (samay anjaan = band) -- stamp pakka, warna
+            # quota reset ke baad bhi job atki rahegi.
+            if not item.get("waiting_since"):
+                import datetime as _dt
+                item["waiting_since"] = _dt.datetime.now(
+                    _dt.timezone.utc).isoformat(timespec="seconds")
+            waiting.append({
+                "id": jid,
+                "channel": str(item.get("channel") or "").lower(),
+                "kind": "reel"})
+    return {"exhausted": True, "wajah": wajah, "reset": reset,
+            "error": error, "waiting": waiting}
 
 
 def _actual_routes_for_job(job, _pq):
@@ -1621,15 +1777,31 @@ def run(env=None, pack=None, client=None, runners=None,
     # done MP4 na ho -- ek channel ka MP4 ban jaye toh baaki do
     # channel seed hi nahi hote the aur gate hamesha fail. Proof
     # bundle par teeno short seed pehle pass se pehle pakka.
+    _seeded_before = False
+    _seeded_ids = set()
     if (_env_get(env, "ENSURE_REEL_JOB") == "true"
             and str(_env_get(env, "GENERATION_PROOF_BUNDLE")
                     or "").strip().lower() in ("true", "1", "yes")):
         try:
             summary["test_reel_seed"] = ensure_reel_job(
                 state, env, force=True)
+            _seeded_before = True
+            _seeded_ids = {
+                str(x) for x in
+                (summary["test_reel_seed"].get("ids") or [])
+                if x}
         except Exception as e:  # noqa: BLE001
             summary["test_reel_seed"] = {
                 "seeded": False, "error": type(e).__name__}
+    # Run #51: seed ke BAAD quota rok -- seed hue test-reel bhi
+    # gate mein aayein (pehle quota gate seed se pehle chalta tha
+    # aur reel kind local route par tha, FLUX quota kabhi rokta
+    # hi nahi tha). RamTech/song/local job chalenge.
+    summary["cloudflare_quota"] = _apply_cloudflare_quota_stop(
+        state, env)
+    _quota_waiting = summary["cloudflare_quota"].get("waiting") or []
+    _quota_waiting_ids = {str(w.get("id") or "")
+                          for w in _quota_waiting}
     try:
         jobs = generation_jobs.run_queued_jobs(
             state, out_dir, env=env, runners=runners, uploader=uploader,
@@ -1646,6 +1818,20 @@ def run(env=None, pack=None, client=None, runners=None,
                                             "note": "non-dict job",
                                             "id": "unknown"}
             for j in jobs]
+    # Quota-waiting job summary/gate mein saaf dikhe -- warna
+    # gate wajah sirf 'not reviewable' bolta aur asal karan
+    # (quota + reset) kahin nahi dikhta (run #51).
+    _job_ids = {str(j.get("id") or "") for j in jobs}
+    for _w in _quota_waiting:
+        if str(_w.get("id") or "") not in _job_ids:
+            jobs.append({
+                "id": _w.get("id"), "channel": _w.get("channel"),
+                "kind": _w.get("kind") or "reel",
+                "generation_status": "WAITING_FOR_FREE_QUOTA",
+                "generation_error":
+                    summary["cloudflare_quota"].get("error") or "",
+                "error": summary["cloudflare_quota"].get("error")
+                or ""})
     summary["generation_jobs"] = _scrub_recursive(jobs)
     summary["provider_usage"] = _record_provider_usage(
         state, jobs, env)
@@ -1656,11 +1842,31 @@ def run(env=None, pack=None, client=None, runners=None,
         if isinstance(j, dict)
         and str(j.get("generation_status")) == "done"
         and str(j.get("artifact") or "").endswith(".mp4")}
-    if _env_get(env, "ENSURE_REEL_JOB") == "true" and (
+    # Run #51 jad: seed pehle pass se pehle ho gaya tha, phir bhi
+    # done-na-hone par blocked test-reel force re-seed hokar poora
+    # doosra pass chalta tha -- har reel 3 attempt x 2 pass, step
+    # timeout, media artifact khaali. Doosra pass ab sirf tab jab
+    # seed ki hui test-reel pehle pass mein chali hi nahi (limit/
+    # per-channel seema mein atki), ya seed pehle hua hi nahi tha
+    # (purana vyavhaar). Blocked wajah gate mein jayegi, chakkar
+    # dobara nahi ghumega.
+    _ran_ids = {str(j.get("id") or "") for j in jobs
+                if isinstance(j, dict)}
+    if _seeded_before:
+        # Quota-waiting seed bhi 'sambhala gaya' hai -- doosra
+        # pass quota par faltu nahi ghumega (run #51).
+        _need_second = bool(
+            _seeded_ids - _ran_ids - _quota_waiting_ids)
+    else:
+        _need_second = bool(
             not _done_channels
             or (_proof_env and not {"snap", "editing", "ramtech"}
-                <= _done_channels)):
-        summary["test_reel_seed"] = ensure_reel_job(state, env, force=True)
+                <= _done_channels))
+    if _env_get(env, "ENSURE_REEL_JOB") == "true" and _need_second:
+        summary["test_reel_seed"] = ensure_reel_job(
+            state, env, force=True,
+            skip_ids=(_ran_ids | _quota_waiting_ids)
+            if _seeded_before else None)
         try:
             _proof_limit = 4 if (
                 str(_env_get(env, "GENERATION_PROOF_BUNDLE")

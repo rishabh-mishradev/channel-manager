@@ -3960,6 +3960,24 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
         return None, "image thumbnail/review-key bana nahi"
     wajahs = []
     first_negative = None
+    # Run #51 jad: chain mein saare zinda route (8 tak) aa gaye aur
+    # negative par producer har route ghumta tha -- ek line par
+    # 8 x 60s, 3 regeneration attempt aur doosra pass mila kar
+    # nightly step timeout mein mar gaya, media bana hi nahi.
+    # Dusri raay ka matlab pehli + ek aur hai, aath raay nahi:
+    # negative raay cap 2, kul route-call cap 4 (route fail par
+    # rescue ke liye agla route phir bhi milega). Env se badla ja
+    # sakta hai, seema ke andar hi.
+    def _cap(name, default, hi):
+        try:
+            return max(1, min(hi, int(float(
+                (env or {}).get(name, default)))))
+        except Exception:
+            return default
+    _max_negative = _cap("VISION_MAX_NEGATIVE_OPINIONS", 2, 4)
+    _max_calls = _cap("VISION_MAX_ROUTE_CALLS", 4, 8)
+    _negatives = 0
+    _calls = 0
     # Route chain (nightly #39: dono pehle route fail = chaaron
     # line missing, poora gaana blocked). Ab paanch route: Gemini
     # Flash -> NVIDIA Nemotron VL -> NVIDIA Llama Vision (wahi
@@ -3982,7 +4000,7 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
          OPENROUTER_VISION_MODELS[1]),
         ("cloudflare-vision", _cloudflare_vision_review_one,
          CLOUDFLARE_VISION_MODEL_DEFAULT))
-    for route, fn, _model in _route_chain:
+    for _ridx, (route, fn, _model) in enumerate(_route_chain):
         if route not in _active_routes:
             wajahs.append(f"{route} preflight missing model — skipped")
             continue
@@ -3995,6 +4013,15 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
         if dead_routes is not None and route in dead_routes:
             wajahs.append(f"{route} pehle hi fail (quota/auth) — skip")
             continue
+        if _calls >= _max_calls:
+            _baaki = [r for r, _f, _m in _route_chain[_ridx:]
+                      if r in _active_routes]
+            wajahs.append(
+                f"route-call cap {_max_calls} poora -- baaki route "
+                "is line par nahi chalenge (run51 samay-seema): "
+                + ", ".join(_baaki))
+            break
+        _calls += 1
         verdict, wajah = fn(img_b64, line, kind, env, opener,
                             model=_model)
         if verdict is not None:
@@ -4015,8 +4042,19 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
                 return review, ""
             if first_negative is None:
                 first_negative = review
+            _negatives += 1
             wajahs.append(f"{route} negative verdict: "
                           + str(verdict.get("reason") or "")[:120])
+            if _negatives >= _max_negative:
+                _baaki = [r for r, _f, _m
+                          in _route_chain[_ridx + 1:]
+                          if r in _active_routes]
+                wajahs.append(
+                    f"negative raay cap {_max_negative} poora -- "
+                    "dusri raay ho gayi, baaki route nahi chalenge "
+                    "(run51 samay-seema)"
+                    + (": " + ", ".join(_baaki) if _baaki else ""))
+                break
             continue
         # Wajah mein route ka naam pakka: gemini-lite/llama ki
         # wajah bhi 'gemini/nvidia HTTP' bolti thi, kaun sa
