@@ -52,7 +52,7 @@ class VisionRouteAddendumTests(unittest.TestCase):
             for i in range(25):
                 model_preflight.live_probe_result(
                     "nvidia", "nvidia/test-model",
-                    {"NVIDIA_API_KEY": "test"}, opener=opener)
+                    {"NVIDIA_API_KEY": "nvapi-test"}, opener=opener)
         self.assertEqual(calls["n"], 3)
         self.assertNotIn("FAKESECRET", log.getvalue())
         self.assertIn("live-call-budget", log.getvalue())
@@ -63,7 +63,7 @@ class VisionRouteAddendumTests(unittest.TestCase):
             "ZHIPU_API_KEY": "test",
             "CLOUDFLARE_API_TOKEN": "test",
             "CLOUDFLARE_ACCOUNT_ID": "test",
-            "NVIDIA_API_KEY": "test",
+            "NVIDIA_API_KEY": "nvapi-test",
         }
         routes = vision_models.active_vision_routes(
             env, preflight_results=[
@@ -87,7 +87,7 @@ class VisionRouteAddendumTests(unittest.TestCase):
             return payload
         result = model_preflight.live_probe_result(
             "nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b",
-            {"NVIDIA_API_KEY": "test"}, opener=opener)
+            {"NVIDIA_API_KEY": "nvapi-test"}, opener=opener)
         self.assertEqual(calls["n"], 2)
         self.assertEqual(result["status"], "alive")
 
@@ -99,7 +99,7 @@ class VisionRouteAddendumTests(unittest.TestCase):
             raise TimeoutError("timeout")
         result = model_preflight.live_probe_result(
             "nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b",
-            {"NVIDIA_API_KEY": "test"}, opener=opener)
+            {"NVIDIA_API_KEY": "nvapi-test"}, opener=opener)
         self.assertEqual(calls["n"], 2)
         self.assertIsNone(result)
 

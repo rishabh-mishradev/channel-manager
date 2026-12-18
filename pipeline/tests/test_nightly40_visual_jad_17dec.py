@@ -40,7 +40,7 @@ calls = []
 def gemini_400_opener(req, timeout):
     body = json.loads(req.data.decode())
     calls.append(body)
-    if "thinkingConfig" in body.get("generationConfig", {}):
+    if "thinking_config" in body.get("generation_config", {}):
         raise http_err(400)
     return {"candidates": [{"content": {"parts": [
         {"text": json.dumps(GOOD)}]}}]}
@@ -50,7 +50,7 @@ ok = rf.ensure_visual_reviews(job, bgs, lines, env=ENV,
                               opener=gemini_400_opener)
 chk("gemini 400 optional-config par saadi retry se review bana",
     ok is True and len(calls) == 2
-    and "thinkingConfig" not in calls[1]["generationConfig"]
+    and "thinking_config" not in calls[1]["generation_config"]
     and job["visual_reviews"][0]["route"] == "gemini")
 
 # --- 2) NVIDIA chat_template_kwargs par 400 -> retry pass

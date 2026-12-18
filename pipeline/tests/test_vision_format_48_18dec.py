@@ -58,8 +58,12 @@ class ProbeFormat48Tests(unittest.TestCase):
                          "nakli-key")
         part = _body(reqs[0])["contents"][0]["parts"][1]
         data = (part.get("inlineData") or part.get("inline_data"))["data"]
-        self.assertGreater(len(base64.b64decode(data)), 3000,
-                           "probe photo 32x32 se badi ho")
+        raw = base64.b64decode(data)
+        self.assertTrue(raw.startswith(b"\x89PNG"),
+                        "probe photo valid PNG ho")
+        self.assertGreaterEqual(
+            int.from_bytes(raw[16:20], "big"), 256,
+            "probe photo 256px se chhoti na ho")
 
     def test_openai_routes_image_first_and_key_stripped(self):
         cases = [
@@ -68,11 +72,14 @@ class ProbeFormat48Tests(unittest.TestCase):
             ("openrouter", "OPENROUTER_API_KEY"),
         ]
         for provider, env_name in cases:
-            out, reqs, _ = _capture(provider, {env_name: " nakli\n"})
+            # NVIDIA asal key nvapi- se shuru hoti hai (run #49)
+            key = " nvapi-nakli\n" if provider == "nvidia" \
+                else " nakli\n"
+            out, reqs, _ = _capture(provider, {env_name: key})
             self.assertIsNotNone(out, provider)
             self.assertEqual(
                 reqs[0].get_header("Authorization"),
-                "Bearer nakli", provider)
+                "Bearer " + key.strip(), provider)
             content = _body(reqs[0])["messages"][0]["content"]
             self.assertEqual(content[0]["type"], "image_url", provider)
             self.assertGreaterEqual(_body(reqs[0])["max_tokens"], 1024,
@@ -84,7 +91,7 @@ class ProbeFormat48Tests(unittest.TestCase):
                          {"type": "disabled"})
 
     def test_nvidia_thinking_disabled(self):
-        _out, reqs, _ = _capture("nvidia", {"NVIDIA_API_KEY": "x"})
+        _out, reqs, _ = _capture("nvidia", {"NVIDIA_API_KEY": "nvapi-x"})
         self.assertEqual(
             _body(reqs[0]).get("chat_template_kwargs"),
             {"enable_thinking": False})
@@ -98,8 +105,9 @@ class ProbeFormat48Tests(unittest.TestCase):
         self.assertEqual(reqs[0].get_header("Authorization"),
                          "Bearer tok")
         body = _body(reqs[0])
+        # Run #49: probe photo PNG hai (PIL bina valid), jpeg nahi
         self.assertTrue(str(body.get("image") or "").startswith(
-            "data:image/jpeg;base64,"))
+            "data:image/png;base64,"))
         self.assertNotIn("image_url", json.dumps(body["messages"]))
 
     def test_cloudflare_agree_flow_on_403_agreement(self):

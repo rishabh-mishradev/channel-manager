@@ -109,19 +109,41 @@ def _check(provider, wanted, url, headers):
                        extract_names(provider, payload))
 
 
+PROBE_PHOTO_MIME = "image/png"
+
+
+def _probe_photo_b64():
+    """Asal valid PNG probe photo, bina PIL ke (run #49 jad).
+
+    Preflight workflow mein Pillow install se PEHLE chalta hai;
+    purana code PIL na mile toh 3-byte kachra bhejta tha — Gemini
+    400 'Unable to process input image', OpenRouter 422 screening
+    fail. Ye encoder sirf zlib/struct use karta hai, har jagah
+    wahi valid 256x256 gradient PNG banta hai."""
+    import struct
+    import zlib
+    side = 256
+    rows = []
+    for y in range(side):
+        row = bytearray()
+        row.append(0)  # filter: none
+        for x in range(side):
+            row += bytes(((x // 16) * 16, (y // 16) * 16, 128))
+        rows.append(bytes(row))
+    def _chunk(ctype, data):
+        return (struct.pack(">I", len(data)) + ctype + data
+                + struct.pack(">I", zlib.crc32(ctype + data)
+                              & 0xFFFFFFFF))
+    png = (b"\x89PNG\r\n\x1a\n"
+           + _chunk(b"IHDR", struct.pack(">IIBBBBB", side, side,
+                                         8, 2, 0, 0, 0))
+           + _chunk(b"IDAT", zlib.compress(b"".join(rows), 6))
+           + _chunk(b"IEND", b""))
+    return base64.b64encode(png).decode("ascii")
+
+
 def _tiny_photo_b64():
-    if Image is None:
-        return base64.b64encode(b"\xff\xd8\xff").decode("ascii")
-    buf = io.BytesIO()
-    side = VISION_LIVE_PHOTO_SIDE
-    image = Image.new("RGB", (side, side))
-    image.putdata([
-        (x * 255 // side, y * 255 // side,
-         (x + y) * 255 // (2 * side))
-        for y in range(side) for x in range(side)])
-    image.save(
-        buf, format="JPEG", quality=80)
-    return base64.b64encode(buf.getvalue()).decode("ascii")
+    return _probe_photo_b64()
 
 
 def live_probe_result(provider, model, env, opener=None):
@@ -144,7 +166,7 @@ def live_probe_result(provider, model, env, opener=None):
               "wajah=per-route live-call cap reached",
               flush=True)
         return None
-    prompt = ("Return a strict JSON object for this 1x1 photo: "
+    prompt = ("Return a strict JSON object for this test photo: "
               "{\"subject_match\":true,\"photorealistic\":true,"
               "\"detail_ok\":true,\"natural_appearance\":true,"
               "\"anatomy_ok\":true,\"text_free\":true,"
@@ -165,10 +187,11 @@ def live_probe_result(provider, model, env, opener=None):
                    + model + ":generateContent")
             data = {"contents": [{"role": "user", "parts": [
                 {"text": prompt},
-                {"inlineData": {"mimeType": "image/jpeg", "data": photo}},
-            ]}], "generationConfig": {"temperature": 0,
-                                      "responseMimeType":
-                                          "application/json"}}
+                {"inline_data": {"mime_type": PROBE_PHOTO_MIME,
+                                 "data": photo}},
+            ]}], "generation_config": {"temperature": 0,
+                                       "response_mime_type":
+                                           "application/json"}}
             req = urllib.request.Request(url, data=json.dumps(data).encode(),
                 headers={"Content-Type": "application/json",
                          "x-goog-api-key": key}, method="POST")
@@ -180,7 +203,7 @@ def live_probe_result(provider, model, env, opener=None):
             url = ZHIPU_ENDPOINTS[0]
             data = {"model": model, "messages": [{"role": "user",
                 "content": [{"type": "image_url", "image_url":
-                             {"url": "data:image/jpeg;base64," + photo}},
+                             {"url": "data:" + PROBE_PHOTO_MIME + ";base64," + photo}},
                             {"type": "text", "text": prompt}]}],
                 "temperature": 0, "max_tokens": 1024,
                 "thinking": {"type": "disabled"}}
@@ -197,7 +220,7 @@ def live_probe_result(provider, model, env, opener=None):
                    f"{account}/ai/run/{model}")
             data = {"messages": [{"role": "user",
                                   "content": prompt}],
-                    "image": "data:image/jpeg;base64," + photo,
+                    "image": "data:" + PROBE_PHOTO_MIME + ";base64," + photo,
                     "max_tokens": 512}
             req = urllib.request.Request(url, data=json.dumps(data).encode(),
                 headers={"Content-Type": "application/json",
@@ -207,10 +230,19 @@ def live_probe_result(provider, model, env, opener=None):
             if not key:
                 _log_missing("NVIDIA_API_KEY env mein nahi")
                 return None
+            if not key.startswith("nvapi-"):
+                # Run #49: 401 Invalid JWT — secret mein galat
+                # format ki key hai. Call jalane se kuch nahi hoga.
+                _log_missing(
+                    "NVIDIA_API_KEY format galat hai (nvapi- se "
+                    "shuru nahi) — OWNER STEP: build.nvidia.com par "
+                    "channel-manager naam ki nayi key banao aur "
+                    "GitHub secret NVIDIA_API_KEY update karo")
+                return None
             url = "https://integrate.api.nvidia.com/v1/chat/completions"
             data = {"model": model, "messages": [{"role": "user",
                 "content": [{"type": "image_url", "image_url":
-                             {"url": "data:image/jpeg;base64," + photo}},
+                             {"url": "data:" + PROBE_PHOTO_MIME + ";base64," + photo}},
                             {"type": "text", "text": prompt}]}],
                 "temperature": 0, "max_tokens": 2048,
                 "chat_template_kwargs": {"enable_thinking": False}}
@@ -225,7 +257,7 @@ def live_probe_result(provider, model, env, opener=None):
             url = "https://openrouter.ai/api/v1/chat/completions"
             data = {"model": model, "messages": [{"role": "user",
                 "content": [{"type": "image_url", "image_url":
-                             {"url": "data:image/jpeg;base64," + photo}},
+                             {"url": "data:" + PROBE_PHOTO_MIME + ";base64," + photo}},
                             {"type": "text", "text": prompt}]}],
                 "temperature": 0, "max_tokens": 1024}
             req = urllib.request.Request(url, data=json.dumps(data).encode(),
@@ -328,8 +360,13 @@ def live_probe_result(provider, model, env, opener=None):
                     else json.dumps(value).encode()
             else:
                 raw = value
-            payload = json.loads(raw.decode("utf-8") if isinstance(
-                raw, bytes) else str(raw))
+            try:
+                payload = json.loads(raw.decode("utf-8") if isinstance(
+                    raw, bytes) else str(raw))
+            except Exception:
+                if raw_only:
+                    return {}
+                raise
             if raw_only:
                 return payload if isinstance(payload, dict) else {}
             if not isinstance(payload, dict):
@@ -444,28 +481,40 @@ def live_probe_result(provider, model, env, opener=None):
                         and ("5016" in _detail
                              or "agreement" in _detail.lower())):
                     _cf_agree_tried[0] = True
+                    # Fresh headers: purane header reuse par
+                    # Content-length jaisi stale cheez ja sakti hai.
+                    # Agree network par kate toh bhi asal call ek
+                    # baar chalao — agreement server par lag chuka
+                    # ho sakta hai; na laga ho toh 403 wajah bolega.
+                    # (Per-route cap 3: initial + agree + asal.)
                     try:
                         _agree_req = urllib.request.Request(
                             req.full_url,
                             data=json.dumps(
                                 {"prompt": "agree"}).encode(),
-                            headers=dict(req.header_items()),
+                            headers={
+                                "Content-Type": "application/json",
+                                "Authorization": "Bearer " + token},
                             method="POST")
                         _call_once(_agree_req, raw_only=True)
                         print("vision-preflight route=cloudflare "
                               "wajah=Meta license agree bhej diya, "
                               "asal call dobara", flush=True)
-                        continue
                     except Exception as _ae:
                         print("vision-preflight route=cloudflare "
-                              f"wajah=agree call fail: "
-                              f"{_scrub_log(_ae)}", flush=True)
-                        return None
+                              f"wajah=agree call fail ({_scrub_log(_ae)}), "
+                              "asal call phir bhi ek baar", flush=True)
+                    continue
                 # Key dusre platform ki ho toh dusra endpoint hi
                 # chalega (429/1113 bhi wahi sanket ho sakta hai);
                 # ek call cap ke andar hai, body log wajah bolega.
                 if (provider == "zhipu" and not _zhipu_tried_second[0]
-                        and code in (401, 403, 404, 429)):
+                        and (code in (401, 403, 404)
+                             or (code == 429 and (
+                                 "1113" in _detail
+                                 or "balance" in _detail.lower()
+                                 or "resource package"
+                                 in _detail.lower())))):
                     _zhipu_tried_second[0] = True
                     req = urllib.request.Request(
                         ZHIPU_ENDPOINTS[1], data=req.data,

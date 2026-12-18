@@ -87,10 +87,10 @@ chk("producer hash exact pixel se bandha, model spoof ignore",
     reviews[0]["image_sha256"] == rf.photo_review_key(bgs[0])
     and reviews[1]["image_sha256"] == rf.photo_review_key(bgs[1])
     and [x["line_id"] for x in reviews] == [0, 1])
-chk("producer request shape (gemini endpoint + inlineData)",
+chk("producer request shape (gemini endpoint + inline_data)",
     len(seen) == 2
     and "generativelanguage.googleapis.com" in seen[0].full_url
-    and b"inlineData" in seen[0].data
+    and b"inline_data" in seen[0].data
     and b"image/jpeg" in seen[0].data)
 gate = rf.quality_gate(bgs, lines, "shayari",
                        audio_meta={"voice": True,

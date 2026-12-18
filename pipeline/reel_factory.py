@@ -3551,17 +3551,17 @@ def _gemini_review_one(img_b64, line, kind, env, opener, model=None):
     def _body(with_optional):
         cfg = {"temperature": 0}
         if with_optional:
-            cfg["responseMimeType"] = "application/json"
+            cfg["response_mime_type"] = "application/json"
             # Thinking model soch mein token kha kar JSON aadha
             # chhod sakta hai (nightly #39 parse-fail jad).
-            cfg["thinkingConfig"] = {"thinkingBudget": 0}
+            cfg["thinking_config"] = {"thinking_budget": 0}
         return json.dumps({
             "contents": [{"parts": [
                 {"text": _vision_prompt(line, kind)},
-                {"inlineData": {"mimeType": "image/jpeg",
+                {"inline_data": {"mime_type": "image/jpeg",
                                 "data": img_b64}},
             ]}],
-            "generationConfig": cfg,
+            "generation_config": cfg,
         }).encode()
 
     def _req(with_optional):
@@ -3717,7 +3717,13 @@ def _cloudflare_vision_review_one(img_b64, line, kind, env, opener,
                 headers={"Content-Type": "application/json",
                          "Authorization": "Bearer " + token.strip()},
                 method="POST")
-            _vision_call(_agree, opener, timeout=60)
+            try:
+                _vision_call(_agree, opener, timeout=60)
+            except Exception:
+                # Agree connection par kata/khaali jawab aaya toh
+                # bhi asal call ek baar - agreement server par lag
+                # chuka ho sakta hai (run #49 jad).
+                pass
             data = _vision_call(_req(), opener, timeout=60)
         if isinstance(data, dict) and data.get("success") is False:
             raise RuntimeError(str(data.get("errors") or "cloudflare fail")[:200])
