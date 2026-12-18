@@ -110,7 +110,9 @@ class TestPlaceholderNeverRenders(unittest.TestCase):
 
 
 class TestReelRenderRetry(unittest.TestCase):
-    def test_confirmed_quality_gate_failure_does_not_rerender(self):
+    def test_quality_gate_failure_regenerates_and_recovers(self):
+        # Run #50 jad fix: quality fail par regeneration 3 koshish tak,
+        # dusri koshish preview-ready ho toh reel done banta hai.
         import tempfile
         calls = []
 
@@ -138,10 +140,8 @@ class TestReelRenderRetry(unittest.TestCase):
                     {"id": "retry-quality", "channel": "editing",
                      "topic": "test"}, td, {})
 
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(out["generation_status"], "blocked")
-        self.assertIn("transient gate issue", out["generation_error"])
-        self.assertIn("after 1 attempts", out["generation_error"])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(out["generation_status"], "done")
 
     def test_two_render_failures_keep_each_reason(self):
         import tempfile
@@ -163,12 +163,14 @@ class TestReelRenderRetry(unittest.TestCase):
                     {"id": "retry-failed", "channel": "editing",
                      "topic": "test"}, td, {})
 
-        self.assertEqual(len(calls), 2)
+        # Crash + quality fail ke baad teesri regeneration koshish bhi
+        # hoti hai; teeno wajah gate error mein rehti hain.
+        self.assertEqual(len(calls), 3)
         self.assertEqual(out["generation_status"], "blocked")
         self.assertIn("ffmpeg temporary failure",
                       out["generation_error"])
         self.assertIn("font validation failed", out["generation_error"])
-        self.assertIn("2 attempts", out["generation_error"])
+        self.assertIn("after 3 attempts", out["generation_error"])
 
 
 class TestSongRenderRetry(unittest.TestCase):
