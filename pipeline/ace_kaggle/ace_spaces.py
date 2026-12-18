@@ -102,10 +102,18 @@ def call_space(name, payload, token=None, timeout=None, env=None):
                                  headers=_headers(token))
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
-            event_id = json.loads(r.read()).get("event_id")
+            join_status = r.getcode()
+            join_raw = r.read()
+            print(f"[ace-fallback] {name}: join HTTP {join_status}",
+                  flush=True)
+            event_id = json.loads(join_raw).get("event_id")
     except urllib.error.HTTPError as e:
-        raise RuntimeError(f"{name} join HTTP {e.code}: "
-                           f"{e.read().decode('utf-8', 'replace')[:500]}")
+        raw = e.read().decode("utf-8", "replace")[:500]
+        if token:
+            raw = raw.replace(token, "[REDACTED]")
+        print(f"[ace-fallback] {name}: join HTTP {e.code} "
+              f"wajah={raw}", flush=True)
+        raise RuntimeError(f"{name} join HTTP {e.code}: {raw}")
     if fn is not None:
         data_url = base + f"/gradio_api/queue/data?session_hash={session}"
     else:
@@ -140,8 +148,12 @@ def call_space(name, payload, token=None, timeout=None, env=None):
                 elif kind == "close_stream":
                     break
     except urllib.error.HTTPError as e:
-        raise RuntimeError(f"{name} data HTTP {e.code}: "
-                           f"{e.read().decode('utf-8', 'replace')[:500]}")
+        raw = e.read().decode("utf-8", "replace")[:500]
+        if token:
+            raw = raw.replace(token, "[REDACTED]")
+        print(f"[ace-fallback] {name}: data HTTP {e.code} "
+              f"wajah={raw}", flush=True)
+        raise RuntimeError(f"{name} data HTTP {e.code}: {raw}")
     raise RuntimeError(f"{name}: stream bina result band | "
                        f"{' ; '.join(seen[-3:])[:400]}")
 

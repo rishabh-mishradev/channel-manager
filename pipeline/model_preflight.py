@@ -11,6 +11,7 @@ import json
 import os
 import hashlib
 import socket
+import time
 import urllib.error
 import urllib.request
 import base64
@@ -33,6 +34,16 @@ except ImportError:  # package-style import par bhi chale
 
 TIMEOUT = 10
 VISION_LIVE_TIMEOUT = 60
+VISION_LIVE_PHOTO_SIDE = 32
+
+
+def _scrub_main(value):
+    import re
+    text = str(value or "").replace("\n", " ")[:200]
+    return re.sub(
+        r"(?i)(?:api[_-]?key|authorization|token|secret|password)"
+        r"[\s=:]+[^,\s;]+",
+        "[REDACTED]", text)
 
 
 def extract_names(provider, payload):
@@ -86,7 +97,11 @@ def _tiny_photo_b64():
     if Image is None:
         return base64.b64encode(b"\xff\xd8\xff").decode("ascii")
     buf = io.BytesIO()
-    Image.new("RGB", (1, 1), (100, 120, 140)).save(
+    image = Image.new("RGB", (VISION_LIVE_PHOTO_SIDE,
+                              VISION_LIVE_PHOTO_SIDE),
+                      (100, 120, 140))
+    image.putpixel((8, 8), (220, 180, 100))
+    image.save(
         buf, format="JPEG", quality=80)
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
@@ -102,10 +117,17 @@ def live_probe_result(provider, model, env, opener=None):
               "\"detail_ok\":true,\"natural_appearance\":true,"
               "\"anatomy_ok\":true,\"text_free\":true,"
               "\"face_status\":\"uncropped\",\"reason\":\"1x1 test\"}")
+    def _log_missing(reason):
+        print(
+            f"vision-preflight route={provider} model={model} "
+            f"attempt=1 http=missing status=dead "
+            f"wajah={reason}",
+            flush=True)
     try:
         if provider == "gemini":
             key = str(env.get("GEMINI_API_KEY") or "")
             if not key:
+                _log_missing("GEMINI_API_KEY env mein nahi")
                 return None
             url = ("https://generativelanguage.googleapis.com/v1beta/models/"
                    + model + ":generateContent")
@@ -119,6 +141,7 @@ def live_probe_result(provider, model, env, opener=None):
         elif provider == "zhipu":
             key = str(env.get("ZHIPU_API_KEY") or "")
             if not key:
+                _log_missing("ZHIPU_API_KEY env mein nahi")
                 return None
             url = "https://api.z.ai/api/paas/v4/chat/completions"
             data = {"model": model, "messages": [{"role": "user",
@@ -133,6 +156,7 @@ def live_probe_result(provider, model, env, opener=None):
             account = str(env.get("CLOUDFLARE_ACCOUNT_ID") or "")
             token = str(env.get("CLOUDFLARE_API_TOKEN") or "")
             if not account or not token:
+                _log_missing("CLOUDFLARE account/token env mein nahi")
                 return None
             url = (f"https://api.cloudflare.com/client/v4/accounts/"
                    f"{account}/ai/run/{model}")
@@ -147,6 +171,7 @@ def live_probe_result(provider, model, env, opener=None):
         elif provider == "nvidia":
             key = str(env.get("NVIDIA_API_KEY") or "")
             if not key:
+                _log_missing("NVIDIA_API_KEY env mein nahi")
                 return None
             url = "https://integrate.api.nvidia.com/v1/chat/completions"
             data = {"model": model, "messages": [{"role": "user",
@@ -170,6 +195,61 @@ def live_probe_result(provider, model, env, opener=None):
                 or "timeout" in str(exc).lower()
             )
 
+        def _scrub_log(value):
+            import re
+            text = str(value or "").replace("\n", " ")[:200]
+            text = re.sub(
+                r"(?i)(?:api[_-]?key|authorization|token|secret|password)"
+                r"[\s=:]+[^,\s;]+",
+                "[REDACTED]", text)
+            return text
+
+        def _http_status(exc):
+            code = getattr(exc, "code", None)
+            if isinstance(code, int):
+                return str(code)
+            if isinstance(exc, socket.timeout):
+                return "timeout"
+            if isinstance(exc, TimeoutError):
+                return "timeout"
+            if isinstance(exc, urllib.error.URLError):
+                reason = getattr(exc, "reason", exc)
+                if "timed out" in str(reason).lower():
+                    return "timeout"
+                return "network"
+            return type(exc).__name__
+
+        def _extract_verdict_text(payload):
+            if not isinstance(payload, dict):
+                return ""
+            if provider == "gemini":
+                candidates = payload.get("candidates") or []
+                if candidates and isinstance(candidates[0], dict):
+                    content = candidates[0].get("content") or {}
+                    parts = content.get("parts") or []
+                    return "\n".join(
+                        str(p.get("text") or "") for p in parts
+                        if isinstance(p, dict))
+            if provider in ("zhipu", "nvidia"):
+                choices = payload.get("choices") or []
+                if choices and isinstance(choices[0], dict):
+                    message = choices[0].get("message") or {}
+                    content = message.get("content")
+                    if isinstance(content, str):
+                        return content
+                    if isinstance(content, list):
+                        return "\n".join(
+                            str(p.get("text") or "") for p in content
+                            if isinstance(p, dict))
+            if provider == "cloudflare":
+                result = payload.get("result")
+                if isinstance(result, dict):
+                    for key in ("response", "description", "output"):
+                        value = result.get(key)
+                        if isinstance(value, str):
+                            return value
+            return json.dumps(payload, ensure_ascii=False)
+
         def _call_once():
             value = opener(req, timeout=VISION_LIVE_TIMEOUT) \
                 if opener is not None else \
@@ -190,18 +270,37 @@ def live_probe_result(provider, model, env, opener=None):
                 raw, bytes) else str(raw))
             if not isinstance(payload, dict):
                 return None
-            text = json.dumps(payload, ensure_ascii=False)
-            if not re.search(r"subject_match|photorealistic|verdict",
-                             text, re.IGNORECASE):
-                return None
-            return payload
+            text = _extract_verdict_text(payload)
+            low = text.lower()
+            # Parsing semantic nahi: strict JSON verdict pass;
+            # human/prose answer passes only if it clearly identifies
+            # a real image and the key reviewed fields.
+            if re.search(r'"?subject_match"?\s*[:=]\s*true',
+                         text, re.IGNORECASE):
+                return payload
+            if ("real" in low or "photorealistic" in low
+                    or "photo" in low) and (
+                    "subject" in low or "image" in low):
+                return payload
+            if re.search(r'"?photorealistic"?\s*[:=]\s*true',
+                         text, re.IGNORECASE):
+                return payload
+            return None
 
         retryable_codes = (429, 500, 502, 503, 504)
         last_exc = None
         for attempt in range(2):
+            start = time.time()
             try:
                 payload = _call_once()
                 if payload is not None:
+                    elapsed = round(time.time() - start, 3)
+                    print(
+                        f"vision-preflight route={provider} "
+                        f"model={model} attempt={attempt + 1} "
+                        f"http=200 elapsed={elapsed}s status=alive "
+                        f"wajah=probe verdict parsed",
+                        flush=True)
                     sha = hashlib.sha256(
                         base64.b64decode(photo)).hexdigest()
                     return {"provider": provider, "model": model,
@@ -209,10 +308,26 @@ def live_probe_result(provider, model, env, opener=None):
                             "verified": True, "sha256": sha,
                             "verdict":
                                 "parseable live vision verdict"}
+                elapsed = round(time.time() - start, 3)
+                print(
+                    f"vision-preflight route={provider} "
+                    f"model={model} attempt={attempt + 1} "
+                    f"http=200 elapsed={elapsed}s status=dead "
+                    f"wajah=HTTP 200 but verdict parse failed",
+                    flush=True)
                 return None
             except Exception as exc:
                 last_exc = exc
                 code = getattr(exc, "code", None)
+                status = _http_status(exc)
+                elapsed = round(time.time() - start, 3)
+                print(
+                    f"vision-preflight route={provider} "
+                    f"model={model} attempt={attempt + 1} "
+                    f"http={status} elapsed={elapsed}s status="
+                    f"{'retry' if attempt == 0 and (_is_timeout(exc) or code in retryable_codes) else 'dead'} "
+                    f"wajah={_scrub_log(exc)}",
+                    flush=True)
                 if attempt == 0 and (
                         _is_timeout(exc) or code in retryable_codes):
                     continue
@@ -335,6 +450,18 @@ def main():
     if not alive:
         print("FATAL: VISION_ROUTE_DEAD. No alive vision route. "
               "Aborting run 4. Gate not weakened.")
+        for provider in ("gemini", "zhipu", "cloudflare", "nvidia"):
+            row = next((r for r in results
+                        if r.get("provider") == provider
+                        and r.get("status") in ("alive", "missing",
+                                                "unverified")),
+                       None)
+            if row:
+                print(
+                    f"vision-route-summary route={provider} "
+                    f"model={row.get('model')} status={row.get('status')} "
+                    f"wajah={_scrub_main(row.get('wajah') or '')}",
+                    flush=True)
         return 1
     for r in results:
         line = (f"model-preflight: {r['provider']} {r['model']} "

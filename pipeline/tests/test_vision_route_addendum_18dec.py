@@ -11,12 +11,18 @@ from unittest.mock import patch
 
 from PIL import Image
 import io
+import tempfile
+from contextlib import redirect_stdout
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 import model_preflight
 import reel_factory
 import vision_models
+sys.path.insert(0, os.path.join(
+    os.path.dirname(os.path.dirname(__file__)), "ace_kaggle"))
+import ace_spaces
 
 
 def _tiny_photo_b64():
@@ -117,6 +123,35 @@ class VisionRouteAddendumTests(unittest.TestCase):
             }, opener=opener)
         self.assertIsNone(result)
 
+    def test_http_401_log_contains_route_status_and_wajah(self):
+        class Http401(Exception):
+            code = 401
+        def opener(*args, **kwargs):
+            raise Http401("key invalid")
+        log = io.StringIO()
+        with redirect_stdout(log):
+            result = model_preflight.live_probe_result(
+                "gemini", "gemini-3.5-flash-lite",
+                {"GEMINI_API_KEY": "test"}, opener=opener)
+        self.assertIsNone(result)
+        text = log.getvalue()
+        self.assertIn("route=gemini", text)
+        self.assertIn("http=401", text)
+        self.assertIn("wajah=", text)
+
+    def test_http_200_bad_json_log_parse_wajah(self):
+        def opener(*args, **kwargs):
+            return b'{"error":"unexpected"}'
+        log = io.StringIO()
+        with redirect_stdout(log):
+            result = model_preflight.live_probe_result(
+                "gemini", "gemini-3.5-flash-lite",
+                {"GEMINI_API_KEY": "test"}, opener=opener)
+        self.assertIsNone(result)
+        text = log.getvalue()
+        self.assertIn("http=200", text)
+        self.assertIn("verdict parse failed", text)
+
     def test_http_500_then_200_retries(self):
         calls = {"n": 0}
         payload = json.dumps({
@@ -147,6 +182,28 @@ class VisionRouteAddendumTests(unittest.TestCase):
             "- name: Preflight — model health-check")
         block = workflow[marker:marker + 500]
         self.assertIn("timeout-minutes: 10", block)
+
+    def test_ace_empty_result_fallback_attempt_wajah(self):
+        payload = {"style": "hindi romantic", "lyrics": "ek line",
+                   "duration": 60, "bpm": 84,
+                   "vocal_language": "hi"}
+        called = []
+        def fake_submit(name, payload, token=None, timeout=None, env=None):
+            called.append(name)
+            return []
+        with tempfile.TemporaryDirectory() as td:
+            with patch("ace_spaces.call_space", side_effect=fake_submit):
+                result = ace_spaces.submit_with_fallback(
+                    payload, td, env={
+                        "ACE_ENABLED": "true",
+                        "HF_TOKEN": "test",
+                        "ACE_FALLBACK_TIMEOUT": "1",
+                    })
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(len(called), 3)
+        self.assertTrue(all(
+            attempt["status"] == "error"
+            for attempt in result["attempts"]))
 
     def test_muse_chain_order(self):
         names = vision_models.vision_chain_names({})
