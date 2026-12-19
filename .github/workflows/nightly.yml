@@ -77,7 +77,7 @@ jobs:
     # Cap hai, kharcha asal runtime ka: deps 8 + main 75 + probe 5 +
     # ACE gate 65 + artifacts ~2 = 155, isliye 160. Schedule par ACE
     # gate skip hai; lamba run sirf song-queued raat hoga.
-    timeout-minutes: 160
+    timeout-minutes: 200
     steps:
       - uses: actions/checkout@v5
         with:
@@ -581,6 +581,11 @@ jobs:
                               break
               print("ace status: done | ace-out copy:",
                     copied or "nahi mili (generation-media artifact dekho)")
+              if not copied:
+                  print("::error::song done par ace-out mein media "
+                        "copy nahi hua -- saboot gayab, jhootha "
+                        "pass nahi")
+                  raise SystemExit(1)
               raise SystemExit(0)
           quota = [j for j in songs
                    if "quota" in str(j.get("error") or "").lower()

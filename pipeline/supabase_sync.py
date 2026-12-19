@@ -2202,7 +2202,16 @@ def auto_resume_waiting(state, env=None, now=None, min_wait_hours=12):
             # purani min_wait_hours shart barkarar.
             _status = str(job.get("generation_status") or "").upper()
             _waited = (now - since).total_seconds()
-            if _waited < min_wait_hours * 3600:
+            # 19 Dec: Agnes photo backup zinda ho toh Cloudflare
+            # quota wait ka matlab nahi -- job aaj hi resume hogi,
+            # photo Agnes se banegi. GPU wait par shart barkarar.
+            _env_map = env if isinstance(
+                env, collections.abc.Mapping) else os.environ
+            _agnes_backup = (
+                _status == "WAITING_FOR_FREE_QUOTA"
+                and bool(str(_env_map.get("AGNES_API_KEY")
+                             or "").strip()))
+            if _waited < min_wait_hours * 3600 and not _agnes_backup:
                 _reset = now.replace(hour=0, minute=0, second=0,
                                       microsecond=0)
                 _quota_reset_passed = (

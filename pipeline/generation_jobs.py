@@ -1708,7 +1708,8 @@ def _flux_bg(prompt, out_dir, env, seed=42):
                    or env.get("CF_ACCOUNT_ID"))
                   and (env.get("CLOUDFLARE_API_TOKEN")
                        or env.get("CF_API_TOKEN")))
-    if not has_cf and not (env.get("AGNES_API_KEY") or "").strip():
+    has_agnes = bool((env.get("AGNES_API_KEY") or "").strip())
+    if not has_cf and not has_agnes:
         return None, ("photo key nahi hai (CLOUDFLARE ya "
                       "AGNES_API_KEY GitHub Secret)")
 

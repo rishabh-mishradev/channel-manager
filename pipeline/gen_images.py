@@ -706,6 +706,7 @@ def agnes(prompt, w=736, h=1312, seed=42):
             "mein dalo (owner step)")
     # Agnes 2.5: 9:16 = 736x1312 @1K (research 19 Dec).
     size = "736x1312" if h >= w else "1312x736"
+    _used_model = AGNES_PHOTO_MODEL
     try:
         _agnes_throttle()
         data = _post(
@@ -717,6 +718,7 @@ def agnes(prompt, w=736, h=1312, seed=42):
     except Exception:
         # 2.5/size na chale toh 2.1 pakka size par ek koshish.
         size = "768x1024" if h >= w else "1024x768"
+        _used_model = "agnes-image-2.1-flash"
         _agnes_throttle()
         data = _post(
             "https://apihub.agnes-ai.com/v1/images/generations",
@@ -745,6 +747,7 @@ def agnes(prompt, w=736, h=1312, seed=42):
     _ew, _eh = (int(x) for x in size.split("x"))
     _check_geometry(img, _ew, _eh)
     _check_real_photo_image(img, prompt)
+    agnes._provenance_model = _used_model
     return img
 
 

@@ -51,8 +51,8 @@ _src = open(os.path.join(os.path.dirname(__file__), "..",
                          "gen_images.py"), encoding="utf-8").read()
 chk("cogview/bigmodel code gaya",
     "cogview" not in _src.lower() and "bigmodel" not in _src.lower())
-chk("quota image sirf cloudflare",
-    pq.KIND_LEDGER_ROUTES["image"] == ("cloudflare_flux",)
+chk("quota image cloudflare+agnes, zhipu nahi",
+    pq.KIND_LEDGER_ROUTES["image"] == ("cloudflare_flux", "agnes")
     and pq.quota_gate("image", {"ZHIPU_API_KEY": "k"})["status"]
     == "WAITING_FOR_FREE_QUOTA")
 

@@ -253,7 +253,8 @@ def _nightly_thumbnails(pack, env, uploader, out_dir, runner=None):
         # neurons pool hai -- quota khatm par 12 attempt tak wahi
         # 429 jalana band, saaf waiting note. RamTech/FrameWala
         # brand-rang local hai, woh chalega.
-        if channel == "snap":
+        if channel == "snap" and not str(
+                _env_get(env, "AGNES_API_KEY") or "").strip():
             _qw = _cloudflare_quota_wajah(env)
             if _qw:
                 r = {"channel": channel,
@@ -1135,6 +1136,17 @@ def _apply_cloudflare_quota_stop(state, env):
     wajah = _cloudflare_quota_wajah(env)
     if not wajah or not isinstance(state, dict):
         return {"exhausted": False, "waiting": []}
+    # 19 Dec Rishabh aadesh + Agnes test 10/10 pass: Cloudflare
+    # na chale toh Agnes photo backup chalega -- quota stop ab
+    # sirf tab jab Agnes key bhi na ho. Job _run_image/generate
+    # mein CF fail hokar Agnes par giregi.
+    if str(_env_get(env, "AGNES_API_KEY") or "").strip():
+        return {"exhausted": True, "waiting": [],
+                "backup_route": "agnes",
+                "note": ("Cloudflare quota khatm, par Agnes photo "
+                         "backup chalu hai -- job ruki nahi, "
+                         "photo Agnes se banegi. Preflight: "
+                         + wajah)}
     reset = _cf_quota_reset_text()
     error = (
         "Cloudflare roz quota khatm (10,000 neurons/day) -- FLUX "
