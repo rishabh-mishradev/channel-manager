@@ -1,0 +1,113 @@
+# FILE: pipeline/agnes_video.py
+"""Agnes direct-video lane (Rishabh aadesh 19 Dec 2026).
+
+Cloudflare photo na chale toh Agnes photo; kahin-kahin direct
+video bhi Agnes se. Model agnes-video-v2.0, async task:
+POST /v1/videos -> video_id, GET /agnesapi?video_id= poll,
+completed par remixed_from_video_id mein asal MP4 URL.
+Free tier video raftaar 1/minute hai -- create call ke beech
+60s ka antar bandha hai. Key wahi channel-manager wali
+AGNES_API_KEY, Madhav ki key kabhi nahi.
+"""
+import os
+import sys
+import time
+import urllib.parse
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gen_images as _gi
+
+AGNES_VIDEO_MODEL = os.environ.get(
+    "AGNES_VIDEO_MODEL", "agnes-video-v2.0")
+MAX_VIDEO_BYTES = 200 * 1024 * 1024
+_LAST_CREATE = [0.0]
+
+
+def _min_interval():
+    try:
+        return max(0.0, float(os.environ.get(
+            "AGNES_VIDEO_MIN_INTERVAL_S", "60")))
+    except Exception:
+        return 60.0
+
+
+def _throttle(now=None, sleep=time.sleep):
+    """Free tier 1 video/minute -- create call bandho."""
+    now = time.monotonic() if now is None else now
+    wait = _min_interval() - (now - _LAST_CREATE[0])
+    if _LAST_CREATE[0] and wait > 0:
+        sleep(wait)
+        now = time.monotonic()
+    _LAST_CREATE[0] = now
+    return wait if wait > 0 else 0.0
+
+
+def _frames(seconds, fps):
+    # num_frames 8n+1, <=441 (API niyam)
+    n = max(1, round((seconds * fps - 1) / 8))
+    return min(441, 8 * n + 1)
+
+
+def generate_video(prompt, seconds=5, width=720, height=1280,
+                   fps=24, poll_s=15, timeout_s=900,
+                   _post=None, _get=None, _sleep=time.sleep):
+    """Text-to-video MP4 bytes + provenance dict return karo."""
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ValueError("agnes video: prompt khaali hai")
+    tok = (os.environ.get("AGNES_API_KEY") or "").strip()
+    if not tok:
+        raise RuntimeError(
+            "agnes video: AGNES_API_KEY missing -- GitHub secret "
+            "AGNES_API_KEY chahiye (owner step)")
+    seconds = max(3, min(18, int(seconds)))
+    fps = max(8, min(30, int(fps)))
+    post = _post or _gi._post
+    get = _get or _gi._urlopen
+    hdr = {"Authorization": f"Bearer {tok}"}
+    _throttle(sleep=_sleep)
+    data = post(
+        "https://apihub.agnes-ai.com/v1/videos",
+        {"model": AGNES_VIDEO_MODEL, "prompt": prompt.strip(),
+         "width": int(width), "height": int(height),
+         "num_frames": _frames(seconds, fps),
+         "frame_rate": fps},
+        headers=hdr, timeout=120)
+    obj = _gi._parse_json_object(data)
+    if obj.get("error"):
+        raise RuntimeError(f"agnes video API error: {obj['error']}")
+    vid = obj.get("video_id") or obj.get("id")
+    if not isinstance(vid, str) or not vid.strip():
+        raise RuntimeError("agnes video: video_id nahi aaya")
+    poll_url = ("https://apihub.agnes-ai.com/agnesapi?video_id="
+                + urllib.parse.quote(vid.strip(), safe=""))
+    deadline = time.monotonic() + timeout_s
+    while True:
+        raw = get(poll_url, headers=hdr, timeout=60)
+        st = _gi._parse_json_object(raw)
+        status = str(st.get("status") or "").lower()
+        if status in ("completed", "succeeded", "success", "done"):
+            url = (st.get("remixed_from_video_id")
+                   or st.get("video_url") or st.get("url"))
+            if not isinstance(url, str) or not url.startswith("https://"):
+                raise RuntimeError(
+                    "agnes video: completed par MP4 URL nahi aaya")
+            _gi._verify_url(url)
+            mp4 = _gi._urlopen(url, timeout=300,
+                               max_bytes=MAX_VIDEO_BYTES)
+            if len(mp4) < 50000 or mp4[4:8] != b"ftyp":
+                raise RuntimeError(
+                    f"agnes video: MP4 sahi nahi ({len(mp4)} bytes)")
+            return mp4, {"route": "agnes-video",
+                         "model": AGNES_VIDEO_MODEL,
+                         "video_id": vid.strip(),
+                         "seconds": seconds, "fps": fps,
+                         "width": int(width), "height": int(height),
+                         "bytes": len(mp4)}
+        if status in ("failed", "error", "cancelled", "canceled"):
+            raise RuntimeError(
+                f"agnes video fail: {st.get('error') or status}")
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                f"agnes video: {timeout_s}s mein taiyaar nahi "
+                f"(status={status or 'unknown'}, video_id={vid})")
+        _sleep(poll_s)

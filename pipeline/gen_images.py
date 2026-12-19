@@ -672,6 +672,23 @@ def cloudflare(prompt, w=576, h=1024, seed=42):
 
 AGNES_PHOTO_MODEL = os.environ.get(
     "AGNES_PHOTO_MODEL", "agnes-image-2.5-flash")
+# Rishabh 19 Dec: quality ke liye Agnes photo raftaar
+# 1 minute mein 10 photo = har call ke beech 6s antar.
+_AGNES_LAST_CALL = [0.0]
+
+
+def _agnes_throttle():
+    try:
+        gap = max(0.0, float(os.environ.get(
+            "AGNES_PHOTO_MIN_INTERVAL_S", "6")))
+    except Exception:
+        gap = 6.0
+    now = time.monotonic()
+    wait = gap - (now - _AGNES_LAST_CALL[0])
+    if _AGNES_LAST_CALL[0] and wait > 0:
+        time.sleep(wait)
+        now = time.monotonic()
+    _AGNES_LAST_CALL[0] = now
 
 
 def agnes(prompt, w=736, h=1312, seed=42):
@@ -690,6 +707,7 @@ def agnes(prompt, w=736, h=1312, seed=42):
     # Agnes 2.5: 9:16 = 736x1312 @1K (research 19 Dec).
     size = "736x1312" if h >= w else "1312x736"
     try:
+        _agnes_throttle()
         data = _post(
             "https://apihub.agnes-ai.com/v1/images/generations",
             {"model": AGNES_PHOTO_MODEL, "prompt": prompt,
@@ -699,6 +717,7 @@ def agnes(prompt, w=736, h=1312, seed=42):
     except Exception:
         # 2.5/size na chale toh 2.1 pakka size par ek koshish.
         size = "768x1024" if h >= w else "1024x768"
+        _agnes_throttle()
         data = _post(
             "https://apihub.agnes-ai.com/v1/images/generations",
             {"model": "agnes-image-2.1-flash", "prompt": prompt,

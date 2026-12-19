@@ -58,6 +58,9 @@ _KIND_ALIASES = {
     "remotion": "template",
     # Cycle53 apply (16 Dec): photo post asal runner se
     "photo_post": "photo_post", "photo-post": "photo_post",
+    # Rishabh 19 Dec: Agnes direct-video lane kahin-kahin
+    "agnes_video": "agnes_video", "direct_video": "agnes_video",
+    "ai_video": "agnes_video",
 }
 _CHANNEL_KIND = {"snap": "shayari", "ramtech": "ramtech",
                  "editing": "editing"}
@@ -1004,10 +1007,11 @@ def _run_image(item, out_dir, env):
     # Determine which photo-quality services are configured
     has_cf = bool((env.get("CLOUDFLARE_ACCOUNT_ID") or env.get("CF_ACCOUNT_ID"))
                   and (env.get("CLOUDFLARE_API_TOKEN") or env.get("CF_API_TOKEN")))
-    if not has_cf:
+    has_agnes = bool((env.get("AGNES_API_KEY") or "").strip())
+    if not has_cf and not has_agnes:
         return _blocked("photo-quality image key nahi hai "
-                        "(CLOUDFLARE_API_TOKEN+ACCOUNT_ID "
-                        "GitHub Secret chahiye) — "
+                        "(CLOUDFLARE_API_TOKEN+ACCOUNT_ID ya "
+                        "AGNES_API_KEY GitHub Secret chahiye) — "
                         "painting-jaisi draft route (Pollinations/OVH) "
                         "niyam se band hai, isliye image nahi bani")
 
@@ -1069,6 +1073,8 @@ def _run_image(item, out_dir, env):
             continue
         # Gate by available credentials
         if name == "cloudflare" and not has_cf:
+            continue
+        if name == "agnes" and not has_agnes:
             continue
         # Retry transient quality-provider failures; never use draft image routes.
         for _try in range(3):
@@ -1722,6 +1728,8 @@ def _flux_bg(prompt, out_dir, env, seed=42):
         if name not in gen_images.PHOTO_QUALITY_ROUTES:
             continue
         if name == "cloudflare" and not has_cf:
+            continue
+        if name == "agnes" and not has_agnes:
             continue
         try:
             if name == "cloudflare":
@@ -2767,7 +2775,43 @@ def _run_template(item, out_dir, env):
                   "probe": r.get("probe")})
 
 
+def _run_agnes_video(item, out_dir, env):
+    """Direct-video lane: Agnes text-to-video MP4 (9:16).
+    Kahin-kahin use -- hero/hook clip; photo reel ki jagah
+    har baar nahi. Fail = blocked saaf wajah ke saath."""
+    env = env or {}
+    if not (env.get("AGNES_API_KEY") or "").strip():
+        return _blocked("agnes video: AGNES_API_KEY GitHub "
+                        "Secret chahiye (owner step)")
+    prompt = (item.get("video_prompt") or item.get("image_prompt")
+              or item.get("prompt") or item.get("topic")
+              or item.get("title") or "")
+    if not str(prompt).strip():
+        return _blocked("agnes video prompt khaali hai")
+    raw_id = re.sub(r'[^A-Za-z0-9_-]', '_',
+                    str(item.get('id') or 'agnes-video'))[:80]
+    os.makedirs(out_dir, exist_ok=True)
+    path = os.path.join(out_dir, (raw_id or 'agnes-video') + ".mp4")
+    try:
+        import agnes_video as _av
+        secs = item.get("seconds") or item.get("duration_s") or 5
+        mp4, prov = _av.generate_video(
+            str(prompt), seconds=int(secs), width=720, height=1280)
+    except Exception as e:  # noqa: BLE001
+        return _blocked(supabase_sync.redact(
+            f"agnes video fail: {e}", env))
+    with open(path, "wb") as fh:
+        fh.write(mp4)
+    return _done(path, os.path.basename(path), {
+        "route": "agnes-video", "video_route": "agnes-video",
+        "video_model": prov.get("model", ""),
+        "agnes_video": prov,
+        "video_sha256": hashlib.sha256(mp4).hexdigest(),
+        "video_bytes": len(mp4)})
+
+
 _DEFAULT_RUNNERS = {"song": _run_song, "image": _run_image,
+                    "agnes_video": _run_agnes_video,
                     "thumbnail": _run_thumbnail,
                     "reel": _run_reel, "template": _run_template,
                     "photo_post": _run_photo_post}
@@ -3084,14 +3128,16 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
     # Fail = blocked, file/artifact/probe barkarar (saboot na khoye)
     _gate_problems = []
     try:
-        if kind in ("reel", "template"):
+        if kind in ("reel", "template", "agnes_video"):
             from media_probe import probe_media as _pm
             _qa = result.get("qa") if isinstance(
                 result.get("qa"), dict) else {}
             _w = _qa.get("width") if isinstance(
-                _qa.get("width"), int) and _qa["width"] > 0 else 1080
+                _qa.get("width"), int) and _qa["width"] > 0 else (
+                720 if kind == "agnes_video" else 1080)
             _h = _qa.get("height") if isinstance(
-                _qa.get("height"), int) and _qa["height"] > 0 else 1920
+                _qa.get("height"), int) and _qa["height"] > 0 else (
+                1280 if kind == "agnes_video" else 1920)
             _probe = _pm(fpath, width=_w, height=_h,
                          min_duration=3 if kind == "reel" else 1)
             result["probe"] = _probe
@@ -3185,7 +3231,8 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
                     + datetime.timedelta(days=7)).isoformat()
                 result["upload_status"] = "uploaded"
                 field = {"thumbnail": "thumbnail_url", "song": "audio_url",
-                         "reel": "video_url", "template": "video_url"}.get(kind)
+                         "reel": "video_url", "template": "video_url",
+                         "agnes_video": "video_url"}.get(kind)
                 if field:
                     result[field] = url
                 result["media_note"] = up.get("note") or ""
