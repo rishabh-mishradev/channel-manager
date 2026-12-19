@@ -2155,8 +2155,8 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
     # provider/model/sha teeno gate wale hon, warna missing.
     _verified = (
         isinstance(_proof, dict)
-        and _proof.get("provider") == "cloudflare-workers-ai"
-        and _proof.get("model") == "flux-2-klein-4b"
+        and (_proof.get("provider"), _proof.get("model"))
+        in _gi.APPROVED_PROVIDER_MODELS
         and isinstance(_proof.get("sha256"), str)
         and len(_proof["sha256"]) == 64
         and isinstance(_proof.get("prompt_sha256"), str)
@@ -2268,9 +2268,10 @@ def _verify_cached_line_photo(line_path, route, allowed_routes):
         return False, "sidecar version unsupported"
     if obj.get("route") != route:
         return False, "sidecar route mismatch"
-    if obj.get("provider") != "cloudflare-workers-ai" \
-            or obj.get("model") != "flux-2-klein-4b":
-        return False, "provider/model proof missing or not FLUX.2"
+    import gen_images as _gi2
+    if (obj.get("provider"), obj.get("model")) \
+            not in _gi2.APPROVED_PROVIDER_MODELS:
+        return False, "provider/model proof missing/not approved"
     if obj.get("source") != "generated":
         return False, "sidecar source unknown"
     try:
@@ -4009,7 +4010,6 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
                 wajahs.append(
                     f"cloudflare-vision quota cap {_cf_count}/{_cf_cap} — skipped")
                 continue
-            _cf_count = increment_cloudflare_vision_count(env=env)
         if dead_routes is not None and route in dead_routes:
             wajahs.append(f"{route} pehle hi fail (quota/auth) — skip")
             continue
@@ -4022,6 +4022,8 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
                 + ", ".join(_baaki))
             break
         _calls += 1
+        if route == "cloudflare-vision":
+            _cf_count = increment_cloudflare_vision_count(env=env)
         verdict, wajah = fn(img_b64, line, kind, env, opener,
                             model=_model)
         if verdict is not None:
@@ -4224,7 +4226,8 @@ def _photo_manifest_problems(photo_manifest, lines):
     if not isinstance(photo_manifest, list) or len(photo_manifest) != len(lines):
         return ["photo manifest count does not match line count"]
     try:
-        from gen_images import PHOTO_QUALITY_ROUTES
+        from gen_images import (APPROVED_PROVIDER_MODELS,
+                                PHOTO_QUALITY_ROUTES)
     except ImportError:
         return ["photo route allowlist unavailable"]
     from real_photo_rules import validate_real_photo_prompt
@@ -4243,9 +4246,9 @@ def _photo_manifest_problems(photo_manifest, lines):
         route = entry.get("route")
         if not isinstance(route, str) or route not in PHOTO_QUALITY_ROUTES:
             reasons.append(f"line {i}: non-approved photo route")
-        if entry.get("provider") != "cloudflare-workers-ai" \
-                or entry.get("model") != "flux-2-klein-4b":
-            reasons.append(f"line {i}: Cloudflare FLUX.2 provider/model proof missing")
+        if (entry.get("provider"), entry.get("model")) \
+                not in APPROVED_PROVIDER_MODELS:
+            reasons.append(f"line {i}: approved photo provider/model proof missing")
         photo_sha = entry.get("sha256")
         if not isinstance(photo_sha, str) or \
                 not re.fullmatch(r"[a-fA-F0-9]{64}", photo_sha):

@@ -359,7 +359,7 @@ class TestFluxThumbnail(unittest.TestCase):
                 td, {})
             self.assertEqual(r["generation_status"], "done")
             self.assertIn("FLUX nahi chala", r["route"])
-            self.assertIn("FLUX key nahi", r["generation_note"])
+            self.assertIn("photo key nahi", r["generation_note"])
             self.assertEqual([v["variant"]
                               for v in r["thumbnail_variants"]],
                              ["A", "B"])

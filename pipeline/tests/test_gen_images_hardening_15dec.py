@@ -271,11 +271,13 @@ class TestGenerateSuccess(_CleanDead):
                  }):
                 with self.assertRaises(RuntimeError) as ctx:
                     gen_images.generate("test prompt", out, seed=42)
-                self.assertIn("Schnell fallback bhi fail",
+                # 19 Dec audit: Schnell fallback band (proof gate
+                # reject karta tha, quota barbaad) -- ek hi call,
+                # backup Agnes hai.
+                self.assertIn("flux-2-klein-4b failed",
                               str(ctx.exception))
-                self.assertEqual(len(calls), 2)
+                self.assertEqual(len(calls), 1)
                 self.assertIn("flux-2-klein-4b", calls[0])
-                self.assertIn("flux-1-schnell", calls[1])
 
 
 class TestOutputPathSafety(unittest.TestCase):
@@ -432,10 +434,13 @@ class TestSeedValidationInRoutes(unittest.TestCase):
             gen_images.cloudflare("test", seed=-5)
 
     def test_zhipu_image_route_hata_hua(self):
-        # 17 Dec faisla: photo sirf Cloudflare, Zhipu image band.
+        # 17 Dec: Zhipu image band. 19 Dec Rishabh jad: backup
+        # route bina run ruk gaya -- Agnes free backup joda,
+        # quality gate wahi. Zhipu ab bhi band hai.
         self.assertFalse(hasattr(gen_images, "zhipu"))
         self.assertNotIn("zhipu", [n for n, _ in gen_images.ROUTES])
-        self.assertEqual(gen_images.PHOTO_QUALITY_ROUTES, {"cloudflare"})
+        self.assertEqual(gen_images.PHOTO_QUALITY_ROUTES,
+                         {"cloudflare", "agnes"})
 
     def test_generate_negative_seed_rejected(self):
         with tempfile.TemporaryDirectory() as tmpdir:

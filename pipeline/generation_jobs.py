@@ -1092,7 +1092,9 @@ def _run_image(item, out_dir, env):
                 _seed = int(_hl2.sha256(
                     _seed_src.encode()).hexdigest()[:8], 16) % 100000
                 scene = gen_images.scene_prompt(str(prompt))
-                data = fn(scene, w=width, h=height, seed=_seed)
+                _rw, _rh = ((736, 1312) if name == "agnes"
+                            else (width, height))
+                data = fn(scene, w=_rw, h=_rh, seed=_seed)
 
                 # Validate data type
                 if not isinstance(data, (bytes, bytearray)):
@@ -1115,7 +1117,7 @@ def _run_image(item, out_dir, env):
                     raise RuntimeError(f"image chhoti hai ({w_img}x{h_img})")
 
                 # Aspect ratio within 25% of requested
-                requested_aspect = width / height
+                requested_aspect = _rw / _rh
                 actual_aspect = w_img / h_img
                 if abs(requested_aspect - actual_aspect) / requested_aspect > 0.25:
                     raise RuntimeError(
@@ -1163,6 +1165,14 @@ def _run_image(item, out_dir, env):
 
 
             except Exception as e:  # noqa: BLE001
+                _em = str(e).lower()
+                if "quota" in _em or "429" in _em or \
+                        "neuron" in _em:
+                    errors.append(redact(f"{name}: {e}"))
+                    attempts.append({"route": name,
+                                     "try": _try + 1, "ok": False,
+                                     "error": "quota"})
+                    break
                 msg = redact(f"{name} try{_try + 1}: {e}")
                 if len(msg) > 300:
                     msg = msg[:300] + "..."
@@ -1180,7 +1190,11 @@ def _run_image(item, out_dir, env):
                         _time.sleep(min(_delay, 30.0))
 
     if errors:
-        return _blocked("photo route fail: " + " | ".join(errors))
+        _joined = " | ".join(errors)
+        if "quota" in _joined.lower() or "429" in _joined:
+            return _waiting("WAITING_FOR_FREE_QUOTA",
+                            "photo quota khatm: " + _joined)
+        return _blocked("photo route fail: " + _joined)
     return _blocked("photo route fail: koi route available nahi")
 
 
@@ -1376,7 +1390,7 @@ def _run_photo_post(item, out_dir, env):
         image_route = img.get("image_route") or img.get("route")
         image_model = img.get("image_model")
         source_proof = img.get("image_route_proof")
-        if (image_route not in ("cloudflare",)
+        if (image_route not in ("cloudflare", "agnes")
                 or image_route not in gen_images.PHOTO_QUALITY_ROUTES):
             return _blocked_attempts("photo_post provider proof missing/route not allowed")
         if not isinstance(image_model, str) or not image_model.strip():
@@ -1641,7 +1655,8 @@ def _run_photo_post(item, out_dir, env):
                   "photo_width": _final_width, "photo_height": _final_height,
                   "photo_attempts": [
                       a for a in _all_attempts
-                      if a.get("route") == "cloudflare"],
+                      if a.get("route") in ("cloudflare",
+                                             "agnes")],
                   "attempts": list(_all_attempts),
                   "regeneration_attempts": _regen_attempts,
                   "dry_run": True,
@@ -1687,9 +1702,9 @@ def _flux_bg(prompt, out_dir, env, seed=42):
                    or env.get("CF_ACCOUNT_ID"))
                   and (env.get("CLOUDFLARE_API_TOKEN")
                        or env.get("CF_API_TOKEN")))
-    if not has_cf:
-        return None, ("FLUX key nahi hai (CLOUDFLARE_API_TOKEN+"
-                      "ACCOUNT_ID GitHub Secret)")
+    if not has_cf and not (env.get("AGNES_API_KEY") or "").strip():
+        return None, ("photo key nahi hai (CLOUDFLARE ya "
+                      "AGNES_API_KEY GitHub Secret)")
 
     import gen_images
     errors = []
@@ -1889,12 +1904,16 @@ def _run_thumbnail(item, out_dir, env):
         'thumbnail_variants': public_variants,
         # bg_route 'cloudflare-flux' banta hai, sirf 'cloudflare'
         # nahi — Copilot proof yahi khaali reh jata tha
-        'background_provider': ('cloudflare-workers-ai'
-                                if bg_route == 'cloudflare-flux'
-                                else bg_route),
-        'background_model': (gen_images.CF_PHOTO_MODEL
-                             if bg_route == 'cloudflare-flux'
-                             else ''),
+        'background_provider': (
+            'cloudflare-workers-ai'
+            if bg_route == 'cloudflare-flux'
+            else 'agnes-ai' if bg_route == 'agnes-flux'
+            else bg_route),
+        'background_model': (
+            gen_images.CF_PHOTO_MODEL
+            if bg_route == 'cloudflare-flux'
+            else gen_images.AGNES_PHOTO_MODEL
+            if bg_route == 'agnes-flux' else ''),
     })
 
 

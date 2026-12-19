@@ -116,6 +116,8 @@ class TestNightlyWorkflowHardening(unittest.TestCase):
             # 18 Dec: Pexels wire hua (key_health jad) aur IG
             # token umar jaanch ke liye META_TOKEN_ISSUED_AT.
             "PEXELS_API_KEY", "META_TOKEN_ISSUED_AT",
+            # 19 Dec: Agnes photo backup route secret.
+            "AGNES_API_KEY",
         }
         self.assertEqual(found, expected)
         # 17 Dec Rishabh faisla: HF Spaces backup Kaggle fail par

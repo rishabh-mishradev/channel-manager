@@ -20,6 +20,7 @@ KEYS = (
     ("GROQ_API_KEY", True, "gsk_", "script/whisper primary"),
     ("CLOUDFLARE_API_TOKEN", True, None, "photo FLUX primary"),
     ("CLOUDFLARE_ACCOUNT_ID", True, None, "photo FLUX primary"),
+    ("AGNES_API_KEY", False, None, "photo backup (free, quota par)"),
     ("KAGGLE_USERNAME", True, None, "gaana primary"),
     ("KAGGLE_KEY", True, None, "gaana primary"),
     ("HF_TOKEN", True, "hf_", "gaana backup"),

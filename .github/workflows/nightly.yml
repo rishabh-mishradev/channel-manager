@@ -147,6 +147,7 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          AGNES_API_KEY: ${{ secrets.AGNES_API_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
@@ -179,6 +180,7 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          AGNES_API_KEY: ${{ secrets.AGNES_API_KEY }}
           ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: python3 pipeline/model_preflight.py
@@ -238,6 +240,9 @@ jobs:
           # lyrics chalenge, purana gaana dobara nahi gaya jayega.
           ACE_LYRICS: ${{ inputs.lyrics }}
           ACE_TIMEOUT: "420"
+          # Audit 19 Dec: ACE step fresh process hai, apna 4500
+          # budget leke aata tha -- kul 9000 jal sakta tha.
+          PHOTO_RUN_NEURON_BUDGET: "1200"
           ACE_FALLBACK_TIMEOUT: "180"
           WHISPER_LOCAL_MODEL: "tiny"
           WHISPER_CACHE_DIR: ${{ github.workspace }}/.cache/whisper
@@ -272,6 +277,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          AGNES_API_KEY: ${{ secrets.AGNES_API_KEY }}
           ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           # Kaggle gaana system khud chalata hai (kaggle_api) —
@@ -449,6 +455,9 @@ jobs:
           ACE_REQUIRE_MODEL_CACHE: ${{ vars.ACE_MODEL_DATASET_SLUG != '' }}
           ACE_LYRICS: ${{ inputs.lyrics }}
           ACE_TIMEOUT: "420"
+          # Audit 19 Dec: ACE step fresh process hai, apna 4500
+          # budget leke aata tha -- kul 9000 jal sakta tha.
+          PHOTO_RUN_NEURON_BUDGET: "1200"
           ACE_FALLBACK_TIMEOUT: "180"
           KAGGLE_POLL_MAX_SECONDS: "2400"
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
@@ -458,6 +467,7 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          AGNES_API_KEY: ${{ secrets.AGNES_API_KEY }}
           ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -607,11 +617,12 @@ jobs:
                               "ace-out",
                               os.path.splitext(
                                   os.path.basename(_wav))[0] + ".mp3")
-                          _rc = os.system(
-                              "ffmpeg -y -v error -i "
-                              + repr(_wav)
-                              + " -codec:a libmp3lame -q:a 2 "
-                              + repr(_mp3))
+                          import subprocess as _sp
+                          _rc = _sp.run(
+                              ["ffmpeg", "-y", "-v", "error",
+                               "-i", _wav, "-codec:a",
+                               "libmp3lame", "-q:a", "2",
+                               _mp3]).returncode
                           if _rc == 0 and os.path.isfile(_mp3) \
                                   and os.path.getsize(_mp3) > 0:
                               _copied.append(os.path.basename(_mp3))

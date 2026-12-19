@@ -89,7 +89,7 @@ def test_photo_cap_neurons_se_mel():
 def test_exact_scene_cache():
     src = _read("pipeline/gen_images.py")
     assert "_CF_PROMPT_CACHE" in src
-    assert "_cache_key = (prompt, w, h)" in src
+    assert "_cache_key = (prompt, w, h, seed)" in src
 
 
 def test_ace_quota_haal_me_copy():

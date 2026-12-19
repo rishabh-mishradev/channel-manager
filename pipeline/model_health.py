@@ -58,6 +58,7 @@ def wanted_models(env):
         "cloudflare": [CLOUDFLARE_VISION_MODEL_DEFAULT,
                        CLOUDFLARE_PHOTO_MODEL],
         "groq": list(GROQ_WANTED),
+        "agnes": ["agnes-image-2.5-flash"],
     }
 
 
@@ -92,6 +93,12 @@ def list_endpoint(provider, env):
         if not k:
             return None, "ZHIPU_API_KEY env mein nahi"
         return ("https://api.z.ai/api/paas/v4/models",
+                {"Authorization": "Bearer " + k})
+    if provider == "agnes":
+        k = _key(env, "AGNES_API_KEY")
+        if not k:
+            return None, "AGNES_API_KEY env mein nahi (photo backup band)"
+        return ("https://apihub.agnes-ai.com/v1/models",
                 {"Authorization": "Bearer " + k})
     if provider == "cloudflare":
         account = _key(env, "CLOUDFLARE_ACCOUNT_ID")

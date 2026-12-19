@@ -43,9 +43,9 @@ class ThirdRunRootFixTests(unittest.TestCase):
              }):
             with self.assertRaises(RuntimeError):
                 gen_images.cloudflare("ordinary Indian person", 768, 1344, 2)
-        self.assertEqual(len(attempted), 2)  # Klein, phir Schnell fallback
+        # 19 Dec audit: Schnell fallback band (proof reject).
+        self.assertEqual(len(attempted), 1)
         self.assertIn("flux-2-klein-4b", attempted[0])
-        self.assertIn("flux-1-schnell", attempted[1])
 
     def test_unverified_legacy_photo_provenance_is_not_backfilled(self):
         with tempfile.TemporaryDirectory() as folder:

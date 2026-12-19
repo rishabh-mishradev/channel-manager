@@ -71,7 +71,7 @@ def extract_names(provider, payload):
         for m in payload.get("models") or []:
             if isinstance(m, dict) and isinstance(m.get("name"), str):
                 names.append(m["name"].removeprefix("models/"))
-    elif provider in ("nvidia", "groq", "zhipu", "openrouter"):
+    elif provider in ("nvidia", "groq", "zhipu", "openrouter", "agnes"):
         for m in payload.get("data") or []:
             if isinstance(m, dict) and isinstance(m.get("id"), str):
                 names.append(m["id"])

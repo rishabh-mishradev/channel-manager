@@ -597,11 +597,19 @@ def cloudflare(prompt, w=576, h=1024, seed=42):
     global _last_cf_model
     prompt = _validate_common(prompt, w, h, seed)
     # Exact scene repeat is run me dobara quota nahi jalayega.
-    _cache_key = (prompt, w, h)
+    _cache_key = (prompt, w, h, seed)
     if _cache_key in _CF_PROMPT_CACHE:
         _last_cf_model = CF_PHOTO_MODEL
         return _CF_PROMPT_CACHE[_cache_key]
+    if not photo_allow():
+        raise RuntimeError(
+            f"cloudflare: din photo cap {photo_day_cap()} khatm "
+            "-- quota bachaya, WAITING_FOR_FREE_QUOTA")
     _est = _neuron_budget_check(w, h)
+    # Attempt = kharch: fail hui call ke neurons bhi asal pool
+    # se gaye, ginati pehle badhao (audit 19 Dec point 4).
+    _RUN_NEURONS_USED[0] += _est
+    photo_record()
     acc = (os.environ.get("CLOUDFLARE_ACCOUNT_ID") or os.environ.get("CF_ACCOUNT_ID") or "").strip()
     tok = (os.environ.get("CLOUDFLARE_API_TOKEN") or os.environ.get("CF_API_TOKEN") or "").strip()
     if not acc or not tok:
@@ -636,7 +644,6 @@ def cloudflare(prompt, w=576, h=1024, seed=42):
         _check_geometry(img, w, h)
         _check_real_photo_image(img, prompt)
         _last_cf_model = CF_PHOTO_MODEL
-        _RUN_NEURONS_USED[0] += _est
         _CF_PROMPT_CACHE[_cache_key] = img
         return img
     except Exception as primary_exc:
@@ -653,37 +660,76 @@ def cloudflare(prompt, w=576, h=1024, seed=42):
                 f"{_primary_detail} -- roz neurons quota khatm, "
                 "Schnell fallback bhi wahi pool hai isliye nahi "
                 "chalaya") from primary_exc
-        # 18 Dec: Klein fail toh Schnell fallback (provenance sach
-        # rahegi, draft nahi hai par Klein proof se alag dikhega).
-        try:
-            body2, boundary2 = _multipart_form(
-                [("prompt", prompt), ("width", str(w)),
-                 ("height", str(h)), ("seed", str(seed))])
-            data2 = _urlopen(
-                base + "@cf/black-forest-labs/" + CF_FALLBACK_MODEL,
-                data=body2,
-                headers={
-                    "Authorization": f"Bearer {tok}",
-                    "Content-Type":
-                        f"multipart/form-data; boundary={boundary2}",
-                },
-                max_bytes=MAX_JSON_BYTES)
-            obj2 = _parse_json_object(data2)
-            img2 = _b64_strict(obj2["result"]["image"])
-            _check_image(img2)
-            _check_geometry(img2, w, h)
-            _check_real_photo_image(img2, prompt)
-            _last_cf_model = CF_FALLBACK_MODEL
-            _RUN_NEURONS_USED[0] += _est
-            return img2
-        except Exception as fb_exc:
-            _last_cf_model = CF_PHOTO_MODEL
-            raise RuntimeError(
-                f"cloudflare FLUX.2 {CF_PHOTO_MODEL} failed: "
-                f"{_primary_detail}; Schnell fallback bhi fail: "
-                f"{_cf_err_detail(fb_exc)}") from primary_exc
+        # 19 Dec audit: Schnell fallback photo proof gate par
+        # reject hoti thi -- quota jala, photo unusable. Fallback
+        # band; backup route Agnes hai (generate/_run_image).
+        _last_cf_model = CF_PHOTO_MODEL
+        raise RuntimeError(
+            f"cloudflare FLUX.2 {CF_PHOTO_MODEL} failed: "
+            f"{_primary_detail}") from primary_exc
 
 
+
+AGNES_PHOTO_MODEL = os.environ.get(
+    "AGNES_PHOTO_MODEL", "agnes-image-2.5-flash")
+
+
+def agnes(prompt, w=736, h=1312, seed=42):
+    """Photo backup route (19 Dec Rishabh jad): Cloudflare quota
+    khatm ho toh run ruke nahi. Agnes free, no-card, OpenAI-
+    compatible; key channel-manager naam ki alag (AGNES_API_KEY
+    secret), Madhav ki key kabhi nahi. Quality gate wahi --
+    asal-photo gate pass kare tabhi photo chalegi."""
+    prompt = _validate_common(prompt, w, h, seed)
+    tok = (os.environ.get("AGNES_API_KEY") or "").strip()
+    if not tok:
+        raise _ConfigError(
+            "agnes: AGNES_API_KEY missing -- platform.agnes-ai.com "
+            "par free key bana kar GitHub secret AGNES_API_KEY "
+            "mein dalo (owner step)")
+    # Agnes 2.5: 9:16 = 736x1312 @1K (research 19 Dec).
+    size = "736x1312" if h >= w else "1312x736"
+    try:
+        data = _post(
+            "https://apihub.agnes-ai.com/v1/images/generations",
+            {"model": AGNES_PHOTO_MODEL, "prompt": prompt,
+             "n": 1, "size": size},
+            headers={"Authorization": f"Bearer {tok}"},
+            timeout=180)
+    except Exception:
+        # 2.5/size na chale toh 2.1 pakka size par ek koshish.
+        size = "768x1024" if h >= w else "1024x768"
+        data = _post(
+            "https://apihub.agnes-ai.com/v1/images/generations",
+            {"model": "agnes-image-2.1-flash", "prompt": prompt,
+             "n": 1, "size": size},
+            headers={"Authorization": f"Bearer {tok}"},
+            timeout=180)
+    obj = _parse_json_object(data)
+    if isinstance(obj, dict) and obj.get("error"):
+        raise RuntimeError(f"agnes API error: {obj['error']}")
+    try:
+        item = obj["data"][0]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise ValueError("agnes: unexpected JSON shape") from exc
+    if not isinstance(item, dict):
+        raise ValueError("agnes: data item must be object")
+    if item.get("b64_json"):
+        img = _b64_strict(item["b64_json"])
+    else:
+        url = item.get("url")
+        if not isinstance(url, str):
+            raise ValueError("agnes: no b64_json or url")
+        _verify_url(url)
+        img = _urlopen(url, timeout=120, max_bytes=MAX_IMAGE_BYTES)
+    _check_image(img)
+    _ew, _eh = (int(x) for x in size.split("x"))
+    _check_geometry(img, _ew, _eh)
+    _check_real_photo_image(img, prompt)
+    return img
+
+
+agnes._provenance_model = AGNES_PHOTO_MODEL
 
 
 def ovh(prompt, w=1024, h=1536, seed=42):
@@ -775,7 +821,18 @@ def _is_permanent(exc):
 # Zhipu image band (international par free image model hai hi
 # nahi, balance $0, paid kabhi nahi) — Zhipu ab sirf free
 # vision checker backup hai (reel_factory), photo route nahi.
-PHOTO_QUALITY_ROUTES = {"cloudflare"}
+PHOTO_QUALITY_ROUTES = {"cloudflare", "agnes"}
+
+# Approved photo proof (route, provider, model) -- ek hi suchi,
+# saare gate yahi parkhenge. Backup photo bhi wahi quality +
+# vision gate pass karke hi yahan tak pahunchegi.
+APPROVED_PHOTO_PROOFS = {
+    ("cloudflare", "cloudflare-workers-ai", "flux-2-klein-4b"),
+    ("agnes", "agnes-ai", "agnes-image-2.5-flash"),
+    ("agnes", "agnes-ai", "agnes-image-2.1-flash"),
+}
+APPROVED_PROVIDER_MODELS = {(p, m) for _r, p, m in
+                            APPROVED_PHOTO_PROOFS}
 
 
 def photo_day_cap():
@@ -814,12 +871,14 @@ def _route_provenance_model(name, fn):
 
 _KNOWN_ROUTE_FNS = {
     "cloudflare": cloudflare,
+    "agnes": agnes,
     "pollinations": pollinations,
     "ovh-sdxl": ovh,
 }
 
 _ROUTE_DEFAULTS = {
     "cloudflare": (576, 1024),
+    "agnes": (736, 1312),
     "pollinations": (768, 1344),
     "ovh-sdxl": (1024, 1536),
 }
@@ -895,12 +954,16 @@ def generate(prompt, out_path, seed=42):
                 "— quota bachaya, draft pass nahi hoga")
             continue
         try:
-            if name == "cloudflare":
-                photo_record()
             data = fn(prompt, seed=seed)
             _check_image(data)
             dw, dh = _ROUTE_DEFAULTS.get(name, (768, 1344))
-            _check_geometry(data, dw, dh)
+            try:
+                _check_geometry(data, dw, dh)
+            except ValueError:
+                if name != "agnes":
+                    raise
+                # Agnes 2.1 fallback size 768x1024 bhi sahi hai.
+                _check_geometry(data, 768, 1024)
             # Route ke andar bhi gate hai; yahan dobara isliye ki
             # koi route function gate bhool jaye to bhi flat
             # cartoon/solid save na ho, agla route try ho.
@@ -926,7 +989,9 @@ def generate(prompt, out_path, seed=42):
                 "version": 2, "route": name,
                 "model": model,
                 "provider": ("cloudflare-workers-ai"
-                             if name == "cloudflare" else name),
+                             if name == "cloudflare"
+                             else "agnes-ai" if name == "agnes"
+                             else name),
                 "width": _w, "height": _h,
                 "sha256": _hl.sha256(data).hexdigest(),
                 "bytes": len(data),
@@ -968,7 +1033,7 @@ def generate(prompt, out_path, seed=42):
     raise RuntimeError("all routes failed: " + " | ".join(errors))
 
 
-ROUTES = [("cloudflare", cloudflare),
+ROUTES = [("cloudflare", cloudflare), ("agnes", agnes),
           ("pollinations", pollinations), ("ovh-sdxl", ovh)]
 
 PHOTO_STYLE = REAL_LIFE_STYLE

@@ -1418,6 +1418,12 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
     try:
         push_out = push_kernel(env, job, opener=opener)
         kernel_version = push_version(push_out)
+        if kernel_version is None:
+            # Audit 19 Dec: None par poll purane version ka
+            # status/output utha sakta tha -- saaf error.
+            return {"status": "error", "job_id": job_id,
+                    "error": "kaggle push version nahi mila -- "
+                             "purana output nahi uthayenge"}
         print(f"[kaggle] job={job_id} notebook push ho gaya "
               f"kernel_version={kernel_version} — "
               f"poll har {poll_seconds:.0f}s, budget {max_seconds:.0f}s",

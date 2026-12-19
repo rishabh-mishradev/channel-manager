@@ -63,6 +63,15 @@ _SECRET_PATTERNS = [
 ]
 
 
+
+def _approved_pm():
+    """Approved photo provider/model suchi (gen_images ek sach)."""
+    try:
+        import gen_images as _gi
+        return set(_gi.APPROVED_PROVIDER_MODELS)
+    except Exception:
+        return {("cloudflare-workers-ai", "flux-2-klein-4b")}
+
 def _scrub_secrets(text):
     """Replace known secret patterns with [REDACTED]."""
     if not isinstance(text, str):
@@ -187,7 +196,7 @@ def _nightly_thumbnails(pack, env, uploader, out_dir, runner=None):
     identical (channel, prompt-text); cap 12 attempts; result channel
     forced to prompt channel; only validated public URL enters pack.
     """
-    MAX_THUMBNAIL_ATTEMPTS = 12
+    MAX_THUMBNAIL_ATTEMPTS = 3  # audit 19 Dec: proof quota pehle
     if not isinstance(env, collections.abc.Mapping) or \
             _env_get(env, "THUMBNAIL_NIGHTLY") != "true":
         return []
@@ -1366,9 +1375,9 @@ def gate_verdict(summary, event="schedule"):
                         or item.get("status") != "ready"
                         or (item.get("provider"),
                             item.get("model")) not in (
-                            ("cloudflare-workers-ai",
-                             "flux-2-klein-4b"),
-                            ("asal-before-after", "asal-photo"))
+                            _approved_pm()
+                            | {("asal-before-after",
+                                "asal-photo")})
                         or not re.fullmatch(
                             r"[a-fA-F0-9]{64}",
                             str(item.get("sha256") or ""))
