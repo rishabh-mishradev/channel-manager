@@ -4190,6 +4190,17 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                     result["generation_error"] = _mg.get("wajah") or \
                         "media/audio novelty gate fail"
                     result["media_novelty"] = _mg
+                    # Novelty runs after upload. Preserve verified media
+                    # for owner review, but never let a rejected asset
+                    # inherit the READY approval record from its first apply.
+                    if (result.get("remote_verified") is True
+                            and isinstance(result.get("media_url"), str)
+                            and result["media_url"].startswith("https://")
+                            and re.fullmatch(
+                                r"sha256-[0-9a-f]{64}",
+                                str(result.get("media_sha256") or ""))):
+                        result["preview_only"] = True
+                        result.pop("approval_pending", None)
                     try:
                         supabase_sync.apply_job_result(state, cid, result)
                     except Exception:

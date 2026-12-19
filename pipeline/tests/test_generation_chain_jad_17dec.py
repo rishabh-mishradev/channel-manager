@@ -194,7 +194,7 @@ def main():
         print("PASS gaana teaser+long+MP3 READY package, upload calls",
               calls["n"])
 
-        # --- 3. MP3 gayab -> rendered, READY kabhi nahi ---
+        # --- 3. MP3 gayab -> audio master se derivative, package READY ---
         def no_mp3_runner(item, out_dir, env_):
             r = song_runner(item, out_dir, env_)
             del r["song_outputs"]["mp3"]
@@ -213,9 +213,15 @@ def main():
         out2 = gj.run_queued_jobs(state2, td, env=env,
                                   runners={"reel": no_mp3_runner},
                                   uploader=uploader2)
-        assert out2[0]["generation_status"] == "rendered", out2
-        assert state2["posts"][0]["status"] != "READY", state2["posts"][0]
-        print("PASS MP3 gayab = rendered retry, jhootha READY nahi")
+        post2 = state2["posts"][0]
+        assert out2[0]["generation_status"] == "done", out2
+        assert post2["status"] == "READY", post2
+        assert post2["package_ready"] is True, post2
+        mp3 = post2["song_outputs"]["mp3"]
+        assert mp3["upload_status"] == "uploaded", mp3
+        assert mp3["remote_verified"] is True, mp3
+        assert mp3["media_url"].startswith("https://"), mp3
+        print("PASS missing MP3 rebuilt from master; package READY")
 
     # --- 4. Blocked photo (novelty commit) dobara queue, post par bhi ---
     state = {"posts": [{

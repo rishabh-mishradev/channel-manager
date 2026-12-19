@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import generation_jobs as gj
 import nightly_run as nr
 import supabase_sync as ss
+from unittest.mock import patch
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 SHA = "a" * 64
@@ -138,6 +139,62 @@ def test_mp3_derivative_teaser_primary_par_bhi():
     src = _read("pipeline/generation_jobs.py")
     assert 'result.get("audio_file")' in src
     assert "_audio_master" in src
+
+
+def test_novelty_rejected_media_approval_preview_bani_rahe():
+    import media_probe
+
+    with tempfile.TemporaryDirectory() as td:
+        media = os.path.join(td, "reel.mp4")
+        with open(media, "wb") as fh:
+            fh.write(b"\x00" * 2048)
+        state = {
+            "noveltyLedger": [],
+            "posts": [{
+                "id": "post-1", "channel": "editing", "status": "READY",
+                "generation_status": "queued", "generation_kind": "reel",
+                "media_url": "https://old.example/reel.mp4",
+            }],
+            "generation_jobs": [{
+                "id": "job-1", "post_id": "post-1", "channel": "editing",
+                "generation_status": "queued", "generation_kind": "reel",
+                "title": "Fresh reel",
+            }],
+        }
+
+        def runner(item, out_dir, env):
+            return {"generation_status": "done", "file": media,
+                    "artifact": "reel.mp4", "probe": {"ok": True}}
+
+        def uploader(path, object_path, bucket=None):
+            return {"url": "https://example.com/reel.mp4",
+                    "bucket": "media-temp", "object_path": object_path,
+                    "remote_verified": True,
+                    "remote_size": os.path.getsize(path)}
+
+        with patch("novelty_integration.reserve_before_generation",
+                   return_value={"ok": True, "reservation_id": "r1",
+                                 "lease_version": 1, "candidate": {}}), \
+                patch.object(gj, "_media_audio_novelty_gate",
+                             return_value={"ok": False, "status": "waiting",
+                                           "wajah": "media too similar"}), \
+                patch.object(media_probe, "probe_media",
+                             return_value={"ok": True, "duration": 4.0}):
+            rows = gj.run_queued_jobs(
+                state, td, env={}, runners={"reel": runner},
+                uploader=uploader)
+
+        post = state["posts"][0]
+        job = state["generation_jobs"][0]
+        assert rows[0]["generation_status"] == "waiting", rows
+        assert rows[0]["preview_only"] is True, rows
+        assert rows[0]["approval_pending"] is False, rows
+        assert post["status"] == "MAKING", post
+        assert post["preview_only"] is True, post
+        assert post["media_url"] == "https://example.com/reel.mp4", post
+        assert "approval_pending" not in post, post
+        assert job["preview_only"] is True, job
+        assert job["media_url"] == post["media_url"], job
 
 
 if __name__ == "__main__":

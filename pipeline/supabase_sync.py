@@ -2779,6 +2779,12 @@ def apply_job_result(state, job_id, result, now=None):
                      "bucket", "path", "rights", "probe_ok",
                      "remote_verified", "package_ready",
                      "status", "created_at")}
+            if status != "done":
+                item.pop("approval_pending", None)
+                item["package_ready"] = False
+                if container == "posts" and item.get("status") in (
+                        "READY", "APPROVED"):
+                    item["status"] = "MAKING"
             if _result_kind in ("photo_post", "photo-post"):
                 for _field in ("image_route", "image_model", "image_route_proof",
                                "photo_caption_lines"):
@@ -2825,9 +2831,6 @@ def apply_job_result(state, job_id, result, now=None):
                 item["remote_verified"] = False
                 item["upload_status"] = "failed"
                 item.pop("approval_pending", None)
-                if container == "posts" and item.get("status") in (
-                        "READY", "APPROVED"):
-                    item["status"] = "MAKING"
             if status.startswith("WAITING_") or status == "QA_FAILED":
                 if not item.get("waiting_since"):
                     item["waiting_since"] = _now_iso(now)
