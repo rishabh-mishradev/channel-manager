@@ -174,7 +174,13 @@ class TestReelRenderRetry(unittest.TestCase):
 
 
 class TestSongRenderRetry(unittest.TestCase):
-    def test_confirmed_quality_gate_failure_does_not_rerender(self):
+    def test_song_quality_gate_failure_regenerates_and_recovers(self):
+        # 19 Dec chauthi jaanch (4th trial A6) ka naya sach:
+        # gaane mein quality-gate fail par render rukta nahi —
+        # bigdi photo wajah-sudhaar (_force_regen_photo + naya
+        # seed salt) ke saath dobara banti hai, kul 2 koshish
+        # (generation_jobs._run_reel song loop). Purana test
+        # 1 render + blocked maangta tha, woh sach khatm.
         import tempfile
         import song_video
         calls = []
@@ -193,7 +199,9 @@ class TestSongRenderRetry(unittest.TestCase):
                     check=True, capture_output=True, timeout=60)
 
             def fake_render(*args, **kwargs):
-                calls.append(1)
+                # job ka snapshot: doosri koshish par wajah-sudhaar
+                # ke nishan (_force_regen_photo/seed salt) parkho
+                calls.append(dict(args[0]) if args else {})
                 if len(calls) == 1:
                     return {"status": "preview-blocked-quality",
                             "quality": {"reasons": ["transient ffprobe fail"]}}
@@ -239,10 +247,11 @@ class TestSongRenderRetry(unittest.TestCase):
                      "lyrics": ["Pehli line", "Doosri line"]},
                     td, {})
 
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(out["generation_status"], "blocked")
-        self.assertIn("transient ffprobe fail", out["generation_error"])
-        self.assertIn("after 1 render attempts", out["generation_error"])
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(calls[1].get("_force_regen_photo"))
+        self.assertIn("song-regen-1",
+                      str(calls[1].get("_photo_seed_salt") or ""))
+        self.assertEqual(out["generation_status"], "done")
 
 
 class TestGenerationLimitSkipsInvalidQueueRows(unittest.TestCase):

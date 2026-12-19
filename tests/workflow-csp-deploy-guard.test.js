@@ -108,7 +108,17 @@ t("deploy-pages: parity fail-closed + token jaanch + exact live hash", () => {
   assert.ok(body.includes('[ "$code" = "200" ]'), "HTTP 200 jaanch");
   assert.ok(!body.includes("manifest.json"), "manifest.json invent nahi");
   assert.ok(!/grep[^\n]*mediaPlayerHTML/.test(body), "grep saboot nahi");
-  assert.ok(/timeout-minutes:\s*15/.test(body), "timeout 15");
+  /* 19 Dec 2026: timeout 15 -> 25 (test purane sach par tha).
+     Wajah hisaab se: live-hash jaanch 4 file x 6 koshish x
+     (curl --max-time 30 + sleep 10) = worst-case ~16 min, CSP
+     header loop 6 x 40s = ~4 min, uspar wrangler npx download +
+     deploy + token jaanch alag — 15 min par sahi deploy bhi
+     beech mein timeout se kat sakta tha. 25 exact rakha hai taaki
+     aage ka drift pakda jaye, aur har curl par --max-time lazmi
+     hai taaki koi ek call bina bandhe latke nahi. */
+  assert.ok(/timeout-minutes:\s*25/.test(body), "timeout 25");
+  for (const l of lines.filter(x => /\bcurl\b/.test(x)))
+    assert.ok(l.includes("--max-time"), "curl bina --max-time: " + l.trim());
   for (const p of ['"deploy/**"', '"app.js"', '"boot.js"', '"index.html"', '"styles.css"', '"sw.js"', '"_headers"'])
     assert.ok(wf["deploy-pages"].includes(p), "paths " + p);
 });

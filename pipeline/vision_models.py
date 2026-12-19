@@ -162,16 +162,22 @@ def active_vision_routes(env=None, preflight_results=None):
         exact = [route for route, provider, model in routes
                  if (provider, model) in alive_exact]
         if exact:
-            # Final jaanch: sirf ek route alive ho toh chain ek
-            # par sikud jaati thi, rescue gayab. Zinda pehle,
-            # baaki rescue peeche (negative cap 2, samay bandha).
-            return exact + [route for route, _p, _m in routes
-                            if route not in exact]
+            # Rescue = baaki ZINDA route (dusri raay / fail par
+            # agla), mare route nahi. Preflight har route ko live
+            # probe karta hai, isliye jo alive nahi woh abhi mara
+            # sabit hai -- use chain mein rakhna har line par
+            # timeout/quota barbaad karta hai aur route-call cap
+            # kha kar asal zinda backup tak pahunchne nahi deta.
+            # (19 Dec final jaanch mein saare route rescue bolkar
+            # jud gaye the; wahi 4 test fail ki jad thi.)
+            return exact
         by_provider = [route for route, provider, model in routes
                        if provider in alive]
         if by_provider:
-            return by_provider + [route for route, _p, _m in routes
-                                  if route not in by_provider]
+            # Provider zinda hai par model naam mel nahi khata
+            # (env override badla hoga) -- sirf usi provider ke
+            # route rescue mein, baaki mare provider nahi.
+            return by_provider
         # Koi vision route alive sabit nahi — poori chain try
         # karo, gate fail-closed rahega (khaali chain = pakka fail).
         alive = set()

@@ -463,10 +463,28 @@ class TestFluxThumbnail(unittest.TestCase):
             khula = nightly_run._nightly_thumbnails(
                 pack, {"THUMBNAIL_NIGHTLY": "true"},
                 lambda path, obj: {"url": "https://x/" + obj}, td)
-        self.assertEqual(len(khula), 1)
-        self.assertTrue(khula[0]["thumbnail_url"].endswith(".png"))
-        self.assertEqual(pack["prompts"][0]["thumbnail_url"],
-                         khula[0]["thumbnail_url"])
+            # 19 Dec final jaanch ka naya sach: bina asal photo bg
+            # Snap thumbnail preview-only hai — URL post/prompt par
+            # jaan-boojh kar nahi lagta (generation_jobs
+            # make_prompt_thumbnail), warna Pillow-only thumbnail
+            # Approval-ready jaisa dikhega.
+            self.assertEqual(len(khula), 1)
+            self.assertEqual(khula[0]["thumbnail_url"], "")
+            self.assertIn("preview-only", khula[0]["note"])
+            self.assertFalse(pack["prompts"][0].get("thumbnail_url"))
+            # Gate khula hone par asal URL raasta bhi parkho:
+            # RamTech par AI bg niyam se band hai, preview-only
+            # nahi, isliye thumbnail URL banta aur prompt tak jata hai.
+            pack2 = {"prompts": [{"channel": "ramtech",
+                                  "topic": "cafe qr demo",
+                                  "hook_line": "Cafe QR demo"}]}
+            khula2 = nightly_run._nightly_thumbnails(
+                pack2, {"THUMBNAIL_NIGHTLY": "true"},
+                lambda path, obj: {"url": "https://x/" + obj}, td)
+        self.assertEqual(len(khula2), 1)
+        self.assertTrue(khula2[0]["thumbnail_url"].endswith(".png"))
+        self.assertEqual(pack2["prompts"][0]["thumbnail_url"],
+                         khula2[0]["thumbnail_url"])
 
 
 if __name__ == "__main__":

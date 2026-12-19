@@ -6,6 +6,15 @@ toh Bearer header ke saath) bhej deta tha. Writer (form, ekmatra) hamesha
 {url:trimmedString} likhta hai. Mercury audit (2072 completion token)
 APPROVE. Fix: plain object + string url (trim) hi chalega, baaki url="";
 validBackendUrl bhi non-string/whitespace par false.
+19 Dec 2026 final jaanch sudhaar: validBackendUrl ab allowlist hai —
+sirf https *.workers.dev ya http localhost/127.0.0.1. Ye CSP
+connect-src ('self' *.supabase.co *.workers.dev, _headers/index.html)
+se bilkul milta hai; ajnabi https host (api.example.com) par fetch
+CSP se waise bhi rukta, ab validBackendUrl pehle hi false deta hai —
+sawal+evidence+Bearer ajnabi pate par ja hi nahi sakta. Isliye neeche
+api.example.com wale 3 case ka expected valid True se False hua (test
+purane sach par tha, code zyada sakht hai, kamzor nahi). cfg wala
+hissa (trim, ajnabi key bahar) jaisa tha waisa hi jaancha jata hai.
 Chalao: python3 pipeline/tests/test_cycle116_aibackend_laundering_16dec.py"""
 import json
 import os
@@ -25,12 +34,33 @@ def chk(name, cond):
 
 # (naam, stored, expected aiBackendCfg(), expected validBackendUrl(cfg.url))
 CASES = [
-    ("normal https jaisa tha waisa",
+    ("ajnabi https host band (19 Dec allowlist, cfg jaisa tha waisa)",
      json.dumps({"url": "https://api.example.com/hook"}),
-     {"url": "https://api.example.com/hook"}, True),
+     {"url": "https://api.example.com/hook"}, False),
+    ("apna https workers.dev backend chalega",
+     json.dumps({"url": "https://mera-backend.workers.dev/hook"}),
+     {"url": "https://mera-backend.workers.dev/hook"}, True),
     ("normal localhost http chalega",
      json.dumps({"url": "http://localhost:8787/hook"}),
      {"url": "http://localhost:8787/hook"}, True),
+    ("127.0.0.1 http chalega",
+     json.dumps({"url": "http://127.0.0.1:8787/hook"}),
+     {"url": "http://127.0.0.1:8787/hook"}, True),
+    ("http workers.dev band (https lazmi)",
+     json.dumps({"url": "http://channel-manager-chotu.rishabhmishwork.workers.dev"}),
+     {"url": "http://channel-manager-chotu.rishabhmishwork.workers.dev"}, False),
+    ("lookalike workers.dev.evil host band",
+     json.dumps({"url": "https://channel-manager-chotu.rishabhmishwork.workers.dev.evil.example/hook"}),
+     {"url": "https://channel-manager-chotu.rishabhmishwork.workers.dev.evil.example/hook"}, False),
+    ("userinfo wala dhokha band (asli host evil)",
+     json.dumps({"url": "https://channel-manager-chotu.rishabhmishwork.workers.dev@evil.example/hook"}),
+     {"url": "https://channel-manager-chotu.rishabhmishwork.workers.dev@evil.example/hook"}, False),
+    ("beech mein space wala url band",
+     json.dumps({"url": "https://api .example.com"}),
+     {"url": "https://api .example.com"}, False),
+    ("tab laundering band (URL parser tab hatata hai, host evil banta hai)",
+     json.dumps({"url": "https://x.workers.dev\t.evil.example/hook"}),
+     {"url": "https://x.workers.dev\t.evil.example/hook"}, False),
     ("khaali url = apna Chotu default (optout alag)",
      json.dumps({"url": ""}), {"url": "https://channel-manager-chotu.rishabhmishwork.workers.dev"}, True),
     ("array url laundering band",
@@ -45,15 +75,21 @@ CASES = [
     ("bool url band", json.dumps({"url": True}), {"url": "https://channel-manager-chotu.rishabhmishwork.workers.dev"}, True),
     ("whitespace-only url khaali",
      json.dumps({"url": "   "}), {"url": "https://channel-manager-chotu.rishabhmishwork.workers.dev"}, True),
-    ("aage-peeche space trim (writer bhi trim karta hai)",
+    ("aage-peeche space trim (writer bhi trim karta hai; ajnabi host phir bhi band)",
      json.dumps({"url": "  https://api.example.com  "}),
-     {"url": "https://api.example.com"}, True),
+     {"url": "https://api.example.com"}, False),
+    ("aage-peeche space trim, apna workers.dev chalega",
+     json.dumps({"url": "  https://mera-backend.workers.dev  "}),
+     {"url": "https://mera-backend.workers.dev"}, True),
     ("http bahari pata valid nahi (purana niyam barkarar)",
      json.dumps({"url": "http://evil.example/hook"}),
      {"url": "http://evil.example/hook"}, False),
-    ("ajnabi key bahar",
+    ("ajnabi key bahar (cfg mein sirf url; ajnabi host band)",
      json.dumps({"url": "https://api.example.com", "evil": 1}),
-     {"url": "https://api.example.com"}, True),
+     {"url": "https://api.example.com"}, False),
+    ("ajnabi key bahar, apna workers.dev chalega",
+     json.dumps({"url": "https://mera-backend.workers.dev", "evil": 1}),
+     {"url": "https://mera-backend.workers.dev"}, True),
     ("top-level array bahar", '["https://evil.example"]', {"url": ""}, False),
     ("top-level string bahar", '"https://evil.example"', {"url": ""}, False),
     ("top-level number/null bahar", "123", {"url": ""}, False),

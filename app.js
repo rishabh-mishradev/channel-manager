@@ -3999,7 +3999,7 @@ function renderAIBackendState(){
  const form=document.getElementById("aiBackendForm"); if(!form) return;
  form.addEventListener("submit",e=>{
  e.preventDefault(); const f=new FormData(e.target); const url=String(f.get("url")||"").trim();
- if(url&&!validBackendUrl(url)){ toast("Backend URL HTTPS hona chahiye (localhost chalega) — key yahan kabhi mat daalo"); return; }
+ if(url&&!validBackendUrl(url)){ toast("Backend URL apne workers.dev wala HTTPS hona chahiye (localhost chalega) — key yahan kabhi mat daalo"); return; }
  localStorage.setItem("mgmtAIBackend",JSON.stringify(url?{url}:{url:"",optout:true}));
  renderAIBackendState(); renderAll();
  toast(url?"AI backend jud gaya — key backend mein hi rahegi":"AI backend hat gaya — sawal nightly queue mein jayenge");

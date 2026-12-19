@@ -210,7 +210,18 @@ def main():
             "generation_jobs": [], "noveltyLedger": [],
             "mediaFingerprints": [], "assetRegistry": []}
         uploader2, _ = _uploader_factory()
-        out2 = gj.run_queued_jobs(state2, td, env=env,
+        # Nayi per-night seema (ACE_SONGS_PER_NIGHT=1) ginati env
+        # mein _SONGS_RUN_CARRY se rakhti hai taaki ek hi raat ke
+        # doosre pass (nightly_run same env dobara deta hai) mein
+        # cap reset hokar doosra gaana quota na jalaye. Upar wala
+        # gaana isiliye carry=1 chhod gaya — ginati sahi hai.
+        assert env.get("_SONGS_RUN_CARRY") == "1", env
+        # state2 alag scenario/raat hai, doosra pass nahi — carry
+        # saaf karke taaza env do, warna seema sahi taur par
+        # is gaane ko queued rakhegi.
+        env2 = {k: v for k, v in env.items()
+                if not k.startswith("_")}
+        out2 = gj.run_queued_jobs(state2, td, env=env2,
                                   runners={"reel": no_mp3_runner},
                                   uploader=uploader2)
         post2 = state2["posts"][0]
@@ -256,10 +267,15 @@ def main():
         print("PASS render retry idempotent, duplicate blocked nahi")
 
     # --- 6. Nightly gate: waiting laal nahi, blocked-only laal ---
+    # 4th trial C5 ka naya sach: done job Approval tak pahuncha
+    # ho (approval_pending) tabhi pass — done par Approval/
+    # preview dono khaali = jhootha green, gate fail. Isliye
+    # fixture photo done ke saath approval_pending deta hai.
     g = nightly_run.gate_verdict({"generation_jobs": [
         {"generation_status": "WAITING_FOR_LYRIC_ALIGNMENT",
          "kind": "song", "song_wait_status": "WAITING_FOR_LYRIC_ALIGNMENT"},
-        {"generation_status": "done", "artifact": "photo.jpg"}]})
+        {"generation_status": "done", "artifact": "photo.jpg",
+         "approval_pending": True}]})
     assert g["exit_code"] == 0 and g["mp4_required"] is False, g
     g = nightly_run.gate_verdict({"generation_jobs": [
         {"generation_status": "waiting", "kind": "song"}]},
