@@ -601,6 +601,14 @@ def cloudflare(prompt, w=576, h=1024, seed=42):
     if _cache_key in _CF_PROMPT_CACHE:
         _last_cf_model = CF_PHOTO_MODEL
         return _CF_PROMPT_CACHE[_cache_key]
+    # Final jaanch: credential jaanch cap ginati se PEHLE —
+    # key hi na ho toh neuron/photo cap jhootha jalta tha.
+    acc = (os.environ.get("CLOUDFLARE_ACCOUNT_ID") or os.environ.get("CF_ACCOUNT_ID") or "").strip()
+    tok = (os.environ.get("CLOUDFLARE_API_TOKEN") or os.environ.get("CF_API_TOKEN") or "").strip()
+    if not acc or not tok:
+        raise _ConfigError("cloudflare: credentials missing")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", acc):
+        raise _ConfigError("cloudflare: invalid account id")
     if not photo_allow():
         raise RuntimeError(
             f"cloudflare: din photo cap {photo_day_cap()} khatm "
@@ -610,12 +618,6 @@ def cloudflare(prompt, w=576, h=1024, seed=42):
     # se gaye, ginati pehle badhao (audit 19 Dec point 4).
     _RUN_NEURONS_USED[0] += _est
     photo_record()
-    acc = (os.environ.get("CLOUDFLARE_ACCOUNT_ID") or os.environ.get("CF_ACCOUNT_ID") or "").strip()
-    tok = (os.environ.get("CLOUDFLARE_API_TOKEN") or os.environ.get("CF_API_TOKEN") or "").strip()
-    if not acc or not tok:
-        raise _ConfigError("cloudflare: credentials missing")
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", acc):
-        raise _ConfigError("cloudflare: invalid account id")
     base = f"https://api.cloudflare.com/client/v4/accounts/{acc}/ai/run/"
     auth = {"Authorization": f"Bearer {tok}"}
 

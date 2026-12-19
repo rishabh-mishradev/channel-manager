@@ -41,6 +41,28 @@ def plan_cleanup(state, now=None, test_retention_days=2,
     out = []
     if not isinstance(state, dict):
         return out
+    # Final jaanch: song_outputs ke path plan mein aate hi nahi
+    # the aur done/rendered hamesha keep tha — bucket bharna
+    # pakka tha. READY/APPROVED post ki file kabhi nahi hategi.
+    def _paths(item):
+        ps = []
+        if isinstance(item.get("media_path"), str) \
+                and item["media_path"]:
+            ps.append(item["media_path"])
+        so = item.get("song_outputs")
+        if isinstance(so, dict):
+            for v in so.values():
+                if isinstance(v, dict) and isinstance(
+                        v.get("media_path"), str) and v["media_path"]:
+                    ps.append(v["media_path"])
+        return ps
+    keep_paths = set()
+    for container in ("posts", "generation_jobs"):
+        for item in state.get(container) or []:
+            if isinstance(item, dict) and str(
+                    item.get("status") or "") in (
+                    "READY", "APPROVED"):
+                keep_paths.update(_paths(item))
     seen = set()
     for container in ("posts", "generation_jobs"):
         items = state.get(container)
@@ -49,38 +71,42 @@ def plan_cleanup(state, now=None, test_retention_days=2,
         for item in items:
             if not isinstance(item, dict):
                 continue
-            path = item.get("media_path")
-            if not isinstance(path, str) or not path:
-                continue
-            if path in seen:
-                continue
             status = str(item.get("status")
                          or item.get("generation_status") or "")
             posted = (status in _TERMINAL_OK
                       or bool(item.get("posted_url"))
                       or bool(item.get("posted_at")))
-            is_test = (path.startswith("test/")
-                       or str(item.get("id") or "").startswith("test-"))
             exp = _parse_iso(item.get("media_expires_at"))
-            reason = None
-            if posted:
-                reason = "published_bucket_copy"
-            elif is_test and exp is not None and now > exp + \
-                    datetime.timedelta(days=test_retention_days):
-                reason = "test_retention"
-            elif (not is_test and status not in _KEEP_STATUSES
-                    and exp is not None and now > exp +
-                    datetime.timedelta(days=expiry_grace_days)):
-                reason = "expired_retention"
-            if reason:
-                seen.add(path)
-                out.append({
-                    "bucket": item.get("media_bucket") or "media-temp",
-                    "object_path": path,
-                    "reason": reason,
-                    "item_id": item.get("id"),
-                    "container": container,
-                })
+            for path in _paths(item):
+                if path in seen or path in keep_paths:
+                    continue
+                is_test = (path.startswith("test/")
+                           or str(item.get("id") or "")
+                           .startswith("test-"))
+                reason = None
+                if posted:
+                    reason = "published_bucket_copy"
+                elif is_test and exp is not None and now > exp + \
+                        datetime.timedelta(
+                            days=test_retention_days):
+                    reason = "test_retention"
+                elif (not is_test and status not in (
+                        "READY", "APPROVED", "MAKING", "SCRIPT",
+                        "IDEA", "queued", "running", "waiting")
+                        and exp is not None and now > exp +
+                        datetime.timedelta(
+                            days=expiry_grace_days)):
+                    reason = "expired_retention"
+                if reason:
+                    seen.add(path)
+                    out.append({
+                        "bucket": item.get("media_bucket")
+                        or "media-temp",
+                        "object_path": path,
+                        "reason": reason,
+                        "item_id": item.get("id"),
+                        "container": container,
+                    })
     return out
 
 

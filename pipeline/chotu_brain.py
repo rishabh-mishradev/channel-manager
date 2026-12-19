@@ -3,7 +3,7 @@
 15 Dec Mercury draft (docs/MERCURY-CHOTU-COPILOT-15DEC.md) asal code par
 splice karke:
 - Asal LLM signature `dynamic_prompt_engine._llm(prompt) -> (provider, text)`
-  hai (Groq gpt-oss-120b -> Gemini 3.5 Flash-Lite -> NVIDIA Nemotron). Draft ka
+  hai (Gemini 3.5 Flash-Lite -> Groq gpt-oss-120b -> NVIDIA Nemotron). Draft ka
   `llm(question, state=state)` invented tha — yahan prompt mein sawal +
   evidence saar jata hai, provider LLM ke return se aata hai.
 - Dedupe sawal-normalize par hai (id par nahi); har duplicate id ko wahi

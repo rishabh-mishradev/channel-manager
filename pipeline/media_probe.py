@@ -726,7 +726,7 @@ def validate_audio_signal(path, min_max_volume_db=-40):
 
 
 def probe_media(path, width=1080, height=1920, min_duration=3,
-                max_duration=180):
+                max_duration=180, allow_silent=False):
     out = {"path": _scrub(path), "ok": False, "problems": [], "duration": 0,
            "width": 0, "height": 0, "video_codec": "", "audio_codec": "",
            "pix_fmt": "", "fps": 0, "bytes": 0, "video_streams": 0,
@@ -813,12 +813,14 @@ def probe_media(path, width=1080, height=1920, min_duration=3,
         out["max_volume_db"] = max_vol
         out["mean_volume_db"] = mean_vol
 
-        if isinstance(max_vol, (int, float)) and not isinstance(max_vol, bool) \
+        if not allow_silent and isinstance(max_vol, (int, float)) \
+                and not isinstance(max_vol, bool) \
                 and math.isfinite(max_vol) and max_vol < -40.0:
             msg = "loudness bahut kam hai (max_volume < -40dB)"
             if msg not in out["problems"]:
                 out["problems"].append(msg)
-        if isinstance(mean_vol, (int, float)) and not isinstance(mean_vol, bool) \
+        if not allow_silent and isinstance(mean_vol, (int, float)) \
+                and not isinstance(mean_vol, bool) \
                 and math.isfinite(mean_vol) and \
                 mean_vol < _MIN_MEAN_VOLUME_DB:
             msg = (f"loudness mean bahut kam hai (mean_volume < "

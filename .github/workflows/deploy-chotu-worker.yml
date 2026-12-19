@@ -193,7 +193,7 @@ jobs:
       - name: Smoke test (worker zinda + auth band)
         run: |
           set -euo pipefail
-          code=$(curl -s -o /tmp/smoke.json -w '%{http_code}' -X POST \
+          code=$(curl -s --max-time 30 -o /tmp/smoke.json -w '%{http_code}' -X POST \
             -H 'Origin: https://channel-manager-rishabh.pages.dev' \
             -H 'Content-Type: application/json' -d '{}' \
             https://channel-manager-chotu.rishabhmishwork.workers.dev/)

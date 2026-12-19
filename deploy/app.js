@@ -85,15 +85,15 @@ const STAGE_HI = {IDEA:"Idea",SCRIPT:"Script",MAKING:"Ban rahi",READY:"Ready",AP
  Gemini -> Groq -> NVIDIA Nemotron. GLM/OpenRouter ka asal route/key
  nahi hai, isliye naam bhi nahi dikhega — route bane toh naam judega. */
 const AI_ROUTING = [
- ["Har channel ke liye content/trend dhoondhna","Groq","Gemini","NVIDIA Nemotron"],
+ ["Har channel ke liye content/trend dhoondhna","Gemini","Groq","NVIDIA Nemotron"],
  ["Script / hook likhna","Gemini","Groq","NVIDIA Nemotron"],
- ["Title + description","Groq","Gemini","NVIDIA Nemotron"],
- ["Caption + hashtag","Groq","Gemini","NVIDIA Nemotron"],
+ ["Title + description","Gemini","Groq","NVIDIA Nemotron"],
+ ["Caption + hashtag","Gemini","Groq","NVIDIA Nemotron"],
  ["Comment/DM reply draft","Gemini","Groq","NVIDIA Nemotron"],
- ["Analysis review + sudhaar salah","Mercury (28 Dec tak)","Gemini","NVIDIA Nemotron"],
- ["Image / thumbnail","Cloudflare","Meta AI","Pollinations"],
- ["AI video hero shot","Google Flow","Kling","Meta Animate"],
- ["Shayari Hinglish saaf karna","Gemini","NVIDIA Nemotron","Groq"],
+ ["Analysis review + sudhaar salah","Gemini","Groq","NVIDIA Nemotron"],
+ ["Image / thumbnail","Cloudflare FLUX.2","Agnes","—"],
+ ["AI video hero shot","Agnes video","—","—"],
+ ["Shayari Hinglish saaf karna","Gemini","Groq","NVIDIA Nemotron"],
 ];
 
 const uid = () =>Date.now().toString(36) + Math.random().toString(36).slice(2,8);
@@ -199,7 +199,7 @@ function cleanImageRouteProof(v){
  const hex=x=>typeof x==="string"&&/^[0-9a-f]{64}$/.test(x);
  const pos=x=>Number.isSafeInteger(x)&&x>0;
  if(v.version!==1||v.verified!==true||v.source!=="generated"||
-  !["cloudflare","zhipu"].includes(v.route)||
+  !["cloudflare","agnes","zhipu"].includes(v.route)||
   typeof v.model!=="string"||!v.model.trim()||
   !hex(v.source_sha256)||!hex(v.prompt_sha256)||!hex(v.final_sha256)||
   !hex(v.caption_lines_sha256)||
@@ -820,6 +820,7 @@ function migrate(d){
     aaye toh purana asal data barkarar (null se overwrite nahi),
     reader card par bhi Array guard. Normal dict byte-identical. */
  nightlyAnalytics:(d.nightlyAnalytics&&typeof d.nightlyAnalytics==="object"&&!Array.isArray(d.nightlyAnalytics))?d.nightlyAnalytics:null,
+ learningDirectives:(d.learningDirectives&&typeof d.learningDirectives==="object"&&!Array.isArray(d.learningDirectives))?d.learningDirectives:null,
  nightlyWinnerFlop:(d.nightlyWinnerFlop&&typeof d.nightlyWinnerFlop==="object"&&!Array.isArray(d.nightlyWinnerFlop))?d.nightlyWinnerFlop:null,
  nightlyPosting:(d.nightlyPosting&&typeof d.nightlyPosting==="object"&&!Array.isArray(d.nightlyPosting))?d.nightlyPosting:null,
  nightlyPackBuilt:_cleanFpStr(d.nightlyPackBuilt),
@@ -1043,7 +1044,7 @@ function backendStatusCard(){
  return `<div class="card"><h3>Backend pipeline status</h3>
  <p class="meta">Generation lifecycle: <b>${n("Queued")} Queued</b> • <b>${n("Running")} Running</b> • <b>${n("Rendered")} Rendered</b> • <b>${n("Uploaded")} Uploaded</b> • <b>${readyPosts} Ready</b> (Approval player) • ${n("Blocked")} Blocked. Har post par <b>Reel / Gaana / Thumbnail banao</b> dabao — asal job queue (generation_jobs) mein jayega, sync se Supabase, nightly/backend (GitHub Actions) banayega. Browser khud generation nahi karta, isliye Queued matlab abhi bana nahi hai.</p>${jobLines}
  <p class="meta">Posting do taale: <b>app Final OK ${db.postingFinalOk===true?"ON":"OFF"}</b> + <b>workflow POSTING_ENABLED</b> — dono khule tabhi post hoga, approve se akela post nahi hota, POSTED sirf backend posted_url par.</p>
- <div class="actions"><button class="btn small" type="button" data-action="togglePostingFinalOk">${db.postingFinalOk===true?"Final OK band karo":"Final OK do (17 Dec ke baad posting)"}</button></div>
+ <div class="actions"><button class="btn small" type="button" data-action="togglePostingFinalOk">${db.postingFinalOk===true?"Final OK band karo":"Final OK do"}</button></div>
  <div class="actions"><button class="btn small" type="button" data-action="sync">Sync karo</button>
  <a class="btn ghost small" target="_blank" rel="noopener" href="https://github.com/rishabh-mishradev/channel-manager/actions/workflows/nightly.yml">GitHub par abhi chalao (Run workflow)</a></div>
  <p class="meta">GitHub token browser mein kabhi nahi rakha — isliye trigger wahi ek click hai, baaki sab khud.</p></div>`;
@@ -1055,6 +1056,12 @@ function backendStatusCard(){
 /* Final OK toggle — Rishabh ka apna faisla app se; GitHub secret
    haath se badalna khatm. Tareekh ka hard floor backend mein hai,
    ye toggle 17 Dec 2026 IST se pehle posting nahi khol sakta. */
+/* Final jaanch 19 Dec: approve/Final OK/reject sirf localStorage
+   mein rehte the, cloud sync kabhi chalta hi nahi tha — app band
+   kar do toh backend ko pata hi nahi. Owner action ke baad sync. */
+function _syncAfterOwnerAction(){
+ try{ if(typeof authCfg==="function"&&authCfg()&&authCfg().access_token
+   &&typeof syncNow==="function") syncNow(); }catch{} }
 function togglePostingFinalOk(){
  const on=db.postingFinalOk!==true;
  /* LOW-12: ON 17 Dec 2026 IST se pehle refuse (IST tareekh, UTC nahi); OFF hamesha */
@@ -1062,7 +1069,7 @@ function togglePostingFinalOk(){
    {timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date()); }catch{}
   if(!istToday||istToday<"2026-12-17"){ toast("Final OK abhi nahi — posting 17 Dec 2026 IST se pehle band hai"); return; } }
  if(on && !confirm("Final OK dein? Ye pehla taala hai — dusra taala workflow POSTING_ENABLED bhi khulne par hi approved post post honge.")) return;
- db.postingFinalOk=on; save(); renderAll();
+ db.postingFinalOk=on; save(); renderAll(); _syncAfterOwnerAction();
  toast(on?"Final OK ON — dusra taala POSTING_ENABLED khulne par hi posting hogi":"Final OK OFF — posting band");
 }
 /* Waiting job explicit resume — owner dabaye tabhi queue, khud nahi.
@@ -1317,7 +1324,7 @@ function songPackageHTML(p){
   <div class="meta">${rep("Audio",p.audio_report)}${rep("Vocal",p.vocal_report)}${rep("Alignment",p.alignment)}</div>
   ${lines.length?`<div class="meta">Lyrics:<br>${lines.map(r=>esc(r.display_text||"")).join("<br>")}<br>Pronunciation:<br>${lines.map(r=>esc(r.singing_text||"")).join("<br>")}</div>`:""}
   ${card("Long — YouTube",so.long)}${card("Teaser — Instagram",so.teaser)}
-  ${so.mp3?`<div class="item"><h3>Gaana MP3</h3>${safeMediaUrl(so.mp3.media_url)?`<audio controls preload="metadata" src="${esc(safeMediaUrl(so.mp3.media_url))}"></audio>`:`<div class="media-empty">MP3 abhi nahi aaya</div>`}<div class="meta">SHA: ${esc(so.mp3.sha256||"—")} • ${esc(so.mp3.duration_sec||"")}s</div></div>`:""}
+  ${so.mp3?`<div class="item"><h3>Gaana MP3</h3>${safeMediaUrl(so.mp3.media_url)?`<audio controls preload="metadata" data-player-post="${esc(p.id||"")}" src="${esc(safeMediaUrl(so.mp3.media_url))}"></audio>`:`<div class="media-empty">MP3 abhi nahi aaya</div>`}<div class="meta">SHA: ${esc(so.mp3.sha256||"—")} • ${esc(so.mp3.duration_sec||"")}s</div></div>`:""}
   ${songPackageReady(p)?"":`<div class="meta text-red">Approve band — Long + Teaser + MP3 teeno READY + alag SHA + rights ok lazmi hai.</div>`}
  </div>`; }
 function postDestinations(p){ const ds=Array.isArray(p.destinations)?p.destinations.filter(d=>["youtube","instagram"].includes(d)):[];
@@ -1352,7 +1359,7 @@ function imageRouteProofReady(p){
 function imageRouteProofHTML(p){
  if(!isGeneratedPhotoPost(p))return "";
  if(!imageRouteProofReady(p))
-  return "<div class=\"meta text-red\">Photo provider proof missing/mismatch — Approval blocked; Cloudflare/Zhipu source + final SHA chahiye.</div>";
+  return "<div class=\"meta text-red\">Photo provider proof missing/mismatch — Approval blocked; Cloudflare/Agnes source + final SHA chahiye.</div>";
  const q=cleanImageRouteProof(p.image_route_proof);
  return "<div class=\"meta\">Photo provider: <b>"+esc(q.route)+"</b> · Model: "+esc(q.model)+
   "<br>Source SHA-256: "+esc(q.source_sha256)+" · "+q.source_width+"×"+q.source_height+" · "+q.source_bytes+
@@ -1384,7 +1391,7 @@ function refreshApprovalStatus(p){ const fp=approvalFingerprint(p);
 window.approveDestination=(id,platform)=>{ const p=db.posts.find(x=>x.id===id); if(!p)return;
  if(p.preview_only===true){toast("Preview review hai — jaanch baaki, approve band hai");return;}
  if(p.rights==="red"){toast("Rights red hai, post band hai");return;}
- if(!imageRouteProofReady(p)){toast("Photo Approval blocked — Cloudflare/Zhipu source aur final-file proof incomplete hai.");return;}
+ if(!imageRouteProofReady(p)){toast("Photo Approval blocked — Cloudflare/Agnes source aur final-file proof incomplete hai.");return;}
  if(isHumanPost(p)&&!humanPreviewUrl(p)){toast("Apni video ka preview is session mein nahi hai — wahi file phir chuno, dekh kar hi approve hoga");return;}
  if(!postDestinations(p).includes(platform)){toast("Destination galat hai");return;}
  const fp=approvalFingerprint(p);
@@ -1393,7 +1400,7 @@ window.approveDestination=(id,platform)=>{ const p=db.posts.find(x=>x.id===id); 
  p.approval_records[p.channel+":"+platform]={approved:true,fingerprint:fp,
   player_checked:playerCheckedFor(p,fp),
   approved_at:new Date().toISOString(),rejected_at:""};
- refreshApprovalStatus(p); save(); renderAll();
+ refreshApprovalStatus(p); save(); renderAll(); _syncAfterOwnerAction();
  toast(platform+" approved — post abhi nahi hua, posting backend karega"); };
 window.rejectDestination=(id,platform)=>{ const p=db.posts.find(x=>x.id===id); if(!p)return;
  if(!postDestinations(p).includes(platform)){toast("Destination galat hai");return;}
@@ -1401,7 +1408,7 @@ window.rejectDestination=(id,platform)=>{ const p=db.posts.find(x=>x.id===id); i
  p.approval_records[p.channel+":"+platform]={approved:false,
   fingerprint:approvalFingerprint(p)||"",approved_at:"",
   rejected_at:new Date().toISOString()};
- refreshApprovalStatus(p); save(); renderAll();
+ refreshApprovalStatus(p); save(); renderAll(); _syncAfterOwnerAction();
  toast(platform+" roka gaya — dusra destination jaisa tha waisa hai"); };
 function isPreviewReview(p){ return !!p&&p.preview_only===true&&p.status!=="READY"&&hasMedia(p); }
 /* Gehri jaanch 17 Dec: preview job post se juda na ho toh Approval
@@ -1419,7 +1426,7 @@ function renderApproval(){
  document.getElementById("approvalList").innerHTML = (list.length||previewJobs().length) ? list.map(p=>`
  <div class="item"><h3>${esc(p.title)}</h3>
  <div class="meta">${metaHead(p)}<br>
- Script: ${esc(p.script||"—")}<br>Description: ${esc(p.description||"—")}<br>Caption: ${esc(p.caption||"—")}<br>Music: ${esc(p.musicSource||"—")}${p.generation_status?`<br>Generation: <b>${esc(genLifecycle(p,p)||p.generation_status)}</b>${p.generation_error?" — "+esc(p.generation_error):""}`:""}</div>
+ Script: ${esc(p.script||"—")}<br>Description: ${esc(p.description||"—")}<br>Caption: ${esc(p.caption||"—")}<br>Tags: ${esc(Array.isArray(p.tags)?p.tags.join(", "):(p.tags||"—"))}<br>Music: ${esc(p.musicSource||"—")}${p.generation_status?`<br>Generation: <b>${esc(genLifecycle(p,p)||p.generation_status)}</b>${p.generation_error?" — "+esc(p.generation_error):""}`:""}</div>
  ${isPreviewReview(p)?`<div class="meta text-red">Preview review — gaana/video jaanch baaki hai (${esc(p.song_wait_status||p.generation_status||"waiting")}), approve band hai. Sun/dekh kar wajah samjho, agla run sudhaarega.</div>`:""}
  ${humanMetaHTML(p)}
  ${mediaPlayerHTML(p)}
@@ -3776,7 +3783,7 @@ const aiBackendCfg=()=>{ try{ const raw=localStorage.getItem("mgmtAIBackend");
 function validBackendUrl(u){
  if(typeof u!=="string"||!u.trim()) return false;
  try{ const x=new URL(u);
- return x.protocol==="https:"||((x.hostname==="localhost"||x.hostname==="127.0.0.1")&&x.protocol==="http:");
+ return (x.protocol==="https:"&&/\.workers\.dev$/.test(x.hostname))||((x.hostname==="localhost"||x.hostname==="127.0.0.1")&&x.protocol==="http:");
  }catch{ return false; }
 }
 /* Chotu 401 wajah saaf (17 Dec precise lane): worker error_code

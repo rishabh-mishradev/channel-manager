@@ -50,9 +50,14 @@ _CANONICAL_PAID_ROUTE_MARKERS = ("paid", "premium", "enterprise")
 _READY_STATUS = "ready"
 _DEFAULT_WAIT_STATE = "WAITING_FOR_FREE_QUOTA"
 
-# Set of all canonical route names
+# Set of all canonical route names. Final jaanch 19 Dec: zhipu/
+# openrouter DAILY_CAPS + actual-route markers mein the par kisi
+# kind mein nahi, isliye canonical set se bahar the — cap 0,
+# usage_status hamesha "exhausted", record_route_usage ValueError.
+# Vision route bhi asal route hain, ginati sach honi chahiye.
 _CANONICAL_ROUTES = frozenset(
-    route for routes in _CANONICAL_ROUTES_BY_KIND.values() for route in routes
+    [route for routes in _CANONICAL_ROUTES_BY_KIND.values()
+     for route in routes] + ["zhipu", "openrouter"]
 )
 
 # Upper bounds for usage amounts and capacities
@@ -434,6 +439,9 @@ def availability_from_env(env: Any) -> Dict[str, bool]:
             "groq": _env_present(env, "GROQ_API_KEY") is True,
             "gemini": _env_present(env, "GEMINI_API_KEY") is True,
             "nvidia": _env_present(env, "NVIDIA_API_KEY") is True,
+            "zhipu": _env_present(env, "ZHIPU_API_KEY") is True,
+            "openrouter": _env_present(
+                env, "OPENROUTER_API_KEY") is True,
             "local": False,
             "edge_tts": False,
         }

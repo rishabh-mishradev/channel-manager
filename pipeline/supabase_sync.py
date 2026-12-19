@@ -2463,7 +2463,10 @@ def _photo_route_proof_ok(result):
         return False
     route, model = result.get("image_route"), result.get("image_model")
     proof = result.get("image_route_proof")
-    if (route not in ("cloudflare",)
+    # Final jaanch 19 Dec: Agnes backup photo ka proof yahan
+    # reject ho raha tha (sirf cloudflare) — CF quota 0 par Agnes
+    # se bani photo Approval READY kabhi hoti hi nahi.
+    if (route not in ("cloudflare", "agnes")
             or not isinstance(model, str) or not model.strip()
             or not isinstance(proof, dict)):
         return False
@@ -2951,6 +2954,45 @@ def apply_job_result(state, job_id, result, now=None):
                         "ready_blocked_wajah"]
                 elif status == "done":
                     item["ready_blocked_wajah"] = ""
+                if status == "done" and _proof_ok:
+                    # Final jaanch 19 Dec: metadata Approval se
+                    # PEHLE bharo — pehle posting samay growth_pack
+                    # bharta tha, Rishabh khaali metadata approve
+                    # karta aur post bhare hue se hota tha.
+                    _mt = str(item.get("title") or "")
+                    if _mt.strip().lower().startswith("[seed]"):
+                        _mt = ""
+                    _md = str(item.get("description") or "")
+                    _mc = str(item.get("caption") or "")
+                    _mg = item.get("tags")
+                    if (not _mt.strip() or not _md.strip()
+                            or not _mc.strip()
+                            or not (isinstance(_mg, list) and _mg)):
+                        try:
+                            import growth_pack as _gp2
+                            _pack2 = _gp2.youtube_pack(
+                                str(item.get("channel") or "snap"),
+                                str(item.get("topic") or _mt
+                                    or "video")[:200],
+                                (_mt or _mc or "video")[:200])
+                            if not _mt.strip() and _pack2.get("titles"):
+                                item["title"] = _pack2["titles"][0]
+                            if not _md.strip():
+                                item["description"] = \
+                                    _pack2.get("description") or ""
+                            if not (isinstance(_mg, list) and _mg):
+                                item["tags"] = _pack2.get("tags") or []
+                            if not _mc.strip():
+                                _tagline = " ".join(
+                                    "#" + str(t).replace(" ", "")
+                                    for t in (item.get("tags") or [])[:8])
+                                item["caption"] = (
+                                    str(item.get("title") or "")
+                                    + ("\n" + _tagline
+                                       if _tagline else "")).strip()
+                        except Exception as _me:
+                            item["metadata_pack_error"] = (
+                                f"{type(_me).__name__}: {_me}")[:300]
                 if status == "done" and _proof_ok and _kind not in ("thumbnail", "image") \
                         and (result.get("video_url")
                              or result.get("audio_url")

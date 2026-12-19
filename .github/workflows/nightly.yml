@@ -102,7 +102,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .cache/whisper
-          key: whisper-transcripts-${{ github.run_id }}
+          key: whisper-transcripts-v1
           restore-keys: |
             whisper-transcripts-
 
@@ -255,6 +255,10 @@ jobs:
           # Teesri trial: 75min step kill se pehle generation
           # deadline par rukhe, summary/state bache.
           GENERATION_DEADLINE_MINUTES: "65"
+          # Final jaanch: cleanup execute flag kahin set hi nahi
+          # tha, bucket bharna pakka tha. READY/APPROVED surakshit.
+          STORAGE_CLEANUP_EXECUTE: "1"
+          PHASE_DF_ENABLED: "false"
           # Generation-first (16 Dec): weekly quota asal mein seed ho —
           # Snap 3 shayari+4 comedy+1 song_master, FrameWala 6,
           # RamTech 6 (weekly_queue._WEEKLY_TARGETS). Flag bina ye
@@ -608,11 +612,16 @@ jobs:
               # sirf WAV ho toh MP3 bana kar copy (WAV bloat band).
               os.makedirs("ace-out", exist_ok=True)
               _copied = []
-              for _src in glob.glob(os.path.join(
-                      "output", "generation", "**", "*.mp3"),
-                      recursive=True) + glob.glob(os.path.join(
-                      "output", "generation", "**", "*.mp4"),
-                      recursive=True):
+              _song_dirs = [os.path.join(
+                  "output", "generation", str(j.get("id") or ""))
+                  for j in quota if j.get("id")]
+              _srcs = []
+              for _sd in _song_dirs:
+                  _srcs += glob.glob(os.path.join(
+                      _sd, "**", "*.mp3"), recursive=True)
+                  _srcs += glob.glob(os.path.join(
+                      _sd, "**", "*.mp4"), recursive=True)
+              for _src in _srcs:
                   if os.path.isfile(_src) and os.path.getsize(_src) > 0:
                       _dst = os.path.join(
                           "ace-out", os.path.basename(_src))
@@ -620,9 +629,11 @@ jobs:
                           shutil.copyfile(_src, _dst)
                           _copied.append(os.path.basename(_src))
               if not any(c.endswith(".mp3") for c in _copied):
-                  for _wav in glob.glob(os.path.join(
-                          "output", "generation", "**", "*.wav"),
-                          recursive=True):
+                  _wavs = []
+                  for _sd in _song_dirs:
+                      _wavs += glob.glob(os.path.join(
+                          _sd, "**", "*.wav"), recursive=True)
+                  for _wav in _wavs:
                       if os.path.isfile(_wav) and \
                               os.path.getsize(_wav) > 0:
                           _mp3 = os.path.join(

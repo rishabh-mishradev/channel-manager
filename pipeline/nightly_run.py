@@ -1034,6 +1034,13 @@ def _provider_quota_gate(state, env):
                 entry["warning"] = decision["warning"]
             if cap_stop or key_stop:
                 item["generation_status"] = decision["status"]
+                # Final jaanch: waiting_since stamp nahi hota tha,
+                # auto_resume samay anjaan maan kar kabhi resume
+                # nahi karta tha -- job hamesha atki rehti thi.
+                if not item.get("waiting_since"):
+                    import datetime as _dtw
+                    item["waiting_since"] = _dtw.datetime.now(
+                        _dtw.timezone.utc).isoformat()
                 item["generation_error"] = (
                     "free quota khatm/key nahi — "
                     f"{decision['status']} intezaar, paid route band"
@@ -1681,6 +1688,18 @@ def run(env=None, pack=None, client=None, runners=None,
         env = os.environ
     elif not isinstance(env, collections.abc.Mapping):
         env = {}
+    # Final jaanch: deadline ghadi run ke shuru se, pre-phase
+    # samet — generation se ginne par step-kill paar ho jata tha.
+    try:
+        if not _env_get(env, "GENERATION_DEADLINE_EPOCH"):
+            _dlm = float(_env_get(
+                env, "GENERATION_DEADLINE_MINUTES") or 0)
+            if _dlm > 0:
+                import time as _tm
+                env["GENERATION_DEADLINE_EPOCH"] = str(
+                    _tm.time() + _dlm * 60)
+    except Exception:
+        pass
     client = client or supabase_sync.SupabaseState(env=env)
     if pack is not None and not isinstance(pack, dict):
         pack = {}
@@ -2012,6 +2031,12 @@ def run(env=None, pack=None, client=None, runners=None,
     summary["generation_jobs"] = _scrub_recursive(jobs)
     summary["provider_usage"] = _record_provider_usage(
         state, jobs, env)
+    # Final jaanch: summary sirf aakhir mein likhti thi — step
+    # kill par saboot gayab. Generation ke baad ek baar likh do.
+    try:
+        _write(summary_path, summary)
+    except Exception:
+        pass
     _proof_env = str(_env_get(env, "GENERATION_PROOF_BUNDLE")
                      or "").strip().lower() in ("true", "1", "yes")
     _done_channels = {
@@ -2040,10 +2065,14 @@ def run(env=None, pack=None, client=None, runners=None,
             or (_proof_env and not {"snap", "editing", "ramtech"}
                 <= _done_channels))
     if _env_get(env, "ENSURE_REEL_JOB") == "true" and _need_second:
-        summary["test_reel_seed"] = ensure_reel_job(
-            state, env, force=True,
-            skip_ids=(_ran_ids | _quota_waiting_ids)
-            if _seeded_before else None)
+        try:
+            summary["test_reel_seed"] = ensure_reel_job(
+                state, env, force=True,
+                skip_ids=(_ran_ids | _quota_waiting_ids)
+                if _seeded_before else None)
+        except Exception as e:  # noqa: BLE001
+            summary["test_reel_seed"] = {
+                "seeded": False, "error": type(e).__name__}
         try:
             _proof_limit = 4 if (
                 str(_env_get(env, "GENERATION_PROOF_BUNDLE")

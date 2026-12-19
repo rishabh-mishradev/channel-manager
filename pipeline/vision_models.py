@@ -162,11 +162,16 @@ def active_vision_routes(env=None, preflight_results=None):
         exact = [route for route, provider, model in routes
                  if (provider, model) in alive_exact]
         if exact:
-            return exact
+            # Final jaanch: sirf ek route alive ho toh chain ek
+            # par sikud jaati thi, rescue gayab. Zinda pehle,
+            # baaki rescue peeche (negative cap 2, samay bandha).
+            return exact + [route for route, _p, _m in routes
+                            if route not in exact]
         by_provider = [route for route, provider, model in routes
                        if provider in alive]
         if by_provider:
-            return by_provider
+            return by_provider + [route for route, _p, _m in routes
+                                  if route not in by_provider]
         # Koi vision route alive sabit nahi — poori chain try
         # karo, gate fail-closed rahega (khaali chain = pakka fail).
         alive = set()

@@ -292,7 +292,7 @@ def effect_registry_snapshot(state=None):
 
 
 def posting_allowed(today=None, env=None, state=None):
-    """Final OK requires state.postingFinalOk is True (strict bool) or
+    """Final OK requires state.postingFinalOk is True (strict bool) AND
     env POSTING_ENABLED exactly 'true' (case/space tolerant). Hard
     floor: MANIFEST posting.not_before (2026-12-17); env POSTING_NOT_BEFORE
     can only push later, never earlier. Garbage today/env/state fails

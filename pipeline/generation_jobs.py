@@ -1848,7 +1848,12 @@ def _run_thumbnail(item, out_dir, env):
         if channel in ('snap', 'editing'):
             scene = item.get('image_prompt') or item.get('topic') or title
             try:
-                bg_path, route_or_err = _flux_bg(scene, out_dir, env)
+                import hashlib as _hl
+                _seed = int(_hl.sha256(str(
+                    item.get("id") or title).encode()).hexdigest()[:8],
+                    16) % 100000
+                bg_path, route_or_err = _flux_bg(
+                    scene, out_dir, env, seed=_seed)
             except Exception as e:
                 return _blocked(f"flux bg failed: {e}")
             if bg_path:
@@ -1959,7 +1964,8 @@ def _run_thumbnail(item, out_dir, env):
         'background_model': (
             gen_images.CF_PHOTO_MODEL
             if bg_route == 'cloudflare-flux'
-            else gen_images.AGNES_PHOTO_MODEL
+            else getattr(gen_images.agnes, "_provenance_model",
+                         gen_images.AGNES_PHOTO_MODEL)
             if bg_route == 'agnes-flux' else ''),
         # Teesri trial: bina asal photo snap/editing thumbnail
         # preview-only, Approval-ready kabhi nahi.
@@ -2053,7 +2059,9 @@ def make_prompt_thumbnail(prompt, out_dir, env=None, uploader=None):
     if out["note"]:
         out["note"] = redact_text(out["note"])
 
-    if result["generation_status"] == "done" and uploader and result.get("file"):
+    if result.get("preview_only") is True:
+        out["note"] += "; preview-only thumbnail — URL post par nahi lagega"
+    elif result["generation_status"] == "done" and uploader and result.get("file"):
         object_path = f"thumbnails/{channel}/{os.path.basename(result['file'])}"
         try:
             up = uploader(result["file"], object_path)
@@ -3232,14 +3240,15 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
             from media_probe import probe_media as _pm
             _qa = result.get("qa") if isinstance(
                 result.get("qa"), dict) else {}
+            # Final jaanch: agnes normalize 1080x1920 karta hai,
+            # gate 720x1280 maangta tha -- lane kabhi pass nahi.
             _w = _qa.get("width") if isinstance(
-                _qa.get("width"), int) and _qa["width"] > 0 else (
-                720 if kind == "agnes_video" else 1080)
+                _qa.get("width"), int) and _qa["width"] > 0 else 1080
             _h = _qa.get("height") if isinstance(
-                _qa.get("height"), int) and _qa["height"] > 0 else (
-                1280 if kind == "agnes_video" else 1920)
+                _qa.get("height"), int) and _qa["height"] > 0 else 1920
             _probe = _pm(fpath, width=_w, height=_h,
-                         min_duration=3 if kind == "reel" else 1)
+                         min_duration=3 if kind == "reel" else 1,
+                         allow_silent=(kind == "agnes_video"))
             result["probe"] = _probe
             if not isinstance(_probe, dict) or _probe.get("ok") is not True:
                 _gate_problems = list(
@@ -3764,7 +3773,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
         if not isinstance(reviews, list):
             return []
         out = []
-        for r in reviews[:24]:
+        for r in reviews[:64]:
             if not isinstance(r, dict):
                 continue
             out.append({k: r.get(k) for k in (
@@ -3887,10 +3896,12 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
     except Exception:
         song_cap = 1
 
+    _queue_error = ""
     try:
         queued = supabase_sync.find_queued_jobs(state)
-    except Exception:
+    except Exception as _qe:
         queued = []
+        _queue_error = f"find_queued_jobs fail: {type(_qe).__name__}"
     if not isinstance(queued, list):
         queued = []
 
@@ -3972,6 +3983,8 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
 
     seen = set()
     summary = []
+    if _queue_error:
+        summary.append(_row("", "", None, "blocked", _queue_error))
     _total_run = 0
     _ch_run = {}
     _songs_run = 0
@@ -3982,11 +3995,29 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
     import time as _time_mod
     _deadline_s = None
     try:
-        _dl_min = float(env.get("GENERATION_DEADLINE_MINUTES") or 0)
-        if _dl_min > 0:
-            _deadline_s = _time_mod.monotonic() + _dl_min * 60
+        # Final jaanch: doosra pass naya deadline clock shuru
+        # karta tha (step-kill se aage). Absolute epoch env se
+        # dono pass ek hi deadline baant-te hain.
+        _epoch = float(env.get("GENERATION_DEADLINE_EPOCH") or 0)
+        if _epoch > 0:
+            _deadline_s = _time_mod.monotonic() + max(
+                0.0, _epoch - _time_mod.time())
+        else:
+            _dl_min = float(
+                env.get("GENERATION_DEADLINE_MINUTES") or 0)
+            if _dl_min > 0:
+                _deadline_s = _time_mod.monotonic() + _dl_min * 60
+                try:
+                    env["GENERATION_DEADLINE_EPOCH"] = str(
+                        _time_mod.time() + _dl_min * 60)
+                except Exception:
+                    pass
     except Exception:
         _deadline_s = None
+    try:
+        _songs_run = int(env.get("_SONGS_RUN_CARRY") or 0)
+    except Exception:
+        _songs_run = 0
     try:
         _hard_cap = int(float(env.get(
             "GENERATION_HARD_CAP") or (total_limit + 2)))
@@ -4063,9 +4094,13 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 or kind in ("photo_post", "photo-post")
                 or is_song
                 or str(cid).startswith("test-reel-"))
+            _need_min = (45 if is_song else
+                         20 if kind == "agnes_video" else
+                         12 if kind in ("reel", "template") else 5)
             _deadline_hit = (
                 _deadline_s is not None
-                and _time_mod.monotonic() >= _deadline_s)
+                and _time_mod.monotonic() + _need_min * 60
+                >= _deadline_s)
             if (_deadline_hit
                 or _ran_total >= _hard_cap
                 or (not _reserved_seed
@@ -4265,6 +4300,10 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 _ch_run[ch] = _ch_run.get(ch, 0) + 1
             if is_song:
                 _songs_run += 1
+                try:
+                    env["_SONGS_RUN_CARRY"] = str(_songs_run)
+                except Exception:
+                    pass
 
             try:
                 result = run_job(run_item, job_dir, env=env,
@@ -4420,7 +4459,22 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                     try:
                         supabase_sync.apply_job_result(state, cid, result)
                     except Exception:
-                        pass
+                        # Final jaanch 19 Dec: apply fail par state
+                        # pehle apply ka "done/READY" hi reh jata
+                        # tha — novelty-rejected media jhootha
+                        # READY. Haath se band karo, fail-closed.
+                        for _cont in ("posts", "generation_jobs"):
+                            for _it in state.get(_cont) or []:
+                                if isinstance(_it, dict) and _it.get(
+                                        "id") in (cid, item.get(
+                                            "post_id")):
+                                    _it["generation_status"] = \
+                                        result["generation_status"]
+                                    _it["preview_only"] = True
+                                    _it.pop("approval_pending", None)
+                                    if _it.get("status") in (
+                                            "READY", "APPROVED"):
+                                        _it["status"] = "MAKING"
                     st = result["generation_status"]
                 else:
                     result["media_novelty"] = _mg

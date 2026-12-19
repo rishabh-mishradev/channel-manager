@@ -363,9 +363,12 @@ def ace_payload(lyrics_lines, bpm=None, duration=None, style=None,
         bpm = _strict_int(bpm, "bpm", 40, 240)
 
     if duration is None:
-        duration = env.get("ACE_DURATION", 60)
+        duration = env.get("ACE_DURATION")
         if duration is None:
-            duration = 60
+            # Final jaanch: 25+ line bhi 60s mein thunsi jaati
+            # thi -- shabd kate/tez, alignment fail. Line ke
+            # hisaab se duration, 60 se 300 ke beech.
+            duration = max(60, min(300, len(sung) * 4))
         else:
             duration = _strict_int(duration, "ACE_DURATION", 5, 300)
     else:
@@ -4148,7 +4151,7 @@ def produce_visual_reviews_detailed(bg_images, lines, kind, env=None,
         return None, f"kind {kind!r} par visual review nahi chalta"
     if not isinstance(bg_images, list) or not isinstance(lines, list) \
             or not bg_images or len(bg_images) != len(lines) \
-            or len(bg_images) > 24:
+            or len(bg_images) > 64:
         return None, "bg_images/lines count malformed hai"
     env = _env_dict(env)
     if env.get("REEL_FACTORY_NO_NET") == "1":
