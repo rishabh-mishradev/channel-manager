@@ -579,6 +579,44 @@ jobs:
                    or "WAITING_FOR_FREE_QUOTA" in str(
                        j.get("song_wait_status") or "")]
           if quota:
+              # Run #54 jad: gaana WAV bana QA PASS, par song job
+              # photo quota par WAITING tha -- copy sirf done
+              # branch me tha, ace-song artifact 356 bytes json
+              # bacha. Bana hua media quota haal me bhi copy karo;
+              # sirf WAV ho toh MP3 bana kar copy (WAV bloat band).
+              os.makedirs("ace-out", exist_ok=True)
+              _copied = []
+              for _src in glob.glob(os.path.join(
+                      "output", "generation", "**", "*.mp3"),
+                      recursive=True) + glob.glob(os.path.join(
+                      "output", "generation", "**", "*.mp4"),
+                      recursive=True):
+                  if os.path.isfile(_src) and os.path.getsize(_src) > 0:
+                      _dst = os.path.join(
+                          "ace-out", os.path.basename(_src))
+                      if not os.path.exists(_dst):
+                          shutil.copyfile(_src, _dst)
+                          _copied.append(os.path.basename(_src))
+              if not any(c.endswith(".mp3") for c in _copied):
+                  for _wav in glob.glob(os.path.join(
+                          "output", "generation", "**", "*.wav"),
+                          recursive=True):
+                      if os.path.isfile(_wav) and \
+                              os.path.getsize(_wav) > 0:
+                          _mp3 = os.path.join(
+                              "ace-out",
+                              os.path.splitext(
+                                  os.path.basename(_wav))[0] + ".mp3")
+                          _rc = os.system(
+                              "ffmpeg -y -v error -i "
+                              + repr(_wav)
+                              + " -codec:a libmp3lame -q:a 2 "
+                              + repr(_mp3))
+                          if _rc == 0 and os.path.isfile(_mp3) \
+                                  and os.path.getsize(_mp3) > 0:
+                              _copied.append(os.path.basename(_mp3))
+                          break
+              print("ace quota haal me copy:", _copied or "kuch nahi mila")
               print("::warning::ACE quota khatm — gaana is run mein nahi "
                     "ban sakta, asal wajah upar song job ki line mein hai. "
                     "Quota reset par agla run chalega.")

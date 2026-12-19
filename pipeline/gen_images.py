@@ -49,6 +49,44 @@ _last_cf_model = "flux-2-klein-4b"
 CF_PHOTO_MODEL = "flux-2-klein-4b"
 CF_FALLBACK_MODEL = "flux-1-schnell"
 _PHOTO_DAY_CALLS = []
+# 19 Dec run #54 jad: ek run poora din ka Cloudflare quota
+# (10,000 neurons) kha gaya, dusra run quota par mara.
+# FLUX.2 klein-4b = 26.05 neurons / 512x512 output tile.
+# 768x1344 = 6 tile (~156), 576x1024 = 4 tile (~104).
+# Per-run budget guard: ek run aadha din quota se zyada
+# nahi jalayega, taaki ek din me 2 proof run chal sakein.
+NEURONS_PER_TILE = 26.05
+_RUN_NEURONS_USED = [0.0]
+_CF_PROMPT_CACHE = {}
+
+
+def neuron_estimate(w, h):
+    tiles = (-(-int(w) // 512)) * (-(-int(h) // 512))
+    return tiles * NEURONS_PER_TILE
+
+
+def run_neuron_budget():
+    try:
+        return max(500, int(os.environ.get(
+            "PHOTO_RUN_NEURON_BUDGET", "4500")))
+    except Exception:
+        return 4500
+
+
+def run_neurons_used():
+    return _RUN_NEURONS_USED[0]
+
+
+def _neuron_budget_check(w, h):
+    est = neuron_estimate(w, h)
+    if _RUN_NEURONS_USED[0] + est > run_neuron_budget():
+        raise RuntimeError(
+            "cloudflare FLUX.2 quota budget: is run ka neuron "
+            f"budget {run_neuron_budget()} khatm "
+            f"(used ~{int(_RUN_NEURONS_USED[0])}, agli photo "
+            f"~{int(est)}) -- roz quota ka dusra hissa dusre "
+            "run ke liye bachaya, WAITING_FOR_FREE_QUOTA")
+    return est
 
 _INVISIBLE_REJECT = {
     0x200B, 0x200E, 0x200F,
@@ -554,10 +592,16 @@ def _crop_to_aspect(img, w, h):
         return img
 
 
-def cloudflare(prompt, w=768, h=1344, seed=42):
+def cloudflare(prompt, w=576, h=1024, seed=42):
     """Asal photo route: FLUX.2 klein-4b; no older-model fallback."""
     global _last_cf_model
     prompt = _validate_common(prompt, w, h, seed)
+    # Exact scene repeat is run me dobara quota nahi jalayega.
+    _cache_key = (prompt, w, h)
+    if _cache_key in _CF_PROMPT_CACHE:
+        _last_cf_model = CF_PHOTO_MODEL
+        return _CF_PROMPT_CACHE[_cache_key]
+    _est = _neuron_budget_check(w, h)
     acc = (os.environ.get("CLOUDFLARE_ACCOUNT_ID") or os.environ.get("CF_ACCOUNT_ID") or "").strip()
     tok = (os.environ.get("CLOUDFLARE_API_TOKEN") or os.environ.get("CF_API_TOKEN") or "").strip()
     if not acc or not tok:
@@ -592,6 +636,8 @@ def cloudflare(prompt, w=768, h=1344, seed=42):
         _check_geometry(img, w, h)
         _check_real_photo_image(img, prompt)
         _last_cf_model = CF_PHOTO_MODEL
+        _RUN_NEURONS_USED[0] += _est
+        _CF_PROMPT_CACHE[_cache_key] = img
         return img
     except Exception as primary_exc:
         _primary_detail = _cf_err_detail(primary_exc)
@@ -628,6 +674,7 @@ def cloudflare(prompt, w=768, h=1344, seed=42):
             _check_geometry(img2, w, h)
             _check_real_photo_image(img2, prompt)
             _last_cf_model = CF_FALLBACK_MODEL
+            _RUN_NEURONS_USED[0] += _est
             return img2
         except Exception as fb_exc:
             _last_cf_model = CF_PHOTO_MODEL
@@ -733,13 +780,15 @@ PHOTO_QUALITY_ROUTES = {"cloudflare"}
 
 def photo_day_cap():
     try:
-        return max(1, int(os.environ.get("PHOTO_DAY_CAP", "90")))
+        return max(1, int(os.environ.get("PHOTO_DAY_CAP", "36")))
     except Exception:
-        return 90
+        return 36
 
 
 def reset_photo_day_count():
     _PHOTO_DAY_CALLS.clear()
+    _RUN_NEURONS_USED[0] = 0.0
+    _CF_PROMPT_CACHE.clear()
     return 0
 
 
@@ -770,7 +819,7 @@ _KNOWN_ROUTE_FNS = {
 }
 
 _ROUTE_DEFAULTS = {
-    "cloudflare": (768, 1344),
+    "cloudflare": (576, 1024),
     "pollinations": (768, 1344),
     "ovh-sdxl": (1024, 1536),
 }

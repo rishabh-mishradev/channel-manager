@@ -1050,8 +1050,8 @@ def _run_image(item, out_dir, env):
         return val
 
     try:
-        width = validate_dim(item.get("width"), 768, "width")
-        height = validate_dim(item.get("height"), 1344, "height")
+        width = validate_dim(item.get("width"), 576, "width")
+        height = validate_dim(item.get("height"), 1024, "height")
     except ValueError as e:
         return _blocked(str(e))
 
@@ -1712,7 +1712,7 @@ def _flux_bg(prompt, out_dir, env, seed=42):
             if name == "cloudflare":
                 gen_images._last_cf_model = ""
             data = fn(gen_images.scene_prompt(prompt),
-                      w=1280, h=720, seed=seed)
+                      w=1024, h=576, seed=seed)
             if name == "cloudflare" and \
                     gen_images._last_cf_model != gen_images.CF_PHOTO_MODEL:
                 raise RuntimeError("Cloudflare FLUX.2 model proof missing")
