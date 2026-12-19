@@ -1253,6 +1253,26 @@ class SupabaseState:
             size = os.path.getsize(local_path)
         except OSError:
             return {"error": "cannot stat local file"}
+        _bucket_max = _MAX_FILE_BYTES
+        try:
+            _env_max = int(str(self.env.get(
+                "SUPABASE_MEDIA_MAX_BYTES") or "").strip())
+            if _env_max > 0:
+                _bucket_max = _env_max
+        except (TypeError, ValueError):
+            _bucket_max = 50 * 1024 * 1024
+        else:
+            if not str(self.env.get(
+                    "SUPABASE_MEDIA_MAX_BYTES") or "").strip():
+                # Supabase free bucket per-file limit 50MB hai;
+                # isse badi file upload HTTP par atkti thi aur
+                # wajah generic aati thi (run #53 song long).
+                _bucket_max = 50 * 1024 * 1024
+        if size > _bucket_max:
+            return {"error": (
+                f"file {size / 1048576:.1f}MB bucket limit "
+                f"{_bucket_max / 1048576:.0f}MB se badi hai -- "
+                "encode bitrate cap jaancho, upload nahi hoga")}
         if size > _MAX_FILE_BYTES:
             return {"error": "file too large"}
         with open(local_path, "rb") as f:

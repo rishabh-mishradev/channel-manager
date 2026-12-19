@@ -2228,6 +2228,7 @@ def _run_reel(item, out_dir, env):
                 _blk["vocal_attempts"] = _att
                 _blk["song_improvement"] = _imp
                 _blk["file"] = audio_path
+                _blk["audio_file"] = audio_path
                 _blk["artifact"] = os.path.basename(audio_path)
                 _blk["vocal_report"] = _voc.get("vocal_report")
                 _blk["alignment"] = _voc.get("alignment")
@@ -2241,6 +2242,7 @@ def _run_reel(item, out_dir, env):
             wait["vocal_attempts"] = _att
             wait["song_improvement"] = _imp
             wait["file"] = audio_path
+            wait["audio_file"] = audio_path
             wait["artifact"] = os.path.basename(audio_path)
             wait["vocal_verified"] = job["vocal_verified"]
             wait["lyric_alignment_verified"] = \
@@ -2374,6 +2376,7 @@ def _run_reel(item, out_dir, env):
                     out["artifact"] = os.path.basename(tf)
             if isinstance(_mp3_early, dict) and not _mp3_early.get("error"):
                 outs = dict(outs); outs["mp3"] = _mp3_early
+            out["audio_file"] = audio_path
             out["song_outputs"] = outs
             return _with_snap_plan(out, job)
 
@@ -2442,6 +2445,7 @@ def _run_reel(item, out_dir, env):
                              + _safe_join(_pkg_reasons), env)
             out["file"] = teaser["file"]
             out["artifact"] = os.path.basename(teaser["file"])
+            out["audio_file"] = audio_path
             out["song_outputs"] = outs
             return _with_snap_plan(out, job)
 
@@ -2453,6 +2457,7 @@ def _run_reel(item, out_dir, env):
                 + str((_mp3 or {}).get("error") or "unknown"), env)
             out["file"] = teaser["file"]
             out["artifact"] = os.path.basename(teaser["file"])
+            out["audio_file"] = audio_path
             out["song_outputs"] = outs
             return _with_snap_plan(out, job)
         outs = dict(outs)
@@ -2539,6 +2544,9 @@ def _run_reel(item, out_dir, env):
             render_errors.append(
                 f"attempt {attempt} render returned non-dict")
             continue
+        _any_file = meta.get("file")
+        if isinstance(_any_file, str) and _any_file:
+            preview_file = _any_file
         if meta.get("status") != "preview-ready":
             reasons = []
             q = meta.get("quality")
@@ -2830,11 +2838,23 @@ def _preview_upload(result, item, kind, out_dir, env, uploader):
     upload hoga (MP3 derivative samet), preview_only nishan ke
     saath; READY/approval_pending nahi banega — gate kamzor nahi,
     sirf owner review ke liye player zinda hoga."""
-    if not callable(uploader) or not isinstance(result, dict):
+    if not isinstance(result, dict):
+        return result
+    if not callable(uploader):
+        result["preview_upload_error"] = "uploader callable nahi hai"
         return result
     fpath = result.get("file")
     if not isinstance(fpath, str) or not os.path.isfile(fpath) \
             or os.path.getsize(fpath) == 0:
+        # Run #53: preview media nahi bani aur wajah kahin nahi thi
+        # -- chup-chaap return hi jad thi. Ab saaf wajah lagegi.
+        result["preview_upload_error"] = (
+            "preview file missing/khaali hai: "
+            + str(fpath or "-")[:200])
+        result["generation_error"] = (
+            str(result.get("generation_error") or "")
+            + " | preview media nahi bani: "
+            + result["preview_upload_error"])[:1600]
         return result
     _raw_id = str(item.get("id") or "job")
     _seg = (_raw_id if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", _raw_id)
@@ -2898,9 +2918,14 @@ def _preview_upload(result, item, kind, out_dir, env, uploader):
         pass
     # Audio master WAV hai toh MP3 derivative bhi upload — Approval
     # player MP3 bajaye, WAV bada/adhura na atke.
-    if ext == ".wav":
+    _audio_master = fpath if ext == ".wav" else result.get("audio_file")
+    _mp3_out = (result.get("song_outputs") or {}).get("mp3") \
+        if isinstance(result.get("song_outputs"), dict) else None
+    if isinstance(_audio_master, str) and os.path.isfile(_audio_master) \
+            and not (isinstance(_mp3_out, dict)
+                     and _mp3_out.get("media_url")):
         _mp3 = _make_mp3_derivative(
-            fpath, out_dir, str(item.get("id") or _seg))
+            _audio_master, out_dir, str(item.get("id") or _seg))
         if isinstance(_mp3, dict) and not _mp3.get("error"):
             _mup = _up(_mp3["file"])
             if not _mup.get("error"):
@@ -3261,6 +3286,19 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
                                 f"{safe_err} — agla nightly retry karega")
                 _outs[_key] = _o
 
+    if (result.get("generation_status") == "rendered"
+            and callable(uploader)):
+        # Run #53: MP4 bana, upload atka, Approval card bina preview
+        # media ke reh gaya. Preview upload doosra mauka hai --
+        # transient fail par media card tak pahunchega, package
+        # pura sabit ho tabhi done hoga, gate kamzor nahi.
+        result = _preview_upload(result, item, kind, out_dir, env,
+                                 uploader)
+        if result.get("media_url") and _package_ready(result, item):
+            result["generation_status"] = "done"
+            result["upload_status"] = "uploaded"
+            result.pop("preview_only", None)
+            result["generation_error"] = ""
     # Exact SHA/bytes + durable Approval-pending record (15 Dec):
     # READY/Approval ka saboot yahi hai — file badli toh SHA badlega,
     # purana approval apne aap bekaar. Rights asal source se, andaza nahi.
@@ -3579,7 +3617,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
              package_ready=None, remote_verified=None,
              approval_pending=None, preview_only=None,
              ready_blocked_wajah="", photo_proof=None,
-             visual_reviews=None):
+             visual_reviews=None, preview_upload_error=""):
         if song_outputs is None:
             song_outputs = {}
         if lifecycle is None:
@@ -3623,6 +3661,8 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             "approval_pending": bool(approval_pending),
             "preview_only": bool(preview_only),
             "ready_blocked_wajah": _redact(ready_blocked_wajah or ""),
+            "preview_upload_error": _redact(
+                preview_upload_error or ""),
         }
 
     try:
@@ -4440,7 +4480,9 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                     "ready_blocked_wajah") or "",
                 photo_proof=_photo_proof_summary(
                     result.get("photo_manifest")),
-                visual_reviews=result.get("visual_reviews")))
+                visual_reviews=result.get("visual_reviews"),
+                preview_upload_error=result.get(
+                    "preview_upload_error") or ""))
         except Exception as _outer_e:
             summary.append(_row("", "", None, "blocked",
                                 f"queue orchestrator entry fail: {_outer_e}"))

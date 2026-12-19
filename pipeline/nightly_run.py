@@ -1458,7 +1458,20 @@ def gate_verdict(summary, event="schedule"):
                         _cand.get("generation_status") or "?")
                         + ": " + str(
                             _cand.get("ready_blocked_wajah")
-                            or _cand.get("error") or "")[:300] + "]")
+                            or _cand.get("error") or "")[:300]
+                        + " | approval_pending="
+                        + str(_cand.get("approval_pending"))
+                        + " package_ready="
+                        + str(_cand.get("package_ready"))
+                        + " remote_verified="
+                        + str(_cand.get("remote_verified"))
+                        + " media_url="
+                        + ("hai" if str(_cand.get("media_url")
+                                         or "").startswith("https://")
+                           else "nahi")
+                        + " preview_error="
+                        + str(_cand.get("preview_upload_error")
+                              or "-")[:200] + "]")
                 missing.append(channel
                                + " short not reviewable in Approval"
                                + _why)
@@ -1496,13 +1509,28 @@ def gate_verdict(summary, event="schedule"):
                           None)
             _swhy = ""
             if isinstance(_scand, dict):
+                _so = _scand.get("song_outputs")
+                _so_haal = ",".join(
+                    f"{_k}:"
+                    + (str((_so.get(_k) or {}).get("upload_status")
+                           or "-")
+                       if isinstance(_so, dict) else "-")
+                    for _k in ("teaser", "long", "mp3"))
                 _swhy = (" [" + str(
                     _scand.get("generation_status") or "?")
                     + ": " + str(
                         _scand.get("ready_blocked_wajah")
                         or _scand.get("error")
                         or _scand.get("generation_error")
-                        or "")[:300] + "]")
+                        or "")[:300]
+                    + " | approval_pending="
+                    + str(_scand.get("approval_pending"))
+                    + " package_ready="
+                    + str(_scand.get("package_ready"))
+                    + " outputs=" + _so_haal
+                    + " preview_error="
+                    + str(_scand.get("preview_upload_error")
+                          or "-")[:200] + "]")
             missing.append(
                 "song video package not reviewable in Approval"
                 + _swhy)

@@ -537,9 +537,31 @@ jobs:
               os.makedirs("ace-out", exist_ok=True)
               copied = []
               for j in done:
-                  art = os.path.basename(str(j.get("artifact") or ""))
-                  if art.lower().endswith(
-                          (".mp3", ".wav", ".flac", ".ogg", ".m4a")):
+                  # Run #53 jad: song primary artifact teaser MP4 hai,
+                  # purani audio-ext shart par WAV/MP3/long copy hi
+                  # nahi hota tha aur upload pattern mein .wav tha
+                  # hi nahi -- ace-song sirf 356 bytes json bacha.
+                  # Ab primary + song_outputs (teaser/long/mp3) +
+                  # job-dir ke WAV/MP3 master sab copy honge.
+                  names = [os.path.basename(str(j.get("artifact") or ""))]
+                  _so = j.get("song_outputs")
+                  if isinstance(_so, dict):
+                      for _o in _so.values():
+                          if isinstance(_o, dict) and _o.get("artifact"):
+                              names.append(os.path.basename(
+                                  str(_o["artifact"])))
+                  _jid = str(j.get("id") or "")
+                  if _jid and "/" not in _jid and "\\" not in _jid:
+                      for _pat in ("*.wav", "*.mp3", "*.flac",
+                                   "*.ogg", "*.m4a"):
+                          for _src in glob.glob(os.path.join(
+                                  "output", "generation", _jid, _pat)):
+                              names.append(os.path.basename(_src))
+                  for art in dict.fromkeys(n for n in names if n):
+                      if not art.lower().endswith(
+                              (".mp4", ".mp3", ".wav", ".flac",
+                               ".ogg", ".m4a")):
+                          continue
                       for src in glob.glob(
                               os.path.join("output", "generation", "**", art),
                               recursive=True):
@@ -645,6 +667,10 @@ jobs:
           path: |
             ace-out/**/*.mp4
             ace-out/**/*.mp3
+            ace-out/**/*.wav
+            ace-out/**/*.flac
+            ace-out/**/*.ogg
+            ace-out/**/*.m4a
             ace-out/**/*.json
           if-no-files-found: ignore
           retention-days: 7
