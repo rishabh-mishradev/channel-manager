@@ -538,11 +538,11 @@ jobs:
               copied = []
               for j in done:
                   # Run #53 jad: song primary artifact teaser MP4 hai,
-                  # purani audio-ext shart par WAV/MP3/long copy hi
-                  # nahi hota tha aur upload pattern mein .wav tha
-                  # hi nahi -- ace-song sirf 356 bytes json bacha.
+                  # purani audio-ext shart par MP3/long copy hi nahi
+                  # hota tha -- ace-song sirf 356 bytes json bacha.
                   # Ab primary + song_outputs (teaser/long/mp3) +
-                  # job-dir ke WAV/MP3 master sab copy honge.
+                  # job-dir ka MP3 copy hoga. WAV artifact band hai
+                  # (17 Dec bloat faisla), saboot MP4+MP3+JSON.
                   names = [os.path.basename(str(j.get("artifact") or ""))]
                   _so = j.get("song_outputs")
                   if isinstance(_so, dict):
@@ -552,15 +552,13 @@ jobs:
                                   str(_o["artifact"])))
                   _jid = str(j.get("id") or "")
                   if _jid and "/" not in _jid and "\\" not in _jid:
-                      for _pat in ("*.wav", "*.mp3", "*.flac",
-                                   "*.ogg", "*.m4a"):
+                      for _pat in ("*.mp3",):
                           for _src in glob.glob(os.path.join(
                                   "output", "generation", _jid, _pat)):
                               names.append(os.path.basename(_src))
                   for art in dict.fromkeys(n for n in names if n):
                       if not art.lower().endswith(
-                              (".mp4", ".mp3", ".wav", ".flac",
-                               ".ogg", ".m4a")):
+                              (".mp4", ".mp3")):
                           continue
                       for src in glob.glob(
                               os.path.join("output", "generation", "**", art),
@@ -667,10 +665,6 @@ jobs:
           path: |
             ace-out/**/*.mp4
             ace-out/**/*.mp3
-            ace-out/**/*.wav
-            ace-out/**/*.flac
-            ace-out/**/*.ogg
-            ace-out/**/*.m4a
             ace-out/**/*.json
           if-no-files-found: ignore
           retention-days: 7

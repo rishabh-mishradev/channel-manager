@@ -30,12 +30,14 @@ def _read(rel):
 
 def test_ace_artifact_wav_pattern_aur_copy():
     yml = _read(".github/workflows/nightly.yml")
-    assert "ace-out/**/*.wav" in yml
     assert "ace-out/**/*.mp3" in yml
-    # copy logic song_outputs + job-dir WAV master dono uthaye
+    assert "ace-out/**/*.mp4" in yml
+    # 17 Dec bloat faisla: WAV artifact band, saboot MP4+MP3+JSON
+    assert "ace-out/**/*.wav" not in yml
+    # copy logic song_outputs + job-dir MP3 dono uthaye
     assert 'j.get("song_outputs")' in yml
-    assert '"*.wav"' in yml
-    assert '".mp4", ".mp3", ".wav"' in yml
+    assert '"*.mp3"' in yml
+    assert '".mp4", ".mp3"' in yml
 
 
 def test_final_encode_bitrate_cap():
