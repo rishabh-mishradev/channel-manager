@@ -43,7 +43,7 @@ on:
         options: ["kaggle"]
 # Ek samay par ek hi run — do run saath chale toh quota dugna jalta hai.
 concurrency:
-  group: ace-song
+  group: nightly-channel-loop  # Kaggle kernel race band (teesri trial)
   cancel-in-progress: false
 permissions:
   contents: read

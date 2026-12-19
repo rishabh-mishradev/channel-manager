@@ -178,7 +178,7 @@ def submit_with_fallback(payload, out_dir, order=None, env=None):
     job = {"route": "hf-spaces-fallback", "payload": payload,
            "status": "dry-run", "attempts": []}
     token = env.get("HF_TOKEN")
-    anonymous = env.get("ACE_ANONYMOUS") == "true"
+    anonymous = str(env.get("ACE_ANONYMOUS") or "").strip().lower() == "true"
     # Per-Space timeout alag bandh sakte hain (nightly budget): bina
     # iske har Space ACE_TIMEOUT tak rukta tha — 3 Space x 1200s =
     # step timeout se kahin zyada, beech mein kill, wajah masked.

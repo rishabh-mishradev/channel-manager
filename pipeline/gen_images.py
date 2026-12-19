@@ -675,6 +675,28 @@ AGNES_PHOTO_MODEL = os.environ.get(
 # Rishabh 19 Dec: quality ke liye Agnes photo raftaar
 # 1 minute mein 10 photo = har call ke beech 6s antar.
 _AGNES_LAST_CALL = [0.0]
+# Teesri trial 19 Dec: cap-120 sirf ledger kagaz par tha, asal
+# call wali jagah koi rok nahi thi (mock: 130 call bina stop).
+# In-process ginati + cap yahi bandho; har asal call (2.5/2.1
+# dono) ginegi, cap par WAITING wajah ke saath rukegi.
+_AGNES_CALLS = [0]
+
+
+def agnes_daily_cap():
+    try:
+        return max(1, int(os.environ.get(
+            "AGNES_PHOTO_DAILY_CAP", "120")))
+    except Exception:
+        return 120
+
+
+def _agnes_cap_check():
+    if _AGNES_CALLS[0] >= agnes_daily_cap():
+        raise RuntimeError(
+            f"agnes quota cap {agnes_daily_cap()}/din khatm "
+            f"(is process mein {_AGNES_CALLS[0]} call) -- "
+            "WAITING_FOR_FREE_QUOTA")
+    _AGNES_CALLS[0] += 1
 
 
 def _agnes_throttle():
@@ -707,6 +729,7 @@ def agnes(prompt, w=736, h=1312, seed=42):
     # Agnes 2.5: 9:16 = 736x1312 @1K (research 19 Dec).
     size = "736x1312" if h >= w else "1312x736"
     _used_model = AGNES_PHOTO_MODEL
+    _agnes_cap_check()
     try:
         _agnes_throttle()
         data = _post(
@@ -724,6 +747,7 @@ def agnes(prompt, w=736, h=1312, seed=42):
         # 2.5/size na chale toh 2.1 pakka size par ek koshish.
         size = "768x1024" if h >= w else "1024x768"
         _used_model = "agnes-image-2.1-flash"
+        _agnes_cap_check()
         _agnes_throttle()
         data = _post(
             "https://apihub.agnes-ai.com/v1/images/generations",
@@ -1047,6 +1071,11 @@ def generate(prompt, out_path, seed=42):
                 _msg = str(exc).lower()
                 if "neuron" in _msg or "quota" in _msg:
                     _dead_route_ttls[name] = 6 * 3600
+                elif name == "agnes" and "429" in _msg:
+                    # Agnes 429 per-minute raftaar hai, roz quota
+                    # nahi -- 300s dead se saari reel fail hoti thi
+                    # (teesri trial mock). 65s cooldown kaafi hai.
+                    _dead_route_ttls[name] = 65
             continue
 
         for bak in backups.values():

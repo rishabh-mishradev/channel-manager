@@ -706,7 +706,16 @@ function mediaUrlExpired(u){
    const n=Number(v); if(Number.isFinite(n)&&n>0)
     return (n>1e12?n:n*1000)<=Date.now();
    const d=Date.parse(v); if(Number.isFinite(d)) return d<=Date.now();
-  } }catch{}
+  }
+  /* Teesri trial: Supabase signed URL expiry JWT token ke
+     andar hoti hai, query exp mein nahi -- parse karo. */
+  const tok=q.get("token");
+  if(tok){ const parts=tok.split(".");
+   if(parts.length===3){ try{
+    const payload=JSON.parse(atob(parts[1].replace(/-/g,"+").replace(/_/g,"/")));
+    if(Number.isFinite(payload.exp)) return payload.exp*1000<=Date.now();
+   }catch{} } }
+ }catch{}
  return false; }
 function notePlayerPlayed(id){ const p=(db.posts||[]).find(x=>x.id===id); if(!p)return;
  const fp=approvalFingerprint(p); if(fp)_playerPlayed.set(p.id,fp); }
@@ -1033,7 +1042,7 @@ function backendStatusCard(){
   return `<div class="meta">• ${esc(j.title||j.id)} (${esc(j.generation_kind||"reel")}) — <b>${esc(lc(j)||"—")}</b>${when?" • "+esc(String(when).slice(0,16).replace("T"," ")):""}${j.generation_error?" — "+esc(j.generation_error):""}${j.media_url?` — <a href="${esc(safeMediaUrl(j.media_url))}" target="_blank" rel="noopener">media kholo</a>`:""}${j.generation_artifact?" — artifact: "+esc(j.generation_artifact):""}${["WaitingFreeGPU","WaitingFreeQuota"].includes(lc(j))?` <button class="btn small" type="button" data-action="resumeWaitingJob" data-id="${esc(j.id)}">Resume karo</button>`:""}</div>`; }).join("");
  return `<div class="card"><h3>Backend pipeline status</h3>
  <p class="meta">Generation lifecycle: <b>${n("Queued")} Queued</b> • <b>${n("Running")} Running</b> • <b>${n("Rendered")} Rendered</b> • <b>${n("Uploaded")} Uploaded</b> • <b>${readyPosts} Ready</b> (Approval player) • ${n("Blocked")} Blocked. Har post par <b>Reel / Gaana / Thumbnail banao</b> dabao — asal job queue (generation_jobs) mein jayega, sync se Supabase, nightly/backend (GitHub Actions) banayega. Browser khud generation nahi karta, isliye Queued matlab abhi bana nahi hai.</p>${jobLines}
- <p class="meta">Posting taala: <b>17 Dec 2026 IST se pehle band</b> — approve se post nahi hota, POSTED sirf backend posted_url par. Final OK: <b>${db.postingFinalOk===true?"ON — dusra taala workflow POSTING_ENABLED bhi khulne par hi post hoga":"OFF"}</b></p>
+ <p class="meta">Posting do taale: <b>app Final OK ${db.postingFinalOk===true?"ON":"OFF"}</b> + <b>workflow POSTING_ENABLED</b> — dono khule tabhi post hoga, approve se akela post nahi hota, POSTED sirf backend posted_url par.</p>
  <div class="actions"><button class="btn small" type="button" data-action="togglePostingFinalOk">${db.postingFinalOk===true?"Final OK band karo":"Final OK do (17 Dec ke baad posting)"}</button></div>
  <div class="actions"><button class="btn small" type="button" data-action="sync">Sync karo</button>
  <a class="btn ghost small" target="_blank" rel="noopener" href="https://github.com/rishabh-mishradev/channel-manager/actions/workflows/nightly.yml">GitHub par abhi chalao (Run workflow)</a></div>
@@ -1052,9 +1061,9 @@ function togglePostingFinalOk(){
  if(on){ let istToday=""; try{ istToday=new Intl.DateTimeFormat("en-CA",
    {timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date()); }catch{}
   if(!istToday||istToday<"2026-12-17"){ toast("Final OK abhi nahi — posting 17 Dec 2026 IST se pehle band hai"); return; } }
- if(on && !confirm("Final OK dein? 17 Dec 2026 IST ke baad approved post khud post honge.")) return;
+ if(on && !confirm("Final OK dein? Ye pehla taala hai — dusra taala workflow POSTING_ENABLED bhi khulne par hi approved post post honge.")) return;
  db.postingFinalOk=on; save(); renderAll();
- toast(on?"Final OK ON — 17 Dec ke baad posting chalu":"Final OK OFF — posting band");
+ toast(on?"Final OK ON — dusra taala POSTING_ENABLED khulne par hi posting hogi":"Final OK OFF — posting band");
 }
 /* Waiting job explicit resume — owner dabaye tabhi queue, khud nahi.
    Dobara dabana no-op, duplicate job nahi. */
@@ -3727,9 +3736,9 @@ function destructiveGuard(t){
 /* Asal text route dynamic_prompt_engine._llm wala hi hai. ACE-Step sirf
  gaana generation hai, text ka fallback bilkul nahi. */
 const AI_ROUTER_CHAIN=[
- {name:"NVIDIA Nemotron",role:"backup dimaag, powerful free (Nemotron 120B)",where:"Worker secret / GitHub Secrets"},
+ {name:"Gemini",role:"pehla dimaag (3.5 Flash-Lite)",where:"Worker secret / GitHub Secrets"},
  {name:"Groq",role:"dusra, sabse tez (gpt-oss-120b)",where:"Worker secret / GitHub Secrets"},
- {name:"Gemini",role:"teesra, gehri Hindi/planning ke liye bachakar (3.5 Flash-Lite)",where:"Worker secret / GitHub Secrets"},
+ {name:"NVIDIA Nemotron",role:"teesra backup dimaag, powerful free (Nemotron 120B)",where:"Worker secret / GitHub Secrets"},
  {name:"ACE-Step 1.5 Turbo",role:"sirf gaana generation — lyrics se gaya gaana, Hindi (text fallback nahi)",where:"HF token GitHub Secrets mein, ace-song workflow"},
 ];
 const AI_QUEUE_KEY="mgmtAIQueue";

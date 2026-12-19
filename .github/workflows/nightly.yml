@@ -250,6 +250,9 @@ jobs:
           # Har nightly prompt ka thumbnail: Snap FLUX bg + Pillow
           # text, RamTech/FrameWala brand-rang (AI bg wahan BAN).
           THUMBNAIL_NIGHTLY: "true"
+          # Teesri trial: 75min step kill se pehle generation
+          # deadline par rukhe, summary/state bache.
+          GENERATION_DEADLINE_MINUTES: "65"
           # Generation-first (16 Dec): weekly quota asal mein seed ho —
           # Snap 3 shayari+4 comedy+1 song_master, FrameWala 6,
           # RamTech 6 (weekly_queue._WEEKLY_TARGETS). Flag bina ye

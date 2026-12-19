@@ -631,7 +631,7 @@ def ace_submit(payload, out_dir, env=None):
     job = {"route": "hf-space ACE-Music/Ace-Step-v1.5 /generation_wrapper",
            "payload": payload, "status": "dry-run"}
     token = env.get("HF_TOKEN")
-    anonymous = env.get("ACE_ANONYMOUS") == "true"
+    anonymous = str(env.get("ACE_ANONYMOUS") or "").strip().lower() == "true"
     if env.get("ACE_ENABLED") == "true" and (token or anonymous):
         job["auth"] = "hf-token" if token else "anonymous"
         try:
@@ -4089,6 +4089,16 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
                     dead_routes.update(("gemini", "gemini-lite"))
             elif "env mein nahi" in wajah:
                 dead_routes.add(route)
+            elif any(f"HTTP {c}" in wajah
+                     for c in (500, 502, 503, 504)) \
+                    or "network fail" in wajah \
+                    or "parse" in wajah.lower():
+                # Teesri trial: timeout/5xx/parse par route dead
+                # nahi hota tha, cap 4 pehle 4 route kha jata tha
+                # aur rescue (OpenRouter/CF) kabhi milta hi nahi
+                # tha -- bilkul wahi din jab rescue chahiye.
+                # Is job ke liye cooldown, agli line rescue degi.
+                dead_routes.add(route)
     if first_negative is not None:
         return first_negative, ""
     return None, "; ".join(wajahs)
@@ -5040,11 +5050,16 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
 
         created_outside.append(mp4)
         try:
+            # Teesri trial: lambi reel/long 5M par 50MiB seema
+            # paar; duration hisaab se maxrate (44MiB lakshya).
+            _mr = min(5_000_000, max(800_000, int(
+                44 * 1024 * 1024 * 8 / max(total, 1)) - 192_000))
             subprocess.run(["ffmpeg", "-y", "-v", "error", *inputs, "-i", wav,
                             "-filter_complex", filter_complex,
                             "-map", "[vout]", "-map", f"{len(segments)}:a",
-                            "-c:v", "libx264", "-crf", "19", "-maxrate", "5M",
-                            "-bufsize", "10M", "-preset", "medium",
+                            "-c:v", "libx264", "-crf", "19",
+                            "-maxrate", str(_mr),
+                            "-bufsize", str(_mr * 2), "-preset", "medium",
                             "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
                             "-af", af,
                             "-t", f"{total:.2f}", "-movflags", "+faststart", mp4],

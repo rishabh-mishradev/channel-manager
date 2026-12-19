@@ -1291,7 +1291,16 @@ def _record_provider_usage(state, jobs, env):
                 and canonical_kind:
             counts = {_pq.KIND_LEDGER_ROUTES[canonical_kind][0]: 1}
         for route, amount in sorted(counts.items()):
-            dedupe = f"{job_id}:{route}"
+            # Teesri trial: dedupe job:route roz ka tha, same
+            # job ki retry call ledger mein kabhi ginti hi nahi
+            # thi, cap 4 lagta hi nahi tha. Run-id + retry se
+            # har asal run ginega, ek run ke do pass nahi.
+            _run_id = str((env or {}).get("GITHUB_RUN_ID")
+                          or "local")
+            _rc = job.get("retry_count")
+            _rc = _rc if isinstance(_rc, int) \
+                and not isinstance(_rc, bool) else 0
+            dedupe = f"{job_id}:{route}:{_run_id}:r{_rc}"
             if dedupe in seen:
                 continue
             seen.add(dedupe)

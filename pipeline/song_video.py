@@ -1017,11 +1017,17 @@ def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
             # seek, video inputs par asar nahi.
             audio_input = ((["-ss", f"{offset_sec:.3f}", "-i", audio_path]
                             if offset_sec > 0 else ["-i", audio_path]))
+            # Teesri trial: 81s+ long 5M par 50MiB bucket seema
+            # paar kar jata tha, upload fail, poora gaana dobara.
+            # Duration ke hisaab se maxrate ghatao (44MiB lakshya).
+            _mr = min(5_000_000, max(800_000, int(
+                44 * 1024 * 1024 * 8 / max(total, 1)) - 192_000))
             cmd2 = ["ffmpeg", "-y", "-v", "error", *inputs, *audio_input,
                     "-filter_complex", filt,
                     "-map", "[vout]", "-map", f"{len(seg_files)}:a",
-                    "-c:v", "libx264", "-crf", "19", "-maxrate", "5M",
-                    "-bufsize", "10M", "-preset", "superfast",
+                    "-c:v", "libx264", "-crf", "19",
+                    "-maxrate", str(_mr),
+                    "-bufsize", str(_mr * 2), "-preset", "superfast",
                     "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
                     "-af", af, "-t", f"{total:.2f}",
                     "-map_metadata", "-1", "-r", "24",

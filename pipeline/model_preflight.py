@@ -656,6 +656,21 @@ def run(env=None):
             "wajah": "key nahi — Zhipu vision backup band, "
                      "Gemini/NVIDIA chalenge"})
 
+    # Teesri trial: Agnes photo/video model preflight mein tha
+    # hi nahi -- mara model pehli asal photo par pata chalta tha.
+    _agnes_wanted = ["agnes-image-2.5-flash",
+                     "agnes-image-2.1-flash", "agnes-video-v2.0"]
+    if key("AGNES_API_KEY"):
+        results += _check(
+            "agnes", _agnes_wanted,
+            "https://apihub.agnes-ai.com/v1/models",
+            {"Authorization": "Bearer " + key("AGNES_API_KEY")})
+    else:
+        results += [{"provider": "agnes", "model": w,
+                     "status": "unverified",
+                     "wajah": "AGNES_API_KEY nahi -- photo backup band"}
+                    for w in _agnes_wanted]
+
     # Muse 18 Dec: live-call proof follows Gemini -> Zhipu -> Cloudflare
     # -> NVIDIA. Models-list success is not route proof.
     live_models = (

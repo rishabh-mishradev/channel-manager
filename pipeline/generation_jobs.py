@@ -1098,7 +1098,10 @@ def _run_image(item, out_dir, env):
                 _seed = int(_hl2.sha256(
                     _seed_src.encode()).hexdigest()[:8], 16) % 100000
                 scene = gen_images.scene_prompt(str(prompt))
-                _rw, _rh = ((736, 1312) if name == "agnes"
+                # Teesri trial: landscape maang par Agnes portrait
+                # bandha tha, galat photo done ho jati thi.
+                _rw, _rh = (((1312, 736) if width > height
+                             else (736, 1312)) if name == "agnes"
                             else (width, height))
                 data = fn(scene, w=_rw, h=_rh, seed=_seed)
 
@@ -1206,9 +1209,15 @@ def _run_image(item, out_dir, env):
     if errors:
         _joined = " | ".join(errors)
         if "quota" in _joined.lower() or "429" in _joined:
-            return _waiting("WAITING_FOR_FREE_QUOTA",
+            _out = _waiting("WAITING_FOR_FREE_QUOTA",
                             "photo quota khatm: " + _joined)
-        return _blocked("photo route fail: " + _joined)
+        else:
+            _out = _blocked("photo route fail: " + _joined)
+        # Teesri trial: fail call bhi ledger mein gine, attempts
+        # result mein rakho (pehle blocked par zero ginati thi).
+        _out["attempts"] = attempts
+        _out["photo_attempts"] = attempts
+        return _out
     return _blocked("photo route fail: koi route available nahi")
 
 
@@ -1395,6 +1404,17 @@ def _run_photo_post(item, out_dir, env):
         if not isinstance(img, dict) or img.get("generation_status") != "done":
             wajah = (img.get("generation_error") if isinstance(img, dict)
                      else None) or "image nahi bani"
+            # Teesri trial: quota WAITING ko blocked banane se
+            # auto-resume kabhi nahi hota tha. WAITING as-is aage.
+            if isinstance(img, dict) and str(
+                    img.get("generation_status") or "").upper(
+                    ).startswith("WAITING"):
+                _wait = _waiting(
+                    str(img.get("generation_status")),
+                    f"photo_post image wait: {wajah}")
+                _wait["attempts"] = list(_all_attempts)
+                _wait["regeneration_attempts"] = _regen_attempts
+                return _wait
             return _blocked_attempts(f"photo_post image fail: {wajah}")
         photo_path = img.get("file")
         if not isinstance(photo_path, str) or not photo_path:
@@ -1837,6 +1857,13 @@ def _run_thumbnail(item, out_dir, env):
                 bg_note = route_or_err
                 if require_flux:
                     return _blocked('FLUX thumbnail maanga tha par bg nahi bana: ' + bg_note)
+                # Teesri trial: snap/editing par bina asal photo
+                # Pillow-only thumbnail Approval-ready nahi hoga
+                # (preview-only + saaf wajah), nightly poster
+                # raasta band nahi hoga.
+                bg_note = (str(bg_note) + " -- bina asal photo "
+                           "thumbnail sirf preview hai, "
+                           "Approval-ready nahi")
         else:
             bg_note = f"{supabase_sync.CHANNEL_NAMES[channel]} par AI background niyam se band hai, asal screenshot bolkar nahi chalega — bg_path mein asal screenshot do toh variant C usi par banega, warna concept demo label wala visual chalega"
     
@@ -1934,6 +1961,14 @@ def _run_thumbnail(item, out_dir, env):
             if bg_route == 'cloudflare-flux'
             else gen_images.AGNES_PHOTO_MODEL
             if bg_route == 'agnes-flux' else ''),
+        # Teesri trial: bina asal photo snap/editing thumbnail
+        # preview-only, Approval-ready kabhi nahi.
+        'preview_only': bool(
+            channel in ('snap', 'editing') and not bg_path),
+        'ready_blocked_wajah': (
+            'thumbnail asal photo bg nahi bana -- sirf preview'
+            if channel in ('snap', 'editing') and not bg_path
+            else ''),
     })
 
 
@@ -3680,7 +3715,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             if not isinstance(r, dict):
                 continue
             out.append({k: r.get(k) for k in (
-                "line_id", "image_sha256", "subject_match",
+                "line_id", "image_sha256", "route", "subject_match",
                 "photorealistic", "detail_ok", "natural_appearance",
                 "anatomy_ok", "text_free", "face_status")})
         return out
@@ -3695,7 +3730,8 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
              package_ready=None, remote_verified=None,
              approval_pending=None, preview_only=None,
              ready_blocked_wajah="", photo_proof=None,
-             visual_reviews=None, preview_upload_error=""):
+             visual_reviews=None, preview_upload_error="",
+             attempts=None, retry_count=None):
         if song_outputs is None:
             song_outputs = {}
         if lifecycle is None:
@@ -3741,6 +3777,18 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             "ready_blocked_wajah": _redact(ready_blocked_wajah or ""),
             "preview_upload_error": _redact(
                 preview_upload_error or ""),
+            # Teesri trial: attempts summary tak nahi jaate the,
+            # ledger har job par sirf 1 ginta tha (asal call
+            # kahin zyada). Sirf route/ok rakho, wajah scrub.
+            "attempts": [
+                {"route": str(a.get("route") or "")[:80],
+                 "ok": bool(a.get("ok"))}
+                for a in attempts
+                if isinstance(a, dict) and a.get("route")]
+            if isinstance(attempts, list) else [],
+            "retry_count": retry_count
+            if isinstance(retry_count, int)
+            and not isinstance(retry_count, bool) else 0,
         }
 
     try:
@@ -3874,6 +3922,25 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
     _total_run = 0
     _ch_run = {}
     _songs_run = 0
+    # Teesri trial: main step 75min kill par summary gayab +
+    # ACE dobara gaana banata tha. Deadline se pehle rukho,
+    # baaki job queued saaf wajah ke saath. Hard cap reserved
+    # samet -- limit=4 par 6 job chal jate the (mock sabit).
+    import time as _time_mod
+    _deadline_s = None
+    try:
+        _dl_min = float(env.get("GENERATION_DEADLINE_MINUTES") or 0)
+        if _dl_min > 0:
+            _deadline_s = _time_mod.monotonic() + _dl_min * 60
+    except Exception:
+        _deadline_s = None
+    try:
+        _hard_cap = int(float(env.get(
+            "GENERATION_HARD_CAP") or (total_limit + 2)))
+    except Exception:
+        _hard_cap = total_limit + 2
+    _hard_cap = max(_hard_cap, total_limit, 1)
+    _ran_total = 0
 
     for entry in queued:
         try:
@@ -3943,13 +4010,24 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 or kind in ("photo_post", "photo-post")
                 or is_song
                 or str(cid).startswith("test-reel-"))
-            if ((not _reserved_seed
+            _deadline_hit = (
+                _deadline_s is not None
+                and _time_mod.monotonic() >= _deadline_s)
+            if (_deadline_hit
+                or _ran_total >= _hard_cap
+                or (not _reserved_seed
                  and (total_limit == 0
                       or _total_run >= total_limit))
                 or (not _manual
                     and _ch_run.get(ch, 0) >= _ch_lim)
                 or (is_song and _songs_run >= song_cap)):
-                if is_song and _songs_run >= song_cap:
+                if _deadline_hit:
+                    _why = ("generation deadline poora -- step kill "
+                            "se pehle roka, agle nightly mein chalega")
+                elif _ran_total >= _hard_cap:
+                    _why = (f"hard cap {_hard_cap} job poora -- "
+                            "agle nightly mein chalega")
+                elif is_song and _songs_run >= song_cap:
                     _why = (f"ek raat mein {song_cap} gaana ki seema "
                             "(ACE_SONGS_PER_NIGHT, HF ZeroGPU quota) — "
                             "agle nightly mein chalega")
@@ -4121,6 +4199,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                     _on_status_error = _redact(
                         f"{type(_ose).__name__}: {_ose}")[:200]
 
+            _ran_total += 1
             if not _reserved_seed:
                 _total_run += 1
             if item.get("seed_placeholder"):
@@ -4571,7 +4650,10 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                     result.get("photo_manifest")),
                 visual_reviews=result.get("visual_reviews"),
                 preview_upload_error=result.get(
-                    "preview_upload_error") or ""))
+                    "preview_upload_error") or "",
+                attempts=result.get("attempts")
+                or result.get("photo_attempts"),
+                retry_count=item.get("retry_count")))
         except Exception as _outer_e:
             summary.append(_row("", "", None, "blocked",
                                 f"queue orchestrator entry fail: {_outer_e}"))
@@ -5395,8 +5477,13 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
                                 _tags = _pack["tags"]
                             if not _title.strip() and _pack["titles"]:
                                 _title = _pack["titles"][0]
-                        except Exception:
-                            pass
+                        except Exception as _gp_e:
+                            # Teesri trial: pack fail wajah gayab
+                            # thi, poster sirf "title khaali" bolta
+                            # tha. Asal wajah entry mein rakho.
+                            entry["metadata_pack_error"] = (
+                                f"{type(_gp_e).__name__}: "
+                                f"{_gp_e}")[:300]
                     entry["youtube"] = _call_poster(yt,
                         channel, _title, _desc, _tags,
                         video_url=media_url or None, video_path=yt_path,

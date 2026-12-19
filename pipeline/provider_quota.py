@@ -421,7 +421,7 @@ def availability_from_env(env: Any) -> Dict[str, bool]:
         kaggle = (_env_present(env, "KAGGLE_USERNAME")
                   and _env_present(env, "KAGGLE_KEY"))
         hf = _env_present(env, "HF_TOKEN") or (
-            _safe_env_get(env, "ACE_ANONYMOUS") == "true")
+            str(_safe_env_get(env, "ACE_ANONYMOUS") or "").strip().lower() == "true")
         cf = (_env_present(env, "CLOUDFLARE_ACCOUNT_ID", "CF_ACCOUNT_ID")
               and _env_present(env, "CLOUDFLARE_API_TOKEN",
                                "CF_API_TOKEN"))

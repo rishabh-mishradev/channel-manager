@@ -81,9 +81,20 @@ def generate_video(prompt, seconds=5, width=720, height=1280,
     poll_url = ("https://apihub.agnes-ai.com/agnesapi?video_id="
                 + urllib.parse.quote(vid.strip(), safe=""))
     deadline = time.monotonic() + timeout_s
+    _poll_fails = 0
     while True:
-        raw = get(poll_url, headers=hdr, timeout=60)
-        st = _gi._parse_json_object(raw)
+        try:
+            raw = get(poll_url, headers=hdr, timeout=60)
+            st = _gi._parse_json_object(raw)
+            _poll_fails = 0
+        except Exception:
+            # Teesri trial: ek transient 503 par poora video
+            # mar jata tha. 3 retry, phir saaf fail.
+            _poll_fails += 1
+            if _poll_fails >= 3 or time.monotonic() >= deadline:
+                raise
+            _sleep(poll_s)
+            continue
         status = str(st.get("status") or "").lower()
         if status in ("completed", "succeeded", "success", "done"):
             url = (st.get("remixed_from_video_id")

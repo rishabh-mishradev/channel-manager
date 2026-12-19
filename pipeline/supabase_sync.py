@@ -3046,6 +3046,7 @@ def renew_signed_urls(state, signer, now=None, within_hours=48):
                                    "error": "renewed URL unsafe"})
                     continue
                 _old_media_url = item.get("media_url")
+                _fails_before = len(failed)
                 item["media_url"] = new_url
                 # Song package ke long/MP3 signed URL bhi 7 din mein
                 # expire hote hain — pehle sirf primary renew hota
@@ -3114,8 +3115,13 @@ def renew_signed_urls(state, signer, now=None, within_hours=48):
                             item[_f] = _out["media_url"]
                     # Path na mile toh haath nahi — dusri file ka
                     # URL player mein kabhi nahi jayega.
-                item["media_expires_at"] = (
-                    now + _dt.timedelta(days=7)).isoformat()
+                # Teesri trial: song long renew fail par bhi
+                # expires +7 din ho jata tha, mara link 5 din
+                # renewal se bahar reh jata tha. Aadha fail =
+                # expires wahi, agla run phir try karega.
+                if len(failed) == _fails_before:
+                    item["media_expires_at"] = (
+                        now + _dt.timedelta(days=7)).isoformat()
                 renewed += 1
             else:
                 failed.append({"id": item.get("id"),

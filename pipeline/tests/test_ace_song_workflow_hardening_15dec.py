@@ -4,7 +4,7 @@ Offline test: ace-song workflow hardening (15 Dec 2026)
 
 Kya jaanchta hai (checks):
 - Workflow YAML parse hota hai aur required structure hai:
-  permissions=contents:read, concurrency group=ace-song,
+  permissions=contents:read, concurrency group=nightly-channel-loop (Kaggle kernel race band, teesri trial 19 Dec),
   sirf workflow_dispatch trigger (koi schedule/push nahi).
 - Posting shabd/env workflow mein nahi (tweet/telegram/whatsapp/
   discord/slack/webhook/publish etc.).
@@ -137,7 +137,7 @@ def test_permissions_contents_read():
 
 def test_concurrency_group():
     wf = load_workflow()
-    assert wf["concurrency"]["group"] == "ace-song"
+    assert wf["concurrency"]["group"] == "nightly-channel-loop"
     assert wf["concurrency"]["cancel-in-progress"] is False
 
 def test_default_route_is_kaggle_primary_with_hf_backup():

@@ -44,7 +44,7 @@ t("sab workflows: top-level permissions sirf contents: read", () => {
 
 t("concurrency group/cancel pakke", () => {
   const want = {
-    "ace-song": ["group: ace-song", "cancel-in-progress: false"],
+    "ace-song": ["group: nightly-channel-loop  # Kaggle kernel race band (teesri trial)", "cancel-in-progress: false"],
     "checklist-ops": ["group: checklist-ops", "cancel-in-progress: false"],
     "deploy-pages": ["group: deploy-channel-manager", "cancel-in-progress: false"],
     "nightly": ["group: nightly-channel-loop", "cancel-in-progress: false"],
