@@ -110,7 +110,8 @@ assert "".join(chunks).replace(" ", "") == ("shabd" * 20000)
 import gen_images as gi
 assert gi.CF_FALLBACK_MODEL == "flux-1-schnell"
 assert "pollinations" not in gi.PHOTO_QUALITY_ROUTES
-assert gi.photo_day_cap() >= 50
+# Run #54: cap neuron budget se bandha hai (36 x ~104 <= 4500)
+assert gi.photo_day_cap() * gi.neuron_estimate(576, 1024) <= gi.run_neuron_budget()
 gi.reset_photo_day_count()
 for _ in range(gi.photo_day_cap()):
     assert gi.photo_allow()

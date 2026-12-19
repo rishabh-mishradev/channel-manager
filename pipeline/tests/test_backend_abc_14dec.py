@@ -425,7 +425,8 @@ class TestFluxThumbnail(unittest.TestCase):
                      "CLOUDFLARE_API_TOKEN": "t"})
         finally:
             gen_images.ROUTES = old_routes
-        self.assertEqual((seen["w"], seen["h"]), (1280, 720))
+        # Run #54 quota bachat: thumbnail bg 1024x576 (4 tile)
+        self.assertEqual((seen["w"], seen["h"]), (1024, 576))
         self.assertEqual(r["generation_status"], "done")
         self.assertEqual(r["route"], "cloudflare-flux+thumbnail-engine")
         self.assertEqual(r.get("background_provider"),
