@@ -300,6 +300,7 @@ _MASTER_KINDS = {"song", "song_reel", "song_master", "reel", "video", "long_vide
 _MASTER_ALIASES = {
     "shayari": "reel", "bakchodi": "reel", "comedy": "reel",
     "editing": "reel", "ramtech": "reel", "reels": "reel",
+    "snap": "reel", "short": "reel", "shorts": "reel",
     "song_video": "song", "gaana_video": "song",
 }
 
@@ -327,6 +328,33 @@ def _derivative_legacy_skip(kind, entry, fields):
     if _canon_kind(kind) in _DERIVATIVE_KINDS and "script" not in fields:
         return True
     return False
+
+def _legacy_entry_stale(state, entry):
+    """True jab ledger entry ka job state mein terminal
+    blocked/failed ho aur uske paas koi media na ho -- woh
+    content kabhi publish nahi hua, duplicate rok bekaar hai.
+    Job na mile ya done/media ho toh False (rok barkarar)."""
+    if not isinstance(state, dict) or not isinstance(entry, dict):
+        return False
+    jid = str(entry.get("job_id") or "")
+    if not jid:
+        return False
+    for coll in ("generation_jobs", "posts"):
+        for item in state.get(coll) or []:
+            if not isinstance(item, dict):
+                continue
+            if str(item.get("id") or "") != jid:
+                continue
+            status = str(item.get("generation_status")
+                         or item.get("status") or "").strip().lower()
+            if status not in ("blocked", "failed", "error"):
+                return False
+            if (item.get("media_url") or item.get("artifact")
+                    or item.get("approval_pending")):
+                return False
+            return True
+    return False
+
 
 def _channel_primary_missing(filled, channel):
     """Return list of missing primary dimensions for channel, or [] if ok."""
@@ -684,6 +712,14 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
             continue
         _lm_fields = _legacy_match_fields(filled, e)
         if _lm_fields and _derivative_legacy_skip(kind, e, _lm_fields):
+            continue
+        if _lm_fields and _legacy_entry_stale(state, e):
+            # Run #55: purana job mxpra8vvilpmd3 blocked pada
+            # tha, file/media kahin nahi, phir bhi uski ledger
+            # entry naye photo_post ko hamesha rok rahi thi.
+            # Jo content kabhi bana/publish hi nahi hua, woh
+            # duplicate nahi hai. Done/published entry ab bhi
+            # poori taakat se rokegi.
             continue
         if _lm_fields:
             _lm_detail = (

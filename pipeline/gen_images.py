@@ -1011,8 +1011,20 @@ def generate(prompt, out_path, seed=42):
             continue
 
         if name in _dead_routes:
-            if now - _dead_routes[name] > _dead_route_ttls.get(
-                    name, DEAD_ROUTE_TTL):
+            _now = time.time()
+            _ttl = _dead_route_ttls.get(name, DEAD_ROUTE_TTL)
+            if _now - _dead_routes[name] > _ttl:
+                del _dead_routes[name]
+                _dead_route_ttls.pop(name, None)
+            elif name == "agnes" and _ttl <= 90:
+                # Run #55 jad: Agnes 429 = per-minute raftaar.
+                # 65s dead mark karke har agli line turant fail
+                # ho jaati thi, poori reel bina photo reh jaati
+                # thi. Cooldown baaki ho toh ruk kar wahi route
+                # try karo -- backup route ka matlab yahi hai.
+                _wait = _ttl - (_now - _dead_routes[name]) + 1
+                if _wait > 0:
+                    time.sleep(min(_wait, 70))
                 del _dead_routes[name]
                 _dead_route_ttls.pop(name, None)
             else:
@@ -1106,6 +1118,19 @@ def generate(prompt, out_path, seed=42):
                     pass
         return name
 
+    # Run #55: saare route fail aur Agnes 429 par atka ho toh
+    # cooldown ruk kar ek baar aur poori koshish -- warna ek
+    # minute ki raftaar-rok poori reel ki photo kha jaati hai.
+    if (any("agnes:" in e and "429" in e for e in errors)
+            and not getattr(generate, "_agnes_retrying", False)):
+        generate._agnes_retrying = True
+        try:
+            time.sleep(66)
+            _dead_routes.pop("agnes", None)
+            _dead_route_ttls.pop("agnes", None)
+            return generate(prompt, out_path, seed=seed)
+        finally:
+            generate._agnes_retrying = False
     raise RuntimeError("all routes failed: " + " | ".join(errors))
 
 

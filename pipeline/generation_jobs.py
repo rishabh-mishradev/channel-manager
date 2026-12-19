@@ -4211,10 +4211,31 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                                 or "novelty gate fail/closed") \
                         if isinstance(_nov_res, dict) \
                         else "novelty gate fail/closed"
+                    # Run #55 jad: novelty-blocked job state mein
+                    # queued hi reh jaata tha -- har run wahi 14
+                    # job dobara takrate, gate hamesha fail.
+                    # Blocked nateeja state mein likho taaki
+                    # duplicate job queue se hamesha ke liye
+                    # bahar ho; holder job apna kaam karega.
+                    try:
+                        supabase_sync.apply_job_result(
+                            state, cid,
+                            {"generation_status": "blocked",
+                             "generation_error": str(_nov_why)[:600]})
+                    except Exception:
+                        pass
                     summary.append(_row(cid, container, kind, "blocked",
                                         str(_nov_why), channel=ch))
                     continue
             except Exception as _nov_e:
+                try:
+                    supabase_sync.apply_job_result(
+                        state, cid,
+                        {"generation_status": "blocked",
+                         "generation_error":
+                         f"novelty gate error: {_nov_e}"[:600]})
+                except Exception:
+                    pass
                 summary.append(_row(cid, container, kind, "blocked",
                                     f"novelty gate error: {_nov_e}",
                                     channel=ch))

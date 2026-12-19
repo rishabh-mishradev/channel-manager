@@ -236,7 +236,15 @@ def _candidate_fields(item, channel=""):
     kind = _coerce_str(item.get("reel_kind")
                        or item.get("generation_kind")
                        or item.get("kind")).strip()
-    iraada = " ".join(x for x in (topic, kind) if x).strip()
+    # Run #55: iraada sirf topic+kind tha -- alag din/hafta ke
+    # seed ek hi fingerprint par takra kar 14 job blocked hue.
+    # Week/date slot iraade ka hissa hai: wahi topic wahi din
+    # duplicate ab bhi blocked, doosra din naya iraada hai;
+    # published duplicate ledger cooldown se ab bhi rukega.
+    _slot = " ".join(x for x in (
+        _coerce_str(item.get("week_key")).strip(),
+        _coerce_str(item.get("requested_at")).strip()) if x)
+    iraada = " ".join(x for x in (topic, kind, _slot) if x).strip()
     if not iraada:
         return fields
     fields["script"] = iraada
