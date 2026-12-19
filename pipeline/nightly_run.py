@@ -1006,6 +1006,14 @@ def _provider_quota_gate(state, env):
                 kind = generation_jobs.job_kind(item)
             except Exception:
                 continue
+            # 19 Dec doosri jaanch: song_reel ka job_kind "reel"
+            # hai, gate use local cap 40 se jaanchta tha --
+            # Kaggle/HF cap 4/din kabhi lagta hi nahi tha.
+            _rawk = str(item.get("generation_kind") or "").strip().lower()
+            if _rawk in ("song", "song_reel", "song_video",
+                         "gaana_video") or str(
+                    item.get("reel_kind") or "").strip().lower() == "song":
+                kind = "song"
             if _pq.canonical_ledger_kind(kind) is None:
                 continue
             decision = _pq.gate_with_ledger(kind, env, ledger)

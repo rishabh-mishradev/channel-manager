@@ -1125,7 +1125,15 @@ def _run_image(item, out_dir, env):
                 # Aspect ratio within 25% of requested
                 requested_aspect = _rw / _rh
                 actual_aspect = w_img / h_img
-                if abs(requested_aspect - actual_aspect) / requested_aspect > 0.25:
+                # 19 Dec doosri jaanch: Agnes 2.1 fallback
+                # 768x1024/1024x768 deta hai -- 25% se bahar
+                # hokar hamesha reject hota tha, 2.5 mare toh
+                # photo band. 2.1 size ko saaf chhoot.
+                _agnes21 = (w_img, h_img) in ((768, 1024),
+                                              (1024, 768))
+                if not _agnes21 and abs(
+                        requested_aspect - actual_aspect
+                        ) / requested_aspect > 0.25:
                     raise RuntimeError(
                         f"aspect ratio galat hai (requested {requested_aspect:.2f}, "
                         f"got {actual_aspect:.2f})")
@@ -1762,7 +1770,10 @@ def _flux_bg(prompt, out_dir, env, seed=42):
                     raise RuntimeError(f"dimensions {w}x{h} not landscape bg")
                 aspect = w / h
                 ideal = 16 / 9
-                if abs(aspect - ideal) / ideal > 0.1:
+                # Agnes 2.1 landscape 1024x768 (4:3) chhoot --
+                # warna 2.5 mare toh thumbnail bg kabhi nahi.
+                if (w, h) != (1024, 768) and \
+                        abs(aspect - ideal) / ideal > 0.1:
                     raise RuntimeError(f"aspect ratio {aspect:.3f} not ~16:9")
             except Exception as e:
                 raise RuntimeError(f"image decode/dimension failed: {e}")
@@ -5370,7 +5381,7 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
                     _title = str(post.get("title") or "")
                     _desc = str(post.get("description") or "")
                     _tags = _yt_tags_from_caption(_cap)
-                    if not _desc.strip() or not _tags:
+                    if not _title.strip() or not _desc.strip() or not _tags:
                         try:
                             import growth_pack as _gp
                             _pack = _gp.youtube_pack(

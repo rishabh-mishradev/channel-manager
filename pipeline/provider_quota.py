@@ -30,6 +30,7 @@ _CANONICAL_ROUTES_BY_KIND: Dict[str, tuple] = {
     "image": ("cloudflare_flux", "agnes"),
     "script": ("groq", "gemini", "nvidia", "local"),
     "voice": ("edge_tts",),
+    "agnes_video": ("agnes",),
 }
 
 _CANONICAL_WAIT_STATE_BY_KIND: Dict[str, str] = {
@@ -492,9 +493,12 @@ KIND_LEDGER_ROUTES: Dict[str, tuple] = {
     "reel": ("local",),
     "template": ("local",),
     "voice": ("edge_tts",),
+    "agnes_video": ("agnes",),
 }
 
-_KIND_LEDGER_ALIASES = {"photo": "image", "tasveer": "image",
+_KIND_LEDGER_ALIASES = {"direct_video": "agnes_video",
+                        "ai_video": "agnes_video",
+                        "photo": "image", "tasveer": "image",
                         "gaana": "song", "audio": "song",
                         "video": "reel", "short": "reel",
                         "song_reel": "reel", "thumb": "thumbnail"}
@@ -713,11 +717,15 @@ def canonical_actual_route(raw: Any) -> Optional[str]:
         return None
     if text in _CANONICAL_ROUTES:
         return text
-    if "flux" in text and "pillow" not in text:
-        return "cloudflare_flux"
+    # 19 Dec doosri jaanch: "agnes-flux+thumbnail-engine" mein
+    # flux pehle pakda jata tha, Agnes usage Cloudflare mein
+    # gin jata tha. Marker pehle (agnes sabse pehle hai),
+    # flux-check aakhir mein.
     for route, markers in _ACTUAL_ROUTE_MARKERS:
         if any(m in text for m in markers):
             return route
+    if "flux" in text and "pillow" not in text:
+        return "cloudflare_flux"
     return None
 
 

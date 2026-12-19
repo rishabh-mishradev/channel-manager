@@ -715,7 +715,12 @@ def agnes(prompt, w=736, h=1312, seed=42):
              "n": 1, "size": size},
             headers={"Authorization": f"Bearer {tok}"},
             timeout=180)
-    except Exception:
+    except Exception as _e25:
+        # 19 Dec doosri jaanch: 429/401/403 par doosri call bhi
+        # wahi degi -- throttle+samay barbaad, quota aur jalega.
+        _msg = str(_e25)
+        if any(c in _msg for c in ("429", "401", "403")):
+            raise
         # 2.5/size na chale toh 2.1 pakka size par ek koshish.
         size = "768x1024" if h >= w else "1024x768"
         _used_model = "agnes-image-2.1-flash"

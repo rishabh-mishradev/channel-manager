@@ -2131,7 +2131,8 @@ def _free_provider_ready(job, env=None):
                         str(env.get("ACE_ANONYMOUS") or "").lower() == "true")
         return False
     return any(env.get(k) for k in ("GROQ_API_KEY", "GEMINI_API_KEY",
-               "CLOUDFLARE_API_TOKEN", "NVIDIA_API_KEY", "HF_TOKEN"))
+               "CLOUDFLARE_API_TOKEN", "NVIDIA_API_KEY", "HF_TOKEN",
+               "AGNES_API_KEY"))
 
 def resume_waiting(state, job_id, env=None):
     """WAITING job explicit resume — ek hi baar. Dobara resume
