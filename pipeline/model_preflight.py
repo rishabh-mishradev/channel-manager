@@ -713,8 +713,13 @@ def main():
         print(f"::warning::model-preflight khud fail "
               f"({type(exc).__name__}) — generation aage badhega")
         return 0
+    # Audit B1 19 Dec: Groq text route vision gin liya jata tha,
+    # vision_alive jhootha true. Sirf vision provider ginno.
+    _vision_providers = {"gemini", "zhipu", "nvidia",
+                         "openrouter", "cloudflare"}
     alive = [r for r in results
-             if isinstance(r, dict) and r.get("status") == "alive"]
+             if isinstance(r, dict) and r.get("status") == "alive"
+             and r.get("provider") in _vision_providers]
     if not alive:
         # 18 Dec jad: FATAL gate se poora chakkar skip ho gaya,
         # media bana hi nahi (#46/#47). Vision mare toh generation

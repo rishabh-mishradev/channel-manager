@@ -190,5 +190,15 @@ jobs:
             fi
           done
 
+      - name: Smoke test (worker zinda + auth band)
+        run: |
+          set -euo pipefail
+          code=$(curl -s -o /tmp/smoke.json -w '%{http_code}' -X POST \
+            -H 'Origin: https://channel-manager-rishabh.pages.dev' \
+            -H 'Content-Type: application/json' -d '{}' \
+            https://channel-manager-chotu.rishabhmishwork.workers.dev/)
+          echo "smoke HTTP $code"; cat /tmp/smoke.json; echo
+          test "$code" = "401"
+
       - name: Done
         run: echo "Deploy ho gaya — URL upar wrangler output mein hai, Settings mein wahi daalo (key kabhi nahi)"

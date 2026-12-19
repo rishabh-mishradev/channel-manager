@@ -129,15 +129,16 @@ cm._novelty = original_novelty
 
 # ── Regression 5: posting_allowed POSTING_NOT_BEFORE ──────────────────────
 env_later = {"POSTING_ENABLED": "true", "POSTING_NOT_BEFORE": "2026-12-18"}
-ok, _ = cm.posting_allowed(today=datetime.date(2026, 12, 17), env=env_later)
+_ok_state = {"postingFinalOk": True}
+ok, _ = cm.posting_allowed(today=datetime.date(2026, 12, 17), env=env_later, state=_ok_state)
 check("posting_allowed not_before 18 blocks 17th", ok is False)
-ok, _ = cm.posting_allowed(today=datetime.date(2026, 12, 18), env=env_later)
+ok, _ = cm.posting_allowed(today=datetime.date(2026, 12, 18), env=env_later, state=_ok_state)
 check("posting_allowed not_before 18 allows 18th", ok is True)
 
 env_earlier = {"POSTING_ENABLED": "true", "POSTING_NOT_BEFORE": "2026-12-16"}
-ok, _ = cm.posting_allowed(today=datetime.date(2026, 12, 16), env=env_earlier)
+ok, _ = cm.posting_allowed(today=datetime.date(2026, 12, 16), env=env_earlier, state=_ok_state)
 check("posting_allowed earlier env date keeps 17th floor", ok is False)
-ok, _ = cm.posting_allowed(today=datetime.date(2026, 12, 17), env=env_earlier)
+ok, _ = cm.posting_allowed(today=datetime.date(2026, 12, 17), env=env_earlier, state=_ok_state)
 check("posting_allowed earlier env date allows 17th", ok is True)
 
 # ── Regression 6: approval_sha missing-media ──────────────────────────────
@@ -288,8 +289,9 @@ check("schedule_due non-canonical date -> blocked", r["blocked"] is True)
 
 # ── posting_allowed valid cases ───────────────────────────────────────────
 ok, _ = cm.posting_allowed(today=datetime.date(2026, 12, 17),
-                            env={"POSTING_ENABLED": "true"})
-check("posting_allowed 17th allowed", ok is True)
+                            env={"POSTING_ENABLED": "true"},
+                            state={"postingFinalOk": True})
+check("posting_allowed 17th allowed (dono taale)", ok is True)
 
 ok, _ = cm.posting_allowed(today=datetime.date(2026, 12, 16),
                             env={"POSTING_ENABLED": "true"})
@@ -302,9 +304,8 @@ check("posting_allowed env false blocked", ok is False)
 ok, _ = cm.posting_allowed(today=datetime.date(2026, 12, 17),
                             env={"POSTING_ENABLED": "true"},
                             state={"postingFinalOk": False})
-# OR-semantics (maujooda contract): env POSTING_ENABLED=true akela
-# final OK hai, state postingFinalOk=False use kaat-ta nahi.
-check("posting_allowed env true + state false allowed (OR)", ok is True)
+# 19 Dec audit B2: AND-semantics -- dono taale lazmi.
+check("posting_allowed env true + state false blocked (AND)", ok is False)
 ok, _ = cm.posting_allowed(today=datetime.date(2026, 12, 17),
                             env={"POSTING_ENABLED": "false"},
                             state={"postingFinalOk": False})

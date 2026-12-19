@@ -15,7 +15,7 @@ def test_posting_rule_16_tak_band_baad_final_ok():
     # final OK ho tab bhi 16 tak band, 16 ko bhi band
     env = {"POSTING_ENABLED": "true"}
     assert not cm.posting_allowed(d(2026,12,16), env)[0]
-    assert cm.posting_allowed(d(2026,12,17), env)[0]
+    assert cm.posting_allowed(d(2026,12,17), env, state={'postingFinalOk': True})[0]
 
 def test_sha_approval_badlav_bekar():
     p = {"title": "t", "caption": "c", "channel": "snap",

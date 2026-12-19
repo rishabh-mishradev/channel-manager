@@ -719,7 +719,7 @@ function mediaPlayerHTML(p){ const hp=humanPreviewUrl(p);
  if(m.audio) h+=`<div class="media-preview">${m.thumb&&!m.video?`<img class="media-thumb" src="${esc(m.thumb)}" alt="Thumbnail preview">`:""}<audio controls preload="metadata" data-player-post="${esc(p.id||"")}" src="${esc(m.audio)}" data-media-error="Audio load nahi hua — net ya file jaancho"></audio><div class="meta"><a href="${esc(m.audio)}" target="_blank" rel="noopener">Gaana kholo / download</a></div></div>`;
  if(h) return h+(p.asset_sha256?`<div class="meta">SHA: ${esc(p.asset_sha256)}</div>`:"");
  if(m.thumb) return `<div class="media-preview"><img class="media-thumb" src="${esc(m.thumb)}" alt="Thumbnail preview"></div>`;
- if(m.generic&&/\.(jpe?g|png|webp|gif)(\?|#|$)/i.test(m.generic)) return `<div class="media-preview"><img class="media-thumb" src="${esc(m.generic)}" alt="Photo preview"><div class="meta"><a href="${esc(m.generic)}" target="_blank" rel="noopener">Photo kholo / download</a></div></div>`+(p.asset_sha256?`<div class="meta">SHA: ${esc(p.asset_sha256)}</div>`:"");
+ if(m.generic&&/\.(jpe?g|png|webp|gif)(\?|#|$)/i.test(m.generic)) return `<div class="media-preview"><img class="media-thumb" data-player-post="${esc(p.id||"")}" src="${esc(m.generic)}" alt="Photo preview"><div class="meta"><a href="${esc(m.generic)}" target="_blank" rel="noopener">Photo kholo / download</a></div></div>`+(p.asset_sha256?`<div class="meta">SHA: ${esc(p.asset_sha256)}</div>`:"");
  if(m.generic) return `<div class="media-preview"><a href="${esc(m.generic)}" target="_blank" rel="noopener">Media kholo (preview nahi ban paya)</a></div>`;
  if(isHumanPost(p)) return `<div class="media-empty">Apni video ka preview is session mein nahi hai — wahi .mp4/.mov file phir chuno, preview yahi chalega. Bina dekhe approve band hai.</div>`;
  return `<div class="media-empty">Media abhi nahi aaya — video/audio/thumbnail backend se aane par yahi dikhega. Bina dekhe approve karna hai toh warning par haan karna hoga.</div>`; }
@@ -1033,7 +1033,7 @@ function backendStatusCard(){
   return `<div class="meta">• ${esc(j.title||j.id)} (${esc(j.generation_kind||"reel")}) — <b>${esc(lc(j)||"—")}</b>${when?" • "+esc(String(when).slice(0,16).replace("T"," ")):""}${j.generation_error?" — "+esc(j.generation_error):""}${j.media_url?` — <a href="${esc(safeMediaUrl(j.media_url))}" target="_blank" rel="noopener">media kholo</a>`:""}${j.generation_artifact?" — artifact: "+esc(j.generation_artifact):""}${["WaitingFreeGPU","WaitingFreeQuota"].includes(lc(j))?` <button class="btn small" type="button" data-action="resumeWaitingJob" data-id="${esc(j.id)}">Resume karo</button>`:""}</div>`; }).join("");
  return `<div class="card"><h3>Backend pipeline status</h3>
  <p class="meta">Generation lifecycle: <b>${n("Queued")} Queued</b> • <b>${n("Running")} Running</b> • <b>${n("Rendered")} Rendered</b> • <b>${n("Uploaded")} Uploaded</b> • <b>${readyPosts} Ready</b> (Approval player) • ${n("Blocked")} Blocked. Har post par <b>Reel / Gaana / Thumbnail banao</b> dabao — asal job queue (generation_jobs) mein jayega, sync se Supabase, nightly/backend (GitHub Actions) banayega. Browser khud generation nahi karta, isliye Queued matlab abhi bana nahi hai.</p>${jobLines}
- <p class="meta">Posting taala: <b>17 Dec 2026 IST se pehle band</b> — approve se post nahi hota, POSTED sirf backend posted_url par. Final OK: <b>${db.postingFinalOk===true?"ON (17 Dec ke baad chalu)":"OFF"}</b></p>
+ <p class="meta">Posting taala: <b>17 Dec 2026 IST se pehle band</b> — approve se post nahi hota, POSTED sirf backend posted_url par. Final OK: <b>${db.postingFinalOk===true?"ON — dusra taala workflow POSTING_ENABLED bhi khulne par hi post hoga":"OFF"}</b></p>
  <div class="actions"><button class="btn small" type="button" data-action="togglePostingFinalOk">${db.postingFinalOk===true?"Final OK band karo":"Final OK do (17 Dec ke baad posting)"}</button></div>
  <div class="actions"><button class="btn small" type="button" data-action="sync">Sync karo</button>
  <a class="btn ghost small" target="_blank" rel="noopener" href="https://github.com/rishabh-mishradev/channel-manager/actions/workflows/nightly.yml">GitHub par abhi chalao (Run workflow)</a></div>
@@ -2905,6 +2905,13 @@ document.addEventListener('click', function(e){
   ACTION_HANDLERS[action](el);
 });
 /* Player chala = saboot: play capture phase mein pakdo (bubble nahi karta) */
+/* Photo img play nahi deta -- load hi 'dekha' saboot hai */
+document.addEventListener('load', function(e){
+  const el=e.target;
+  if(!el||!el.getAttribute||el.tagName!=='IMG')return;
+  const id=el.getAttribute('data-player-post');
+  if(id)notePlayerPlayed(id);
+}, true);
 document.addEventListener('play', function(e){
   const el=e.target;
   if(!el||!el.getAttribute)return;
@@ -3777,7 +3784,8 @@ function chotuAuthWajah(code){
   auth_config_url:"Server config galat hai (login URL) - login se theek nahi hoga, setup jaancho.",
   auth_bad_response:"Login server ka jawab samajh nahi aaya - thodi der baad phir try karo.",
   auth_network:"Login server tak network nahi pahuncha - net jaanch kar phir try karo.",
-  auth_network_timeout:"Login server jawab dene mein der kar raha hai - thodi der baad phir try karo."};
+  auth_network_timeout:"Login server jawab dene mein der kar raha hai - thodi der baad phir try karo.",
+  origin_band:"App is pate se khula hai jahan Chotu band hai — channel-manager-rishabh.pages.dev se kholo."};
  if(map[code]) return map[code];
  if(/^auth_network_/.test(String(code||""))) return map.auth_network;
  if(/^auth_redirect_/.test(String(code||""))) return "Login server ne raasta badal diya - setup jaancho, login se theek nahi hoga.";

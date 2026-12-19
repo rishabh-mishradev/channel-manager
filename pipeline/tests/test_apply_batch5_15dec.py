@@ -31,10 +31,10 @@ ok("format unknown band", raises(lambda: channel_formats.check_format("snap", "f
 D = datetime.date(2026, 12, 17)
 ok("taala 16dec band", not cm.posting_allowed(today=datetime.date(2026,12,16),
    env={}, state={"postingFinalOk": True})[0])
-ok("taala finalok bina band", not cm.posting_allowed(today=D, env={}, state={})[0])
-ok("taala truthy 1 band", not cm.posting_allowed(today=D, env={},
+ok("taala finalok bina band", not cm.posting_allowed(today=D, env={"POSTING_ENABLED":"true"}, state={})[0])
+ok("taala truthy 1 band", not cm.posting_allowed(today=D, env={"POSTING_ENABLED":"true"},
    state={"postingFinalOk": 1})[0])
-ok("taala 17dec finalok khula", cm.posting_allowed(today=D, env={},
+ok("taala 17dec finalok khula", cm.posting_allowed(today=D, env={"POSTING_ENABLED":"true"},
    state={"postingFinalOk": True})[0])
 ok("manifest re_fullmatch_hex", cm.re_fullmatch_hex("a"*64) and not cm.re_fullmatch_hex("zz"))
 r = checklist_ops.ops_report({"snap": "a", "ramtech": "b", "editing": "c"})
@@ -48,6 +48,7 @@ _posting._pending_block = lambda *a, **k: None  # test-only, taale upar asal jaa
 calls = []
 def opener_timeout(*a, **k):
     calls.append("net"); raise TimeoutError("slow")
+import os as _os; _os.environ["POSTING_ENABLED"]="true"
 st = {"postingFinalOk": True, "replies": []}
 reply = {"id": "c1", "comment_id": "c1", "channel": "snap",
          "platform": "instagram", "action": "public_reply",

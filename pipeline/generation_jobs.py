@@ -5308,10 +5308,38 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
                     if not (isinstance(_thumb, str) and _thumb
                             and os.path.isfile(_thumb)):
                         _thumb = None
+                        _turl = post.get("thumbnail_url")
+                        if isinstance(_turl, str) and \
+                                _turl.startswith("https://"):
+                            try:
+                                _dl2 = poster.get("download") \
+                                    or _download_media
+                                _thumb = _dl2(_turl)
+                            except Exception:
+                                _thumb = None
+                    # Audit B4: title/desc/tags khaali hon toh
+                    # growth_pack se system khud bhare.
+                    _title = str(post.get("title") or "")
+                    _desc = str(post.get("description") or "")
+                    _tags = _yt_tags_from_caption(_cap)
+                    if not _desc.strip() or not _tags:
+                        try:
+                            import growth_pack as _gp
+                            _pack = _gp.youtube_pack(
+                                channel,
+                                str(post.get("topic") or _title
+                                    or "video")[:200],
+                                (_title or _cap or "video")[:200])
+                            if not _desc.strip():
+                                _desc = _pack["description"]
+                            if not _tags:
+                                _tags = _pack["tags"]
+                            if not _title.strip() and _pack["titles"]:
+                                _title = _pack["titles"][0]
+                        except Exception:
+                            pass
                     entry["youtube"] = _call_poster(yt,
-                        channel, str(post.get("title") or ""),
-                        str(post.get("description") or ""),
-                        _yt_tags_from_caption(_cap),
+                        channel, _title, _desc, _tags,
                         video_url=media_url or None, video_path=yt_path,
                         privacy=_yt_privacy, thumbnail_path=_thumb,
                         today=today, state=state)

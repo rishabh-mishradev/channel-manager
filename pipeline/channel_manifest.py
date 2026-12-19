@@ -306,15 +306,17 @@ def posting_allowed(today=None, env=None, state=None):
         state = {}
     if not isinstance(state, dict):
         return False, "state malformed — posting band"
-    owner_ok = state.get("postingFinalOk") is True
+    # Audit B2 19 Dec: do taale AND -- app Final OK aur workflow
+    # POSTING_ENABLED dono lazmi, approval_core jaisa hi sach.
+    app_ok = state.get("postingFinalOk") is True
     envval = env.get("POSTING_ENABLED", "false")
-    if isinstance(envval, bool):
-        pass  # bool env value kabhi final OK nahi, sirf 'true' string
-    elif isinstance(envval, str) and envval.strip().lower() == "true":
-        owner_ok = True
-    # numeric/other truthy non-true are blocked
-    if not owner_ok:
-        return False, "final OK nahi (app toggle/POSTING_ENABLED) — band"
+    env_ok = (isinstance(envval, str)
+              and envval.strip().lower() == "true")
+    if not (app_ok and env_ok):
+        return False, ("posting band: app Final OK "
+                       f"{'ON' if app_ok else 'OFF'}, workflow "
+                       f"POSTING_ENABLED {'true' if env_ok else 'false'}"
+                       " -- dono lazmi hain")
     # Hard floor from manifest (never tampered by env)
     try:
         floor = datetime.date.fromisoformat(str(MANIFEST["posting"]["not_before"]))

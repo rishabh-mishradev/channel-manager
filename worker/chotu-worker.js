@@ -795,7 +795,7 @@ export default {
     }
 
     if (!ALLOWED_ORIGINS.has(origin)) {
-      return json({ error: "origin band" }, 403, origin);
+      return json({ error: "origin band", error_code: "origin_band" }, 403, origin);
     }
 
     if (typeof env.CHOTU_OWNER_EMAIL !== "string" || !env.CHOTU_OWNER_EMAIL.trim()) {

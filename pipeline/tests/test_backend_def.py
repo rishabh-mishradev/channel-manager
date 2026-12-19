@@ -267,7 +267,7 @@ class IgPosting(Base):
     def test_finished_intezaar_phir_publish(self):
         opener, calls = self._stub(["IN_PROGRESS", "FINISHED"])
         r = posting.ig_post_reel("snap", "https://h/v.mp4", "cap",
-                                 opener=opener, today=self.today,
+                                 opener=opener, today=self.today, state={'postingFinalOk': True},
                                  sleep=lambda s: None)
         self.assertEqual(r["media_id"], "media1")
         self.assertEqual(sum("status_code" in c for c in calls), 2)
@@ -275,7 +275,7 @@ class IgPosting(Base):
     def test_container_error_publish_nahi(self):
         opener, calls = self._stub(["ERROR"])
         r = posting.ig_post_reel("snap", "https://h/v.mp4", "cap",
-                                 opener=opener, today=self.today,
+                                 opener=opener, today=self.today, state={'postingFinalOk': True},
                                  sleep=lambda s: None)
         self.assertIn("error", r)
         self.assertFalse(any("media_publish" in c for c in calls))
@@ -283,7 +283,7 @@ class IgPosting(Base):
     def test_container_timeout_publish_nahi(self):
         opener, calls = self._stub(["IN_PROGRESS"])
         r = posting.ig_post_reel("snap", "https://h/v.mp4", "cap",
-                                 opener=opener, today=self.today,
+                                 opener=opener, today=self.today, state={'postingFinalOk': True},
                                  sleep=lambda s: None, poll_interval=10,
                                  poll_timeout=20)
         self.assertIn("FINISHED nahi hua", r["error"])
@@ -291,7 +291,7 @@ class IgPosting(Base):
 
     def test_galat_url_gate_khula_network_se_pehle_ruka(self):
         r = posting.ig_post_reel("snap", "https://drive.google.com/x",
-                                 "cap", opener=boom, today=self.today)
+                                 "cap", opener=boom, today=self.today, state={"postingFinalOk": True})
         self.assertIn("error", r)
 
     def test_16dec_se_pehle_dry_network_nahi(self):
@@ -321,7 +321,7 @@ class IgPosting(Base):
             return 200, {}, b"{}"
         r = posting.ig_post_reel_resumable(
             "snap", path, "cap", opener=opener, transport=transport,
-            today=self.today, sleep=lambda s: None)
+            today=self.today, state={'postingFinalOk': True}, sleep=lambda s: None)
         self.assertEqual(r["media_id"], "media9")
         self.assertEqual(seen["container"]["upload_type"], "resumable")
         self.assertEqual(seen["headers"]["file_size"], "1000")

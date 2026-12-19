@@ -31,7 +31,7 @@ assert st["posts"][0]["status"]=="ANALYSED" and st["posts"][0].get("retention") 
 r={"id":"c1","comment_id":"c1","channel":"snap","platform":"instagram",
    "text":"mast","draft":"shukriya","action":"public_reply","status":"PENDING"}
 assert C.send_reply(dict(r), state={})["status"]=="blocked"
-r["status"]="APPROVED"; state={"replies":[r],"replyLedger":[]}
+r["status"]="APPROVED"; state={"replies":[r],"replyLedger":[],"postingFinalOk":True}
 assert C.send_reply(r,state=state)["status"]=="dry-run"  # taala band
 os.environ.update({"POSTING_ENABLED":"true"})
 import datetime as _dt

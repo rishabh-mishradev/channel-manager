@@ -15,7 +15,7 @@ def test_ist_date_taala():
     assert cm.ist_today(now2) == datetime.date(2026, 12, 16)
     env = {"POSTING_ENABLED": "true"}
     assert not cm.posting_allowed(cm.ist_today(now2), env)[0]
-    assert cm.posting_allowed(cm.ist_today(now), env)[0]
+    assert cm.posting_allowed(cm.ist_today(now), env, state={'postingFinalOk': True})[0]
 
 def test_faisla_15dec_per_platform_separate():
     # Faisla 15 Dec 2026: FrameWala final, 6/week har platform alag,

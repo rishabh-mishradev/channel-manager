@@ -6,9 +6,9 @@ def test_blank_date_block():
     import channel_manifest as cm
     for blank in ("", "   "):
         ok, why = cm.posting_allowed(today=D, env={
-            "POSTING_ENABLED": "true", "POSTING_NOT_BEFORE": blank})
+            "POSTING_ENABLED": "true", "POSTING_NOT_BEFORE": blank}, state={"postingFinalOk": True})
         assert not ok and "khaali" in why, why
-    ok, _ = cm.posting_allowed(today=D, env={"POSTING_ENABLED": "true"})
+    ok, _ = cm.posting_allowed(today=D, env={"POSTING_ENABLED": "true"}, state={"postingFinalOk": True})
     assert ok
 
 def test_blank_schedule_date_block():
@@ -44,11 +44,11 @@ def test_waiting_resume_duplicate_band():
     assert len(q) == 1, q  # ek post, ek hi kaam
 
 def test_final_ok_propagation():
-    os.environ.pop("POSTING_ENABLED", None)
+    os.environ["POSTING_ENABLED"] = "true"
     os.environ.pop("POSTING_NOT_BEFORE", None)
     import posting
     st = {"postingFinalOk": True}
-    # app toggle hi kaafi — env bina bhi gate khula (17 Dec par)
+    # do taale AND (Audit B): app Final OK + POSTING_ENABLED dono
     assert posting.posting_gate(today=D, state=st)[0]
     assert not posting.posting_gate(today=datetime.date(2026, 12, 16),
                                     state=st)[0]

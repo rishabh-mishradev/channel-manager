@@ -39,13 +39,13 @@ class GateDryRun(Base):
         r = posting.yt_upload("snap", "T", "d", [], video_path="/nope.mp4",
                               opener=boom, transport=boom)
         self.assertTrue(r["dry_run"])
-        self.assertIn("final OK nahi", r["note"])
+        self.assertIn("dono lazmi", r["note"])
 
     def test_enabled_par_16dec_se_pehle_band(self):
         os.environ["POSTING_ENABLED"] = "true"   # NOT_BEFORE default 2026-12-16
         r = posting.yt_upload("snap", "T", "d", [], opener=boom,
                               transport=boom,
-                              today=datetime.date(2026, 12, 15))
+                              today=datetime.date(2026, 12, 15), state={"postingFinalOk": True})
         self.assertTrue(r["dry_run"])
         self.assertIn("2026-12-17", r["note"])
 
@@ -97,7 +97,7 @@ class ResumableUpload(Base):
 
         r = posting.yt_upload("snap", "T", "d", ["a"], video_path=self.path,
                               opener=self.opener, transport=transport,
-                              chunk_size=256 * 1024, today=self.today,
+                              chunk_size=256 * 1024, today=self.today, state={'postingFinalOk': True},
                               sleep=lambda s: None)
         self.assertEqual(r["video_id"], "vid123")
         self.assertEqual(r["url"], "https://youtu.be/vid123")
@@ -120,7 +120,7 @@ class ResumableUpload(Base):
 
         r = posting.yt_upload("snap", "T", "d", [], video_path=self.path,
                               opener=self.opener, transport=transport,
-                              chunk_size=256 * 1024, today=self.today,
+                              chunk_size=256 * 1024, today=self.today, state={'postingFinalOk': True},
                               sleep=lambda s: None)
         self.assertEqual(r["video_id"], "vidResume")
 
@@ -132,11 +132,11 @@ class ResumableUpload(Base):
 
         r = posting.yt_upload("snap", "T", "d", [], video_path=self.path,
                               opener=self.opener, transport=transport,
-                              today=self.today, sleep=lambda s: None)
+                              today=self.today, state={'postingFinalOk': True}, sleep=lambda s: None)
         self.assertIn("session khatm", r["error"])
         r = posting.yt_upload("snap", "T", "d", [],
                               video_path="/gayab.mp4", opener=boom,
-                              transport=boom, today=self.today)
+                              transport=boom, today=self.today, state={'postingFinalOk': True})
         self.assertIn("nahi mili", r["error"])
 
 

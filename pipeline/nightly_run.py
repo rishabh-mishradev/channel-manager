@@ -2110,6 +2110,14 @@ def run(env=None, pack=None, client=None, runners=None,
                     continue
                 if os.path.isfile(path):
                     local_files[jid] = path
+                    # Audit B3: poster post_id se dhoondhta hai.
+                    _pid = j.get("post_id")
+                    if isinstance(_pid, str) and _pid:
+                        local_files[_pid] = path
+                        _thumb = j.get("thumbnail_path")
+                        if isinstance(_thumb, str) and \
+                                os.path.isfile(_thumb):
+                            local_files[_pid + ":thumbnail"] = _thumb
     if not _first_upsert_failed:
         try:
             from comment_dm_engine import process_approved_replies

@@ -29,7 +29,7 @@ def main():
 
     # enabled par 16 Dec se pehle = phir bhi band
     os.environ["POSTING_ENABLED"] = "true"
-    allowed, why = posting.posting_gate(today=datetime.date(2026, 12, 15))
+    allowed, why = posting.posting_gate(today=datetime.date(2026, 12, 15), state={"postingFinalOk": True})
     check("16 Dec se pehle band", not allowed and "2026-12-17" in why)
     r = posting.ig_post_reel(
         "snap", "https://x/v.mp4", "cap", opener=boom,
@@ -37,13 +37,13 @@ def main():
     check("gate band toh ig dry-run hi", r["dry_run"] in (True, False) and r.get("dry_run") is not None)
     allowed, _ = posting.posting_gate(today=datetime.date(2026, 12, 16))
     check("16 Dec tak band (asal niyam)", not allowed)
-    allowed, _ = posting.posting_gate(today=datetime.date(2026, 12, 17))
+    allowed, _ = posting.posting_gate(today=datetime.date(2026, 12, 17), state={"postingFinalOk": True})
     check("16 ke baad final OK par gate khul sakta hai", allowed)
 
     # gate khula + secret nahi = saaf error, nakli post nahi
-    r = posting.ig_post_reel("editing", "https://x/v.mp4", "cap", opener=boom, today=datetime.date(2026,12,17))
+    r = posting.ig_post_reel("editing", "https://x/v.mp4", "cap", opener=boom, today=datetime.date(2026,12,17), state={"postingFinalOk": True})
     check("ig token nahi = error", "error" in r)
-    r = posting.yt_upload("snap", "t", "d", [], opener=boom, today=datetime.date(2026,12,17))
+    r = posting.yt_upload("snap", "t", "d", [], opener=boom, today=datetime.date(2026,12,17), state={"postingFinalOk": True})
     check("yt secret nahi = error", "error" in r)
 
     # gate khula + nakli opener = asal raasta (network ki jagah stub)
@@ -61,13 +61,13 @@ def main():
                     "rows": [["v1", 10]]}
         if "/insights" in url: return {"data": [{"name": "views", "values": [{"value": 5}]}]}
         return {"session": "ok"}
-    r = posting.ig_post_reel("snap", "https://x/v.mp4", "cap", opener=stub, today=datetime.date(2026,12,17))
+    r = posting.ig_post_reel("snap", "https://x/v.mp4", "cap", opener=stub, today=datetime.date(2026,12,17), state={"postingFinalOk": True})
     check("ig asal raasta container+publish", r["media_id"] == "media1" and not r["dry_run"])
     def stub_transport(method, url, headers, body):
         calls.append((method, url, headers))
         return 200, {"location": "https://upload.example/session"}, b""
     r = posting.yt_upload("snap", "t", "d", ["tag"], opener=stub,
-                          transport=stub_transport, today=datetime.date(2026,12,17))
+                          transport=stub_transport, today=datetime.date(2026,12,17), state={"postingFinalOk": True})
     check("yt asal raasta session", not r["dry_run"] and "upload_session" in r)
     r = posting.yt_analytics("snap", "2026-12-01", "2026-12-14", opener=stub)
     check("yt analytics rows", r["rows"] == [{"video": "v1", "views": 10}])

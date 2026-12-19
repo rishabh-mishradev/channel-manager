@@ -59,7 +59,7 @@ def test_final_ok_app_toggle_date_floor():
     d16, d17 = datetime.date(2026, 12, 16), datetime.date(2026, 12, 17)
     st = {"postingFinalOk": True}
     assert not cm.posting_allowed(today=d16, env={}, state=st)[0]
-    assert cm.posting_allowed(today=d17, env={}, state=st)[0]
+    assert cm.posting_allowed(today=d17, env={"POSTING_ENABLED":"true"}, state=st)[0]
     assert not cm.posting_allowed(today=d17, env={}, state={})[0]
     assert "togglePostingFinalOk" in read("app.js")
     assert "togglePostingFinalOk" in read("deploy/app.js")

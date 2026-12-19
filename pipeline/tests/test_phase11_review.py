@@ -7,7 +7,7 @@ def test_posting_override_band():
     # env tareekh peeche karke taala nahi khulega
     env = {"POSTING_ENABLED": "true", "POSTING_NOT_BEFORE": "2026-01-01"}
     assert not cm.posting_allowed(d(2026,12,16), env)[0]
-    assert cm.posting_allowed(d(2026,12,17), env)[0]
+    assert cm.posting_allowed(d(2026,12,17), env, state={'postingFinalOk': True})[0]
     # env aage badha sakta hai
     env2 = {"POSTING_ENABLED": "true", "POSTING_NOT_BEFORE": "2027-01-01"}
     assert not cm.posting_allowed(d(2026,12,20), env2)[0]
