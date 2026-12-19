@@ -215,7 +215,9 @@ jobs:
           PYEOF
 
       - name: Nightly chakkar (pack + queued job + Supabase sync)
-        if: always()
+        # 4th trial C4: always() preflight/deps fail par bhi main
+        # chalata tha — bina ffmpeg/Pillow, quota barbaad. Ab
+        # pehle step fail toh main nahi chalega.
         # Song budget: Kaggle poll max 2400s + configured HF Spaces
         # backup (per-space cap) + audio QA/Whisper/render.
         # (default 2700s) beech mein kill ho jaata tha, MP3 download
@@ -505,10 +507,12 @@ jobs:
                   text = pat.sub(repl, text)
               return text[:1200]
 
+          _summ_ok = True
           try:
               summ = json.load(open("nightly-summary.json"))
           except Exception as e:
               summ = {}
+              _summ_ok = False
               print("::warning::nightly-summary.json nahi padha gaya: "
                     + scrub(type(e).__name__))
           jobs = [j for j in summ.get("generation_jobs") or []
@@ -650,6 +654,14 @@ jobs:
                     "run chalega. Wajah upar song job line mein hai.")
               raise SystemExit(0)
           lyrics = (os.environ.get("ACE_LYRICS") or "").strip()
+          # 4th trial B3: summary gayab (main step kill) par
+          # fallback dobara gaana bana deta tha — dugna Kaggle
+          # quota. Summary asal mein padhi gayi ho tabhi fallback.
+          if lyrics and not songs and not _summ_ok:
+              print("::error::nightly-summary.json gayab hai — "
+                    "main step adhoora raha, ACE fallback generation "
+                    "band (dugna quota nahi jalega)")
+              raise SystemExit(1)
           if lyrics and not songs:
               # Main step ne song try hi nahi kiya (seed/queue nahi) par
               # lyrics diye gaye hain — asal generation yahi chalao, poora
@@ -681,6 +693,22 @@ jobs:
                   print("::error::ACE gaana nahi bana — asal wajah "
                         "upar hai")
                   raise SystemExit(1)
+              # 4th trial B6: fallback WAV lata hai par artifact
+              # sirf mp4/mp3/json uthata tha — saboot gayab, jhootha
+              # pass. WAV se MP3 bana kar ace-out mein rakho.
+              _f = str(job.get("file") or "")
+              if _f.lower().endswith(".wav") and os.path.isfile(_f):
+                  import subprocess as _sp
+                  _mp3 = os.path.splitext(_f)[0] + ".mp3"
+                  _rc = _sp.run(
+                      ["ffmpeg", "-y", "-v", "error", "-i", _f,
+                       "-codec:a", "libmp3lame", "-q:a", "2",
+                       _mp3]).returncode
+                  if _rc != 0 or not os.path.isfile(_mp3) \
+                          or os.path.getsize(_mp3) == 0:
+                      print("::error::ACE WAV se MP3 nahi bana — "
+                            "saboot gayab, jhootha pass nahi")
+                      raise SystemExit(1)
               raise SystemExit(0)
           seed = summ.get("song_reel_seed")
           if isinstance(seed, dict) and seed:

@@ -2185,6 +2185,15 @@ def auto_resume_waiting(state, env=None, now=None, min_wait_hours=12):
                     "WAITING_FOR_FREE_GPU", "WAITING_FOR_FREE_QUOTA"):
                 continue
             if _safe_counter(job.get("resume_count")) >= 3:
+                # 4th trial A5: resume seema paar job hamesha
+                # WAITING atka rehta tha, gate use pass+warning
+                # manta tha. Ab blocked + saaf wajah, owner dekhe.
+                job["generation_status"] = "blocked"
+                job["generation_lifecycle"] = "blocked"
+                job["generation_error"] = (
+                    "WAITING resume seema (3) paar — wajah quota "
+                    "nahi lagti, khud dekh kar faisla karo: "
+                    + str(job.get("generation_error") or "")[:400])
                 continue
             raw = str(job.get("waiting_since") or "")
             try:
@@ -2703,20 +2712,30 @@ def apply_job_result(state, job_id, result, now=None):
                         "natural_appearance", "anatomy_ok",
                         "text_free", "route", "reason")
                      if k in r}
-                    for r in result["visual_reviews"][:24]
+                    for r in result["visual_reviews"][:60]
                     if isinstance(r, dict)]
             if isinstance(result.get("photo_manifest"), list):
                 item["photo_manifest"] = copy.deepcopy(
-                    result["photo_manifest"][:24])
+                    result["photo_manifest"][:60])
             if isinstance(result.get("photo_report"), list):
                 item["photo_report"] = copy.deepcopy(
-                    result["photo_report"][:24])
+                    result["photo_report"][:60])
             if isinstance(result.get("photo_proof"), dict):
                 item["photo_proof"] = copy.deepcopy(result["photo_proof"])
             _va = result.get("vocal_attempts")
             if isinstance(_va, int) and not isinstance(_va, bool) \
                     and 0 <= _va <= 99:
                 item["vocal_attempts"] = _va
+            # 4th trial B2: song_improvement persist hi nahi hota
+            # tha, sudhra style agli koshish mein kabhi lagta nahi
+            # tha. Aur vocal fail par purana kaggle version saaf —
+            # warna agli raat wahi kharab take dobara uth jata tha.
+            if isinstance(result.get("song_improvement"), dict):
+                item["song_improvement"] = copy.deepcopy(
+                    result["song_improvement"])
+            if _va is not None and not result.get(
+                    "kaggle_kernel_version"):
+                item.pop("kaggle_kernel_version", None)
             if isinstance(result.get("lyrics_record"), dict):
                 _lr = result["lyrics_record"]
                 # Cycle135: lines=123/True/1.5 (malformed runner JSON)

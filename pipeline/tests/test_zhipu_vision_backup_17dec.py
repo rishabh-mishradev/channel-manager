@@ -129,10 +129,16 @@ def _fake_models(url, headers):
     return {"data": [{"id": "glm-4.6v-flash"}]}
 _orig_get = model_preflight._get_json
 model_preflight._get_json = _fake_models
+# 4th trial C2: live probe asal network call karta tha (nakli key
+# api.z.ai gayi), prepush flaky/fail. Probe bhi mock.
+_orig_probe = model_preflight.live_probe_result
+model_preflight.live_probe_result = (
+    lambda provider, model, env, opener=None: (True, "mock alive"))
 try:
     out = model_preflight.run({"ZHIPU_API_KEY": "test-zhipu"})
 finally:
     model_preflight._get_json = _orig_get
+    model_preflight.live_probe_result = _orig_probe
 z = [r for r in out if r["provider"] == "zhipu"]
 # 18 Dec model-health: models-list row ke saath live-call row
 # bhi aata hai (har route parkha jata hai) — models-list wala

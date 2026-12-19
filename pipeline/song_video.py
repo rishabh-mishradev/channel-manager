@@ -977,14 +977,20 @@ def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
                             pass
 
                 seg = os.path.join(tmp, f"seg{n}.mp4")
-                pan_x, pan_y = _pan_expressions(n, dur)
+                # 4th trial B5: xfade overlap total ghata deta tha,
+                # aakhri audio kat jata tha aur har line photo/
+                # caption apne audio se pehle aata tha. Har segment
+                # (aakhri chhod kar) XFADE lamba banao taaki
+                # transition asal line-seema par pade, total wahi.
+                seg_dur = dur + (XFADE if n < len(segs) - 1 else 0)
+                pan_x, pan_y = _pan_expressions(n, seg_dur)
                 vf = (f"crop={w}:{h}:x='{pan_x}':y='{pan_y}',"
                       + _drawtext_chain(lines[idx], dur, tmp, w, h,
                                         word_timings=seg_words.get(idx))
                       + ",unsharp=5:5:0.55:5:5:0.0,"
                         "eq=saturation=1.06:contrast=1.02,format=yuv420p")
                 cmd = ["ffmpeg", "-y", "-v", "error", "-loop", "1",
-                       "-framerate", "24", "-t", str(dur), "-i", png,
+                       "-framerate", "24", "-t", str(seg_dur), "-i", png,
                        "-vf", vf, "-c:v", "libx264", "-crf", "17",
                        "-preset", "superfast", seg]
                 try:
@@ -994,7 +1000,7 @@ def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
                 except subprocess.CalledProcessError:
                     raise ValueError("ffmpeg segment render failed")
                 seg_files.append(seg)
-                durations.append(dur)
+                durations.append(seg_dur)
 
             filt, total = _xfade_filter(durations)
 

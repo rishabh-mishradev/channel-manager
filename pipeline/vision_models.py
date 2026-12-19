@@ -148,6 +148,10 @@ def active_vision_routes(env=None, preflight_results=None):
         if isinstance(row, dict)
         and str(row.get("status") or "").strip().lower() == "alive"
     }
+    # 4th trial C1: groq jaisa non-vision provider alive ho toh
+    # chain khaali ho jati thi. Sirf vision provider ginno.
+    alive = alive & {"gemini", "zhipu", "nvidia", "openrouter",
+                     "cloudflare"}
     if alive:
         # Run #50 jad: pehla zinda route milte hi chain ek route par
         # sikud jati thi -- Gemini+Cloudflare dono zinda hon toh bhi
@@ -159,8 +163,13 @@ def active_vision_routes(env=None, preflight_results=None):
                  if (provider, model) in alive_exact]
         if exact:
             return exact
-        return [route for route, provider, model in routes
-                if provider in alive]
+        by_provider = [route for route, provider, model in routes
+                       if provider in alive]
+        if by_provider:
+            return by_provider
+        # Koi vision route alive sabit nahi — poori chain try
+        # karo, gate fail-closed rahega (khaali chain = pakka fail).
+        alive = set()
     active = []
     for route, provider, model in routes:
         # Muse: Zhipu/Cloudflare are live-call tested; models-list

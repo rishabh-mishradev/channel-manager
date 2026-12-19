@@ -2364,8 +2364,17 @@ def _run_reel(item, out_dir, env):
                 f"attempt {_attempt}: "
                 + _safe_join(_attempt_reasons,
                              fallback="render result invalid"))
-            if isinstance(meta, dict):
-                break
+            # 4th trial A6: quality-gate fail par gaane mein
+            # regeneration hoti hi nahi thi (break). Bigdi photo
+            # wajah-sudhaar ke saath dobara — non-song jaisa.
+            if _attempt < 2:
+                job["_force_regen_photo"] = True
+                job["_photo_seed_salt"] = (
+                    str(job.get("_photo_seed_salt") or "")
+                    + f"|song-regen-{_attempt}")
+                meta = None
+                continue
+            break
 
         if not isinstance(meta, dict):
             return _with_snap_plan(
@@ -2847,8 +2856,52 @@ def _run_agnes_video(item, out_dir, env):
     except Exception as e:  # noqa: BLE001
         return _blocked(supabase_sync.redact(
             f"agnes video fail: {e}", env))
-    with open(path, "wb") as fh:
+    raw_path = path[:-4] + "-raw.mp4"
+    with open(raw_path, "wb") as fh:
         fh.write(mp4)
+    # 4th trial B1: Agnes MP4 jaisa aata tha waisa likh diya jata
+    # tha — silent ho toh common gate (1 video + 1 audio) hamesha
+    # block karta tha, dims bhi exact 720x1280 chahiye the. Ab
+    # ffmpeg normalize: 1080x1920, audio na ho toh silent AAC.
+    import subprocess as _sp
+    _has_audio = False
+    try:
+        _pr = _sp.run(
+            ["ffprobe", "-v", "error", "-select_streams", "a",
+             "-show_entries", "stream=codec_type", "-of", "csv=p=0",
+             raw_path], capture_output=True, text=True, timeout=60)
+        _has_audio = "audio" in (_pr.stdout or "")
+    except Exception:
+        _has_audio = False
+    _vf = ("scale=1080:1920:force_original_aspect_ratio=increase,"
+           "crop=1080:1920,format=yuv420p")
+    if _has_audio:
+        _cmd = ["ffmpeg", "-y", "-v", "error", "-i", raw_path,
+                "-vf", _vf, "-c:v", "libx264", "-crf", "19",
+                "-maxrate", "5M", "-bufsize", "10M",
+                "-preset", "superfast", "-c:a", "aac", "-b:a", "128k",
+                "-ar", "48000", "-r", "24",
+                "-movflags", "+faststart", path]
+    else:
+        _cmd = ["ffmpeg", "-y", "-v", "error", "-i", raw_path,
+                "-f", "lavfi", "-i",
+                "anullsrc=channel_layout=stereo:sample_rate=48000",
+                "-vf", _vf, "-map", "0:v", "-map", "1:a",
+                "-c:v", "libx264", "-crf", "19", "-maxrate", "5M",
+                "-bufsize", "10M", "-preset", "superfast",
+                "-c:a", "aac", "-b:a", "128k", "-shortest", "-r", "24",
+                "-movflags", "+faststart", path]
+    try:
+        _sp.run(_cmd, check=True, timeout=300)
+    except Exception as e:
+        return _blocked(supabase_sync.redact(
+            f"agnes video normalize fail: {e}", env))
+    try:
+        os.unlink(raw_path)
+    except OSError:
+        pass
+    with open(path, "rb") as fh:
+        mp4 = fh.read()
     return _done(path, os.path.basename(path), {
         "route": "agnes-video", "video_route": "agnes-video",
         "video_model": prov.get("model", ""),
@@ -4019,6 +4072,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                  and (total_limit == 0
                       or _total_run >= total_limit))
                 or (not _manual
+                    and kind not in ("photo_post", "photo-post")
                     and _ch_run.get(ch, 0) >= _ch_lim)
                 or (is_song and _songs_run >= song_cap)):
                 if _deadline_hit:
@@ -4202,7 +4256,12 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             _ran_total += 1
             if not _reserved_seed:
                 _total_run += 1
-            if item.get("seed_placeholder"):
+            # 4th trial C1: photo_post seed usi channel ke reel
+            # seed ko per-channel cap (1) se hara deta tha — roz
+            # 3 video ki jagah 2 video + 1 photo banta tha.
+            # Photo post video cap se alag ginega.
+            if item.get("seed_placeholder") and kind not in (
+                    "photo_post", "photo-post"):
                 _ch_run[ch] = _ch_run.get(ch, 0) + 1
             if is_song:
                 _songs_run += 1

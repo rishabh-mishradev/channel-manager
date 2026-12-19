@@ -306,6 +306,18 @@ def ace_lyrics_pronunciation(lines):
     for line in lines:
         if not isinstance(line, str):
             raise TypeError("each lyric line must be a string")
+        # 4th trial B7: exact lyrics chup-chaap kat jate the
+        # (681-char line 109 char bankar gayi). Cap paar = saaf
+        # wajah ke saath rukho, truncation kabhi nahi.
+        if len(line.strip()) > 500:
+            raise ValueError(
+                "lyric line 500 akshar se lambi hai — exact "
+                "lyrics kaat kar nahi bheje jayenge, line chhoti "
+                "karke dobara do")
+        if any(len(w) > 50 for w in line.split()):
+            raise ValueError(
+                "lyric shabd 50 akshar se lamba hai — exact "
+                "lyrics kaat kar nahi bheje jayenge")
         line = _clean_text(line, 500)
         if not line:
             continue
@@ -2096,6 +2108,7 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
     saath — drawn/mockup fallback kabhi nahi.
     Wapas (images, bg_source)."""
     from PIL import Image, ImageDraw
+    import gen_images as _gi
     fmt = str(job.get("format") or "ai_before_after")
     topic = str(job.get("topic") or "FrameWala photo edit")
     assets = os.path.join(out_dir, "assets")
@@ -2105,10 +2118,18 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
     if not (isinstance(ai_path, str) and _safe_image_file(ai_path)):
         ai_path = os.path.join(
             assets, f"{_safe_id(job)}-framewala-ai-photo.jpg")
+        _cached_route = None
         if (_safe_image_file(ai_path)
                 and os.path.getsize(ai_path) > 20000
                 and job.get("_force_regen_photo") is not True):
-            route = _read_route_safe(ai_path + ".route") or "route-unknown"
+            _cached_route = (_read_route_safe(ai_path + ".route")
+                             or "route-unknown")
+        # 4th trial A3: cached photo ka route unknown/draft ho toh
+        # pehle seedha ValueError uth jata tha, regeneration kabhi
+        # hoti hi nahi thi aur resume par wahi photo phir milti
+        # thi. Ab route proof na mile toh nayi photo banao.
+        if _cached_route in _gi.PHOTO_QUALITY_ROUTES:
+            route = _cached_route
         else:
             if os.environ.get("REEL_FACTORY_NO_NET") == "1":
                 raise ValueError(
@@ -2136,7 +2157,6 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
                     "FrameWala render blocked: actual before/after "
                     "jodi nahi hai aur AI photo bhi nahi bani — "
                     f"{exc}") from exc
-        import gen_images as _gi
         if route not in _gi.PHOTO_QUALITY_ROUTES:
             raise ValueError(
                 f"FrameWala render blocked: AI photo draft route "
@@ -2317,7 +2337,7 @@ def _backfill_cached_line_photo(line_path, route, allowed_routes):
 
 
 def backgrounds(job, n_lines, out_dir, lines=None):
-    n_lines = _strict_int(n_lines, "n_lines", 1, 24)
+    n_lines = _strict_int(n_lines, "n_lines", 1, 60)  # 4th trial: gaana 25+ line par pakka blocked tha
 
     if not isinstance(job, dict):
         raise TypeError("job must be a dict")
@@ -2457,6 +2477,10 @@ def backgrounds(job, n_lines, out_dir, lines=None):
                         raise RuntimeError(
                             f"generated sidecar verify fail: {why_gen}")
                 src = f"generated-line-photo via {route} (prov)"
+                # 4th trial A2: cached verify fail ke baad nayi
+                # photo ban jaye toh purani missing wajah saaf —
+                # warna safal generation par bhi WAITING uth jata tha.
+                missing_for_line = None
             except Exception as e:
                 errs.append(_scrub_secrets(
                     f"line{i + 1}: {type(e).__name__}: {e}")[:300])
@@ -4061,6 +4085,10 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
         # Wajah mein route ka naam pakka: gemini-lite/llama ki
         # wajah bhi 'gemini/nvidia HTTP' bolti thi, kaun sa
         # route mara pehchana nahi jaata tha (nightly #42).
+        if "env mein nahi" in wajah:
+            # 4th trial A4: bina-key wala skip asal HTTP call nahi
+            # hai — cap kha jaye toh rescue route kabhi nahi milta.
+            _calls -= 1
         if not wajah.startswith(route):
             wajah = f"{route}: {wajah}"
         wajahs.append(wajah)

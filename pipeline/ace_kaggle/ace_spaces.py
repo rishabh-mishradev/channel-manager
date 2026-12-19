@@ -122,9 +122,18 @@ def call_space(name, payload, token=None, timeout=None, env=None):
         (env if env is not None else os.environ).get("ACE_TIMEOUT") or 900)
     req = urllib.request.Request(data_url, headers=_headers(token))
     seen = []
+    # 4th trial B4: socket timeout inactivity ka hai, heartbeat
+    # aata rahe toh loop kabhi khatm nahi hota tha. Wall-clock
+    # deadline pakka.
+    import time as _time
+    _deadline = _time.monotonic() + float(timeout)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             for raw in r:
+                if _time.monotonic() > _deadline:
+                    raise RuntimeError(
+                        f"{name}: HF stream deadline {timeout}s paar "
+                        f"| queue: {' ; '.join(seen[-3:])[:400]}")
                 line = raw.decode("utf-8", "replace").strip()
                 if not line.startswith("data:"):
                     continue

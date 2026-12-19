@@ -727,7 +727,7 @@ def agnes(prompt, w=736, h=1312, seed=42):
             "par free key bana kar GitHub secret AGNES_API_KEY "
             "mein dalo (owner step)")
     # Agnes 2.5: 9:16 = 736x1312 @1K (research 19 Dec).
-    size = "736x1312" if h >= w else "1312x736"
+    size = ("736x1312" if h > w else "1312x736" if w > h else "1024x1024")  # 4th trial: square par portrait reject hota tha
     _used_model = AGNES_PHOTO_MODEL
     _agnes_cap_check()
     try:
@@ -745,7 +745,7 @@ def agnes(prompt, w=736, h=1312, seed=42):
         if any(c in _msg for c in ("429", "401", "403")):
             raise
         # 2.5/size na chale toh 2.1 pakka size par ek koshish.
-        size = "768x1024" if h >= w else "1024x768"
+        size = ("768x1024" if h > w else "1024x768" if w > h else "1024x1024")
         _used_model = "agnes-image-2.1-flash"
         _agnes_cap_check()
         _agnes_throttle()
@@ -757,7 +757,25 @@ def agnes(prompt, w=736, h=1312, seed=42):
             timeout=180)
     obj = _parse_json_object(data)
     if isinstance(obj, dict) and obj.get("error"):
-        raise RuntimeError(f"agnes API error: {obj['error']}")
+        # 4th trial B4: HTTP 200 + error-JSON par 2.1 fallback
+        # chalta hi nahi tha. 429/401/403 chhod kar fallback.
+        _emsg = str(obj["error"])
+        if _used_model == AGNES_PHOTO_MODEL and not any(
+                c in _emsg for c in ("429", "401", "403")):
+            size = ("768x1024" if h > w else
+                    "1024x768" if w > h else "1024x1024")
+            _used_model = "agnes-image-2.1-flash"
+            _agnes_cap_check()
+            _agnes_throttle()
+            data = _post(
+                "https://apihub.agnes-ai.com/v1/images/generations",
+                {"model": "agnes-image-2.1-flash", "prompt": prompt,
+                 "n": 1, "size": size},
+                headers={"Authorization": f"Bearer {tok}"},
+                timeout=180)
+            obj = _parse_json_object(data)
+        if isinstance(obj, dict) and obj.get("error"):
+            raise RuntimeError(f"agnes API error: {obj['error']}")
     try:
         item = obj["data"][0]
     except (KeyError, IndexError, TypeError) as exc:

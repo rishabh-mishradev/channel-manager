@@ -1226,6 +1226,21 @@ def _actual_routes_for_job(job, _pq):
             if route:
                 counts[route] = 1
                 break
+    # 4th trial B1: photo_manifest asal photo call gin-ta hi
+    # nahi tha — 4 Agnes photo ledger mein 1 gini jati thi, cap
+    # kagaz par tha. Ready manifest entry har ek asal call hai.
+    manifest = job.get("photo_manifest")
+    if isinstance(manifest, list):
+        man_counts = {}
+        for entry in manifest:
+            if isinstance(entry, dict) and entry.get(
+                    "status") == "ready":
+                route = _pq.canonical_actual_route(
+                    entry.get("route") or entry.get("provider"))
+                if route:
+                    man_counts[route] = man_counts.get(route, 0) + 1
+        for route, amount in man_counts.items():
+            counts[route] = max(counts.get(route, 0), amount)
     reviews = job.get("visual_reviews")
     if isinstance(reviews, list):
         review_counts = {}
@@ -1600,6 +1615,28 @@ def gate_verdict(summary, event="schedule"):
                 "mp4_required": True, "song_waiting": False,
                 "approval_ready": approval_ready,
                 "preview_ready": preview_ready}
+    # 4th trial C5: schedule gate jhootha green deta tha — 1 photo
+    # done + 2 channel blocked + Approval READY 0 par bhi pass.
+    # Blocked asal fail hai; done par Approval/preview dono khaali
+    # matlab media Approval pahuncha hi nahi.
+    if blocked:
+        return {"exit_code": 1, "verdict": "fail",
+                "wajah": (f"{len(blocked)} blocked, {len(done)} done, "
+                          f"{len(waiting)} waiting, Approval READY "
+                          f"{approval_ready} — blocked job ki asal "
+                          "wajah job error mein hai"),
+                "mp4_required": bool(mp4_done),
+                "song_waiting": song_waiting,
+                "approval_ready": approval_ready,
+                "preview_ready": preview_ready}
+    if done and approval_ready == 0 and preview_ready == 0:
+        return {"exit_code": 1, "verdict": "fail",
+                "wajah": (f"{len(done)} done par Approval READY 0 aur "
+                          "preview-review 0 — media Approval tak "
+                          "nahi pahuncha, jhootha pass nahi"),
+                "mp4_required": bool(mp4_done),
+                "song_waiting": song_waiting,
+                "approval_ready": 0, "preview_ready": 0}
     if done:
         return {"exit_code": 0, "verdict": "pass",
                 "wajah": (f"{len(done)} done, {len(waiting)} waiting, "

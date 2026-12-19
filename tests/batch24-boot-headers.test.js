@@ -10,7 +10,7 @@ const t = (name, fn) => { try { fn(); console.log("PASS " + name); pass++; }
   catch (e) { console.log("FAIL " + name + ": " + e.message); fail++; } };
 
 const boot = read("boot.js"), index = read("index.html"),
-      headers = read("_headers"), app = read("app.js"), sw = read("sw.js");
+      headers = read("_headers").replace(/\r\n/g, "\n"), app = read("app.js"), sw = read("sw.js");
 
 /* --- nakli DOM mein boot.js asal chala kar behaviour jaancho --- */
 function makeEl(id, match) {

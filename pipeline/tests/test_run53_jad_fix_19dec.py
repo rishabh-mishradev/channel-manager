@@ -41,10 +41,14 @@ def test_ace_artifact_wav_pattern_aur_copy():
 
 
 def test_final_encode_bitrate_cap():
-    for rel in ("pipeline/song_video.py", "pipeline/reel_factory.py"):
-        src = _read(rel)
-        assert '"-maxrate", "5M"' in src, rel
-        assert '"-bufsize", "10M"' in src, rel
+    # Teesri trial: song maxrate duration hisaab se (44MiB
+    # lakshya, upar seema 5M) — purana sthir "5M" wala daava gaya.
+    src = _read("pipeline/song_video.py")
+    assert '"-maxrate", str(_mr)' in src
+    assert "5_000_000" in src
+    src = _read("pipeline/reel_factory.py")
+    assert '"-maxrate", str(_mr)' in src
+    assert "5_000_000" in src
 
 
 def test_preview_file_missing_wajah_likhi():

@@ -38,6 +38,7 @@ _CANONICAL_WAIT_STATE_BY_KIND: Dict[str, str] = {
     "image": "WAITING_FOR_FREE_QUOTA",
     "script": "WAITING_FOR_FREE_QUOTA",
     "voice": "WAITING_FOR_FREE_QUOTA",
+    "agnes_video": "WAITING_FOR_FREE_QUOTA",
 }
 
 _CANONICAL_SHARED_GROUPS: Dict[str, tuple] = {
@@ -177,7 +178,7 @@ def pick_route(kind: Any, available: Any) -> Dict[str, Any]:
             "wajah": "unknown_kind",
         }
 
-    wait_state = _CANONICAL_WAIT_STATE_BY_KIND[kind]
+    wait_state = _CANONICAL_WAIT_STATE_BY_KIND.get(kind, _DEFAULT_WAIT_STATE)  # 4th trial: agnes_video KeyError
 
     if not isinstance(available, dict):
         return {
@@ -478,6 +479,7 @@ DAILY_CAPS: Dict[str, int] = {
     "kaggle": 4, "hf_zerogpu": 4,
     "cloudflare_flux": 25, "agnes": 120,
     "groq": 100, "gemini": 100, "nvidia": 100,
+    "zhipu": 100, "openrouter": 50,
     "local": 40, "edge_tts": 40,
 }
 
@@ -691,6 +693,8 @@ _ACTUAL_ROUTE_MARKERS = (
     ("cloudflare_flux", ("cloudflare", "cloudflare_flux")),
     ("groq", ("groq",)),
     ("gemini", ("gemini",)),
+    ("zhipu", ("zhipu",)),
+    ("openrouter", ("openrouter",)),
     ("nvidia", ("nvidia", "nemotron")),
     ("edge_tts", ("edge_tts", "edge-tts", "edge tts")),
     ("local", ("local", "pillow", "ffmpeg", "template:")),
