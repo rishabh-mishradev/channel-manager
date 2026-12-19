@@ -1,0 +1,26 @@
+name: agnes-photo-test
+# Asthayi test (19 Dec 2026): Agnes quality jaanch, 10 photo.
+# Test ke baad ye workflow repo se hata diya jayega (Rishabh shart).
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  agnes-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Agnes 10 photo test
+        env:
+          AGNES_API_KEY: ${{ secrets.AGNES_API_KEY }}
+        run: python3 tools/agnes_only_test.py --out output/agnes-only
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: agnes-photo-test
+          path: output/agnes-only
+          retention-days: 3
