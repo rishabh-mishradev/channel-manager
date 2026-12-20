@@ -116,6 +116,7 @@ def active_vision_routes(env=None, preflight_results=None):
     Cloudflare emergency (sabse aakhir)."""
     routes = [
         ("gemini", "gemini", gemini_review_models(env)[0]),
+        ("gemini-lite", "gemini", gemini_review_models(env)[1]),
         ("zhipu-vision", "zhipu", ZHIPU_VISION_MODEL),
         ("nvidia", "nvidia", nvidia_review_models(env)[0]),
         ("nvidia-glm", "nvidia", nvidia_review_models(env)[1]),
@@ -198,6 +199,7 @@ def active_vision_routes(env=None, preflight_results=None):
 def vision_chain_names(env=None):
     return [
         gemini_review_models(env)[0],
+        gemini_review_models(env)[1],
         ZHIPU_VISION_MODEL,
         *nvidia_review_models(env),
         OPENROUTER_VISION_MODELS[0],

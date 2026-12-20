@@ -2557,6 +2557,80 @@ def photo_caption_lines_sha256(lines):
     return hashlib.sha256(encoded).hexdigest()
 
 
+def cleanup_stale_approval(state):
+    """Purane khamosh/placeholder Approval card requeue karo.
+
+    Nayi gated reel khamosh done nahi ho sakti, par purani/preview/
+    ingest card Approval mein kachra dikhati hain (20 Dec). Aisi
+    card READY/approval se hata kar queued karo taaki dobara bane.
+    Wapas requeue hue id ki list."""
+    out = []
+    if not isinstance(state, dict):
+        return out
+    for coll in ("posts", "generation_jobs"):
+        for item in state.get(coll) or []:
+            if not isinstance(item, dict):
+                continue
+            _visible = (item.get("status") == "READY"
+                        or item.get("approval_pending")
+                        or item.get("preview_only") is True)
+            if not _visible:
+                continue
+            _cap = str(item.get("caption") or "")
+            _topic = str(item.get("topic") or "")
+            _audio = item.get("audio") if isinstance(
+                item.get("audio"), dict) else {}
+            _kind = str(item.get("generation_kind")
+                        or item.get("reel_kind")
+                        or item.get("kind") or "").lower()
+            _is_song = _kind in ("song", "song_reel", "song_master",
+                                 "song_video", "gaana", "song_long",
+                                 "song_teaser", "long_song")
+            _is_photo = _kind in ("photo_post", "photo", "image")
+            _ch = str(item.get("channel") or "")
+            _voice_ok = (_audio.get("voice") is True
+                         or item.get("voice") is True)
+            _videoish = bool(item.get("video_url")
+                             or item.get("media_url")) or _kind in (
+                "reel", "video", "shayari", "bakchodi", "ramtech",
+                "editing", "comedy")
+            # Purana card bina audio field ke bhi khamosh mana
+            # jayega: video card par awaaz ka saboot (voice=True)
+            # na ho toh Approval mein nahi rahega. Photo post aur
+            # gaana isse bahar hain.
+            _silent = (not _is_song and not _is_photo
+                       and not _voice_ok
+                       and (_audio.get("voice") is False
+                            or item.get("voice") is False
+                            or _videoish))
+            _cap_bad = (
+                _ch in ("snap", "editing", "ramtech")
+                and not _is_song
+                and ("problem:" in _cap
+                     or _cap.strip().lower().startswith("video ")
+                     or (_topic and _cap.startswith(_topic))))
+            _bad = (
+                str(item.get("script") or "").startswith("SEED PENDING")
+                or _cap_bad or _silent)
+            if not _bad:
+                continue
+            item["status"] = "MAKING"
+            item["generation_status"] = "queued"
+            item.pop("approval_pending", None)
+            item["preview_only"] = False
+            for _f in ("media_url", "video_url", "audio_url",
+                       "upload_status", "remote_verified",
+                       "package_ready", "approval_ready",
+                       "audio", "voice"):
+                item.pop(_f, None)
+            item["ready_blocked_wajah"] = (
+                "purana khamosh/placeholder card requeue (20 Dec safai)")
+            if str(item.get("script") or "").startswith("SEED PENDING"):
+                item["script"] = ""
+            out.append(str(item.get("id") or ""))
+    return out
+
+
 def apply_job_result(state, job_id, result, now=None):
     """Job ka nateeja usi jagah wapas likho jahan se utha tha, aur jude
     hue dusre hisse par bhi: job chala toh job + uska post (post_id),
@@ -2671,6 +2745,10 @@ def apply_job_result(state, job_id, result, now=None):
                     or result.get("audio_url") or result.get("thumbnail_url"):
                 item["uploaded_at"] = _now_iso(now)
                 item["upload_status"] = "uploaded"
+            _nv = result.get("novelty_variation")
+            if isinstance(_nv, int) and not isinstance(_nv, bool) \
+                    and 0 <= _nv <= 99:
+                item["novelty_variation"] = _nv
             item["generation_lifecycle"] = lifecycle_of(status, item)
             if container == "generation_jobs":
                 item["status"] = status     # app ka dusra naam bhi wahi haal
@@ -2706,6 +2784,19 @@ def apply_job_result(state, job_id, result, now=None):
                 item["song_wait_status"] = _safe_json_string(
                     result["song_wait_status"], 100)
             item["preview_only"] = result.get("preview_only") is True
+            if isinstance(result.get("audio"), dict):
+                _ra = result["audio"]
+                item["audio"] = {
+                    "voice": _ra.get("voice") is True,
+                    **({"voice_exempt": str(_ra["voice_exempt"])[:80]}
+                       if _ra.get("voice_exempt") else {})}
+            elif ("generation_status" in result
+                    or "media_url" in result
+                    or "preview_only" in result):
+                # Naye result mein audio nahi aaya toh purana
+                # voice=True stale saboot nahi chalega.
+                item.pop("audio", None)
+                item.pop("voice", None)
             if isinstance(result.get("visual_reviews"), list):
                 item["visual_reviews"] = [
                     {k: r[k] for k in (
@@ -2978,6 +3069,29 @@ def apply_job_result(state, job_id, result, now=None):
                         "ready_blocked_wajah"]
                 elif status == "done":
                     item["ready_blocked_wajah"] = ""
+                # 20 Dec Approval: placeholder script/caption kabhi
+                # card par nahi — khaali/topic-copy/problem-copy
+                # caption insaani caption se badlo, har status par.
+                if str(item.get("script") or "").startswith("SEED PENDING"):
+                    item["script"] = ""
+                _cap_now = str(item.get("caption") or "")
+                _topic_now = str(item.get("topic") or "")
+                if (not _cap_now.strip()
+                        or (_topic_now and _cap_now.startswith(_topic_now))
+                        or "problem:" in _cap_now
+                        or _cap_now.strip().lower().startswith("video ")):
+                    _ch_cap = str(item.get("channel") or "")
+                    _base_cap = {
+                        "snap": "Dil ki baat, seedhe shabdon mein",
+                        "editing": "Ek edit, poora farak — apni photo bhejo, reel banao",
+                        "ramtech": "Chhote business ke liye aasaan digital hal — concept demo",
+                    }.get(_ch_cap, "Nayi reel, dekho aur batao kaisi lagi")
+                    _tags_cap = {
+                        "snap": "#SnapBakchod #shayari #studentlife",
+                        "editing": "#FrameWala #photoediting #beforeafter",
+                        "ramtech": "#RamTechLabs #smallbusiness #website",
+                    }.get(_ch_cap, "#reels")
+                    item["caption"] = _base_cap + " " + _tags_cap
                 if status == "done" and _proof_ok:
                     # Final jaanch 19 Dec: metadata Approval se
                     # PEHLE bharo — pehle posting samay growth_pack
@@ -2988,16 +3102,22 @@ def apply_job_result(state, job_id, result, now=None):
                         item.get("seed_placeholder") is True
                         or _mt.strip().lower().startswith("[seed]")
                         or _mt.strip() == "Test reel — asal MP4 saboot")
+                    # 20 Dec: caption/desc mein topic/prompt verbatim
+                    # ho toh seed ho ya na ho, asal metadata se badlo.
+                    _topic_s = str(item.get("topic") or "")
+                    if _topic_s and str(
+                            item.get("description") or "").startswith(
+                                _topic_s):
+                        item["description"] = ""
+                    if _topic_s and str(
+                            item.get("caption") or "").startswith(
+                                _topic_s):
+                        item["caption"] = ""
                     if _seed_ph:
                         _mt = ""
-                        # Freebuff F2: placeholder desc/caption
-                        # (topic ki copy) asal metadata se badlo.
-                        _topic_s = str(item.get("topic") or "")
-                        if str(item.get("description") or "") in (
-                                "", _topic_s):
+                        if str(item.get("description") or "") == "":
                             item["description"] = ""
-                        if str(item.get("caption") or "") in (
-                                "", _topic_s):
+                        if str(item.get("caption") or "") == "":
                             item["caption"] = ""
                         item["seed_placeholder"] = False
                     _md = str(item.get("description") or "")
@@ -3012,7 +3132,7 @@ def apply_job_result(state, job_id, result, now=None):
                                 str(item.get("channel") or "snap"),
                                 str(item.get("topic") or _mt
                                     or "video")[:200],
-                                (_mt or _mc or "video")[:200])
+                                (_mt or _mc or "Nayi reel")[:200])
                             if not _mt.strip() and _pack2.get("titles"):
                                 item["title"] = _pack2["titles"][0]
                             if not _md.strip():

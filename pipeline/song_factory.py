@@ -604,6 +604,12 @@ def ensure_weekly_song_job(state, lyrics_record=None, moment=None) -> dict:
             if st not in ("blocked", "waiting", "failed", "qa_failed"):
                 st = "blocked"
 
+        _ready = bool(existing.get("approval_pending")
+                      or existing.get("package_ready"))
+        if st in ("done", "rendered") and not _ready and (
+                existing.get("media_url") or existing.get("video_url")
+                or existing.get("audio_url")):
+            st = "blocked"  # run57: done par Approval-ready nahi, requeue
         if (st in ("done", "queued", "running", "rendered")
                 or st.startswith("waiting_for_")):
             # Same sha, terminal/active/waiting (WAITING_FOR_FREE_QUOTA

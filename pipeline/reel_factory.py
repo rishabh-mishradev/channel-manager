@@ -878,7 +878,36 @@ def script_lines(job, history=None, hook=None):
         if g.get("repeat_90d"):
             raise RuntimeError("prompt 90-din repeat hai")
         text = g.get("script") or ""
-        lines = [l.strip(" -*#") for l in text.splitlines() if l.strip()][:6]
+        import re as _re_meta
+        lines = []
+        for _l in text.splitlines():
+            _l = _l.strip(" -*#")
+            _l = _re_meta.sub(
+                r"^(here is|here's|script|line \d+|scene \d+|"
+                r"caption|title)\s*[:\-]\s*", "", _l,
+                flags=_re_meta.IGNORECASE)
+            # run57: LLM meta lines (Topic:**, Reel Length, time-code,
+            # "Yle lo...") spoken lines ban gayi thi.
+            _l = _re_meta.sub(
+                r"^\[?\d{1,2}:\d{2}(\s*[-–]+\s*\d{1,2}:\d{2})?\]?\s*",
+                "", _l).strip(" :*#-")
+            if _l and not _re_meta.match(
+                    r"^(here is|this (script|reel)|sure|certainly|"
+                    r"y?le lo|yeh? lo|theek hai|bilkul|chalo|"
+                    r"(reel\s*length|topic|mood|camera|tone|cta|format|"
+                    r"visual|hook|duration|audio|music|scene|setting|"
+                    r"style|caption|hashtags?|description|intro|outro|"
+                    r"ending|body)\b[^:]*[:*])",
+                    _l, _re_meta.IGNORECASE) and not _re_meta.fullmatch(
+                    r"(hook|body|cta|intro|outro|ending|setup|"
+                    r"punchline|payoff|scene\s*\d*)",
+                    _l, _re_meta.IGNORECASE):
+                lines.append(_l)
+        lines = lines[:6]
+        if kind == "shayari" and lines and not all(
+                any("\u0900" <= c <= "\u097f" for c in _x)
+                for _x in lines):
+            lines = []  # Roman shayari pronunciation gate fail karegi
         if len(lines) >= 3:
             return lines, g.get("source", "dynamic-engine")
     except Exception:
@@ -900,22 +929,22 @@ def script_lines(job, history=None, hook=None):
         # history se varied chunaav; saare combination history mein
         # hon toh blocked (purani shayari nayi bankar nahi jayegi).
         _pools = (
-            (f"{_topic} par dil kuch kehna chahta hai",
-             f"{_topic} ki baat raat bhar jaagti rahi",
-             f"{_topic} mein chhupa ek purana sawaal hai",
-             f"{_topic} se guzra toh khud ko paaya"),
-            ("Lafz chhote hain, ehsaas gehra hai",
-             "Khamoshi ne woh kaha jo zubaan na keh saki",
-             "Har dard ne ek naya sabak diya hai",
-             "Aankhein bolti hain, lafz thak jate hain"),
-            ("Jo beet gaya woh sabak ban gaya",
-             "Waqt ne har zakhm par marham rakha hai",
-             "Dooriyan bhi kabhi mohabbat hoti hain",
-             "Intezaar mein bhi ek sukoon chhupa hai"),
-            ("Aaj phir khud se mulaqat hui hai",
-             "Kal phir nayi subah, nayi aas hogi",
-             "Dil ab bhi usi mod par khada hai",
-             "Manzil door hai, par hausla saath hai"),
+            ("दिल कुछ कहना चाहता है आज फिर से",
+             "रात भर जागी एक अधूरी बात रही",
+             "मन में छुपा है एक पुराना सवाल",
+             "गुज़रा हूँ जिससे खुद को पाया वहाँ"),
+            ("लफ़्ज़ छोटे हैं, एहसास गहरा है",
+             "ख़ामोशी ने वो कहा जो ज़ुबान ना कह सकी",
+             "हर दर्द ने एक नया सबक दिया है",
+             "आँखें बोलती हैं, लफ़्ज़ थक जाते हैं"),
+            ("जो बीत गया वो सबक बन गया",
+             "वक़्त ने हर ज़ख़्म पर मरहम रखा है",
+             "दूरियाँ भी कभी मोहब्बत होती हैं",
+             "इंतज़ार में भी एक सुकून छुपा है"),
+            ("आज फिर खुद से मुलाक़ात हुई है",
+             "कल फिर नई सुबह, नई आस होगी",
+             "दिल अब भी उसी मोड़ पर खड़ा है",
+             "मंज़िल दूर है, पर हौसला साथ है"),
         )
         _hist = " \n ".join(history or []).lower()
         _seed = int(hashlib.sha256(
@@ -1564,6 +1593,14 @@ def _cover_image(path, scrim=True):
     except Exception:
         pass
     img = Image.open(path).convert("RGB")
+    # pillarbox/letterbox kaale kinare kaato (thali photo shikayat)
+    _g = img.convert("L")
+    _bbox = _g.point(lambda v: 255 if v > 18 else 0).getbbox()
+    if _bbox and (_bbox[0] > img.width * 0.04
+                  or _bbox[1] > img.height * 0.04
+                  or _bbox[2] < img.width * 0.96
+                  or _bbox[3] < img.height * 0.96):
+        img = img.crop(_bbox)
     scale = max(W / img.width, H / img.height)
     img = img.resize((int(img.width * scale) + 1,
                       int(img.height * scale) + 1), Image.LANCZOS)
@@ -1799,7 +1836,7 @@ def apply_recipe_effect(img, rendered_effect):
             (w, h), Image.LANCZOS)
     if effect_id == "glitch_cut":
         red, green, blue = im.split()
-        offset = 1 + variant * 2
+        offset = 1 + variant % 6  # bada RGB shift glitch lagta tha
         red = ImageChops.offset(red, offset, 0)
         blue = ImageChops.offset(blue, -offset, 0)
         out = Image.merge("RGB", (red, green, blue))
@@ -2111,6 +2148,11 @@ def _framewala_template(before, after, fmt, idx, total, label):
               size=32)
     _tag_pill(d, W - 60, 324, state, (255, 122, 26, 235),
               (255, 255, 255), right=True, size=32)
+    if tpl != "split_wipe":
+        _tag_pill(d, 60, 1268, "BEFORE", (20, 20, 26, 205),
+                  (220, 220, 220))
+        _tag_pill(d, W - 60, 1268, "AFTER", (255, 122, 26, 235),
+                  (255, 255, 255), right=True)
     return img
 
 
@@ -2205,8 +2247,12 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
         for _i in range(max(1, int(n_lines)))]
     # Edit asal photo par, scrim uske baad dono par barabar —
     # pehle scrim-wali photo par edit lagta tha, farak dab jata tha.
-    before = _cover_image(ai_path, scrim=False)
-    after = apply_edit_filter(before, fmt)
+    # Before = original photo jaisi hai waisi — jaan-boojh kar
+    # feeka/blur karna nakli comparison hai, band. After = asal
+    # edit filter, sudhaar wahi dikhega jo sach mein hua.
+    _orig = _cover_image(ai_path, scrim=False)
+    before = _orig
+    after = apply_edit_filter(_orig, fmt)
     rendered_effect = job.get("rendered_effect")
     if rendered_effect is not None:
         if not isinstance(rendered_effect, dict):
@@ -2472,6 +2518,7 @@ def backgrounds(job, n_lines, out_dir, lines=None):
                     seed=int(hashlib.sha256(
                         (safe_job_id + "|line" + str(i + 1) + "|"
                          + str(job.get("_photo_seed_salt") or "")
+                         + "|nv" + str(job.get("novelty_variation") or 0)
                          ).encode("utf-8")).hexdigest()[:8], 16)
                     % gen_images.MAX_SEED)
                 line_route = route
@@ -3014,6 +3061,13 @@ VOICE_PROFILES = {
                 "pitch": "+2Hz"},
     "bakchodi": {"voice": "hi-IN-MadhurNeural", "rate": "-4%",
                   "pitch": "+0Hz"},
+    # 20 Dec Approval shikayat: RamTech/FrameWala mein awaaz hi
+    # nahi thi — voice sirf shayari/bakchodi par thi. Dono par
+    # Hindi voiceover lazmi, bed neeche duck hoga.
+    "ramtech": {"voice": "hi-IN-MadhurNeural", "rate": "+0%",
+                "pitch": "+0Hz"},
+    "editing": {"voice": "hi-IN-SwaraNeural", "rate": "+0%",
+                "pitch": "+0Hz"},
 }
 VOICE_LEAD = 0.35        # segment shuru hone ke baad awaaz ka intezaar
 MISRA_PAUSE = 0.75       # misron ke beech rukna (pakki seekh)
@@ -4478,14 +4532,22 @@ def quality_gate(bg_images, lines, kind, audio_meta=None,
 
     # Audio metadata strictness -------------------------------------------
     # WP3: awaaz shayari + bakchodi dono mein lazmi
-    if kind in ("shayari", "bakchodi"):
+    if kind in ("shayari", "bakchodi", "ramtech", "editing"):
         if not isinstance(audio_meta, dict):
-            reasons.append(f"{kind} mein audio_meta missing")
+            # ramtech/editing visual-only gate call (audio_meta diya
+            # hi nahi) par awaaz jaanch nahi; asal render hamesha
+            # audio_meta deta hai, wahan awaaz lazmi hai.
+            if kind in ("shayari", "bakchodi"):
+                reasons.append(f"{kind} mein audio_meta missing")
         else:
             voice = audio_meta.get("voice")
-            if voice is not True:
+            if voice is not True and not (
+                    kind in ("ramtech", "editing")
+                    and audio_meta.get("voice_exempt")):
                 reasons.append(f"{kind} mein awaaz nahi (sirf music-bed) — "
                                "adhuri reel, preview-ready nahi")
+            elif audio_meta.get("voice_exempt"):
+                pass  # preview render: awaaz jaanch nahi
             else:
                 durs = audio_meta.get("voice_line_durations")
                 if not isinstance(durs, list) or len(durs) != len(lines):
@@ -4913,6 +4975,8 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
             # audio_path (ACE gaana) raaste par bed banta hi nahi.
             _job_seed = hashlib.sha256("|".join([
                 job["id"], job["channel"], job["kind"],
+                str(job.get("retry_count") or 0),
+                str(job.get("novelty_variation") or 0),
                 "\n".join(lines)]).encode("utf-8")).hexdigest()
             # bed_mood sirf job mein saaf diya ho tabhi; kind se mood
             # guess NAHI (galat mood = ValueError, render fail-closed).
@@ -4941,6 +5005,8 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
                     "note": "asal awaaz + ducked music-bed, echo nahi"})
             else:
                 audio_meta["voice"] = False
+                if line_seconds is not None:
+                    audio_meta["voice_exempt"] = "line_seconds preview"
                 if voice_err:
                     audio_meta["voice_error"] = voice_err
 

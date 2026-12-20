@@ -3797,7 +3797,7 @@ const CHOTU_BACKEND_DEFAULT="https://channel-manager-chotu.rishabhmishwork.worke
 const aiBackendCfg=()=>{ try{ const raw=localStorage.getItem("mgmtAIBackend");
  if(raw===null||raw===undefined) return {url:CHOTU_BACKEND_DEFAULT};
  const p=JSON.parse(raw);
- if(!p||typeof p!=="object"||Array.isArray(p)) return {url:""};
+ if(!p||typeof p!=="object"||Array.isArray(p)) return {url:CHOTU_BACKEND_DEFAULT}; /* corrupt config self-heal */
  const u=typeof p.url==="string"?p.url.trim():"";
  if(!u&&p.optout!==true) return {url:CHOTU_BACKEND_DEFAULT};
  return {url:u}; }catch{ return {url:CHOTU_BACKEND_DEFAULT}; } };

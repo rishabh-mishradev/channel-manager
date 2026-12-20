@@ -330,30 +330,34 @@ def _derivative_legacy_skip(kind, entry, fields):
     return False
 
 def _legacy_entry_stale(state, entry):
-    """True jab ledger entry ka job state mein terminal
-    blocked/failed ho aur uske paas koi media na ho -- woh
-    content kabhi publish nahi hua, duplicate rok bekaar hai.
-    Job na mile ya done/media ho toh False (rok barkarar)."""
+    """True sirf jab ledger entry ka job dono container mein
+    terminal blocked/failed ho aur media/approval bilkul khaali
+    ho. Kahin bhi done/published/media mile toh rok barkarar
+    (20 Dec novelty audit Hole 2)."""
     if not isinstance(state, dict) or not isinstance(entry, dict):
         return False
     jid = str(entry.get("job_id") or "")
     if not jid:
         return False
+    found = False
     for coll in ("generation_jobs", "posts"):
         for item in state.get(coll) or []:
             if not isinstance(item, dict):
                 continue
             if str(item.get("id") or "") != jid:
                 continue
-            status = str(item.get("generation_status")
-                         or item.get("status") or "").strip().lower()
-            if status not in ("blocked", "failed", "error"):
+            found = True
+            statuses = {str(item.get(k) or "").strip().lower()
+                        for k in ("generation_status", "status")}
+            statuses.discard("")
+            if not statuses or not statuses <= {"blocked", "failed"}:
                 return False
-            if (item.get("media_url") or item.get("artifact")
+            if (item.get("media_url") or item.get("video_url")
+                    or item.get("audio_url") or item.get("artifact")
+                    or item.get("generation_artifact")
                     or item.get("approval_pending")):
                 return False
-            return True
-    return False
+    return found
 
 
 def _channel_primary_missing(filled, channel):

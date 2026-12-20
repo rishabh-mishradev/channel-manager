@@ -103,7 +103,7 @@ class NoveltyCanonTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as td:
                 out = gj.run_queued_jobs(state, td, env={})
             self.assertEqual(seen.get("ttl"), 21600)
-            self.assertEqual(out[0]["generation_status"], "blocked")
+            self.assertEqual(out[0]["generation_status"], "queued")
         finally:
             ni.reserve_before_generation = orig
 

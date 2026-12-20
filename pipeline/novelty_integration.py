@@ -241,9 +241,12 @@ def _candidate_fields(item, channel=""):
     # Week/date slot iraade ka hissa hai: wahi topic wahi din
     # duplicate ab bhi blocked, doosra din naya iraada hai;
     # published duplicate ledger cooldown se ab bhi rukega.
+    import re as _re_slot
+    _req = _coerce_str(item.get("requested_at")).strip()
+    if not _re_slot.fullmatch(r"\d{4}-\d{2}-\d{2}", _req):
+        _req = ""  # timestamp seed ko unique karke script rok na khaye
     _slot = " ".join(x for x in (
-        _coerce_str(item.get("week_key")).strip(),
-        _coerce_str(item.get("requested_at")).strip()) if x)
+        _coerce_str(item.get("week_key")).strip(), _req) if x)
     iraada = " ".join(x for x in (topic, kind, _slot) if x).strip()
     if not iraada:
         return fields

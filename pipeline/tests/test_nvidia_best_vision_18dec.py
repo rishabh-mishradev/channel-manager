@@ -34,12 +34,12 @@ class NvidiaBestVisionTests(unittest.TestCase):
         self.assertEqual(vm.NVIDIA_VISION_MODELS_DEFAULT, BEST)
         self.assertEqual(vm.nvidia_review_models({}), BEST)
         names = vm.vision_chain_names({})
-        self.assertEqual(names[2:5], list(BEST))
+        self.assertEqual(names[3:6], list(BEST))
 
     def test_active_routes_three_nvidia_in_order(self):
         routes = vm.active_vision_routes({})
         self.assertEqual(
-            routes[2:5],
+            routes[3:6],
             ["nvidia", "nvidia-glm", "nvidia-nemotron"])
 
     def test_alive_glm_returns_glm_route_not_stepfun(self):

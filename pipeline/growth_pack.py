@@ -109,7 +109,13 @@ def _ensure_clean_hash(value, field):
 
 def _default_keywords_from_topic(topic):
     """Split topic into clean words (each <=50, only allowed chars)."""
-    words = topic.split()
+    _stop = {"ke", "ki", "ka", "mein", "par", "aur", "hai", "se",
+             "ko", "video", "reel", "problem", "demo", "concept",
+             "photo", "edit", "editing", "before", "after", "the",
+             "for", "with", "rush"}
+    words = [w for w in topic.split()
+             if w.strip("—-:,.").lower() not in _stop
+             and len(w.strip("—-:,. ")) >= 3][:5]
     result = []
     seen = set()
     for w in words:

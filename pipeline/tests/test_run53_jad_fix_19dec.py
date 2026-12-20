@@ -192,7 +192,8 @@ def test_novelty_rejected_media_approval_preview_bani_rahe():
 
         post = state["posts"][0]
         job = state["generation_jobs"][0]
-        assert rows[0]["generation_status"] == "waiting", rows
+        # novelty regen ke baad queued resume, preview surakshit
+        assert rows[0]["generation_status"] == "queued", rows
         assert rows[0]["preview_only"] is True, rows
         assert rows[0]["approval_pending"] is False, rows
         assert post["status"] == "MAKING", post

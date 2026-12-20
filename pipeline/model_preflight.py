@@ -614,7 +614,7 @@ def run(env=None):
                     for w in nvidia_wanted]
 
     groq_wanted = ["whisper-large-v3-turbo", "whisper-large-v3",
-                   "openai/gpt-oss-120b"]
+                   "openai/gpt-oss-120b", "openai/gpt-oss-20b"]
     if key("GROQ_API_KEY"):
         results += _check(
             "groq", groq_wanted,
@@ -675,6 +675,7 @@ def run(env=None):
     # -> NVIDIA. Models-list success is not route proof.
     live_models = (
         ("gemini", gemini_review_models(env)[0]),
+        ("gemini", gemini_review_models(env)[1]),
         ("zhipu", ZHIPU_VISION_MODEL),
         ("nvidia", nvidia_review_models(env)[0]),
         ("nvidia", nvidia_review_models(env)[1]),

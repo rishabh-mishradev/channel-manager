@@ -248,6 +248,7 @@ def vision_routes(env):
     pehle zinda par rukna nahi hai."""
     routes = (
         ("gemini", gemini_review_models(env)[0]),
+        ("gemini", gemini_review_models(env)[1]),
         ("zhipu", ZHIPU_VISION_MODEL),
         *[("nvidia", m) for m in nvidia_review_models(env)],
         *[("openrouter", m) for m in OPENROUTER_VISION_MODELS],

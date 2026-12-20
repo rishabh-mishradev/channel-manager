@@ -279,7 +279,8 @@ def t_generation_commit_and_repeat():
         jobs = generation_jobs.run_queued_jobs(
             state, d, env={}, runners={"reel": _done_runner},
             uploader=_uploader)
-    assert jobs[0]["generation_status"] == "blocked", jobs
+    # novelty takkar: hard-block nahi, queued resume (fresh content)
+    assert jobs[0]["generation_status"] == "queued", jobs
 
 
 def t_generation_fail_release():

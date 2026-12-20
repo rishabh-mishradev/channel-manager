@@ -249,6 +249,7 @@ class VisionRouteAddendumTests(unittest.TestCase):
         # 18 Dec latest chain: Cloudflare emergency sabse aakhir
         self.assertEqual(names, [
             "gemini-3.5-flash-lite",
+            "gemini-3.8-flash",
             "glm-4.6v-flash",
             "stepfun-ai/step-5-preview",
             "z-ai/glm-5.3-flash",

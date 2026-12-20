@@ -2138,6 +2138,14 @@ def _run_reel(item, out_dir, env):
         return _blocked(f"channel galat/khaali: {channel!r} — snap fallback band")
 
     kind = str(item.get("reel_kind") or "").strip().lower()
+    _legacy = str(item.get("kind") or "").strip().lower()
+    if _legacy in ("comedy", "bakchodi"):
+        kind = "bakchodi"  # comedy seed shayari bankar awaaz gate par rukta tha
+    elif kind in ("", "reel", "reels", "comedy"):
+        if _legacy in ("comedy", "bakchodi", "shayari"):
+            kind = _legacy
+    if kind == "comedy":
+        kind = "bakchodi"  # run57: comedy shayari bankar fail hota tha
     if str(item.get("generation_kind") or "").lower() in ("song_reel", "song_video", "gaana_video"):
         kind = "song"
     if kind not in _REEL_KINDS:
@@ -2169,7 +2177,10 @@ def _run_reel(item, out_dir, env):
     # service-problem rotation renderer tak jaaye, raste mein na ruke.
     for _k in ("format", "format_label", "occupation", "service",
                "problem", "visual_source", "concept_label",
-               "concept_only", "ai_photo_path"):
+               "concept_only", "ai_photo_path", "retry_count",
+               "novelty_variation", "_force_regen_photo",
+               "_photo_seed_salt", "bgm_nonce", "bed_mood",
+               "_novelty_regen", "_bgm_avoid_entries"):
         if item.get(_k) is not None:
             job[_k] = item.get(_k)
     if channel == "editing" and job.get("format") in rf.FRAMEWALA_FORMAT_LINES:
@@ -2720,6 +2731,8 @@ def _run_reel(item, out_dir, env):
                 or job.get("visual_review_error") or "")[:rf.VISUAL_REVIEW_ERROR_MAX]
             out["visual_reviews"] = meta.get("visual_reviews") or []
             out["photo_manifest"] = meta.get("photo_manifest") or []
+            if isinstance(meta.get("audio"), dict):
+                out["audio"] = meta["audio"]
         _out_file = f if (isinstance(f, str) and f) else preview_file
         if isinstance(_out_file, str) and _out_file:
             out["file"] = _out_file
@@ -2735,6 +2748,8 @@ def _run_reel(item, out_dir, env):
                   "rendered_effect": meta.get("rendered_effect")
                   or job.get("rendered_effect"),
                   "quality": meta.get("quality"),
+                  "audio": meta.get("audio")
+                  if isinstance(meta.get("audio"), dict) else None,
                   "visual_reviews": meta.get("visual_reviews") or [],
                   "photo_manifest": meta.get("photo_manifest")
                   or job.get("photo_manifest") or [],
@@ -3232,9 +3247,11 @@ def _auto_video_thumbnail(result, item, out_dir, env, uploader):
             raise ValueError("frame extraction fail")
         titem = dict(item)
         titem["bg_path"] = frame
-        titem["thumbnail_title"] = (
-            item.get("thumbnail_title") or item.get("title")
-            or item.get("topic") or "video")
+        _tt = (item.get("thumbnail_title") or item.get("title")
+               or item.get("topic") or "video")
+        if str(_tt).strip() == "Test reel — asal MP4 saboot":
+            _tt = item.get("topic") or "video"
+        titem["thumbnail_title"] = _tt
         tres = _run_thumbnail(titem, out_dir, env)
         if not (isinstance(tres, dict)
                 and tres.get("generation_status") == "done"
@@ -3812,6 +3829,182 @@ def _media_audio_novelty_gate(state, result, channel, job_id, kind, env=None):
     return {"ok": True, "status": "ok", "checked": checked}
 
 
+def _nov_item_week(item):
+    """Valid week/date for fresh seed variation (never invents a week)."""
+    import datetime as _dt
+    _now = _dt.datetime.now(_dt.timezone(_dt.timedelta(
+        hours=5, minutes=30)))
+    _wk = str(item.get("week_key") or "").strip()
+    if not re.fullmatch(r"\d{4}-W\d{2}", _wk):
+        _iso = _now.isocalendar()
+        _wk = f"{_iso[0]}-W{_iso[1]:02d}"
+    _day = str(item.get("requested_at") or "").strip()
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", _day):
+        _day = _now.date().isoformat()
+    return _wk, _day
+
+
+def _fresh_regen_item(item, channel, kind, attempt, state=None):
+    """Fresh content for a novelty retry. Mutates item, keeps same id.
+
+    Auto/seed jobs get a new unseen topic + format/rotation. Owner-fixed
+    jobs keep their text and only get a new visual angle. Seeds always
+    change so BGM/photo variation is real, not only a counter in state.
+    """
+    if not isinstance(item, dict):
+        return False
+    import hashlib as _hl
+    _rc = item.get("retry_count")
+    _rc = _rc if isinstance(_rc, int) and not isinstance(_rc, bool) \
+        and _rc >= 0 else 0
+    _nv = item.get("novelty_variation")
+    _nv = _nv if isinstance(_nv, int) and not isinstance(_nv, bool) \
+        and _nv >= 0 else 0
+    _nxt = max(_rc, _nv) + 1
+    item["retry_count"] = _nxt
+    item["novelty_variation"] = _nxt
+    item["_regen_attempt"] = attempt
+    item["_force_regen_photo"] = True
+    item["_photo_seed_salt"] = f"regen-{attempt}-{_nxt}"
+    item["bgm_nonce"] = f"{item.get('id') or ''}|{attempt}|{_nxt}"
+    _id = str(item.get("id") or "")
+    _src = str(item.get("source") or "").lower()
+    _auto = bool(
+        item.get("seed_placeholder") is True
+        or _id.startswith("test-reel-")
+        or not (item.get("script") or item.get("lines")
+                or item.get("lyrics") or item.get("lyrics_record")))
+    _kind_l = str(kind or "").lower()
+    if _kind_l in ("song", "song_reel", "song_master"):
+        for _k in ("snap_plan", "variety", "hook_line"):
+            item.pop(_k, None)
+        return True
+    if _auto:
+        try:
+            import weekly_queue as _wq
+            if channel == "snap":
+                _rk = str(item.get("reel_kind") or item.get("kind")
+                          or "").strip().lower()
+                _wk = "comedy" if _rk in ("bakchodi", "comedy") \
+                    else "shayari"
+            elif channel in ("editing", "ramtech"):
+                _wk = "reels"
+            else:
+                _wk = "reels" if _kind_l in ("reel", "reels", "") \
+                    else _kind_l
+            _week, _today = _nov_item_week(item)
+            _seed = int(_hl.sha256(
+                f"{_id}|{attempt}|{item.get('topic') or ''}"
+                .encode("utf-8")).hexdigest()[:8], 16)
+            _slot = (_seed + attempt * 13) % 997
+            _used = _wq.used_topic_keys(state or {})
+            _old_topic = str(item.get("topic") or "")
+            if _old_topic:
+                _used.add(_wq._topic_key(_old_topic))
+            _gen = _wq._generate_job(
+                channel, _wk, _week, _today, _slot, used_keys=_used)
+            _skip = {"id", "channel", "generation_kind", "reel_kind",
+                     "kind", "status", "generation_status", "script",
+                     "seed_placeholder", "week_key", "requested_at",
+                     "destinations", "platform", "outputs",
+                     "derivatives", "source", "rights", "lines"}
+            for _k, _v in _gen.items():
+                if _k not in _skip and _v not in (None, ""):
+                    item[_k] = _v
+            if item.get("topic") == _old_topic:
+                item["topic"] = (str(item.get("topic") or "reel")
+                                 + f" — naya angle {attempt}")
+            for _k in ("generation_kind", "reel_kind", "kind"):
+                if _gen.get(_k):
+                    item[_k] = _gen[_k]
+            item["script"] = ""
+            for _k in ("lines", "lyrics", "lyrics_record"):
+                item.pop(_k, None)
+        except Exception:
+            # Even if pool generation fails, make a new visual angle.
+            _vis = str(item.get("image_prompt") or "").strip()
+            if _vis:
+                item["image_prompt"] = (
+                    _vis + f", visual variation {attempt}")
+            item["topic"] = (str(item.get("topic") or "reel")
+                             + f" — naya angle {attempt}")
+            item["script"] = ""
+            for _k in ("lines", "lyrics", "lyrics_record"):
+                item.pop(_k, None)
+    else:
+        _vis = str(item.get("image_prompt") or "").strip()
+        if _vis:
+            item["image_prompt"] = (
+                _vis + f", visual variation {attempt}")
+    for _k in ("snap_plan", "variety", "hook_line", "_hook",
+               "rendered_effect", "audio", "preview_only",
+               "approval_pending"):
+        item.pop(_k, None)
+    return True
+
+
+def _nov_candidate_for(item, kind, ch):
+    import novelty_integration as _ni
+    _cf = _ni._candidate_fields(item, ch)
+    return {
+        "script": str(_cf.get("script") or ""),
+        "visual": str(_cf.get("visual") or ""),
+        "audio": str(_cf.get("audio") or ""),
+        "hook": str(_cf.get("hook") or ""),
+        "topic": str(_cf.get("topic") or ""),
+        "title": str(_cf.get("title") or ""),
+        "caption": str(_cf.get("caption") or ""),
+        "cta": str(_cf.get("cta") or ""),
+        "kind": str(kind or ""),
+    }
+
+
+def _prepare_run_item(item, state, kind, cid, prompt_history, hook_history):
+    """Build the runner copy from item + live state histories."""
+    run_item = dict(item)
+    if kind == "photo_post" and not _photo_caption_lines(run_item):
+        for _p in state.get("posts") or []:
+            if isinstance(_p, dict) and _p.get("id") in (
+                    item.get("post_id"), cid):
+                for _f in ("lyrics", "lines", "script",
+                           "lyrics_record", "caption"):
+                    if _p.get(_f) and not run_item.get(_f):
+                        run_item[_f] = _p[_f]
+                break
+    if "photoPostSeenHashes" in state:
+        _pp_seen = state.get("photoPostSeenHashes")
+        run_item["_photo_post_seen_hashes"] = (
+            list(_pp_seen) if isinstance(_pp_seen, list) else _pp_seen)
+    run_item["_prompt_history"] = prompt_history
+    _vh = state.get("framewalaHistory")
+    if not isinstance(_vh, list):
+        _vh = []
+    run_item["variety_history"] = list(_vh)
+    _el = state.get("effectCooldownLedger")
+    run_item["effect_ledger"] = list(_el) if isinstance(_el, list) else []
+    _sh = state.get("snapHistory")
+    if not isinstance(_sh, list):
+        _sh = []
+    run_item["snap_history"] = list(_sh)
+    _ch = item.get("channel")
+    _suffix = f" | {supabase_sync.CHANNEL_NAMES.get(_ch, '')}"
+    _title = str(item.get("title") or "")
+    if not run_item.get("hook_line") and _title.endswith(_suffix) \
+            and len(_title) > len(_suffix):
+        run_item["_hook"] = {"hook_line": _title[:-len(_suffix)]}
+    elif not run_item.get("hook_line"):
+        _hh = hook_history.get(_ch) if isinstance(hook_history, dict) else None
+        if isinstance(_hh, list):
+            try:
+                from hook_rotation import next_hook
+                run_item["_hook"] = next_hook(
+                    _ch, item.get("topic") or item.get("title") or "reel",
+                    history=_hh, seed=f"job:{cid}")
+            except Exception:
+                pass
+    return run_item
+
+
 def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                     limit=None, on_status=None):
     import re as _re
@@ -4314,50 +4507,58 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 # candidate_kwargs reserve wale sig se mel khana
                 # chahiye, warna "script_sig disagrees" blocked.
                 import novelty_integration as _ni
-                _cf = _ni._candidate_fields(item, ch)
-                _nov_cand = {
-                    "script": str(_cf.get("script") or ""),
-                    "visual": str(_cf.get("visual") or ""),
-                    "audio": str(_cf.get("audio") or ""),
-                    "hook": str(_cf.get("hook") or ""),
-                    "topic": str(_cf.get("topic") or ""),
-                    "title": str(_cf.get("title") or ""),
-                    "caption": str(_cf.get("caption") or ""),
-                    "cta": str(_cf.get("cta") or ""),
-                    "kind": str(kind or ""),
-                }
-                # Phase-3: gate + near-dup + reservation ek saath;
-                # ramtech privacy gate upar pehle chal chuka hai
-                _nov_now = datetime.datetime.now(
-                    datetime.timezone.utc).isoformat()
-                # Lambi generation (gaana/Kaggle/render) mein 1h TTL
-                # par commit expiry se blocked ho jata tha — 6h TTL.
-                _nov_res = _ni.reserve_before_generation(
-                    state, item, ch, str(cid), _nov_now,
-                    ttl_seconds=21600)
-                if not (isinstance(_nov_res, dict)
-                        and _nov_res.get("ok") is True):
+                import datetime as _dt_ni
+                _regen_limit = 2 if is_song else 3
+                _reserve_attempt = 0
+                _nov_blocked = False
+                _nov_why = ""
+                while True:
+                    _nov_cand = _nov_candidate_for(item, kind, ch)
+                    # Phase-3: gate + near-dup + reservation ek saath;
+                    # ramtech privacy gate upar pehle chal chuka hai.
+                    _nov_now = _dt_ni.datetime.now(
+                        _dt_ni.timezone.utc).isoformat()
+                    _nov_res = _ni.reserve_before_generation(
+                        state, item, ch, str(cid), _nov_now,
+                        ttl_seconds=21600)
+                    if (isinstance(_nov_res, dict)
+                            and _nov_res.get("ok") is True):
+                        break
                     _nov_why = (_nov_res.get("message")
                                 or _nov_res.get("wajah")
                                 or _nov_res.get("verdict")
                                 or "novelty gate fail/closed") \
                         if isinstance(_nov_res, dict) \
                         else "novelty gate fail/closed"
-                    # Run #55 jad: novelty-blocked job state mein
-                    # queued hi reh jaata tha -- har run wahi 14
-                    # job dobara takrate, gate hamesha fail.
-                    # Blocked nateeja state mein likho taaki
-                    # duplicate job queue se hamesha ke liye
-                    # bahar ho; holder job apna kaam karega.
+                    # Novelty block par naya unseen content banao aur
+                    # usi strict gate se dobara reserve karo. Gate
+                    # kam nahi hota; seema ke baad blocked.
+                    _nxt = _reserve_attempt + 1
+                    if _nxt < _regen_limit and _fresh_regen_item(
+                            item, ch, kind, _nxt, state):
+                        _reserve_attempt = _nxt
+                        continue
+                    if _reserve_attempt > 0:
+                        _nov_why = (
+                            "novelty block ke baad fresh content ka "
+                            "reserve bhi fail: " + str(_nov_why))
+                    # Fresh regen ke baad bhi takkar: hard-block nahi,
+                    # queued -- agla run naya content lekar resume
+                    # karega (waiting auto-resume nahi hota). Gate
+                    # is run mein reviewable reel bina pass nahi
+                    # hoga, wajah saaf rahegi.
                     try:
                         supabase_sync.apply_job_result(
                             state, cid,
-                            {"generation_status": "blocked",
+                            {"generation_status": "queued",
                              "generation_error": str(_nov_why)[:600]})
                     except Exception:
                         pass
-                    summary.append(_row(cid, container, kind, "blocked",
+                    summary.append(_row(cid, container, kind, "queued",
                                         str(_nov_why), channel=ch))
+                    _nov_blocked = True
+                    break
+                if _nov_blocked:
                     continue
             except Exception as _nov_e:
                 try:
@@ -4378,56 +4579,8 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 safe = "job"
             job_dir = os.path.join(out_dir, safe)
 
-            run_item = dict(item)
-            # Photo job mein lyrics khaali hon toh post se bharo —
-            # app script khaali kar deta hai, post.script mein hi
-            # lyrics hote hain (nightly #25 caption title jad).
-            # Pehle se queue hua job bhi isse theek chalega.
-            if kind == "photo_post" and not _photo_caption_lines(run_item):
-                for _p in state.get("posts") or []:
-                    if isinstance(_p, dict) and _p.get("id") in (
-                            item.get("post_id"), cid):
-                        for _f in ("lyrics", "lines", "script",
-                                   "lyrics_record", "caption"):
-                            if _p.get(_f) and not run_item.get(_f):
-                                run_item[_f] = _p[_f]
-                        break
-            # Cycle53: photo_post seen_hashes state se item-copy mein;
-            # malformed jaisa hai waisa jayega — runner fail-closed
-            # karega, yahan chup-chaap [] nahi banta.
-            if "photoPostSeenHashes" in state:
-                _pp_seen = state.get("photoPostSeenHashes")
-                run_item["_photo_post_seen_hashes"] = (
-                    list(_pp_seen) if isinstance(_pp_seen, list)
-                    else _pp_seen)
-            run_item["_prompt_history"] = prompt_history
-            _vh = state.get("framewalaHistory")
-            if not isinstance(_vh, list):
-                _vh = []
-            run_item["variety_history"] = list(_vh)
-            _el = state.get("effectCooldownLedger")
-            run_item["effect_ledger"] = list(_el) if isinstance(_el, list) else []
-            _sh = state.get("snapHistory")
-            if not isinstance(_sh, list):
-                _sh = []
-            run_item["snap_history"] = list(_sh)
-
-            suffix = f" | {supabase_sync.CHANNEL_NAMES.get(ch, '')}"
-            title = str(item.get("title") or "")
-            if not run_item.get("hook_line") and title.endswith(suffix) \
-                    and len(title) > len(suffix):
-                run_item["_hook"] = {"hook_line": title[:-len(suffix)]}
-            elif not run_item.get("hook_line"):
-                _hh = hook_history.get(ch)
-                if isinstance(_hh, list):
-                    try:
-                        from hook_rotation import next_hook
-                        run_item["_hook"] = next_hook(
-                            ch, item.get("topic") or item.get("title")
-                            or "reel", history=_hh,
-                            seed=f"job:{cid}")
-                    except Exception:
-                        pass
+            run_item = _prepare_run_item(
+                item, state, kind, cid, prompt_history, hook_history)
 
             _on_status_error = ""
             try:
@@ -4591,44 +4744,179 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 _mg = _media_audio_novelty_gate(
                     state, result, ch, cid, kind, env=env)
                 if not _mg.get("ok"):
-                    result["generation_status"] = (
-                        "waiting" if _mg.get("status") in (
-                            "waiting", "WAITING_FOR_MEDIA_REVIEW")
-                        else "blocked")
-                    result["generation_error"] = _mg.get("wajah") or \
-                        "media/audio novelty gate fail"
-                    result["media_novelty"] = _mg
-                    # Novelty runs after upload. Preserve verified media
-                    # for owner review, but never let a rejected asset
-                    # inherit the READY approval record from its first apply.
-                    if (result.get("remote_verified") is True
-                            and isinstance(result.get("media_url"), str)
-                            and result["media_url"].startswith("https://")
-                            and re.fullmatch(
-                                r"sha256-[0-9a-f]{64}",
-                                str(result.get("media_sha256") or ""))):
-                        result["preview_only"] = True
-                        result.pop("approval_pending", None)
-                    try:
-                        supabase_sync.apply_job_result(state, cid, result)
-                    except Exception:
-                        # Final jaanch 19 Dec: apply fail par state
-                        # pehle apply ka "done/READY" hi reh jata
-                        # tha — novelty-rejected media jhootha
-                        # READY. Haath se band karo, fail-closed.
-                        for _cont in ("posts", "generation_jobs"):
-                            for _it in state.get(_cont) or []:
-                                if isinstance(_it, dict) and _it.get(
-                                        "id") in (cid, item.get(
-                                            "post_id")):
-                                    _it["generation_status"] = \
-                                        result["generation_status"]
-                                    _it["preview_only"] = True
-                                    _it.pop("approval_pending", None)
-                                    if _it.get("status") in (
-                                            "READY", "APPROVED"):
-                                        _it["status"] = "MAKING"
-                    st = result["generation_status"]
+                    # Run #57: novelty block terminal tha. Ab naya
+                    # content banao, strict gate se dobara reserve +
+                    # render karo. Gate kam nahi hota; seema ke baad
+                    # blocked. Rejected media kabhi READY nahi.
+                    import novelty_integration as _ni_m
+                    import datetime as _dt_m
+                    _first_why = (_mg.get("wajah")
+                                  or "media/audio novelty gate fail")
+                    _last_why = _first_why
+                    _rc0 = item.get("retry_count")
+                    _rc0 = _rc0 if isinstance(_rc0, int) and not \
+                        isinstance(_rc0, bool) and _rc0 >= 0 else 0
+                    _nv0 = item.get("novelty_variation")
+                    _nv0 = _nv0 if isinstance(_nv0, int) and not \
+                        isinstance(_nv0, bool) and _nv0 >= 0 else 0
+                    _attempt = max(_rc0, _nv0)
+                    _regen_limit = 2 if is_song else 3
+                    _retry_ok = False
+                    _retry_non_done = False
+                    _attempted_regen = False
+
+                    if _attempt + 1 < _regen_limit:
+                        # Purana verified media review ke liye bacha rahe,
+                        # par READY/approval se turant hata do.
+                        try:
+                            _pend = dict(result)
+                            _pend["generation_status"] = "waiting"
+                            _pend["generation_error"] = _first_why
+                            if (_pend.get("remote_verified") is True
+                                    and isinstance(_pend.get("media_url"), str)
+                                    and _pend["media_url"].startswith("https://")
+                                    and re.fullmatch(
+                                        r"sha256-[0-9a-f]{64}",
+                                        str(_pend.get("media_sha256") or ""))):
+                                _pend["preview_only"] = True
+                                _pend.pop("approval_pending", None)
+                            supabase_sync.apply_job_result(state, cid, _pend)
+                        except Exception:
+                            pass
+
+                    while _attempt + 1 < _regen_limit:
+                        _attempt += 1
+                        _attempted_regen = True
+                        try:
+                            _ni_m.release_on_failure(
+                                state, (_nov_res or {}).get(
+                                    "reservation_id"),
+                                "novelty_regen_retry",
+                                _dt_m.datetime.now(
+                                    _dt_m.timezone.utc).isoformat())
+                        except Exception:
+                            pass
+                        _reserved = None
+                        while _attempt < _regen_limit:
+                            if not _fresh_regen_item(
+                                    item, ch, kind, _attempt, state):
+                                break
+                            _nov_cand = _nov_candidate_for(item, kind, ch)
+                            _nov_now = _dt_m.datetime.now(
+                                _dt_m.timezone.utc).isoformat()
+                            _nov_try = _ni_m.reserve_before_generation(
+                                state, item, ch, str(cid), _nov_now,
+                                ttl_seconds=21600)
+                            if (isinstance(_nov_try, dict)
+                                    and _nov_try.get("ok") is True):
+                                _nov_res = _nov_try
+                                _reserved = _nov_try
+                                break
+                            _last_why = (_nov_try.get("message")
+                                         or _nov_try.get("wajah")
+                                         or _nov_try.get("verdict")
+                                         or _last_why
+                                         if isinstance(_nov_try, dict)
+                                         else _last_why)
+                            _attempt += 1
+                        if not _reserved:
+                            break
+                        run_item = _prepare_run_item(
+                            item, state, kind, cid, prompt_history,
+                            hook_history)
+                        try:
+                            supabase_sync.mark_job_running(state, cid)
+                        except Exception:
+                            pass
+                        try:
+                            result = run_job(
+                                run_item, job_dir, env=env,
+                                runners=runners, uploader=uploader)
+                        except Exception as _rje:
+                            result = {
+                                "generation_status": "blocked",
+                                "generation_error":
+                                    f"run_job fail: {_rje}"}
+                        if not isinstance(result, dict):
+                            result = {
+                                "generation_status": "blocked",
+                                "generation_error":
+                                    "run_job returned non-dict"}
+                        st = result.get("generation_status")
+                        if st not in ALLOWED:
+                            result["generation_error"] = (
+                                f"ajnabee generation_status '{st}' blocked")
+                            st = "blocked"
+                            result["generation_status"] = st
+                        if ch == "editing" and st == "done" \
+                                and result.get("rendered_effect") is not None:
+                            try:
+                                import effect_registry as _er
+                                _er.record_rendered_effect(
+                                    state, result["rendered_effect"],
+                                    job_id=str(cid))
+                            except Exception:
+                                pass
+                        try:
+                            supabase_sync.apply_job_result(
+                                state, cid, result)
+                        except Exception:
+                            pass
+                        if st != "done":
+                            _retry_non_done = True
+                            break
+                        _mg = _media_audio_novelty_gate(
+                            state, result, ch, cid, kind, env=env)
+                        if _mg.get("ok"):
+                            _retry_ok = True
+                            result["media_novelty"] = _mg
+                            break
+                        _last_why = (_mg.get("wajah") or _last_why)
+
+                    if not (_retry_ok or _retry_non_done):
+                        result["retry_count"] = max(_rc0, _attempt)
+                        result["novelty_variation"] = max(_nv0, _attempt)
+                        _status_up = str((_mg or {}).get("status")
+                                         or "").upper()
+                        result["generation_status"] = (
+                            "queued" if _attempted_regen else
+                            "waiting" if _status_up in (
+                                "WAITING", "WAITING_FOR_MEDIA_REVIEW")
+                            else "blocked")
+                        if _attempted_regen:
+                            result["generation_error"] = (
+                                "novelty block ke baad fresh content "
+                                "bhi fail: " + str(_last_why))
+                        else:
+                            result["generation_error"] = str(_last_why)
+                        result["media_novelty"] = _mg
+                        # Rejected media review ke liye reh sakta hai,
+                        # par READY/approval record kabhi nahi.
+                        if (result.get("remote_verified") is True
+                                and isinstance(result.get("media_url"), str)
+                                and result["media_url"].startswith("https://")
+                                and re.fullmatch(
+                                    r"sha256-[0-9a-f]{64}",
+                                    str(result.get("media_sha256") or ""))):
+                            result["preview_only"] = True
+                            result.pop("approval_pending", None)
+                        try:
+                            supabase_sync.apply_job_result(
+                                state, cid, result)
+                        except Exception:
+                            for _cont in ("posts", "generation_jobs"):
+                                for _it in state.get(_cont) or []:
+                                    if isinstance(_it, dict) and _it.get(
+                                            "id") in (cid, item.get(
+                                                "post_id")):
+                                        _it["generation_status"] = \
+                                            result["generation_status"]
+                                        _it["preview_only"] = True
+                                        _it.pop("approval_pending", None)
+                                        if _it.get("status") in (
+                                                "READY", "APPROVED"):
+                                            _it["status"] = "MAKING"
+                        st = result["generation_status"]
                 else:
                     result["media_novelty"] = _mg
             if st == "done":
@@ -5735,6 +6023,8 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
                     # Audit B4: title/desc/tags khaali hon toh
                     # growth_pack se system khud bhare.
                     _title = str(post.get("title") or "")
+                    if _title.strip() == "Test reel — asal MP4 saboot":
+                        _title = ""  # placeholder poster tak kabhi nahi
                     _desc = str(post.get("description") or "")
                     _tags = _yt_tags_from_caption(_cap)
                     if not _title.strip() or not _desc.strip() or not _tags:

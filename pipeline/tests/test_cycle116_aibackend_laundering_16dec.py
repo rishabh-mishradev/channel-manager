@@ -90,9 +90,10 @@ CASES = [
     ("ajnabi key bahar, apna workers.dev chalega",
      json.dumps({"url": "https://mera-backend.workers.dev", "evil": 1}),
      {"url": "https://mera-backend.workers.dev"}, True),
-    ("top-level array bahar", '["https://evil.example"]', {"url": ""}, False),
-    ("top-level string bahar", '"https://evil.example"', {"url": ""}, False),
-    ("top-level number/null bahar", "123", {"url": ""}, False),
+    # 20 Dec: corrupt config self-heal — apna default, evil kabhi nahi
+    ("top-level array bahar", '["https://evil.example"]', {"url": "https://channel-manager-chotu.rishabhmishwork.workers.dev"}, True),
+    ("top-level string bahar", '"https://evil.example"', {"url": "https://channel-manager-chotu.rishabhmishwork.workers.dev"}, True),
+    ("top-level number/null bahar", "123", {"url": "https://channel-manager-chotu.rishabhmishwork.workers.dev"}, True),
     ("kharab JSON bahar", "{nahi", {"url": "https://channel-manager-chotu.rishabhmishwork.workers.dev"}, True),
     ("kuch stored nahi = apna Chotu worker default (16 Dec live-proof)",
      None, {"url": "https://channel-manager-chotu.rishabhmishwork.workers.dev"}, True),

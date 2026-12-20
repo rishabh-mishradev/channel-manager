@@ -539,6 +539,24 @@ def check_media(state, fp, job_id, channel, role):
             continue  # audio entry is gate ka vishay nahi (upar validate hui)
         if e["job_id"] == job_id:
             continue  # same job retry/derivative/thumbnail self-block nahi
+        if str(e["job_id"]).startswith("test-reel-"):
+            # Run #57 test-reel asal short rok raha tha, par publish
+            # ho chuki test-reel ki copy pass nahi hogi (audit Hole 1):
+            # skip sirf jab purana test job done/approved/published/
+            # ready na ho aur approval_pending na ho.
+            _old_done = False
+            for _coll in ("generation_jobs", "posts"):
+                for _it in state.get(_coll) or []:
+                    if (isinstance(_it, dict)
+                            and str(_it.get("id") or "") == e["job_id"]
+                            and ({str(_it.get(k) or "").strip().lower()
+                                  for k in ("generation_status", "status")}
+                                 & {"done", "approved", "published",
+                                    "ready"}
+                                 or _it.get("approval_pending"))):
+                        _old_done = True
+            if not _old_done:
+                continue
         old = e["fp"]
         # exact sha always blocks (even solid)
         if fp.get("sha256") and old.get("sha256") == fp["sha256"]:

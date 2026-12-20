@@ -19,6 +19,7 @@ DEAD = ("gemini-2.5-flash", "glm-4v-flash", "nemotron-nano-12b",
 names = vm.vision_chain_names({})
 assert names == [
     "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
     "glm-4.6v-flash",
     "stepfun-ai/step-5-preview",
     "z-ai/glm-5.3-flash",
@@ -30,7 +31,7 @@ assert names == [
 for dead in DEAD:
     assert not any(dead in n for n in names), dead
 routes = vm.active_vision_routes({})
-assert routes == ["gemini", "zhipu-vision", "nvidia",
+assert routes == ["gemini", "gemini-lite", "zhipu-vision", "nvidia",
                   "nvidia-glm", "nvidia-nemotron",
                   "openrouter-nemotron", "openrouter-gemma",
                   "cloudflare-vision"], routes

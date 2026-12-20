@@ -608,12 +608,17 @@ def _auto_metadata(channel, kind, topic):
     Topic se banta hai, har channel ki bhasha alag. RamTech par
     concept demo label saaf rahega, jhootha client/price nahi."""
     tags = list(_CHANNEL_HASHTAGS.get(channel, ()))
-    caption = str(topic)
-    if channel == "ramtech":
-        caption = f"{topic} — concept demo"
-    caption = caption + " " + " ".join(tags)
+    # 20 Dec Approval shikayat: caption mein topic/prompt/situation
+    # verbatim ghus raha tha ("skin-tone... edit", "problem: ...").
+    # Caption insaani hoga, topic kabhi seedha nahi.
+    _cap = {
+        "snap": "Dil ki baat, seedhe shabdon mein",
+        "editing": "Ek edit, poora farak — apni photo bhejo, reel banao",
+        "ramtech": "Chhote business ke liye aasaan digital hal — concept demo",
+    }.get(channel, "Nayi reel, dekho aur batao kaisi lagi")
+    caption = _cap + " " + " ".join(tags)
     return {"caption": caption,
-            "description": str(topic),
+            "description": _cap,
             "hashtags": tags,
             "tags": [t.lstrip("#") for t in tags]}
 

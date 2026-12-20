@@ -70,10 +70,14 @@ lines2, _ = rf.script_lines(
 assert lines2 != lines1, (lines1, lines2)
 try:
     rf.script_lines(dict(job), history=[
-        "intezaar par dil kuch kehna chahta hai",
-        "intezaar ki baat raat bhar jaagti rahi",
-        "intezaar mein chhupa ek purana sawaal hai",
-        "intezaar se guzra toh khud ko paaya"])
+        "दिल कुछ कहना चाहता है आज फिर से", "रात भर जागी एक अधूरी बात रही",
+        "मन में छुपा है एक पुराना सवाल", "गुज़रा हूँ जिससे खुद को पाया वहाँ",
+        "लफ़्ज़ छोटे हैं, एहसास गहरा है", "ख़ामोशी ने वो कहा जो ज़ुबान ना कह सकी",
+        "हर दर्द ने एक नया सबक दिया है", "आँखें बोलती हैं, लफ़्ज़ थक जाते हैं",
+        "जो बीत गया वो सबक बन गया", "वक़्त ने हर ज़ख़्म पर मरहम रखा है",
+        "दूरियाँ भी कभी मोहब्बत होती हैं", "इंतज़ार में भी एक सुकून छुपा है",
+        "आज फिर खुद से मुलाक़ात हुई है", "कल फिर नई सुबह, नई आस होगी",
+        "दिल अब भी उसी मोड़ पर खड़ा है", "मंज़िल दूर है, पर हौसला साथ है"])
     raise AssertionError("fresh na mile toh blocked hona chahiye tha")
 except RuntimeError as e:
     assert "blocked" in str(e)

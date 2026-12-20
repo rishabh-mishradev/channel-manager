@@ -915,8 +915,16 @@ def ensure_reel_job(state, env, force=False, skip_ids=None):
     _seed_extra = {}
     if _ch in ("editing", "ramtech"):
         try:
+            # 20 Dec: seed slot sirf weekday tha — ek hi din ke
+            # har dispatch par wahi FrameWala format aata tha.
+            # Maujooda channel job ki ginti se rotation aage badhao.
+            _prior = sum(
+                1 for _coll in ("posts", "generation_jobs")
+                for _it in (state.get(_coll) or [])
+                if isinstance(_it, dict)
+                and _it.get("channel") == _ch)
             _seeded_job = weekly_queue._generate_job(
-                _ch, "reels", _week_key, today, _weekday,
+                _ch, "reels", _week_key, today, _weekday + _prior,
                 used_keys=weekly_queue.used_topic_keys(state))
             for _k in ("format", "format_label", "visual_source",
                        "occupation", "service", "problem",
@@ -931,11 +939,10 @@ def ensure_reel_job(state, env, force=False, skip_ids=None):
             "destinations": ["youtube", "instagram"],
             "title": "Test reel — asal MP4 saboot",
             "topic": _topic,
-            "script": ("SEED PENDING — asal script topic se "
-                       "banegi; purani di hui shayari dobara nahi"),
+            "script": "",
             "seed_placeholder": True,
             "scheduled_weekday": _weekday,
-            "lines": None, "description": _topic, "caption": _topic,
+            "lines": None, "description": "", "caption": "",
             "platform": "youtube",
             "source": "workflow_dispatch test", "rights": "yellow",
             "status": "MAKING", "generation_status": "queued",
@@ -1369,6 +1376,61 @@ WAITING_STATUSES = (
     "waiting_for_lyric_alignment", "qa_failed")
 
 
+def _carry_forward_ready_song(jobs, state):
+    """Done weekly song jo already Approval-ready hai, gate summary mein lao.
+
+    ensure_weekly_song_job aise song ko requeue nahi karta, isliye woh
+    is run ke jobs mein nahi hota aur gate jhootha 'song not reviewable'
+    deta tha. Sirf state ke verified ready item ko copy karta hai.
+    """
+    if not isinstance(jobs, list) or not isinstance(state, dict):
+        return jobs
+    for j in jobs:
+        if not isinstance(j, dict):
+            continue
+        k = str(j.get("kind") or "").lower()
+        gk = str(j.get("generation_kind") or "").lower()
+        if k in ("song", "song_reel", "song_master", "gaana") \
+                or gk in ("song_reel", "song_master") \
+                or isinstance(j.get("song_outputs"), dict):
+            return jobs
+    for coll in ("generation_jobs", "posts"):
+        for item in state.get(coll) or []:
+            if not isinstance(item, dict):
+                continue
+            gk = str(item.get("generation_kind") or "").lower()
+            rk = str(item.get("reel_kind") or "").lower()
+            st = str(item.get("generation_status") or "").lower()
+            if not (gk in ("song_reel", "song_master") or rk == "song"):
+                continue
+            if st not in ("done", "rendered"):
+                continue
+            if not (item.get("package_ready") is True
+                    and item.get("remote_verified") is True
+                    and item.get("approval_pending") is True
+                    and str(item.get("media_url") or "").startswith(
+                        "https://")):
+                continue
+            row = {
+                "id": item.get("id"),
+                "channel": item.get("channel") or "snap",
+                "kind": "song",
+                "generation_kind": "song_reel",
+                "generation_status": st,
+                "approval_pending": True,
+                "package_ready": True,
+                "remote_verified": True,
+                "media_url": item.get("media_url"),
+                "audio_url": item.get("audio_url"),
+                "song_outputs": item.get("song_outputs"),
+                "photo_proof": item.get("photo_proof"),
+                "visual_reviews": item.get("visual_reviews"),
+                "note": "ready weekly song state se carry-forward",
+            }
+            return list(jobs) + [row]
+    return jobs
+
+
 def gate_verdict(summary, event="schedule"):
     """Nightly gate ka ek sach: waiting job = intezaar, fail nahi.
 
@@ -1489,14 +1551,22 @@ def gate_verdict(summary, event="schedule"):
                     or (isinstance(outputs, dict)
                         and "long" in outputs))
 
+        _short_kinds = ("reel", "reels", "shayari", "bakchodi",
+                        "comedy", "editing", "ramtech", "")
         reels = {}
         for j in done:
             if _is_song_job(j):
                 continue
             # photo_post/thumbnail asal short ko na hataye; ek
             # channel par reviewable reel hi jeete (last-wins band).
-            if str(j.get("kind") or "").lower() not in (
-                    "reel", "reels", ""):
+            _jkind = str(j.get("kind") or "").lower()
+            _jgen = str(j.get("generation_kind") or "").lower()
+            if _jkind in ("photo_post", "photo-post", "thumbnail",
+                          "image") or _jgen in (
+                              "photo_post", "photo-post", "thumbnail"):
+                continue
+            if _jkind not in _short_kinds and _jgen not in (
+                    "reel", "reels"):
                 continue
             _ch_key = str(j.get("channel") or "").lower()
             _prev = reels.get(_ch_key)
@@ -1513,7 +1583,14 @@ def gate_verdict(summary, event="schedule"):
                 _why = ""
                 _cand = reel
                 if _cand is None:
+                    # Freebuff-4: gate pehli row (photo_post) dikha
+                    # raha tha, asal short job peeche tha.
                     _cand = next(
+                        (j for j in jobs
+                         if str(j.get("channel") or "").lower()
+                         == channel
+                         and str(j.get("kind") or "").lower()
+                         in _short_kinds), None) or next(
                         (j for j in jobs
                          if str(j.get("channel") or "").lower()
                          == channel), None)
@@ -1726,6 +1803,7 @@ def run(env=None, pack=None, client=None, runners=None,
                            "supabase": {"synced": False}}
                 _write(summary_path, summary)
                 return summary
+            supabase_sync.cleanup_stale_approval(state)
             hashes, hooks = supabase_sync.extract_histories(state)
             # Chotu queue state se (app db.aiQueue sync) — pending
             # sawal nightly jawab payenge, pack merge answered wapas
@@ -1998,6 +2076,16 @@ def run(env=None, pack=None, client=None, runners=None,
     # gate mein aayein (pehle quota gate seed se pehle chalta tha
     # aur reel kind local route par tha, FLUX quota kabhi rokta
     # hi nahi tha). RamTech/song/local job chalenge.
+    # Freebuff-3: proof seed provider gate ke baad bante the,
+    # gate dobara chalao taaki seed quota bypass na kare.
+    _gate2 = _provider_quota_gate(state, env)
+    _seen = {str(d.get("id") or "") for d in
+             summary.get("provider_quota_gate") or []
+             if isinstance(d, dict)}
+    summary["provider_quota_gate"] = (
+        list(summary.get("provider_quota_gate") or [])
+        + [d for d in _gate2
+           if str(d.get("id") or "") not in _seen])
     summary["cloudflare_quota"] = _apply_cloudflare_quota_stop(
         state, env)
     _quota_waiting = summary["cloudflare_quota"].get("waiting") or []
@@ -2035,6 +2123,11 @@ def run(env=None, pack=None, client=None, runners=None,
                     summary["cloudflare_quota"].get("error") or "",
                 "error": summary["cloudflare_quota"].get("error")
                 or ""})
+    try:
+        if isinstance(state, dict):
+            jobs = _carry_forward_ready_song(jobs, state)
+    except Exception:
+        pass
     summary["generation_jobs"] = _scrub_recursive(jobs)
     summary["provider_usage"] = _record_provider_usage(
         state, jobs, env)
@@ -2080,6 +2173,11 @@ def run(env=None, pack=None, client=None, runners=None,
         except Exception as e:  # noqa: BLE001
             summary["test_reel_seed"] = {
                 "seeded": False, "error": type(e).__name__}
+        # Pass-2 se pehle quota gate phir — naye seed bypass na karein.
+        summary["provider_quota_gate_pass2"] = _provider_quota_gate(
+            state, env)
+        summary["cloudflare_quota_pass2"] = \
+            _apply_cloudflare_quota_stop(state, env)
         try:
             _proof_limit = 4 if (
                 str(_env_get(env, "GENERATION_PROOF_BUNDLE")
@@ -2400,10 +2498,30 @@ def _write(path, data):
         raise
 
 
+def _gate_annotation(gate):
+    """Gate wajah GitHub annotation mein — run #57 jad summary/log
+    auth ke peeche chhupi rahi, public annotations se wajah dikhe.
+    Sirf wajah + ginati, koi URL/secret nahi (scrub pehle)."""
+    if not isinstance(gate, dict) or not gate.get("exit_code"):
+        return ""
+    wajah = str(_scrub_recursive(gate.get("wajah") or ""))[:1500]
+    wajah = (wajah.replace("%", "%25").replace("\r", "%0D")
+             .replace("\n", "%0A"))
+    return ("::error title=Nightly gate fail::" + wajah
+            + " | approval_ready=" + str(gate.get("approval_ready"))
+            + " preview_ready=" + str(gate.get("preview_ready")))
+
+
 if __name__ == "__main__":
     result = run()
-    print(json.dumps(result, ensure_ascii=False, indent=2))
     _gate = result.get("gate") if isinstance(result, dict) else None
+    _ann = _gate_annotation(_gate)
+    if _ann and os.environ.get("GITHUB_ACTIONS") == "true":
+        print(_ann)
+    # Ek non-serializable value print crash karke gate-pass run ko
+    # laal na kare (triage D6).
+    print(json.dumps(_scrub_recursive(result), ensure_ascii=False,
+                     indent=2, default=str))
     raise SystemExit(int((_gate or {}).get("exit_code") or 0))
 
 
