@@ -2723,8 +2723,23 @@ def apply_job_result(state, job_id, result, now=None):
             if isinstance(result.get("photo_report"), list):
                 item["photo_report"] = copy.deepcopy(
                     result["photo_report"][:60])
-            if isinstance(result.get("photo_proof"), dict):
-                item["photo_proof"] = copy.deepcopy(result["photo_proof"])
+            # 20 Dec approval-render audit: asal lekhak
+            # (_photo_proof_summary) LIST likhta hai, dict jaanch se
+            # photo_proof state mein kabhi pahuncha hi nahi.
+            if isinstance(result.get("photo_proof"), list):
+                item["photo_proof"] = [
+                    copy.deepcopy(e)
+                    for e in result["photo_proof"][:64]
+                    if isinstance(e, dict)]
+            elif isinstance(result.get("photo_manifest"), list):
+                # run_job photo_proof set nahi karta, sirf manifest;
+                # saboot manifest se banao warna Approval khaali.
+                item["photo_proof"] = [
+                    {k: e.get(k) for k in (
+                        "line_id", "status", "provider", "model",
+                        "sha256", "prompt_sha256")}
+                    if isinstance(e, dict) else {}
+                    for e in result["photo_manifest"][:64]]
             _va = result.get("vocal_attempts")
             if isinstance(_va, int) and not isinstance(_va, bool) \
                     and 0 <= _va <= 99:
@@ -2837,6 +2852,15 @@ def apply_job_result(state, job_id, result, now=None):
                     item["photo_caption_lines"] = list(_photo_caption_lines)
             item["generation_error"] = _safe_json_string(
                 result.get("generation_error") or "", 2000)
+            if "thumbnail_error" in result:
+                item["thumbnail_error"] = _safe_json_string(
+                    result.get("thumbnail_error") or "", 500)
+            if result.get("thumbnail_path"):
+                item["thumbnail_path"] = _safe_json_string(
+                    result.get("thumbnail_path"), 500)
+            if result.get("thumbnail_sha256"):
+                item["thumbnail_sha256"] = _safe_json_string(
+                    result.get("thumbnail_sha256"), 100)
             # 17 Dec gali: blocked apply par purana READY/media bacha
             # rehta tha — Approval mein mara player + jhootha READY.
             if status == "blocked":
@@ -2960,8 +2984,22 @@ def apply_job_result(state, job_id, result, now=None):
                     # bharta tha, Rishabh khaali metadata approve
                     # karta aur post bhare hue se hota tha.
                     _mt = str(item.get("title") or "")
-                    if _mt.strip().lower().startswith("[seed]"):
+                    _seed_ph = (
+                        item.get("seed_placeholder") is True
+                        or _mt.strip().lower().startswith("[seed]")
+                        or _mt.strip() == "Test reel — asal MP4 saboot")
+                    if _seed_ph:
                         _mt = ""
+                        # Freebuff F2: placeholder desc/caption
+                        # (topic ki copy) asal metadata se badlo.
+                        _topic_s = str(item.get("topic") or "")
+                        if str(item.get("description") or "") in (
+                                "", _topic_s):
+                            item["description"] = ""
+                        if str(item.get("caption") or "") in (
+                                "", _topic_s):
+                            item["caption"] = ""
+                        item["seed_placeholder"] = False
                     _md = str(item.get("description") or "")
                     _mc = str(item.get("caption") or "")
                     _mg = item.get("tags")

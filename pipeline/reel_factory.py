@@ -37,6 +37,16 @@ from real_photo_rules import REAL_LIFE_STYLE as PHOTO_STYLE
 from real_photo_rules import banned_style_in, ensure_real_photo_prompt
 from collections.abc import Mapping
 
+# Regen suffix ek hi jagah: real_photo_rules "photorealistic" shabd
+# ban karta hai (3d render canonical) -- woh shabd prompt mein aaya
+# toh har forced regen provider call se pehle ValueError par mar
+# jata tha aur job WAITING_FOR_FREE_QUOTA mein atak jata tha
+# (Freebuff audit 20 Dec 2026, asal code se parkha gaya).
+_REGEN_PHOTO_SUFFIX = (" Alternate camera angle and different "
+                       "natural lighting from the previous attempt; "
+                       "real-life photograph, no text, no logo, "
+                       "natural hands and faces.")
+
 SHAYARI = ["Mohabbat ka khy kasur tha jalim", "Galtiya toh humse hui thi",
            "Tune hi bana diya ishq ko qaatil",
            "Warna saanson mein bas tu hi thi bas tu hi thi"]
@@ -2143,10 +2153,7 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
             prompt = ensure_real_photo_prompt(
                 f"real-life photograph for photo editing lesson: {topic}")
             if job.get("_force_regen_photo") is True:
-                prompt += (" Alternate camera angle and different "
-                           "natural lighting from the previous "
-                           "attempt; strictly photorealistic, no "
-                           "text, no logo, natural hands and faces.")
+                prompt += _REGEN_PHOTO_SUFFIX
             try:
                 route = gen_images.generate(
                     prompt, ai_path,
@@ -2421,10 +2428,7 @@ def backgrounds(job, n_lines, out_dir, lines=None):
         line_text = lines[i] if isinstance(lines, list) and i < len(lines) else None
         prompt = line_prompt(kind, i, line_text) if kind in LINE_SCENES else None
         if prompt and job.get("_force_regen_photo") is True:
-            prompt += (" Alternate camera angle and different "
-                       "natural lighting from the previous attempt; "
-                       "strictly photorealistic, no text, no logo, "
-                       "natural hands and faces.")
+            prompt += _REGEN_PHOTO_SUFFIX
         have = (_safe_image_file(line_path)
                 and os.path.getsize(line_path) > 20000)
         src = None

@@ -1386,7 +1386,11 @@ def gate_verdict(summary, event="schedule"):
                 "wajah": "nightly summary/error — asal fail",
                 "mp4_required": False, "song_waiting": False}
     _sb = summary.get("supabase")
-    if isinstance(_sb, dict) and _sb.get("synced") is False:
+    # Pehla upsert fail + final upsert safal: poora state Approval tak
+    # pahunch chuka hai, synced=False sirf pehle fail ka sach hai —
+    # gate laal karna jhootha false-fail hoga (20 Dec audit).
+    if (isinstance(_sb, dict) and _sb.get("synced") is False
+            and not _sb.get("final_upsert_ok")):
         return {"exit_code": 1, "verdict": "fail",
                 "wajah": "Supabase sync fail — Approval tak kuch nahi pahuncha",
                 "mp4_required": False, "song_waiting": False}
@@ -1518,7 +1522,8 @@ def gate_verdict(summary, event="schedule"):
                         _cand.get("generation_status") or "?")
                         + ": " + str(
                             _cand.get("ready_blocked_wajah")
-                            or _cand.get("error") or "")[:300]
+                            or _cand.get("error")
+                            or _cand.get("generation_error") or "")[:300]
                         + " | approval_pending="
                         + str(_cand.get("approval_pending"))
                         + " package_ready="
@@ -2008,6 +2013,8 @@ def run(env=None, pack=None, client=None, runners=None,
                      "id": "unknown"}]
     except Exception as e:  # noqa: BLE001
         jobs = [{"generation_status": "blocked", "note": type(e).__name__,
+                 "error": f"{type(e).__name__}: {e}"[:500],
+                 "generation_error": f"{type(e).__name__}: {e}"[:500],
                  "id": "unknown"}]
     # sanitize jobs list
     jobs = [j if isinstance(j, dict) else {"generation_status": "blocked",
@@ -2086,10 +2093,19 @@ def run(env=None, pack=None, client=None, runners=None,
                 extra = []
         except Exception as e:  # noqa: BLE001
             extra = [{"generation_status": "blocked",
-                      "note": type(e).__name__, "id": "test-reel-"}]
+                      "note": type(e).__name__,
+                      "error": f"{type(e).__name__}: {e}"[:500],
+                      "generation_error": f"{type(e).__name__}: {e}"[:500],
+                      "id": "test-reel-"}]
         extra = [x for x in extra if isinstance(x, dict)]
-        jobs = jobs + [j for j in extra
-                       if str(j.get("id") or "").startswith("test-reel-")]
+        # Freebuff audit 20 Dec: pehle sirf test-reel- id wale
+        # pass-2 job summary/gate mein aate the; manual/photo_post/
+        # song job doosre pass mein chale toh summary aur gate se
+        # gayab ho jate the (state sync ho chuka hota tha). Ab saare
+        # pass-2 row merge honge, same-id par naya row jeetega.
+        _extra_by_id = {str(j.get("id") or ""): j for j in extra}
+        jobs = [j for j in jobs
+                if str(j.get("id") or "") not in _extra_by_id] + extra
         summary["generation_jobs"] = _scrub_recursive(jobs)
         summary["provider_usage"] = _record_provider_usage(
             state, jobs, env)
@@ -2353,10 +2369,26 @@ def _write(path, data):
         payload = json.dumps(data, ensure_ascii=False, indent=2,
                              allow_nan=False)
     except (ValueError, TypeError):
-        payload = json.dumps(
-            {"write_error": "non-serializable data",
-             "data_scrubbed": True},
-            ensure_ascii=False, indent=2)
+        # Freebuff F4: ek kharab value poori summary na khaye —
+        # per-field saaf karo, baaki summary bache.
+        def _safe(v, depth=0):
+            if depth > 8:
+                return "[gehra]"
+            if v is None or isinstance(v, (bool, int, float, str)):
+                return v
+            if isinstance(v, (bytes, bytearray)):
+                return v.decode("utf-8", "replace")[:2000]
+            if isinstance(v, dict):
+                return {str(k): _safe(x, depth + 1)
+                        for k, x in v.items()}
+            if isinstance(v, (list, tuple, set, frozenset)):
+                return [_safe(x, depth + 1) for x in v]
+            return str(v)[:500]
+        _clean = _safe(data)
+        if isinstance(_clean, dict):
+            _clean["data_scrubbed"] = True
+        payload = json.dumps(_clean, ensure_ascii=False, indent=2,
+                             allow_nan=False, default=str)
     fd, tmp = tempfile.mkstemp(dir=directory, suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:

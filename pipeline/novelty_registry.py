@@ -713,7 +713,8 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
         _lm_fields = _legacy_match_fields(filled, e)
         if _lm_fields and _derivative_legacy_skip(kind, e, _lm_fields):
             continue
-        if _lm_fields and _legacy_entry_stale(state, e):
+        if (_lm_fields and _canon_kind(e.get("kind")) in _DERIVATIVE_KINDS
+                and _legacy_entry_stale(state, e)):
             # Run #55: purana job mxpra8vvilpmd3 blocked pada
             # tha, file/media kahin nahi, phir bhi uski ledger
             # entry naye photo_post ko hamesha rok rahi thi.

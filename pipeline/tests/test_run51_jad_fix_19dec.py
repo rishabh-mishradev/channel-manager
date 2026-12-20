@@ -158,7 +158,12 @@ def test_nightly_proof_test_reel_ek_hi_baar_chale():
             self.upserts = []
 
         def fetch(self):
-            return {"posts": [], "generation_jobs": []}
+            # Asal app state mein novelty keys hamesha hote hain
+            # (app.js default state); bina inke novelty gate
+            # fail-closed block karta hai aur runner chalta hi nahi.
+            return {"posts": [], "generation_jobs": [],
+                    "noveltyLedger": [], "noveltyEvents": [],
+                    "noveltyReservations": []}
 
         def upsert(self, state):
             self.upserts.append(copy.deepcopy(state))
@@ -266,7 +271,9 @@ def test_nightly_quota_par_test_reel_na_chale_wajah_saaf():
             self.upserts = []
 
         def fetch(self):
-            return {"posts": [], "generation_jobs": []}
+            return {"posts": [], "generation_jobs": [],
+                    "noveltyLedger": [], "noveltyEvents": [],
+                    "noveltyReservations": []}
 
         def upsert(self, state):
             self.upserts.append(copy.deepcopy(state))

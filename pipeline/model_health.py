@@ -197,7 +197,7 @@ def live_check(provider, model, env, probe=None):
 def groq_live_check(env, opener=None):
     """Groq text route par sabse chhoti asal call (vision nahi
     hai; script/Chotu ka dimaag hai, isliye haalat chahiye)."""
-    model = "openai/gpt-oss-20b"
+    model = GROQ_WANTED[0]  # primary 120b hi parkho (Freebuff F6)
     k = _key(env, "GROQ_API_KEY")
     if not k:
         return {"provider": "groq", "model": model, "live": "dead",

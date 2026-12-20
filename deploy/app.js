@@ -451,8 +451,13 @@ function _cleanNum(v){ return (typeof v==="number"&&Number.isFinite(v))?v:0; }
    byte-identical. */
 function _cleanPost(x){
  if(!x||typeof x!=="object") return null;
+ /* tags safai yahin inline — _cleanPost akela eval hone par bhi
+    koi bahari helper nirbharta nahi (cycle91-96/100 test). */
+ const _tags=Array.isArray(x.tags)?x.tags.filter(t=>typeof t==="string"&&t.trim()).map(t=>t.trim().slice(0,80)).slice(0,30)
+  :(typeof x.tags==="string"&&x.tags.trim()?x.tags.split(/[ ,]+/).filter(Boolean).slice(0,30):[]);
  return {id:cleanId(x.id),channel:_cleanChannelField(x.channel),platform:_cleanPlatformField(x.platform),
  title:_cleanFpStr(x.title,"Bina title"),script:_cleanFpStr(x.script),description:_cleanFpStr(x.description),caption:_cleanFpStr(x.caption),
+ tags:_tags,thumbnail_error:_cleanFpStr(x.thumbnail_error),
  source:_cleanFpStr(x.source),musicSource:_cleanFpStr(x.musicSource),rights:_cleanRightsField(x.rights),
  status:_cleanStatusField(x.status),scheduleDate:_cleanScheduleDate(x.scheduleDate),scheduleTime:_cleanScheduleTime(x.scheduleTime),
  views:_cleanNum(x.views),likes:_cleanNum(x.likes),comments:_cleanNum(x.comments),shares:_cleanNum(x.shares),saves:_cleanNum(x.saves),retention:_cleanNum(x.retention),
@@ -514,6 +519,14 @@ function _cleanPost(x){
  song_wait_status:_cleanFpStr(x.song_wait_status),audio_sha256:_cleanShaField(x.audio_sha256),
  media_sha256:_cleanShaField(x.media_sha256),media_bytes:_cleanNum(x.media_bytes),remote_verified:x.remote_verified===true,
  approval_pending:(x.approval_pending&&typeof x.approval_pending==="object"&&!Array.isArray(x.approval_pending))?x.approval_pending:null,
+ /* 20 Dec approval-render audit: backend ke tags/package_ready/
+    photo_proof/visual_reviews migrate mein gir jate the — Approval
+    mein Tags hamesha khaali, aur app save/push par cloud se bhi
+    ud jate the (posting tags + proof saboot). Ab barkarar:
+    tags sirf asal string list, proof sirf plain-object list. */
+ package_ready:x.package_ready===true,
+ photo_proof:Array.isArray(x.photo_proof)?x.photo_proof.filter(e=>e&&typeof e==="object"&&!Array.isArray(e)).slice(0,64):[],
+ visual_reviews:Array.isArray(x.visual_reviews)?x.visual_reviews.filter(e=>e&&typeof e==="object"&&!Array.isArray(e)).slice(0,64):[],
  preview_only:x.preview_only===true,ready_blocked_wajah:_cleanFpStr(x.ready_blocked_wajah),
  /* Human apni video: file khud sync nahi hoti (blob URL mar jata hai),
     sirf pehchan + SHA bachta hai — preview session ka hai. */
@@ -839,6 +852,9 @@ function migrate(d){
     channel:_cleanChannelField(j.channel),title:_cleanFpStr(j.title),
     script:_cleanFpStr(j.script),description:_cleanFpStr(j.description),
     caption:_cleanFpStr(j.caption),
+    tags:(Array.isArray(j.tags)?j.tags.filter(t=>typeof t==="string"&&t.trim()).map(t=>t.trim().slice(0,80)).slice(0,30)
+     :(typeof j.tags==="string"&&j.tags.trim()?j.tags.split(/[ ,]+/).filter(Boolean).slice(0,30):[])),
+    thumbnail_error:_cleanFpStr(j.thumbnail_error),
     generation_kind:_cleanFpStr(_fpFallback(j.generation_kind,j.kind)),
     status:st,generation_status:st,requested_at:_cleanFpStr(j.requested_at),
     source:_cleanFpStr(j.source),media_url:_cleanMediaUrlField(j.media_url),
@@ -874,6 +890,11 @@ function migrate(d){
     lyrics_record:(j.lyrics_record&&typeof j.lyrics_record==="object"&&!Array.isArray(j.lyrics_record))?j.lyrics_record:null,
     audio_report:(j.audio_report&&typeof j.audio_report==="object"&&!Array.isArray(j.audio_report))?j.audio_report:null,
     song_wait_status:_cleanFpStr(j.song_wait_status),
+    package_ready:j.package_ready===true,remote_verified:j.remote_verified===true,
+    media_sha256:_cleanShaField(j.media_sha256),asset_sha256:_cleanShaField(j.asset_sha256),
+    media_bytes:_cleanNum(j.media_bytes),
+    photo_proof:Array.isArray(j.photo_proof)?j.photo_proof.filter(e=>e&&typeof e==="object"&&!Array.isArray(e)).slice(0,64):[],
+    visual_reviews:Array.isArray(j.visual_reviews)?j.visual_reviews.filter(e=>e&&typeof e==="object"&&!Array.isArray(e)).slice(0,64):[],
     resume_count:_cleanCounter(j.resume_count),
     fix_resume_count:_cleanCounter(j.fix_resume_count),
     fix_resumed_on:_cleanFpStr(j.fix_resumed_on),
@@ -1426,7 +1447,7 @@ function renderApproval(){
  document.getElementById("approvalList").innerHTML = (list.length||previewJobs().length) ? list.map(p=>`
  <div class="item"><h3>${esc(p.title)}</h3>
  <div class="meta">${metaHead(p)}<br>
- Script: ${esc(p.script||"—")}<br>Description: ${esc(p.description||"—")}<br>Caption: ${esc(p.caption||"—")}<br>Tags: ${esc(Array.isArray(p.tags)?p.tags.join(", "):(p.tags||"—"))}<br>Music: ${esc(p.musicSource||"—")}${p.generation_status?`<br>Generation: <b>${esc(genLifecycle(p,p)||p.generation_status)}</b>${p.generation_error?" — "+esc(p.generation_error):""}`:""}</div>
+ Script: ${esc(p.script||"—")}<br>Description: ${esc(p.description||"—")}<br>Caption: ${esc(p.caption||"—")}<br>Tags: ${esc(Array.isArray(p.tags)?p.tags.join(", "):(p.tags||"—"))}<br>${p.thumbnail_error?`Thumbnail error: ${esc(p.thumbnail_error)}<br>`:""}Music: ${esc(p.musicSource||"—")}${p.generation_status?`<br>Generation: <b>${esc(genLifecycle(p,p)||p.generation_status)}</b>${p.generation_error?" — "+esc(p.generation_error):""}`:""}</div>
  ${isPreviewReview(p)?`<div class="meta text-red">Preview review — gaana/video jaanch baaki hai (${esc(p.song_wait_status||p.generation_status||"waiting")}), approve band hai. Sun/dekh kar wajah samjho, agla run sudhaarega.</div>`:""}
  ${humanMetaHTML(p)}
  ${mediaPlayerHTML(p)}

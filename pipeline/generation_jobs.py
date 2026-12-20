@@ -2385,12 +2385,16 @@ def _run_reel(item, out_dir, env):
             break
 
         if not isinstance(meta, dict):
-            return _with_snap_plan(
-                _blocked(f"song_video render failed after "
-                         f"{len(_song_render_errors)} attempts: "
-                         + _safe_join(
-                             _song_render_errors,
-                             fallback="render returned non-dict")), job)
+            _out = _blocked(f"song_video render failed after "
+                            f"{len(_song_render_errors)} attempts: "
+                            + _safe_join(
+                                _song_render_errors,
+                                fallback="render returned non-dict"))
+            _out["file"] = audio_path
+            _out["audio_file"] = audio_path
+            if isinstance(_mp3_early, dict) and not _mp3_early.get("error"):
+                _out["song_outputs"] = {"mp3": _mp3_early}
+            return _with_snap_plan(_out, job)
 
         outs = meta.get("outputs")
         if not isinstance(outs, dict):
@@ -2403,10 +2407,14 @@ def _run_reel(item, out_dir, env):
                 _output_reasons.extend(
                     str(x) for x in _quality["reasons"] if x)
             _output_reasons.extend(_song_render_errors)
-            return _with_snap_plan(_blocked(
-                _safe_join(_output_reasons,
-                           fallback="song_video outputs missing/malformed")),
-                job)
+            _out = _blocked(_safe_join(
+                _output_reasons,
+                fallback="song_video outputs missing/malformed"))
+            _out["file"] = audio_path
+            _out["audio_file"] = audio_path
+            if isinstance(_mp3_early, dict) and not _mp3_early.get("error"):
+                _out["song_outputs"] = {"mp3": _mp3_early}
+            return _with_snap_plan(_out, job)
 
         teaser = outs.get("teaser")
         long_ = outs.get("long")
@@ -2538,6 +2546,7 @@ def _run_reel(item, out_dir, env):
             out["artifact"] = os.path.basename(teaser["file"])
             out["audio_file"] = audio_path
             out["song_outputs"] = outs
+            out["visual_reviews"] = job.get("visual_reviews") or []
             return _with_snap_plan(out, job)
 
         _mp3 = _mp3_early
@@ -2550,6 +2559,7 @@ def _run_reel(item, out_dir, env):
             out["artifact"] = os.path.basename(teaser["file"])
             out["audio_file"] = audio_path
             out["song_outputs"] = outs
+            out["visual_reviews"] = job.get("visual_reviews") or []
             return _with_snap_plan(out, job)
         outs = dict(outs)
         outs["mp3"] = _mp3
@@ -2581,6 +2591,12 @@ def _run_reel(item, out_dir, env):
                       "vocal_verified": job.get("vocal_verified"),
                       "lyric_alignment_verified":
                           job.get("lyric_alignment_verified"),
+                      # Freebuff audit 20 Dec: visual_reviews sirf
+                      # job par the, result mein nahi -- summary row
+                      # aur gate result se padhte hain, isliye gaana
+                      # hamesha "missing verified visual review" par
+                      # fail hota tha.
+                      "visual_reviews": job.get("visual_reviews") or [],
                       "timing_source": meta.get("timing_source"),
                       "snap_plan": job.get("snap_plan")})
 
@@ -3015,6 +3031,10 @@ def _preview_upload(result, item, kind, out_dir, env, uploader):
         result["preview_upload_error"] = "uploader callable nahi hai"
         return result
     fpath = result.get("file")
+    if (not isinstance(fpath, str) or not os.path.isfile(fpath)) \
+            and isinstance(result.get("audio_file"), str) \
+            and os.path.isfile(result["audio_file"]):
+        fpath = result["audio_file"]
     if not isinstance(fpath, str) or not os.path.isfile(fpath) \
             or os.path.getsize(fpath) == 0:
         # Run #53: preview media nahi bani aur wajah kahin nahi thi
@@ -3061,6 +3081,36 @@ def _preview_upload(result, item, kind, out_dir, env, uploader):
             str(result.get("generation_error") or "")
             + f" | preview upload fail: {result['preview_upload_error']}"
         )[:1600]
+        # Hole B: primary WAV bucket limit par fail ho toh bhi MP3
+        # derivative alag se upload ho — owner gaana sun sake.
+        _master = result.get("audio_file") or (
+            fpath if fpath.lower().endswith(".wav") else None)
+        _mp3o = (result.get("song_outputs") or {}).get("mp3") \
+            if isinstance(result.get("song_outputs"), dict) else None
+        _mp3 = _mp3o if (isinstance(_mp3o, dict)
+                         and isinstance(_mp3o.get("file"), str)
+                         and os.path.isfile(_mp3o["file"])) else None
+        if _mp3 is None and isinstance(_master, str) \
+                and os.path.isfile(_master):
+            _cand = _make_mp3_derivative(
+                _master, out_dir, str(item.get("id") or _seg))
+            if isinstance(_cand, dict) and not _cand.get("error"):
+                _mp3 = _cand
+        if isinstance(_mp3, dict) and _mp3.get("file"):
+            _mup = _up(_mp3["file"])
+            if not _mup.get("error"):
+                _mp3 = dict(_mp3)
+                _mp3["media_url"] = _mup["url"]
+                _mp3["media_bucket"] = _mup["bucket"]
+                _mp3["media_path"] = _mup["path"]
+                _mp3["remote_verified"] = _mup["remote_verified"]
+                _mp3["upload_status"] = "uploaded"
+                _outs = result.get("song_outputs")
+                _outs = dict(_outs) if isinstance(_outs, dict) else {}
+                _outs["mp3"] = _mp3
+                result["song_outputs"] = _outs
+                result["audio_url"] = _mup["url"]
+                result["preview_only"] = True
         return result
     result["preview_only"] = True
     result["media_url"] = up["url"]
@@ -3139,6 +3189,74 @@ def _preview_upload(result, item, kind, out_dir, env, uploader):
                     _o["upload_status"] = "uploaded"
                 _outs[_k] = _o
         result["song_outputs"] = _outs
+    return result
+
+
+
+def _preserve_preview_on_block(result):
+    """Freebuff F3: late block (registry/novelty fail) par verified
+    preview media wipe na ho — preview_only nishan lagao, approval
+    hatao, media Approval mein review ke liye bache."""
+    if not isinstance(result, dict):
+        return result
+    _mp3 = ((result.get("song_outputs") or {}).get("mp3")
+            if isinstance(result.get("song_outputs"), dict) else None)
+    _has = bool(result.get("media_url") or result.get("video_url")
+                or result.get("audio_url")
+                or (isinstance(_mp3, dict) and _mp3.get("media_url")))
+    if _has:
+        result["preview_only"] = True
+        result.pop("approval_pending", None)
+    return result
+
+
+def _auto_video_thumbnail(result, item, out_dir, env, uploader):
+    """Freebuff F7: done reel/song ko asal video frame se thumbnail.
+    Fail ho toh job done rahe, thumbnail_error saaf dikhe."""
+    import os, shutil, subprocess, hashlib
+    try:
+        fpath = result.get("file") or ""
+        if not (isinstance(fpath, str) and os.path.isfile(fpath)):
+            raise ValueError("video file nahi mili")
+        ff = shutil.which("ffmpeg")
+        if not ff:
+            import imageio_ffmpeg
+            ff = imageio_ffmpeg.get_ffmpeg_exe()
+        os.makedirs(out_dir, exist_ok=True)
+        frame = os.path.join(
+            out_dir, f"auto-thumb-frame-{item.get('id') or 'job'}.png")
+        r = subprocess.run(
+            [ff, "-y", "-ss", "1", "-i", fpath, "-frames:v", "1",
+             frame], capture_output=True, timeout=60)
+        if r.returncode != 0 or not os.path.isfile(frame):
+            raise ValueError("frame extraction fail")
+        titem = dict(item)
+        titem["bg_path"] = frame
+        titem["thumbnail_title"] = (
+            item.get("thumbnail_title") or item.get("title")
+            or item.get("topic") or "video")
+        tres = _run_thumbnail(titem, out_dir, env)
+        if not (isinstance(tres, dict)
+                and tres.get("generation_status") == "done"
+                and tres.get("file")):
+            raise ValueError(str(
+                (tres or {}).get("generation_error")
+                or "thumbnail render fail")[:300])
+        png = tres["file"]
+        result["thumbnail_path"] = png
+        result["thumbnail_sha256"] = hashlib.sha256(
+            open(png, "rb").read()).hexdigest()
+        if callable(uploader):
+            up = uploader(png, f"thumbnails/{item.get('channel') or 'snap'}"
+                               f"/{os.path.basename(png)}")
+            url = (up or {}).get("url") if isinstance(up, dict) else ""
+            if isinstance(url, str) and url.startswith("https://"):
+                result["thumbnail_url"] = url
+            else:
+                raise ValueError("thumbnail upload URL nahi bana")
+        result["thumbnail_error"] = ""
+    except Exception as e:  # noqa: BLE001
+        result["thumbnail_error"] = f"{type(e).__name__}: {e}"[:300]
     return result
 
 
@@ -3460,6 +3578,10 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
                                 f"gaana {_key} bana par upload fail: "
                                 f"{safe_err} — agla nightly retry karega")
                 _outs[_key] = _o
+                if _key == "mp3" and _o.get("media_url"):
+                    # Hole A: done package mein audio_url naya MP3 hi
+                    # ho, purana audio_url player mein na baje.
+                    result["audio_url"] = _o["media_url"]
 
     if (result.get("generation_status") == "rendered"
             and callable(uploader)):
@@ -3488,6 +3610,11 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
     except OSError:
         result["media_sha256"] = ""
         result["media_bytes"] = 0
+    if (result.get("generation_status") == "done"
+            and kind in ("reel", "song", "song_reel", "template")
+            and not result.get("thumbnail_url")):
+        result = _auto_video_thumbnail(result, item, out_dir, env,
+                                       uploader)
     if result.get("generation_status") == "done" and result.get("media_url"):
         result["approval_pending"] = {
             "job_id": str(item.get("id") or ""),
@@ -3793,7 +3920,8 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
              approval_pending=None, preview_only=None,
              ready_blocked_wajah="", photo_proof=None,
              visual_reviews=None, preview_upload_error="",
-             attempts=None, retry_count=None):
+             attempts=None, retry_count=None, thumbnail_sha256="",
+             thumbnail_path="", thumbnail_error="", audio_url=""):
         if song_outputs is None:
             song_outputs = {}
         if lifecycle is None:
@@ -3804,6 +3932,10 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             "generation_lifecycle": lifecycle,
             "media_url": _safe_url(media_url),
             "thumbnail_url": _safe_url(thumb_url),
+            "thumbnail_sha256": thumbnail_sha256 or "",
+            "thumbnail_path": thumbnail_path or "",
+            "thumbnail_error": _redact(thumbnail_error or ""),
+            "audio_url": _safe_url(audio_url),
             "artifact": _safe_artifact(artifact),
             "route": route or "",
             "error": _redact(error or ""),
@@ -4636,6 +4768,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                     else:
                         result["generation_status"] = "blocked"
                         result["generation_error"] = _ar["wajah"]
+                        _preserve_preview_on_block(result)
                         try:
                             supabase_sync.apply_job_result(
                                 state, cid, result)
@@ -4645,6 +4778,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                     result["generation_status"] = "blocked"
                     result["generation_error"] = (
                         f"asset registry fail: {_re_e}")
+                    _preserve_preview_on_block(result)
                     try:
                         supabase_sync.apply_job_result(state, cid, result)
                     except Exception:
@@ -4693,12 +4827,14 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                                 "novelty commit fail: "
                                 + str((_commit or {}).get("reason")
                                       or _commit))
+                            _preserve_preview_on_block(result)
                             supabase_sync.apply_job_result(
                                 state, cid, result)
                     except Exception as _ce:
                         result["generation_status"] = "blocked"
                         result["generation_error"] = (
                             f"novelty commit error: {_ce}")
+                        _preserve_preview_on_block(result)
                         try:
                             supabase_sync.apply_job_result(
                                 state, cid, result)
@@ -4787,7 +4923,11 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                     "preview_upload_error") or "",
                 attempts=result.get("attempts")
                 or result.get("photo_attempts"),
-                retry_count=item.get("retry_count")))
+                retry_count=item.get("retry_count"),
+                thumbnail_sha256=result.get("thumbnail_sha256") or "",
+                thumbnail_path=result.get("thumbnail_path") or "",
+                thumbnail_error=result.get("thumbnail_error") or "",
+                audio_url=result.get("audio_url") or ""))
         except Exception as _outer_e:
             summary.append(_row("", "", None, "blocked",
                                 f"queue orchestrator entry fail: {_outer_e}"))

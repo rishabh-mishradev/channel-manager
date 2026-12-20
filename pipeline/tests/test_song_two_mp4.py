@@ -133,7 +133,13 @@ assert so["mp3"]["remote_verified"] is True, so
 assert so["long"]["sha256"] != so["teaser"]["sha256"]
 assert so["long"]["media_url"].endswith("-long.mp4")
 assert so["teaser"]["media_url"].endswith("-teaser.mp4")
-assert len(uploads) == 3, uploads  # teaser+long+mp3
+# Freebuff F7 (20 Dec): done song ko asal frame se auto-thumbnail bhi
+# upload hota hai — kul 4 upload, thumbnail saboot summary mein pakka.
+assert len(uploads) == 4, uploads  # teaser+long+mp3+thumbnail
+assert uploads[3].startswith("thumbnails/") and uploads[3].endswith(".png"), uploads
+assert summary[0].get("thumbnail_url", "").startswith("https://"), summary[0]
+assert len(summary[0].get("thumbnail_sha256") or "") == 64, summary[0]
+assert not summary[0].get("thumbnail_error"), summary[0]
 reg = state.get("assetRegistry") or []
 types = sorted(e.get("content_type") for e in reg)
 # Batch16: injected backgrounds visual asset bankar linkage se
