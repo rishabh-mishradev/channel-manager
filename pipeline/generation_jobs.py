@@ -3875,7 +3875,25 @@ def _fresh_regen_item(item, channel, kind, attempt, state=None):
         or not (item.get("script") or item.get("lines")
                 or item.get("lyrics") or item.get("lyrics_record")))
     _kind_l = str(kind or "").lower()
-    if _kind_l in ("song", "song_reel", "song_master"):
+    # Run #58: weekly gaana generation_kind=song_reel hota hai aur
+    # job_kind use "reel" bana deta hai — sirf kind dekhne se
+    # gaana song-branch mein gaya hi nahi; seed_placeholder wala
+    # gaana auto-seed raaste par shayari topic/kind mein badal
+    # sakta tha. Gaane ki pehchan item ke apne field se bhi.
+    # Lyrics owner ke hain: script/lines/lyrics kabhi nahi
+    # badlenge — purani kabhi-na-bani entry ka takraav novelty
+    # gate ke stale-skip se hatega, lyrics ghuma kar nahi.
+    _is_song_item = bool(
+        _kind_l in ("song", "song_reel", "song_master",
+                    "song_video", "gaana", "gaana_video")
+        or str(item.get("reel_kind") or "").strip().lower() == "song"
+        or str(item.get("generation_kind") or "").strip().lower()
+        in ("song", "song_reel", "song_master", "song_video",
+            "gaana", "gaana_video")
+        or str(item.get("kind") or "").strip().lower()
+        in ("song", "song_master")
+        or _id.startswith("snap-song-"))
+    if _is_song_item:
         for _k in ("snap_plan", "variety", "hook_line"):
             item.pop(_k, None)
         return True

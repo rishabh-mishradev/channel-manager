@@ -2312,6 +2312,21 @@ def _maybe_requeue_blocked(item, now=None):
     today = _now_iso(now)[:10]
     if str(item.get("fix_resumed_on") or "") == today:
         return False
+    # Aaj hi blocked hua gaana usi din dobara queue nahi hoga —
+    # gate-block ke turant baad fix-resume wahi mehenga song
+    # pipeline usi raat phir ghuma deta tha (quota + wahi fail).
+    # Agle din se aam fix-resume niyam chalega.
+    _kind_all = str(item.get("generation_kind") or item.get("kind")
+                    or item.get("reel_kind") or "").strip().lower()
+    if status == "blocked" and _kind_all in (
+            "song", "song_reel", "song_master", "song_video",
+            "gaana", "gaana_video", "song_long", "song_teaser",
+            "long_song"):
+        _blocked_dt = _parse_ts(item.get("finished_at")) \
+            or _parse_ts(item.get("generated_at"))
+        if _blocked_dt is not None and _blocked_dt.astimezone(
+                datetime.timezone.utc).date().isoformat() == today:
+            return False
     item["fix_resume_count"] = _safe_counter(
         item.get("fix_resume_count")) + 1
     item["fix_resumed_on"] = today
@@ -2667,17 +2682,22 @@ def apply_job_result(state, job_id, result, now=None):
             status = _s.lower()
         else:
             status = _s
+    # Note analysisNote mein sabko dikhta hai — secret/token wala
+    # error ya signed URL note mein kabhi kachcha nahi jayega.
+    # Redact cap se PEHLE, warna kata hua secret aadha bach jata.
+    def _nb(value, cap):
+        return _safe_json_string(redact(str(value)), cap)
     note_bits = [_safe_json_string(status, 100)]
     if result.get("route"):
-        note_bits.append(f"route: {_safe_json_string(result['route'], 200)}")
+        note_bits.append(f"route: {_nb(result['route'], 200)}")
     if result.get("media_url"):
-        note_bits.append(_safe_json_string(result["media_url"], 2000))
+        note_bits.append(_nb(result["media_url"], 2000))
     elif result.get("artifact"):
-        note_bits.append(f"artifact: {_safe_json_string(result['artifact'], 2000)}")
+        note_bits.append(f"artifact: {_nb(result['artifact'], 2000)}")
     if result.get("generation_note"):
-        note_bits.append(_safe_json_string(result["generation_note"], 300))
+        note_bits.append(_nb(result["generation_note"], 300))
     if result.get("generation_error"):
-        note_bits.append(_safe_json_string(result["generation_error"], 300))
+        note_bits.append(_nb(result["generation_error"], 300))
     note_line = f"{NOTE_PREFIX} {' — '.join(note_bits)}"
     # Jude hue id: job_id khud + job ka post + post ke job
     target_ids = {job_id}
@@ -2715,8 +2735,8 @@ def apply_job_result(state, job_id, result, now=None):
                 "photo provider proof missing/mismatch — Approval READY band")
             note_bits = [_safe_json_string(status, 100)]
             if result.get("route"):
-                note_bits.append(f"route: {_safe_json_string(result['route'], 200)}")
-            note_bits.append(_safe_json_string(result["generation_error"], 300))
+                note_bits.append(f"route: {_nb(result['route'], 200)}")
+            note_bits.append(_nb(result["generation_error"], 300))
             note_line = f"{NOTE_PREFIX} {' — '.join(note_bits)}"
     touched = 0
     for container in JOB_CONTAINERS:
@@ -2727,6 +2747,28 @@ def apply_job_result(state, job_id, result, now=None):
             if not isinstance(item, dict) \
                     or _job_id(item.get("id")) not in target_ids:
                 continue
+            # Gate-block par purana verified preview carry: naya
+            # result bina preview ke blocked aaye toh pehle se
+            # upload+verify hua preview Approval se gayab ho jata
+            # tha. Snapshot overwrite se pehle; sirf preview_only
+            # + remote_verified + asal media wala hi carry hoga
+            # (stale READY/media kabhi wapas nahi).
+            _old_preview = None
+            if item.get("preview_only") is True \
+                    and item.get("remote_verified") is True \
+                    and any(isinstance(item.get(_u), str)
+                            and item.get(_u).strip()
+                            for _u in ("media_url", "video_url",
+                                       "audio_url")):
+                _old_preview = {
+                    _f: copy.deepcopy(item.get(_f))
+                    for _f in ("media_url", "video_url",
+                               "audio_url", "thumbnail_url",
+                               "media_expires_at", "media_bucket",
+                               "media_path", "media_sha256",
+                               "asset_sha256", "media_bytes",
+                               "thumbnail_sha256", "audio", "voice")
+                    if item.get(_f) not in (None, "")}
             item["generation_status"] = status
             if result.get("started_at"):
                 item["started_at"] = _safe_json_string(result["started_at"], 100)
@@ -2978,6 +3020,17 @@ def apply_job_result(state, job_id, result, now=None):
                 item["remote_verified"] = False
                 item["upload_status"] = "failed"
                 item.pop("approval_pending", None)
+                if not _keep_preview and _old_preview:
+                    # Taaza preview nahi aaya, par purana verified
+                    # preview hai — wahi carry karo taaki Approval
+                    # mein review player bacha rahe. Status blocked
+                    # hi rahega, package_ready False, approval_pending
+                    # nahi — READY ka jhootha daava nahi banega.
+                    for _pf, _pv in _old_preview.items():
+                        item[_pf] = _pv
+                    item["preview_only"] = True
+                    item["remote_verified"] = True
+                    item["upload_status"] = "uploaded"
             if status.startswith("WAITING_") or status == "QA_FAILED":
                 if not item.get("waiting_since"):
                     item["waiting_since"] = _now_iso(now)

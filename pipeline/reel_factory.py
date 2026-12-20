@@ -3473,10 +3473,17 @@ def _visual_review_gate(bg_images, lines, kind, visual_reviews):
             reasons.append(f"line {i}: generated text/banner/logo not verified absent")
         # Model ki apni wajah (producer route/reason) — fail par
         # Approval mein dikhe ki image mein asal mein kya tha.
+        # Run #58 jad: wajah sirf subject/photorealistic/detail
+        # fail par dikhti thi, text_free-only fail (line 1) ki
+        # asal wajah kahin nahi aayi — jad andhere mein rahi.
+        # Ab koi bhi field fail ho toh wajah saath jayegi.
         _vr_reason = review.get("reason")
-        if isinstance(_vr_reason, str) and _vr_reason.strip() and any(
-                review.get(f) is not True for f in
-                ("subject_match", "photorealistic", "detail_ok")):
+        if isinstance(_vr_reason, str) and _vr_reason.strip() and (
+                any(review.get(f) is not True for f in
+                    ("subject_match", "photorealistic", "detail_ok",
+                     "natural_appearance", "anatomy_ok", "text_free"))
+                or review.get("face_status") not in
+                ("not_present", "uncropped")):
             reasons.append(
                 f"line {i}: visual review wajah "
                 f"({review.get('route') or 'vision'}): "
@@ -3550,21 +3557,90 @@ _VISUAL_REVIEW_LOCK = _threading.Lock()
 
 
 def _vision_prompt(line, kind):
-    _editing_note = (
-        " This is a photo-editing before/after frame: BEFORE/AFTER/"
-        "format label pills, slider/meter/dial overlays and small "
-        "editor tags (like EV, f/1.8, CROP) added by the editor are "
-        "expected and do NOT count against text_free or "
-        "photorealistic; text_free is false only for generated "
-        "words inside the photo itself, captions, logos or "
-        "watermarks. The split/filter difference between the two "
-        "halves is the edit being taught, not a synthetic defect. "
-        "The intended subject line is an editing instruction or "
-        "call-to-action, not a literal scene: subject_match is "
-        "true when the underlying photograph is a clear real-life "
-        "photo suitable as the subject of that editing lesson. "
-        "Judge the underlying photograph, not the editor overlays."
-        if kind == "editing" else "")
+    # Run #58 jad (FrameWala editing, 3 attempt fail): frame
+    # _framewala_template ka composited frame hai — asal photo par
+    # code se bane editor overlay (BEFORE/AFTER/label pill, slider
+    # panel, tag) har attempt mein wahi rehte hain, photo regen
+    # unhe badalta hi nahi. Purana prompt pehle sakht paribhasha
+    # deta tha ("text_free true only if no generated words...",
+    # "photorealistic true only if real-life photograph") aur
+    # "when unsure answer false", editing chhoot sabse aakhir mein
+    # chipki thi — model ne overlay text ko hi generated text aur
+    # blend/split composite ko synthetic maan kar line 1/3 par
+    # text_free=false, line 3 par photorealistic=false diya, teen
+    # nayi photo par bhi wahi nateeja. Ab editing mein chhoot
+    # pehle, paribhashaon ke andar, aur overlay ki poori suchi ke
+    # saath hai; fail-closed barkarar — photo ke andar ka asal
+    # generated text/logo/watermark ya painting/cartoon/3D ab bhi
+    # false hi hoga. Non-editing prompt shabd-dar-shabd waisa hi.
+    if kind == "editing":
+        return (
+            "You are a strict visual reviewer for a photo-editing "
+            "before/after frame. FIRST understand what you are "
+            "looking at: this frame is a real-life photograph with "
+            "editor UI drawn over it by our own template code. The "
+            "intended subject line is: "
+            + json.dumps(_scrub_secrets(line)[:500])
+            + " (kind: editing). It is an editing instruction or "
+            "call-to-action, not a literal scene. "
+            "KNOWN EDITOR OVERLAYS — these are drawn by us, are "
+            "expected, and must be IGNORED when judging every "
+            "field: a format-name label pill and a BEFORE / "
+            "EDIT... / AFTER state pill near the top; BEFORE/AFTER "
+            "pills near the bottom; one format tag pill "
+            "such as RANG, B&W, CROP, CROP DONE, PANORAMA, TEDHA, "
+            "SEEDHA, MACRO DETAIL, EV +0.0 to EV +2.0, WHITE "
+            "BALANCE, HDR, MILKY WAY, ND 2.0s, FLASH, CPL, f/1.8, "
+            "PANNING or SILHOUETTE; a slider panel with the words "
+            "Roshni, Rang, Safai; meter, dial, histogram panel, "
+            "crop/straighten guide lines, letterbox bars, a "
+            "magnifier circle, bokeh circles, speed lines, a "
+            "flash burst, a split-wipe or diagonal split line "
+            "with a <> handle, and a before/after blend or "
+            "filter difference between parts of the frame (that "
+            "difference is the edit being taught). "
+            "DECISION RULES: (1) If the only words or graphics "
+            "present are the known editor overlays above, "
+            "text_free is true — overlay text is not generated "
+            "text. (2) Judge photorealistic on the underlying "
+            "photograph only: overlays, blend/ghost transition, "
+            "split halves and filter difference do not make it "
+            "synthetic. (3) Answer false only for a defect in "
+            "the underlying photograph itself. "
+            "Look at the image and answer ONLY with a JSON "
+            "object, no other text, with exactly these keys: "
+            '"subject_match" (true when the underlying photograph '
+            "is a clear real-life photo suitable as the subject "
+            'of that editing lesson), "photorealistic" (true if '
+            "the underlying photograph looks like a real-life "
+            "photograph, ignoring the known overlays; false only "
+            "if the underlying scene itself is a painting, "
+            'cartoon, 3D render or AI illustration), '
+            '"natural_appearance" (true only if skin and faces '
+            "in the underlying photograph have natural texture "
+            'and are not airbrushed or synthetic-looking), '
+            '"anatomy_ok" (true only if visible hands, fingers, '
+            "faces and limbs in the underlying photograph are "
+            "anatomically plausible, with no fused/missing/extra "
+            'fingers), "text_free" (true if the underlying '
+            "photograph contains no generated words, captions, "
+            "text bands, logos or watermarks — the known editor "
+            "overlays listed above do NOT count; false only for "
+            "text/logo/watermark inside the photograph itself "
+            "beyond those overlays), "
+            '"face_status" (one of "not_present", "uncropped", '
+            '"cropped", "missing", "uncertain" — uncropped only '
+            "if every face in the underlying photograph is fully "
+            'inside the frame), "detail_ok" (true only if the '
+            "underlying photograph is sharp and detailed, not "
+            'blank, blurred or a plain gradient), "reason" (one '
+            "short sentence saying what the underlying photograph "
+            "shows; if any field is false, name the exact defect "
+            "in the photograph itself, e.g. the exact generated "
+            "word/logo you saw or why it is not a real photo). "
+            "When unsure about the underlying photograph, answer "
+            "false / uncertain; the mere presence of the known "
+            "editor overlays is never a reason to answer false.")
     return (
         "You are a strict visual reviewer for a short-video background "
         "photo. The intended subject line is: "
@@ -3587,7 +3663,7 @@ def _vision_prompt(line, kind):
         "and detailed, not blank, blurred or a plain gradient), "
         '"reason" (one short sentence saying what the image actually '
         "shows and why it passes or fails). "
-        "When unsure, answer false / uncertain." + _editing_note)
+        "When unsure, answer false / uncertain.")
 
 
 def _vision_thumb(img):

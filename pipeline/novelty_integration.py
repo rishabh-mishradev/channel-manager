@@ -443,6 +443,23 @@ def near_duplicate_check(candidate_bag, state, channel, exclude_job_ids=()):
         # duplicate nahi hai (nightly #23 jad).
         if str(e.get("job_id") or "") in _exclude:
             continue
+        # Run #58: jo purana job kabhi bana/publish hi nahi hua
+        # (dono copy blocked/failed, media/approval kahin nahi),
+        # uski entry near-duplicate par bhi nahi rokegi — warna
+        # gate stale-skip ke baad yahi doosri jaanch wahi script
+        # takraav dobara khada kar deti thi. Import fail ho toh
+        # skip nahi (fail-closed, rok barkarar).
+        try:
+            try:
+                from novelty_registry import \
+                    _legacy_entry_stale as _stale_entry
+            except ImportError:
+                from .novelty_registry import \
+                    _legacy_entry_stale as _stale_entry
+            if _stale_entry(state, e):
+                continue
+        except Exception:
+            pass
         # Derivative entry (photo/thumbnail) master candidate ko
         # near-duplicate par bhi block nahi karegi (nightly #25);
         # asal master duplicate scan mein aage pakda jayega.

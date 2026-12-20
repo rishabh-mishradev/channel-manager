@@ -1431,6 +1431,53 @@ def _carry_forward_ready_song(jobs, state):
     return jobs
 
 
+def _merge_pass2_rows(jobs, extra):
+    """Pass-2 row merge: same-id par naya row jeete, par pass-1 ki
+    blocked wajah na mite.
+
+    Pass-2 mein wahi job dobara seed/queue hokar bina error ke
+    row de deta tha aur purani row poori hat jati thi — gate
+    wajah mein asal karan (quota/gate fail) gayab, sirf
+    'not reviewable' bachta tha. Nayi row ke paas apni wajah ho
+    toh wahi chalegi; khaali ho aur purani blocked/waiting wajah
+    ho toh woh carry hogi. Done/uploaded nayi row par purani
+    wajah nahi chipkegi (kaam ho gaya, purana fail bekaar hai).
+    """
+    jobs = [j for j in (jobs or []) if isinstance(j, dict)]
+    extra = [j for j in (extra or []) if isinstance(j, dict)]
+    _old_by_id = {str(j.get("id") or ""): j for j in jobs}
+    for _new in extra:
+        _old = _old_by_id.get(str(_new.get("id") or ""))
+        if not _old or _old is _new:
+            continue
+        _new_status = str(
+            _new.get("generation_status") or "").strip().lower()
+        if _new_status in ("done", "uploaded"):
+            continue
+        _old_status = str(
+            _old.get("generation_status") or "").strip().lower()
+        if not (_old_status == "blocked"
+                or _old_status == "qa_failed"
+                or _old_status.startswith("waiting")):
+            continue
+        _old_wajah = str(_old.get("generation_error")
+                         or _old.get("error")
+                         or _old.get("note") or "").strip()
+        _new_wajah = str(_new.get("generation_error")
+                         or _new.get("error")
+                         or _new.get("note") or "").strip()
+        if _old_wajah and not _new_wajah:
+            _new["generation_error"] = _old_wajah
+            if not _new.get("error"):
+                _new["error"] = _old_wajah
+        if _old.get("ready_blocked_wajah") \
+                and not _new.get("ready_blocked_wajah"):
+            _new["ready_blocked_wajah"] = _old["ready_blocked_wajah"]
+    _extra_by_id = {str(j.get("id") or ""): j for j in extra}
+    return [j for j in jobs
+            if str(j.get("id") or "") not in _extra_by_id] + extra
+
+
 def gate_verdict(summary, event="schedule"):
     """Nightly gate ka ek sach: waiting job = intezaar, fail nahi.
 
@@ -2200,10 +2247,10 @@ def run(env=None, pack=None, client=None, runners=None,
         # pass-2 job summary/gate mein aate the; manual/photo_post/
         # song job doosre pass mein chale toh summary aur gate se
         # gayab ho jate the (state sync ho chuka hota tha). Ab saare
-        # pass-2 row merge honge, same-id par naya row jeetega.
-        _extra_by_id = {str(j.get("id") or ""): j for j in extra}
-        jobs = [j for j in jobs
-                if str(j.get("id") or "") not in _extra_by_id] + extra
+        # pass-2 row merge honge, same-id par naya row jeetega —
+        # par pass-1 ki blocked wajah khaali nayi row mein carry
+        # hogi, gate se karan nahi mitega (_merge_pass2_rows).
+        jobs = _merge_pass2_rows(jobs, extra)
         summary["generation_jobs"] = _scrub_recursive(jobs)
         summary["provider_usage"] = _record_provider_usage(
             state, jobs, env)

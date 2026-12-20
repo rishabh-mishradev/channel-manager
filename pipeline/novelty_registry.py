@@ -333,31 +333,88 @@ def _legacy_entry_stale(state, entry):
     """True sirf jab ledger entry ka job dono container mein
     terminal blocked/failed ho aur media/approval bilkul khaali
     ho. Kahin bhi done/published/media mile toh rok barkarar
-    (20 Dec novelty audit Hole 2)."""
+    (20 Dec novelty audit Hole 2).
+
+    Run #58 jad: (1) ye skip sirf derivative entry par tha, isliye
+    kind=reel wali purani snap-song entry fresh regen ke baad bhi
+    script takraav par rokti rahi — jo gaana kabhi bana/publish
+    hi nahi, uske lyrics dobara istemal duplicate nahi hai.
+    (2) Asal posts copy par blocked ke baad bhi status="MAKING"
+    rehta hai (supabase_sync.apply_job_result), isliye purani
+    jaanch asal state mein kabhi True hoti hi nahi thi. MAKING
+    sirf tab maaf hai jab generation_status terminal
+    blocked/failed ho aur media/approval/package/preview kahin
+    na ho; READY/APPROVED/published/queued/running/waiting wali
+    ek bhi copy rok barkarar rakhegi."""
     if not isinstance(state, dict) or not isinstance(entry, dict):
         return False
-    jid = str(entry.get("job_id") or "")
-    if not jid:
+    ids = {str(entry.get(k) or "") for k in ("job_id", "post_id")}
+    ids.discard("")
+    if not ids:
         return False
-    found = False
-    for coll in ("generation_jobs", "posts"):
-        for item in state.get(coll) or []:
-            if not isinstance(item, dict):
-                continue
-            if str(item.get("id") or "") != jid:
-                continue
-            found = True
-            statuses = {str(item.get(k) or "").strip().lower()
-                        for k in ("generation_status", "status")}
-            statuses.discard("")
-            if not statuses or not statuses <= {"blocked", "failed"}:
+    # Pehchan band karo: entry post_id khaali ho toh bhi job ke
+    # post_id se posts copy milegi — bina terminal status wali
+    # copy stale nahi maani jayegi (nightly #23 duplicate-rok).
+    copies = []
+    seen_items = set()
+    changed = True
+    while changed:
+        changed = False
+        for coll in ("generation_jobs", "posts"):
+            for item in state.get(coll) or []:
+                if not isinstance(item, dict) or id(item) in seen_items:
+                    continue
+                item_ids = {str(item.get("id") or ""),
+                            str(item.get("post_id") or "")}
+                item_ids.discard("")
+                if not (item_ids & ids):
+                    continue
+                seen_items.add(id(item))
+                copies.append(item)
+                if not item_ids <= ids:
+                    ids |= item_ids
+                    changed = True
+    if not copies:
+        return False
+    for item in copies:
+        gen = str(item.get("generation_status") or "").strip().lower()
+        post = str(item.get("status") or "").strip().lower()
+        if gen:
+            if gen not in ("blocked", "failed"):
                 return False
-            if (item.get("media_url") or item.get("video_url")
-                    or item.get("audio_url") or item.get("artifact")
-                    or item.get("generation_artifact")
-                    or item.get("approval_pending")):
+            if post not in ("", "blocked", "failed", "making"):
                 return False
-    return found
+        elif post not in ("blocked", "failed"):
+            return False
+        if (item.get("media_url") or item.get("video_url")
+                or item.get("audio_url")
+                or item.get("thumbnail_url")
+                or item.get("artifact")
+                or item.get("generation_artifact")
+                or item.get("approval_pending")
+                or item.get("package_ready")
+                or item.get("approval_ready")
+                or item.get("preview_only") is True
+                or item.get("remote_verified") is True
+                or item.get("published_url")
+                or item.get("published_at")
+                or str(item.get("upload_status") or "")
+                .strip().lower() == "uploaded"):
+            return False
+        # outputs planned naam bhi ho sakte hain (weekly seed);
+        # sirf asal media/file wala output rok barkarar rakhega.
+        for _outs in (item.get("outputs"), item.get("song_outputs")):
+            _vals = (_outs.values() if isinstance(_outs, dict)
+                     else _outs if isinstance(_outs, (list, tuple))
+                     else ())
+            for _o in _vals:
+                if isinstance(_o, dict) and (
+                        _o.get("media_url") or _o.get("file")
+                        or _o.get("artifact") or _o.get("url")
+                        or _o.get("audio_url")
+                        or _o.get("video_url")):
+                    return False
+    return True
 
 
 def _channel_primary_missing(filled, channel):
@@ -694,6 +751,7 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
         return _bad_ledger()
 
     best = None
+    _stale_cache = {}
     for e in _last60(state, channel):
         # Apna hi record (wahi job retry, ya wahi post ka
         # derivative — photo/song ek hi post) duplicate nahi hai
@@ -714,17 +772,24 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
                      or (self_job_id
                          and str(self_job_id) == str(self_post_id)))):
             continue
+        # Run #55/#58: purana job blocked pada tha, file/media
+        # kahin nahi, phir bhi uski ledger entry naye kaam ko
+        # hamesha rok rahi thi — pehle photo_post, run #58 mein
+        # kind=reel wali snap-song-2026-W51 entry (skip sirf
+        # derivative kind par tha, fresh regen script badal hi
+        # nahi sakta tha kyunki lyrics owner ke hain). Jo
+        # content kabhi bana/publish hi nahi hua, woh duplicate
+        # nahi hai — kind koi bhi ho, legacy ya near-duplicate
+        # dono par. Done/published/media wali entry ab bhi
+        # poori taakat se rokegi (_legacy_entry_stale sakht hai).
+        _stale_key = (str(e.get("job_id") or ""),
+                      str(e.get("post_id") or ""))
+        if _stale_key not in _stale_cache:
+            _stale_cache[_stale_key] = _legacy_entry_stale(state, e)
+        if _stale_cache[_stale_key]:
+            continue
         _lm_fields = _legacy_match_fields(filled, e)
         if _lm_fields and _derivative_legacy_skip(kind, e, _lm_fields):
-            continue
-        if (_lm_fields and _canon_kind(e.get("kind")) in _DERIVATIVE_KINDS
-                and _legacy_entry_stale(state, e)):
-            # Run #55: purana job mxpra8vvilpmd3 blocked pada
-            # tha, file/media kahin nahi, phir bhi uski ledger
-            # entry naye photo_post ko hamesha rok rahi thi.
-            # Jo content kabhi bana/publish hi nahi hua, woh
-            # duplicate nahi hai. Done/published entry ab bhi
-            # poori taakat se rokegi.
             continue
         if _lm_fields:
             _lm_detail = (

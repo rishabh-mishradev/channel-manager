@@ -105,8 +105,18 @@ _PII = [
     ("card", re.compile(r"\b(?:\d[ -]?){16}\b")),
     ("ifsc", re.compile(r"\b[A-Z]{4}0[A-Z0-9]{6}\b", re.I)),
     ("bank_account", re.compile(r"(?<!\d)\d{9,18}(?!\d)")),
-    ("secret", re.compile(r"(password|passwd|api[_-]?key|token|otp)\s*[:=]\s*\S+", re.I)),
-    ("secret_phrase", re.compile(r"\b(password|passwd|api[_-]?key|token|otp)\s+is\s+\S+", re.I)),
+    # Placeholder value (<redacted> / •••masked•••) asal secret nahi
+    # hai — redact()/mask_text() ke baad wahi text dobara scan hokar
+    # gate jhootha block karta tha. Placeholder ke turant baad asal
+    # akshar jude hon (<redacted>hunter) toh woh ab bhi hit hai.
+    ("secret", re.compile(
+        r"(password|passwd|api[_-]?key|token|otp)\s*[:=]\s*"
+        r"(?![\"']?(?:<redacted>|•••masked•••)"
+        r"(?![\w<]))\S+", re.I)),
+    ("secret_phrase", re.compile(
+        r"\b(password|passwd|api[_-]?key|token|otp)\s+is\s+"
+        r"(?![\"']?(?:<redacted>|•••masked•••)"
+        r"(?![\w<]))\S+", re.I)),
 ]
 
 def privacy_scan(text):
