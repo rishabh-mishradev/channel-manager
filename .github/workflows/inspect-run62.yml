@@ -24,20 +24,4 @@ jobs:
           echo ===PACKFILES===
           find /tmp/pack -maxdepth 2 -type f | head -n 60
           echo ===PACKJSON===
-          python3 - <<'PY'
-import json,glob,os
-for f in glob.glob('/tmp/pack/**/*.json', recursive=True):
-    print('FILE', f, os.path.getsize(f))
-    try:
-        d=json.load(open(f))
-    except Exception as e:
-        print('ERR',e); continue
-    if isinstance(d, dict):
-        print('KEYS', sorted(d.keys())[:80])
-        for k in sorted(d.keys()):
-            if any(x in k.lower() for x in ('approval','gate','song','job','ready','proof','blocked','summary')):
-                s=json.dumps(d[k],ensure_ascii=False)
-                print(k, s[:3000])
-    else:
-        print('LEN', len(d))
-PY
+          for f in $(find /tmp/pack -maxdepth 2 -name '*.json' | head -n 8); do echo "--- $f"; head -c 4000 "$f"; echo; done
