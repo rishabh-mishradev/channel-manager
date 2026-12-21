@@ -220,6 +220,34 @@ def similarity_fine(fp_a, fp_b):
     return best / q_live
 
 
+def _stale_entry_skip(state, entry, cache, job_id=""):
+    """Purani adhoori koshish ki audio entry naye job ko na roke.
+
+    Run #61: snap-song-2026-W51 ki purani (galat reel attempt) voiceover
+    entry RamTech ke voiceover ko sim=1.000 par block kar rahi thi.
+    Wahi sakht novelty_registry._legacy_entry_stale kasauti — orphan
+    ya import fail par skip nahi (fail-closed rok barkarar).
+    """
+    key = (str(entry.get("job_id") or ""),
+           str(entry.get("post_id") or ""))
+    if key in cache:
+        return cache[key]
+    stale = False
+    try:
+        try:
+            from novelty_registry import (
+                _legacy_entry_stale, _nonready_song_for_other_job)
+        except ImportError:
+            from .novelty_registry import (
+                _legacy_entry_stale, _nonready_song_for_other_job)
+        stale = (_legacy_entry_stale(state, entry) is True
+                 or _nonready_song_for_other_job(state, entry, job_id))
+    except Exception:
+        stale = False
+    cache[key] = stale
+    return stale
+
+
 def check_and_register(state, fp, job_id, channel, role, env=None):
     if not isinstance(state, dict):
         return _blocked("state malformed")
@@ -259,6 +287,7 @@ def check_and_register(state, fp, job_id, channel, role, env=None):
     # idempotency.
     same_job_role_count = 0
     total_audio_entries = 0
+    _stale_cache = {}
     for entry in reg:
         if not isinstance(entry, dict):
             return _blocked("registry entry malformed")
@@ -296,6 +325,8 @@ def check_and_register(state, fp, job_id, channel, role, env=None):
             continue
         # Already validated in first pass; skip same-job.
         if entry["job_id"] == job_id:
+            continue
+        if _stale_entry_skip(state, entry, _stale_cache, job_id):
             continue
         if role == "bgm" and entry.get("role") == "bgm":
             sim = similarity_fine(fp, entry["fp"])

@@ -508,7 +508,7 @@ def _shadow(env=None):
     return str(env.get("MEDIA_NOVELTY_SHADOW", "")).strip() == "1"
 
 
-def _stale_entry_skip(state, entry, cache):
+def _stale_entry_skip(state, entry, cache, job_id=""):
     """Run #60 RamTech: purana job kabhi done/approval/published
     hi nahi hua (novelty_registry._legacy_entry_stale kasauti),
     toh uski media entry naye job ko nahi rokegi — exact-sha
@@ -524,10 +524,13 @@ def _stale_entry_skip(state, entry, cache):
     stale = False
     try:
         try:
-            from novelty_registry import _legacy_entry_stale
+            from novelty_registry import (
+                _legacy_entry_stale, _nonready_song_for_other_job)
         except ImportError:
-            from .novelty_registry import _legacy_entry_stale
-        stale = _legacy_entry_stale(state, entry) is True
+            from .novelty_registry import (
+                _legacy_entry_stale, _nonready_song_for_other_job)
+        stale = (_legacy_entry_stale(state, entry) is True
+                 or _nonready_song_for_other_job(state, entry, job_id))
     except Exception:
         stale = False
     cache[key] = stale
@@ -568,7 +571,7 @@ def check_media(state, fp, job_id, channel, role):
             continue  # audio entry is gate ka vishay nahi (upar validate hui)
         if e["job_id"] == job_id:
             continue  # same job retry/derivative/thumbnail self-block nahi
-        if _stale_entry_skip(state, e, _stale_cache):
+        if _stale_entry_skip(state, e, _stale_cache, job_id):
             continue  # kabhi approval na hui koshish rok nahi (upar)
         if str(e["job_id"]).startswith("test-reel-"):
             # Run #57 test-reel asal short rok raha tha, par publish

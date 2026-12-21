@@ -438,6 +438,42 @@ def _complete_verified_song_package(item):
     return True
 
 
+def _has_prior_attempt_evidence(item, entry=None):
+    """Queued copy pichhli failed koshish ka saaf nishan rakhti hai?
+
+    Run #61: weekly song blocked/QA_FAILED se queued retry banta hai,
+    par purane ledger/media fingerprints uske queued rehte hi naye
+    content ko block karte rahe. Aise queued item ko attempt maano
+    (stale), taaki purani adhoori koshish doosre job ko na roke.
+    Fresh queued item par koi nishan nahi hota — woh active hi rehta hai.
+    """
+    if not isinstance(item, dict):
+        return False
+    if item.get("preview_only") is True or item.get("superseded") is True:
+        return True
+    song_wait = _status_norm(item.get("song_wait_status")) or ""
+    if song_wait:
+        return True
+    for field in ("generation_error", "ready_blocked_wajah",
+                  "preview_upload_error"):
+        value = item.get(field)
+        if isinstance(value, str) and value.strip():
+            return True
+    for field in ("retry_count", "vocal_attempts", "fix_resume_count"):
+        value = item.get(field)
+        if isinstance(value, int) and not isinstance(value, bool) \
+                and value > 0:
+            return True
+    for field in ("artifact", "generation_artifact", "file"):
+        value = item.get(field)
+        if isinstance(value, str) and value.strip():
+            return True
+    song_outputs = item.get("song_outputs")
+    if isinstance(song_outputs, dict) and song_outputs:
+        return True
+    return False
+
+
 def _copy_never_approved(item, entry=None, allow_queued=False):
     """Ek master copy kabhi done/approval/published nahi hui?
 
@@ -471,7 +507,8 @@ def _copy_never_approved(item, entry=None, allow_queued=False):
             continue
         if status in _POST_STAGE_STATUSES:
             continue
-        if allow_queued and status == "queued":
+        if status == "queued" and (
+                allow_queued or _has_prior_attempt_evidence(item, entry)):
             attempt = True
             continue
         return False
@@ -545,6 +582,13 @@ def _copies_never_approved(copies, entry=None,
     copy kabhi-approval-na-hui, derivative copy sirf published
     ho toh rokegi."""
     master_seen = False
+    # Ek hi job ki ek copy par failed-attempt nishan ho toh mirror
+    # queued copy ko bhi attempt maano (warna ek copy error clear
+    # hone se doosri copy purane fingerprint ko active bana deti thi).
+    _group_allow_queued = bool(allow_queued) or any(
+        not _is_derivative_copy(it)
+        and _has_prior_attempt_evidence(it, entry)
+        for _c, it in copies or () if isinstance(it, dict))
     for _coll, item in copies or ():
         if _is_derivative_copy(item):
             post = _status_norm(item.get("status"))
@@ -558,7 +602,7 @@ def _copies_never_approved(copies, entry=None,
             continue
         master_seen = True
         if not _copy_never_approved(item, entry,
-                                    allow_queued=allow_queued):
+                                    allow_queued=_group_allow_queued):
             return False
     return master_seen
 
@@ -586,6 +630,39 @@ def _legacy_entry_stale(state, entry):
     if not ids:
         return False
     return _copies_never_approved(_stale_copies(state, ids), entry)
+
+
+def _nonready_song_for_other_job(state, entry, candidate_job_id):
+    """Purana non-approved weekly song doosre job ko na roke.
+
+    Run #61: snap-song-2026-W51 ki purani reel-attempt entry
+    snap/editing/ramtech ko legacy script aur media/audio par
+    block kar rahi thi, chahe song approval-ready hi na ho. Sirf
+    non-song candidate par lagta hai (snap-song-* candidate khud
+    song hai) aur ready song (approval_pending ya poora verified
+    package) par rok barkarar rehti hai.
+    """
+    cid = str(candidate_job_id or "")
+    if not cid or cid.startswith("snap-song-"):
+        return False
+    if not isinstance(state, dict) or not isinstance(entry, dict):
+        return False
+    ids = {str(entry.get(k) or "") for k in ("job_id", "post_id")}
+    ids.discard("")
+    if not ids:
+        return False
+    saw_song = False
+    for _coll, item in _stale_copies(state, ids):
+        if _is_derivative_copy(item):
+            continue
+        if not _is_song_copy(item, entry):
+            continue
+        saw_song = True
+        if item.get("approval_pending") not in (None, False, ""):
+            return False
+        if _complete_verified_song_package(item):
+            return False
+    return saw_song
 
 
 def _channel_primary_missing(filled, channel):
@@ -961,6 +1038,8 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
         if _stale_key not in _stale_cache:
             _stale_cache[_stale_key] = _legacy_entry_stale(state, e)
         if _stale_cache[_stale_key]:
+            continue
+        if _nonready_song_for_other_job(state, e, self_job_id):
             continue
         _lm_fields = _legacy_match_fields(filled, e)
         if _lm_fields and _derivative_legacy_skip(kind, e, _lm_fields):

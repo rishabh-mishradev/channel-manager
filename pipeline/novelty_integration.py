@@ -379,7 +379,8 @@ _BLOCK_VERDICT = {
 }
 
 
-def near_duplicate_check(candidate_bag, state, channel, exclude_job_ids=()):
+def near_duplicate_check(candidate_bag, state, channel, exclude_job_ids=(),
+                         candidate_job_id=""):
     if not isinstance(state, dict) or not isinstance(candidate_bag, dict):
         return dict(_BLOCK_VERDICT)
     if not isinstance(channel, str) or not channel.strip():
@@ -453,11 +454,15 @@ def near_duplicate_check(candidate_bag, state, channel, exclude_job_ids=()):
         try:
             try:
                 from novelty_registry import \
-                    _legacy_entry_stale as _stale_entry
+                    _legacy_entry_stale as _stale_entry, \
+                    _nonready_song_for_other_job as _nonready_song
             except ImportError:
                 from .novelty_registry import \
-                    _legacy_entry_stale as _stale_entry
+                    _legacy_entry_stale as _stale_entry, \
+                    _nonready_song_for_other_job as _nonready_song
             if _stale_entry(state, e):
+                continue
+            if _nonready_song(state, e, candidate_job_id):
                 continue
         except Exception:
             pass
@@ -1028,7 +1033,8 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
         # Do not broaden exclusions if legacy identity cannot be resolved.
         pass
     nd = {"allowed": True} if _self_match else near_duplicate_check(
-        cand, state, channel, exclude_job_ids=tuple(_same_post_jobs))
+        cand, state, channel, exclude_job_ids=tuple(_same_post_jobs),
+        candidate_job_id=str(job_id))
     if not nd.get("allowed", False):
         _restore_superseded()
         return {"ok": False, "status": nd.get("verdict", "blocked"),

@@ -366,6 +366,80 @@ SONG_LYRICS = ["Abhi shok ke liye likhta hu",
                "Aaj lafzon mein bayaan karta hoon,",
                "Kal yehi mohabbat ban jayegi"]
 
+# Run #61: manual dispatch par LLM lyrics JSON/line format fail ya
+# attempt exhausted hone se weekly gaana seed hi nahi hota tha, aur
+# proof gate hamesha "song video package not reviewable" deta tha.
+# Yeh original Devanagari lines ka fallback bank hai (koi artist copy
+# nahi) — hafte ke hisaab se group badalta hai, purani lines avoid.
+_WEEKLY_FALLBACK_LYRIC_GROUPS = (
+    ("सपनों की राहों पर चलते जाना है",
+     "हर मुश्किल से आगे बढ़ते जाना है",
+     "दिल में है उम्मीद की एक छोटी सी लौ",
+     "अंधेरे में भी रोशन होती है वह लौ",
+     "गिर कर भी हमने उठना सीखा है",
+     "हर ज़ख़्म से हमने जीना सीखा है",
+     "आज की मेहनत कल बनेगी पहचान",
+     "सच्चे मन से पूरी होगी हर शान"),
+    ("नई सुबह की पहली किरण साथ लाई है",
+     "मन के अंधेरों में एक उजली किरण आई है",
+     "रास्ते कठिन हैं पर हौसला नहीं टूटेगा",
+     "चलते रहने से ही हर पल नया मुड़ेगा",
+     "हाथ में हुनर है और आँखों में सपना",
+     "अपने ही कदमों से बनाना है अपना",
+     "धीरे धीरे ही सही मंज़िल मिलेगी",
+     "सब्र रखो तो हर मुश्किल पिघलेगी"),
+    ("बीते हुए कल को यादों में रहने दो",
+     "आज के पल को गले से लगाकर चलो",
+     "जो मिला है उसमें खुशियाँ ढूँढ लो",
+     "जो नहीं मिला उसके लिए मेहनत करो",
+     "प्यार से बड़ा कोई रिश्ता नहीं होता",
+     "सच्चा साथ कभी अकेला नहीं छोड़ता",
+     "मुस्कुराहट भी एक दुआ सी लगती है",
+     "छोटी सी खुशी से ज़िंदगी सजती है"),
+    ("नदी की धारा सी बहते जाना है",
+     "पत्थरों से टकरा कर भी गाते जाना है",
+     "आँधी आए तो दीया बुझने ना देना",
+     "अपने भीतर का सूरज कभी ना खोना",
+     "हर सुबह एक नया वादा लेकर आती है",
+     "थोड़ी सी उम्मीद हर दिल को जगाती है",
+     "अपने काम से अपनी पहचान बनाओ",
+     "सच्चाई के रास्ते पर चलते जाओ"),
+)
+_WEEKLY_FALLBACK_TITLES = ("नई सुबह की राह", "उम्मीद का सफर",
+                           "हौसले की धूप", "अपनी पहचान")
+
+
+def _weekly_fallback_lyrics(week_id, used_lines):
+    """Original Devanagari fallback (week ke hisaab se badalta hai)."""
+    import hashlib
+    norm = song_factory._norm_lyric_lines if "song_factory" in globals() else None
+    if norm is None:
+        import song_factory as _sf
+        norm = _sf._norm_lyric_lines
+    used = {str(x).strip().lower() for x in (used_lines or ())}
+
+    def _unused(lines):
+        return [ln for ln in lines if norm([ln])[0] not in used]
+
+    seed = int(hashlib.sha256(str(week_id).encode("utf-8"))
+               .hexdigest()[:8], 16)
+    groups = list(_WEEKLY_FALLBACK_LYRIC_GROUPS)
+    start = seed % len(groups)
+    for off in range(len(groups)):
+        g = groups[(start + off) % len(groups)]
+        cand = _unused(g)
+        if len(cand) >= 8:
+            return (cand[:8],
+                    _WEEKLY_FALLBACK_TITLES[(start + off)
+                    % len(_WEEKLY_FALLBACK_TITLES)])
+    flat = _unused([ln for g in groups for ln in g])
+    if len(flat) >= 8:
+        return flat[:8], _WEEKLY_FALLBACK_TITLES[start
+                                                % len(_WEEKLY_FALLBACK_TITLES)]
+    g = list(groups[start])
+    return g, _WEEKLY_FALLBACK_TITLES[start
+                                      % len(_WEEKLY_FALLBACK_TITLES)]
+
 
 def _phase5_status(new_status, env):
     """Naye status DB schema migration (Rishabh SQL kadam) ke baad hi;
@@ -381,6 +455,111 @@ def _phase5_status(new_status, env):
 
 MAX_LYRICS_LINES = 40
 MAX_LYRIC_LINE_LEN = 500
+
+
+def _requeue_existing_weekly_song(state, week_id):
+    """Current week ka existing adhoora song queued karo (lyrics state se).
+
+    Run #61: dispatch par ACE_LYRICS khaali tha, song QA_FAILED pada tha,
+    isliye run_queued_jobs use uthata hi nahi tha aur gate mein song
+    row hi nahi aati thi. Purani koshish ke nishan (generation_error /
+    retry_count) jaan-bujh kar rakhe jaate hain taaki novelty stale-skip
+    uske purane fingerprints ko doosre channels ke liye rok na kare.
+    """
+    if not isinstance(state, dict) or not isinstance(week_id, str) \
+            or not week_id:
+        return None
+    import song_factory
+    entries = []
+    seen = set()
+    for coll in ("posts", "generation_jobs"):
+        items = state.get(coll)
+        if not isinstance(items, list):
+            continue
+        for it in items:
+            if not isinstance(it, dict) or id(it) in seen:
+                continue
+            if str(it.get("id") or "") != week_id:
+                continue
+            seen.add(id(it))
+            entries.append(it)
+    if not entries:
+        return None
+
+    def _ready(it):
+        st = str(it.get("generation_status") or "").strip().lower()
+        if st not in ("done", "rendered"):
+            return False
+        return bool(it.get("approval_pending")) or (
+            it.get("package_ready") is True
+            and it.get("remote_verified") is True)
+
+    if any(_ready(it) for it in entries):
+        return {"seeded": False, "id": week_id, "status": "EXISTS",
+                "requeued": False}
+    statuses = {
+        str(it.get("generation_status") or it.get("status") or "")
+        .strip().lower() for it in entries}
+    if statuses & {"queued", "running"}:
+        return {"seeded": False, "id": week_id, "status": "EXISTS",
+                "requeued": False}
+    if statuses & {"waiting_for_free_quota", "waiting_for_free_gpu"}:
+        return {"seeded": False, "id": week_id, "status": "WAITING",
+                "requeued": False,
+                "wajah": "quota/GPU ka intezaar — auto-resume dekhega"}
+    has_lyrics = False
+    for it in entries:
+        if it.get("lyrics_record"):
+            has_lyrics = True
+            break
+        try:
+            if song_factory._existing_lyric_lines(it):
+                has_lyrics = True
+                break
+        except Exception:
+            pass
+    if not has_lyrics:
+        return None
+    retryable = {"blocked", "failed", "qa_failed", "waiting",
+                 "done", "rendered", "waiting_for_vocal_review",
+                 "waiting_for_lyric_alignment"}
+    if not (statuses & retryable):
+        return None
+    retries = 0
+    for it in entries:
+        raw = it.get("song_manual_retries")
+        if isinstance(raw, int) and not isinstance(raw, bool):
+            retries = max(retries, raw)
+    if retries >= 12:
+        return {"seeded": False, "id": week_id,
+                "status": "WAITING_FOR_OWNER_REVIEW", "requeued": False,
+                "wajah": "weekly song manual retry seema (12) poori"}
+    for it in entries:
+        it["song_manual_retries"] = retries + 1
+        raw_rc = it.get("retry_count")
+        rc = raw_rc if isinstance(raw_rc, int) and not \
+            isinstance(raw_rc, bool) and raw_rc >= 0 else 0
+        it["retry_count"] = rc + 1
+        it["generation_status"] = "queued"
+        it["generation_lifecycle"] = "queued"
+        if str(it.get("status") or "").strip().lower() not in (
+                "idea", "script"):
+            it["status"] = "MAKING"
+        it["song_wait_status"] = ""
+        it.pop("approval_pending", None)
+        it["package_ready"] = False
+        it["remote_verified"] = False
+        it["preview_only"] = False
+        it["upload_status"] = ""
+        for _f in ("media_url", "video_url", "audio_url",
+                   "artifact", "generation_artifact", "file",
+                   "song_outputs"):
+            it.pop(_f, None)
+        it["generation_error"] = (
+            "weekly song retry: previous attempt Approval-ready nahi thi "
+            f"(manual retry {retries + 1}/12)")
+    return {"seeded": True, "id": week_id, "status": "EXISTS",
+            "requeued": True}
 
 
 def ensure_song_reel_job(state, env):
@@ -423,6 +602,12 @@ def ensure_song_reel_job(state, env):
                         "wajah": "lyric line contains invalid characters"}
             lines.append(ln)
     if not lines:
+        try:
+            _req = _requeue_existing_weekly_song(state, week_id)
+        except Exception:
+            _req = None
+        if _req is not None:
+            return _req
         return {"seeded": False, "id": week_id,
                 "status": _phase5_status("WAITING_FOR_LYRICS", env),
                 "song_wait_status": "WAITING_FOR_LYRICS",
@@ -451,6 +636,18 @@ def ensure_song_reel_job(state, env):
                          + " — app mein pronunciation_approved bharo",
                 "unknown_words": record.get("unknown_words") or []}
     result = song_factory.ensure_weekly_song_job(state, record)
+    if (not result.get("seeded")
+            and result.get("status") == "EXISTS"):
+        # Phase5 par WAITING_FOR_VOCAL_REVIEW/QA_FAILED ko
+        # ensure_weekly_song_job EXISTS bolta hai; dispatch par
+        # adhoora song queued karo taaki proof run mein chale.
+        try:
+            _rq = _requeue_existing_weekly_song(state, week_id)
+        except Exception:
+            _rq = None
+        if isinstance(_rq, dict) and _rq.get("requeued") is True:
+            result = {"seeded": True, "status": "EXISTS",
+                      "job": result.get("job")}
     out = {"seeded": bool(result.get("seeded")), "id": week_id,
            "status": result.get("status")}
     if result.get("status") == "CONFLICT":
@@ -681,7 +878,8 @@ def ensure_weekly_song_buffer(state, env, moment=None):
         return {"seeded": False, "id": target_week_id,
                 "status": "blocked",
                 "wajah": "weekly song attempt counter malformed"}
-    if record_attempts >= SONG_BUFFER_MAX_ATTEMPTS:
+    if record_attempts >= SONG_BUFFER_MAX_ATTEMPTS and _env_get(
+            env, "ENSURE_REEL_JOB") != "true":
         return {"seeded": False, "id": target_week_id,
                 "status": "WAITING_FOR_OWNER_REVIEW",
                 "attempts": record_attempts,
@@ -721,6 +919,10 @@ def ensure_weekly_song_buffer(state, env, moment=None):
         "of these earlier lyric lines: "
         + json.dumps(sorted(used_lines)[:80], ensure_ascii=False)
     )
+    _fallback_allowed = _env_get(env, "ENSURE_REEL_JOB") == "true"
+    record = None
+    provider = ""
+    _llm_error = ""
     try:
         from dynamic_prompt_engine import _llm
         provider, text = _llm(prompt)
@@ -740,19 +942,41 @@ def ensure_weekly_song_buffer(state, env, moment=None):
                        or any(("A" <= char <= "Z")
                               or ("a" <= char <= "z") for char in line)
                        for line in lines)):
-            return _failed("LLM lyrics JSON/line format invalid")
-        record_lines = [line.strip() for line in lines]
-        normalized = song_factory._norm_lyric_lines(record_lines)
-        if len(normalized) != 8 or len(set(normalized)) != 8:
-            return _failed("generated lyrics repeat within the song")
-        if any(line in used_lines for line in normalized):
-            return _failed("generated lyrics repeat an existing song line")
-        record = song_factory.canonical_lyrics_record(
-            record_lines, title.strip())
-        if record.get("status") != "approved-lyrics":
-            return _failed("generated lyrics need pronunciation review")
+            _llm_error = "LLM lyrics JSON/line format invalid"
+        else:
+            record_lines = [line.strip() for line in lines]
+            normalized = song_factory._norm_lyric_lines(record_lines)
+            if len(normalized) != 8 or len(set(normalized)) != 8:
+                _llm_error = "generated lyrics repeat within the song"
+            elif any(line in used_lines for line in normalized):
+                _llm_error = "generated lyrics repeat an existing song line"
+            else:
+                record = song_factory.canonical_lyrics_record(
+                    record_lines, title.strip())
+                if record.get("status") != "approved-lyrics":
+                    record = None
+                    _llm_error = "generated lyrics need pronunciation review"
     except Exception as exc:  # noqa: BLE001
-        return _failed(f"weekly lyrics provider/validation failed: {type(exc).__name__}")
+        _llm_error = ("weekly lyrics provider/validation failed: "
+                      + type(exc).__name__)
+    if record is None:
+        # Manual proof dispatch: provider quota/format fail par bhi
+        # original Devanagari fallback se gaana seed karo (gate mein
+        # song package chahiye). Schedule par purana bounded behaviour.
+        if not _fallback_allowed:
+            return _failed(_llm_error or "weekly lyrics fail")
+        try:
+            fb_lines, fb_title = _weekly_fallback_lyrics(
+                target_week_id, used_lines)
+            fb_record = song_factory.canonical_lyrics_record(
+                fb_lines, fb_title)
+            if fb_record.get("status") != "approved-lyrics":
+                return _failed(_llm_error or "fallback lyrics review needed")
+            record = fb_record
+            provider = "local-original-fallback"
+        except Exception as exc:  # noqa: BLE001
+            return _failed(f"{_llm_error}; fallback fail: "
+                           f"{type(exc).__name__}")
 
     if entries:
         seeded_items = entries
