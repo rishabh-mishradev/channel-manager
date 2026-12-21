@@ -15,13 +15,9 @@ jobs:
           set -e
           curl -sS -L -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -o /tmp/logs.zip https://api.github.com/repos/rishabh-mishradev/channel-manager/actions/runs/50767751934/logs
           unzip -q -o /tmp/logs.zip -d /tmp/logs
-          echo ===LOGMATCH1===
-          grep -ihE "snap-song-2026-W5|WAITING_FOR_LYRICS|weekly song|weekly lyrics|song video package|Song job|song job|song_reel" /tmp/logs/* | tail -n 80 | cut -c1-1000
-          echo ===LOGMATCH2===
-          grep -ihE "approval_ready|preview_ready|not reviewable|gate fail|Gate|novelty block|legacy signature|voiceover" /tmp/logs/* | tail -n 60 | cut -c1-1000
+          echo ===SONGLINES===
+          grep -rhE "song job:|song_reel_seed|weekly song|W52|W51|WAITING_FOR_LYRICS|Song job|song status|song_master|song_reel" /tmp/logs | tail -n 35 | cut -c1-800
           curl -sS -L -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -o /tmp/pack.zip https://api.github.com/repos/rishabh-mishradev/channel-manager/actions/artifacts/17425832852/zip
           unzip -q -o /tmp/pack.zip -d /tmp/pack
-          echo ===PACKFILES===
-          find /tmp/pack -maxdepth 2 -type f | head -n 60
-          echo ===PACKJSON===
-          for f in $(find /tmp/pack -maxdepth 2 -name '*.json' | head -n 8); do echo "--- $f"; head -c 4000 "$f"; echo; done
+          echo ===SUMMARYFIELDS===
+          python3 -c "import json; d=json.load(open('/tmp/pack/nightly-summary.json')); print('KEYS', sorted(d.keys())); [print(k, json.dumps(v, ensure_ascii=False)[:3500]) for k,v in d.items() if any(x in k.lower() for x in ('song','job','gate','approval','generation','seed','error','queue'))]"
