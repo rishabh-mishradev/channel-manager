@@ -15,11 +15,9 @@ jobs:
           set -e
           curl -sS -L -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -o /tmp/logs.zip https://api.github.com/repos/rishabh-mishradev/channel-manager/actions/runs/50775777231/logs
           unzip -q -o /tmp/logs.zip -d /tmp/logs
-          echo ===VISION===
-          grep -rhE "vision|zhipu|openrouter|cloudflare|nvidia|gemini|VISION_ROUTE_DEAD|models-list|visual review" /tmp/logs | tail -n 35 | cut -c1-450
-          echo ===SONG===
-          grep -rhE "song job:|GAANA QA" /tmp/logs | tail -n 12 | cut -c1-450
+          echo ===VROUTE===
+          grep -rhE "visual review producer|gemini pehle hi fail|zhipu-vision|cloudflare-vision|route-call cap|active_vision|vision chain|visual_dead|visual review wajah" /tmp/logs | tail -n 22 | cut -c1-650
           curl -sS -L -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -o /tmp/pack.zip https://api.github.com/repos/rishabh-mishradev/channel-manager/actions/artifacts/17429375546/zip
           unzip -q -o /tmp/pack.zip -d /tmp/pack
-          echo ===STATE===
-          python3 -c "import json; d=json.load(open('/tmp/pack/nightly-summary.json')); print('GATE', json.dumps(d.get('gate'), ensure_ascii=False)); print('SEED', d.get('song_reel_seed'), 'BUF', d.get('weekly_song_buffer')); [print('JOB', j.get('id'), j.get('generation_status'), 'ap=', repr(j.get('approval_pending')), 'pkg=', j.get('package_ready'), 'rv=', j.get('remote_verified'), 'media=', bool(j.get('media_url')), 'preview=', j.get('preview_only'), 'song_out=', sorted((j.get('song_outputs') or {}).keys()), 'err=', str(j.get('error') or j.get('generation_error') or '')[:260]) for j in d.get('generation_jobs') or [] if str(j.get('id') or '').find('W5') >= 0 or 'song' in str(j.get('id') or '')]"
+          echo ===SUMMARY===
+          python3 -c "import json; d=json.load(open('/tmp/pack/nightly-summary.json')); print('LEDGER', json.dumps(d.get('generation_ledger'), ensure_ascii=False)[:1200]); print('WQ', json.dumps(d.get('weekly_queue_summary'), ensure_ascii=False)[:1000]); print('ROUTER', json.dumps(d.get('nightlyRouterSelections'), ensure_ascii=False)[:600]); [print('J', j.get('id'), j.get('container'), j.get('generation_status'), 'ap=', repr(j.get('approval_pending')), 'prev=', j.get('preview_only'), 'pkg=', j.get('package_ready'), 'vrd=', str(j.get('visual_review_error') or '')[:420], 'err=', str(j.get('error') or j.get('generation_error') or '')[:220]) for j in d.get('generation_jobs') or []]"
