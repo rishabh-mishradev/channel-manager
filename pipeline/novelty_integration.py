@@ -202,6 +202,33 @@ FIELD_MAP = {
 }
 
 
+# Constant-field saafai (21 Dec takkar hole): ye moolya har job
+# par ek jaise hote hain — candidate mein ghusein toh legacy sig
+# kisi bhi purane job se takra kar naya kaam band kar deta hai.
+_CONSTANT_FIELD_VALUES = {
+    "concept_demo", "ai_photo_edit_filter", "mockup_concept",
+    "pixabay / library", "pixabay", "library", "concept demo",
+}
+
+
+def _strip_constant_fields(fields, item):
+    """Asal prompt na ho toh constant visual/audio candidate se
+    bahar. Asal visual_prompt/audio_prompt kabhi nahi katega."""
+    asal_visual = _coerce_str(
+        item.get("visual_prompt") or item.get("image_prompt")).strip()
+    if not asal_visual:
+        visual = _coerce_str(fields.get("visual")).strip()
+        source = _coerce_str(item.get("visual_source")).strip()
+        if visual.lower() in _CONSTANT_FIELD_VALUES \
+                or (source and visual == source):
+            fields["visual"] = ""
+    if not _coerce_str(item.get("audio_prompt")).strip():
+        # musicSource/voice naam source-label hai, content nahi —
+        # har job par wahi awaaz/source legacy takraav banata tha.
+        fields["audio"] = ""
+    return fields
+
+
 def _candidate_fields(item, channel=""):
     """Novelty candidate ke asal field — ek hi source.
 
@@ -230,9 +257,9 @@ def _candidate_fields(item, channel=""):
         # Asal lyrics/lines hi candidate hain, placeholder
         # script unhe kabhi nahi dabayega.
         fields["script"] = asal_lines
-        return fields
+        return _strip_constant_fields(fields, item)
     if not is_seed:
-        return fields
+        return _strip_constant_fields(fields, item)
     topic = _coerce_str(item.get("topic")).strip()
     kind = _coerce_str(item.get("reel_kind")
                        or item.get("generation_kind")
@@ -362,7 +389,9 @@ def build_candidate(item, channel):
     cand = _get_registry_candidate()(script, visual, audio, hook, topic, structure,
                                      title, caption, cta, kind)
     if channel == "ramtech":
-        demo = visual or item.get("visual_source")
+        # visual_source constant (concept_demo) demo sig nahi
+        # banega — saaf kiya visual hi demo hai.
+        demo = visual
         attach_shingles(cand, script, hook, topic=topic, demo=demo, cta=cta)
     else:
         attach_shingles(cand, script, hook)
@@ -390,6 +419,23 @@ def near_duplicate_check(candidate_bag, state, channel, exclude_job_ids=(),
     ledger = state.get("noveltyLedger")
     if not isinstance(ledger, list):
         return dict(_BLOCK_VERDICT)
+    # Corrupt entry quarantine mein alag (apni entry fail-closed)
+    # — ek poison entry near-duplicate jaanch sab ke liye band
+    # na kare. Import fail par purana sakht vyavhaar.
+    try:
+        try:
+            from novelty_registry import \
+                quarantine_corrupt_ledger as _quarantine
+        except ImportError:
+            from .novelty_registry import \
+                quarantine_corrupt_ledger as _quarantine
+        _quarantine(state, own_job_id=candidate_job_id,
+                    channel=channel)
+        ledger = state.get("noveltyLedger")
+        if not isinstance(ledger, list):
+            return dict(_BLOCK_VERDICT)
+    except Exception:
+        pass
     if any(not isinstance(e, dict) for e in ledger):
         return dict(_BLOCK_VERDICT)
 
@@ -1143,6 +1189,11 @@ def _ramtech_sig_helpers():
     return _rp
 
 
+def _ramtech_demo_visual(demo):
+    d = _coerce_str(demo).strip()
+    return "" if d.lower() in _CONSTANT_FIELD_VALUES else (demo or "")
+
+
 def ramtech_ledger_check(state, topic="", hook="", demo="", cta=""):
     """Purana ramtech ledger_check contract: {ok, wajah, sig}.
     Per-field _sig + _sig_legacy compare (purana persisted repeat
@@ -1174,12 +1225,12 @@ def ramtech_ledger_check(state, topic="", hook="", demo="", cta=""):
         return {"ok": True, "sig": cand}
     # canonical gate (topic/hook primary) + shingle near-duplicate
     item = {"script": topic or "", "hook_line": hook or "",
-            "topic": topic or "", "visual_source": demo or "",
+            "topic": topic or "", "visual_prompt": _ramtech_demo_visual(demo),
             "cta": cta or "", "kind": "ramtech"}
     try:
         bag = build_candidate(item, "ramtech")
         gate_res = _get_manifest_gate()(
-            state, "ramtech", topic or "", demo or "", "", hook or "",
+            state, "ramtech", topic or "", _ramtech_demo_visual(demo), "", hook or "",
             topic=topic or "", cta=cta or "", kind="ramtech")
     except Exception as e:
         return {"ok": False, "wajah": "novelty gate error",
@@ -1216,7 +1267,7 @@ def ramtech_ledger_record(state, topic="", hook="", demo="", cta="",
                for v in (topic, hook, demo, cta)):
         return r
     item = {"script": topic or "", "hook_line": hook or "",
-            "topic": topic or "", "visual_source": demo or "",
+            "topic": topic or "", "visual_prompt": _ramtech_demo_visual(demo),
             "cta": cta or "", "kind": "ramtech"}
     try:
         bag = build_candidate(item, "ramtech")
@@ -1224,7 +1275,7 @@ def ramtech_ledger_record(state, topic="", hook="", demo="", cta="",
         rec = _get_manifest_record()(
             state, "ramtech", job_id=jid, candidate_bag=bag,
             script=topic or "", topic=topic or "", hook=hook or "",
-            visual=demo or "", cta=cta or "", kind="ramtech")
+            visual=_ramtech_demo_visual(demo), cta=cta or "", kind="ramtech")
     except Exception as e:
         return {"ok": False, "wajah": "novelty record error",
                 "sig": r["sig"]}

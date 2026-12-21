@@ -126,6 +126,14 @@ def font_check():
             # Devanagari + Latin dono ke akshar naap kar dekho (tofu
             # dabba bhi width deta hai, isliye naam bhi jaancho)
             ok = f.getlength("Mohabbat") > 0 and f.getlength("मोहब्बत") > 0
+            if name == "devanagari":
+                # DejaVu fallback Devanagari glyph nahi rakhta —
+                # width milta hai par screen par square (tofu) aata
+                # hai (21 Dec Approval jaanch). Family asal
+                # Devanagari font ki ho tabhi ok.
+                fam = f.getname()[0].lower()
+                ok = ok and any(k in fam for k in
+                                ("devanagari", "nirmala", "mangal"))
             out[name] = {"path": path, "ok": bool(ok),
                          "family": f.getname()[0]}
         except Exception as e:  # noqa: BLE001
@@ -797,6 +805,159 @@ FRAMEWALA_TEMPLATES = {
 }
 
 
+# ------------------------------------------------- hook + duration (21 Dec)
+# Approval jaanch: kisi reel mein hook nahi tha (audience rukti
+# nahi), reel 11-15s ki thi (25s chahiye), caption mein LLM meta
+# (Length/Shot/Script) ghus raha tha. Hook pehli spoken line hai
+# (owner lyrics/shayari lines kabhi nahi badalti — wahan hook
+# sirf overlay banner hai), script 6 line tak badhta hai aur
+# render segment hold se kul ~25s pakka karta hai.
+HOOK_POOLS = {
+    "bakchodi": ("Ruko, ye wala scene tumne bhi jiya hoga",
+                 "Aakhiri line tak ruko, punch wahi hai",
+                 "Ye galti tum bhi karte ho, sach batao",
+                 "Pehle hasna mat, aakhir mein samjhoge"),
+    "ramtech": ("Customer ja raha hai, wajah ye hai",
+                "Dukaan hai par Google par dikhte nahi?",
+                "Ek tap aur order seedha phone par",
+                "Ye chhoti galti roz paisa kha rahi hai"),
+    "editing": ("Photo wahi, farak dekh kar hairaan rahoge",
+                "Edit se pehle ye ek cheez dekho",
+                "Aakhiri frame tak ruko, farak wahi dikhega",
+                "Raw photo ko pro banana itna aasaan hai"),
+    "shayari": ("रुको, ये लफ़्ज़ तुम्हारे लिए हैं",
+                "आख़िरी मिसरा दिल छू जाएगा",
+                "ये बात सिर्फ़ महसूस करने की है"),
+}
+_BEAT_POOLS = {
+    "bakchodi": ("Dost bola tension mat le, khud gayab ho gaya",
+                 "Plan pakka tha, neend ne dhokha de diya",
+                 "Sabko laga main serious hoon, main acting mein tha",
+                 "Aakhir mein hasi hi bachi, wahi kaafi hai"),
+    "ramtech": ("Menu, timing aur order, sab ek jagah saaf",
+                "Customer ko call ghumana nahi padta",
+                "Demo pehle dekho, pasand aaye tabhi aage badho",
+                "Chhota setup, roz ka kaam aasaan"),
+    "editing": ("Rang, roshni aur crop, teeno sambhal gaye",
+                "Photo ab phone par bhi pro lagti hai",
+                "Farak chhota nahi, saaf dikhai deta hai",
+                "Ek edit aur poori photo badal gayi"),
+    "shayari": ("वक़्त ने हर ज़ख़्म पर मरहम रखा है",
+                "इंतज़ार में भी एक सुकून छुपा है",
+                "दिल अब भी उसी मोड़ पर खड़ा है",
+                "मंज़िल दूर है, पर हौसला साथ है"),
+}
+_META_LINE_RE = None
+
+
+def _is_meta_line(line):
+    """LLM meta/prompt line hai? (Length/Shot/Script/HOOK/time)"""
+    import re as _re
+    t = str(line or "").strip(" -*#`")
+    if not t:
+        return True
+    if _re.fullmatch(r"\**\s*(hook|body|cta|intro|outro|ending|"
+                     r"setup|punchline|payoff|scene\s*\d*|shot\s*\d*)"
+                     r"\s*\**\s*:?", t, _re.IGNORECASE):
+        return True
+    if _re.match(r"^(here is|here's|this (script|reel)|sure|"
+                 r"certainly|y?le lo|yeh? lo|theek hai|bilkul|"
+                 r"chalo)\b", t, _re.IGNORECASE):
+        return True
+    # "Length:** 30 seconds", "Shot 1:** ...", "Script & ...",
+    # "Topic: ...", "Visual prompt: ..." — label wala meta
+    if _re.match(r"^\**\s*(reel\s*)?(length|duration|topic|mood|"
+                 r"camera|tone|cta|format|visual(\s*prompt)?|"
+                 r"prompt|hook|audio|music|scene|setting|style|"
+                 r"caption|hashtags?|description|intro|outro|"
+                 r"ending|body|shot\s*\d+|line\s*\d+|script"
+                 r"(\s*&[^:]*)?|voiceover|text\s*overlay|"
+                 r"on[- ]screen(\s*text)?)\b[^:]{0,30}[:*]",
+                 t, _re.IGNORECASE):
+        return True
+    if _re.match(r"^\[?\d{1,2}:\d{2}\b", t):
+        return True
+    return False
+
+
+def clean_script_lines(text):
+    """LLM script text -> saaf spoken lines (meta kabhi nahi)."""
+    import re as _re
+    out = []
+    for raw in str(text or "").splitlines():
+        t = raw.strip(" -*#`")
+        t = _re.sub(r"^\[?\d{1,2}:\d{2}(\s*[-–]+\s*\d{1,2}:\d{2})?"
+                    r"\]?\s*", "", t).strip(" :*#-")
+        t = t.replace("**", "").strip()
+        if t and not _is_meta_line(t):
+            out.append(t)
+    return out
+
+
+def _seed_pick(pool, job, salt):
+    seed = int(hashlib.sha256(
+        f"{job.get('id') or ''}|{salt}".encode("utf-8")
+    ).hexdigest()[:8], 16)
+    return pool[seed % len(pool)]
+
+
+def ensure_hook_and_beats(lines, job, spoken=True):
+    """Hook pehli line + kul 6 line (25s ki neev). Owner lines
+    par spoken=False — lines jyon ki tyon, hook sirf overlay."""
+    kind = job.get("kind")
+    lines = [str(x).strip() for x in (lines or []) if str(x).strip()]
+    pool = HOOK_POOLS.get(kind)
+    if not pool or kind == "song":
+        return lines
+    hook = _seed_pick(pool, job, "hook")
+    job["hook_text"] = hook
+    if not spoken:
+        return lines
+    if lines and lines[0].lower() == hook.lower():
+        body = lines
+    else:
+        body = [hook] + [x for x in lines
+                         if x.lower() != hook.lower()]
+    beats = _BEAT_POOLS.get(kind) or ()
+    i = 0
+    while len(body) < 6 and beats:
+        cand = beats[(int(hashlib.sha256(
+            str(job.get("id") or "").encode()).hexdigest()[:4], 16)
+            + i) % len(beats)]
+        i += 1
+        if cand not in body:
+            # CTA aakhiri rahe: beat usse pehle ghusao
+            if kind == "editing" and len(body) >= 2:
+                body.insert(len(body) - 1, cand)
+            else:
+                body.append(cand)
+        if i > 12:
+            break
+    return body[:7]
+
+
+def stretch_durations(durations, kind, target=25.0):
+    """Segment hold badha kar kul ~25s (gaana apni lay par).
+    Awaaz nahi khichti — visual hold badhta hai, motion chalta
+    rehta hai. Har segment 7s se zyada nahi."""
+    durs = [float(d) for d in durations]
+    if kind == "song" or not durs:
+        return durs
+    xfade = 0.30
+    total = sum(durs) - xfade * (len(durs) - 1)
+    if total >= target - 0.5:
+        return durs
+    need = target - total
+    room = [max(0.0, 7.0 - d) for d in durs]
+    if sum(room) <= 0:
+        return durs
+    add = min(need, sum(room))
+    for i in range(len(durs)):
+        durs[i] = round(durs[i] + add * room[i] / sum(room), 3)
+    return durs
+
+
+
 def script_lines(job, history=None, hook=None):
     """history/hook milein toh dynamic engine dedupe + rotation ke
     saath script banata hai (generation queue se aata hai); na milein
@@ -841,7 +1002,9 @@ def script_lines(job, history=None, hook=None):
             if not cleaned:
                 raise ValueError("lines must not contain empty strings")
             lines.append(cleaned)
-        return lines, "rishabh-ke-shabd"
+        # Owner ke shabd kabhi nahi badalte — hook sirf overlay
+        return ensure_hook_and_beats(lines, job, spoken=False), \
+            "rishabh-ke-shabd"
     if kind == "editing" and job.get("format") in FRAMEWALA_FORMAT_LINES:
         # 16 Dec quality shikayat ki jad: weekly_queue ka 17-format
         # rotation renderer tak aata tha, par yahan framewala_variety
@@ -858,7 +1021,8 @@ def script_lines(job, history=None, hook=None):
         _seed = hashlib.sha256(
             str(job.get("id") or fmt).encode("utf-8")).hexdigest()
         lines[-1] = _cta[int(_seed[:4], 16) % len(_cta)]
-        return lines, f"framewala-format:{fmt}"
+        return ensure_hook_and_beats(lines, job), \
+            f"framewala-format:{fmt}"
     if kind == "editing":
         # FrameWala variety: har reel unique style/effect/thumbnail/
         # song/reference, history se repeat band (dedupe).
@@ -878,38 +1042,14 @@ def script_lines(job, history=None, hook=None):
         if g.get("repeat_90d"):
             raise RuntimeError("prompt 90-din repeat hai")
         text = g.get("script") or ""
-        import re as _re_meta
-        lines = []
-        for _l in text.splitlines():
-            _l = _l.strip(" -*#")
-            _l = _re_meta.sub(
-                r"^(here is|here's|script|line \d+|scene \d+|"
-                r"caption|title)\s*[:\-]\s*", "", _l,
-                flags=_re_meta.IGNORECASE)
-            # run57: LLM meta lines (Topic:**, Reel Length, time-code,
-            # "Yle lo...") spoken lines ban gayi thi.
-            _l = _re_meta.sub(
-                r"^\[?\d{1,2}:\d{2}(\s*[-–]+\s*\d{1,2}:\d{2})?\]?\s*",
-                "", _l).strip(" :*#-")
-            if _l and not _re_meta.match(
-                    r"^(here is|this (script|reel)|sure|certainly|"
-                    r"y?le lo|yeh? lo|theek hai|bilkul|chalo|"
-                    r"(reel\s*length|topic|mood|camera|tone|cta|format|"
-                    r"visual|hook|duration|audio|music|scene|setting|"
-                    r"style|caption|hashtags?|description|intro|outro|"
-                    r"ending|body)\b[^:]*[:*])",
-                    _l, _re_meta.IGNORECASE) and not _re_meta.fullmatch(
-                    r"(hook|body|cta|intro|outro|ending|setup|"
-                    r"punchline|payoff|scene\s*\d*)",
-                    _l, _re_meta.IGNORECASE):
-                lines.append(_l)
-        lines = lines[:6]
+        lines = clean_script_lines(text)[:6]
         if kind == "shayari" and lines and not all(
                 any("\u0900" <= c <= "\u097f" for c in _x)
                 for _x in lines):
             lines = []  # Roman shayari pronunciation gate fail karegi
         if len(lines) >= 3:
-            return lines, g.get("source", "dynamic-engine")
+            return ensure_hook_and_beats(lines, job), \
+                g.get("source", "dynamic-engine")
     except Exception:
         pass
     if kind == "editing":
@@ -920,7 +1060,8 @@ def script_lines(job, history=None, hook=None):
                 job.get("variety_history"), seed=job.get("id", ""),
                 effect_ledger=job.get("effect_ledger"))
             job["variety"] = pick
-        return list(pick["lines"]), f"framewala-variety:{pick['style']}"
+        return ensure_hook_and_beats(list(pick["lines"]), job), \
+            f"framewala-variety:{pick['style']}"
     # 16 Dec: fallback mein purani di hui shayari kabhi nahi —
     # topic par nayi line, warna wahi reel baar-baar banti thi.
     _topic = str(job.get("topic") or "dil ki baat").strip()
@@ -960,7 +1101,8 @@ def script_lines(job, history=None, hook=None):
         for _i in range(len(_combos)):
             _cand = _combos[(_seed + _i) % len(_combos)]
             if not any(_l.lower() in _hist for _l in _cand):
-                return list(_cand), "local-fallback-varied"
+                return ensure_hook_and_beats(list(_cand), job), \
+                    "local-fallback-varied"
         raise RuntimeError(
             "shayari fallback blocked: fresh shayari nahi mili, "
             "purani repeat band — naya topic/history chahiye")
@@ -978,7 +1120,9 @@ def script_lines(job, history=None, hook=None):
                     "Site live, demo dekho",
                     "RamTech Labs — pehla kadam aaj"],
     }
-    return fall[kind], "local-fallback"
+    if kind == "song":
+        return fall[kind], "local-fallback"
+    return ensure_hook_and_beats(fall[kind], job), "local-fallback"
 
 
 # ---------------------------------------------------------------- timing
@@ -1072,12 +1216,22 @@ def word_timings(line, duration, voice_start=None, voice_dur=None):
 
 
 # ---------------------------------------------------------------- layout
-def _font(kind, size):
+def _has_devanagari(text):
+    return any("\u0900" <= c <= "\u097f" for c in str(text or ""))
+
+
+def _caption_font_path(kind, text=None):
+    # Devanagari caption par Devanagari font hi — SERIF/SANS par
+    # square (tofu) aata tha (21 Dec Approval jaanch, 2 reel)
+    if _has_devanagari(text):
+        return DEVANAGARI
+    return SERIF if kind in ("song", "shayari") else SANS
+
+
+def _font(kind, size, text=None):
     from PIL import ImageFont
     size = _strict_int(size, "font size")
-    if kind in ("song", "shayari"):
-        return ImageFont.truetype(SERIF, size)
-    return ImageFont.truetype(SANS, size)
+    return ImageFont.truetype(_caption_font_path(kind, text), size)
 
 
 # Caption ki pehli row hamesha yahi se shuru hoti hai — 1-row wali
@@ -1099,7 +1253,7 @@ def caption_size_for(lines, kind):
     clean = [_clean_text(ln, 300).split() for ln in (lines or [])]
     clean = [w for w in clean if w] or [[""]]
     for size in range(82, 29, -3):
-        font = _font(kind, size)
+        font = _font(kind, size, " ".join(ln for ln in (lines or [])))
         space = probe.textlength(" ", font=font)
         ok = True
         for words in clean:
@@ -1888,6 +2042,7 @@ def _tag_pill(d, x, y, text, fill, fg, right=False, size=34):
     tw = d.textlength(text, font=font)
     w = int(tw + 44)
     x0 = x - w if right else x
+    x0 = max(24, min(x0, W - 24 - w))  # kinare se kata label band
     _rr(d, [x0, y, x0 + w, y + 56], 18, fill=fill)
     _text(d, (x0 + w / 2, y + 28), text, size, fg, SANS, "mm")
     return w
@@ -2155,16 +2310,13 @@ def _framewala_template(before, after, fmt, idx, total, label):
     """
     from PIL import Image, ImageDraw, ImageFilter
     tpl = FRAMEWALA_TEMPLATES.get(fmt, "split_wipe")
-    steps = [0.0, 0.45, 0.8, 1.0]
-    p = steps[idx % 4] if total > 1 else 1.0
-    if idx == total - 1:
-        p = 1.0
+    # p kul line par aage badhe — idx%4 cycle 6-7 line par beech
+    # mein wapas BEFORE par le jata tha (21 Dec jaanch)
+    p = idx / (total - 1) if total > 1 else 1.0
     state = "BEFORE" if p == 0 else ("AFTER" if p == 1 else "EDIT...")
 
     if tpl == "split_wipe":
-        frac = [0.18, 0.5, 0.82, 1.0][idx % 4] if total > 1 else 1.0
-        if idx == total - 1:
-            frac = 1.0
+        frac = 0.18 + 0.82 * p
         img = _scrim(after.copy())
         split = int(W * frac)
         if split < W:
@@ -2279,8 +2431,17 @@ def _framewala_template(before, after, fmt, idx, total, label):
         # baaki format: poori frame before->after badalti hai, upar
         # format ka apna overlay (meter/slider/dial/panel) — har
         # overlay alag, isliye reel pehchan mein alag lagti hai
-        img = _scrim(Image.blend(before, after, p))
+        # Saaf split: baayein BEFORE, daayein AFTER, rekha aage
+        # badhti hai — blend mein farak dikhta hi nahi tha
+        img = _scrim(after.copy())
+        split = int(W * (0.15 + 0.85 * p))
+        if split < W:
+            img.paste(_scrim(before.copy()).crop((0, 0, split, H)),
+                      (0, 0))
         d = ImageDraw.Draw(img, "RGBA")
+        if 0 < split < W:
+            d.line([(split, 0), (split, H)], fill=(255, 255, 255),
+                   width=7)
         if tpl == "grade_sliders":
             _rr(d, [90, 1050, 990, 1240], 28, fill=(18, 14, 34, 235),
                 outline=(255, 180, 200), width=3)
@@ -2398,15 +2559,17 @@ def _framewala_template(before, after, fmt, idx, total, label):
     # format label channel pill ke neeche, state dahine — dono
     # aankhon wali patti se upar (y324-380)
     d = ImageDraw.Draw(img, "RGBA")
-    _tag_pill(d, 60, 324, label, (10, 10, 16, 200), (255, 214, 120),
-              size=32)
+    # Label insaani shabdon mein — raw format id / malformed
+    # label screen par kabhi nahi (21 Dec jaanch)
+    _label = str(label or "").replace("_", " ").replace("-", " ")
+    _label = " ".join(w for w in _label.split()
+                      if w.lower() not in ("malformed", "format"))
+    _tag_pill(d, 60, 324, (_label.title() or "Edit")[:26],
+              (10, 10, 16, 200), (255, 214, 120), size=32)
     _tag_pill(d, W - 60, 324, state, (255, 122, 26, 235),
               (255, 255, 255), right=True, size=32)
-    if tpl != "split_wipe":
-        _tag_pill(d, 60, 1268, "BEFORE", (20, 20, 26, 205),
-                  (220, 220, 220))
-        _tag_pill(d, W - 60, 1268, "AFTER", (255, 122, 26, 235),
-                  (255, 255, 255), right=True)
+    # BEFORE/AFTER sirf split_wipe mein (wahi upar banta hai);
+    # baaki template ke apne tag ke upar dohre label kat-te the
     return img
 
 
@@ -4609,10 +4772,15 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
                 dead_routes.update(routes)
             if hard_dead_routes is not None:
                 hard_dead_routes.update(routes)
-        if any(f"HTTP {c}" in wajah for c in (401, 403, 429)):
-            # Sirf wahi route hard-dead — dusre model ka free quota
-            # pool alag ho sakta hai (run #63: gemini quota ke baad
-            # gemini-lite ko mauka milna chahiye).
+        if any(f"HTTP {c}" in wajah for c in (401, 403)):
+            # Auth fail key-level hai: same-provider sibling bhi
+            # hard-dead, warna mari key cap kha jayegi.
+            _prov = route.split("-")[0]
+            _mark_hard(*[r for r, _f, _m in _route_chain
+                         if r.split("-")[0] == _prov])
+        elif "HTTP 429" in wajah:
+            # Quota model-level hai, dusre model ka pool alag ho
+            # sakta hai (run #63): sirf ye route hard-dead.
             _mark_hard(route)
         elif any(f"HTTP {c}" in wajah for c in (404, 410)):
             _mark_hard(route)
@@ -5167,6 +5335,28 @@ def _overlay_pill(img, job, idx, total):
               fill=(255, 140, 40, 255))
     d.text((x0 + 68, y0 + 36), label, font=font,
            fill=(255, 244, 224), anchor="lm")
+    hook = job.get("hook_text")
+    if idx == 0 and isinstance(hook, str) and hook.strip():
+        # Hook banner pehle segment par — audience yahi rukti hai
+        hfont_path = _caption_font_path(job["kind"], hook)
+        hsize = 52
+        hfont = ImageFont.truetype(hfont_path, hsize)
+        words, rows, cur = hook.split(), [], ""
+        for w_ in words:
+            trial = (cur + " " + w_).strip()
+            if d.textlength(trial, font=hfont) > W - 220 and cur:
+                rows.append(cur); cur = w_
+            else:
+                cur = trial
+        if cur:
+            rows.append(cur)
+        bh = 44 + len(rows) * 66
+        _rr(d, [60, 360, W - 60, 360 + bh], 28,
+            fill=(8, 10, 24, 190), outline=(255, 196, 96, 220),
+            width=3)
+        for ri, row in enumerate(rows):
+            d.text((W // 2, 360 + 44 + ri * 66), row, font=hfont,
+                   fill=(255, 214, 120), anchor="mm")
     return img
 
 
@@ -5212,7 +5402,7 @@ def _drawtext_chain(job, line, duration, tmp, timings=None, start_time=0.0,
         if "word" not in tm or tm["word"] != flat[i]["word"]:
             raise ValueError(f"timing[{i}] word mismatch")
 
-    font = SERIF if job["kind"] in ("song", "shayari") else SANS
+    font = _caption_font_path(job["kind"], line)
     parts = []
     for i, (box, tm) in enumerate(zip(flat, timings)):
         start = float(tm["start"]) + start_time
@@ -5416,6 +5606,7 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
     for i, duration in enumerate(durations):
         durations[i] = round(_finite_duration(duration, f"segment {i} duration"), 3)
 
+    durations = stretch_durations(durations, job["kind"])
     xfade = 0.30
     total = sum(durations) - xfade * (len(durations) - 1)
     if not math.isfinite(total) or total <= 0:
@@ -6043,7 +6234,7 @@ def _fit_layout(line, kind, size=None):
     if not words:
         words = [""]
 
-    min_font = _font(kind, 30)
+    min_font = _font(kind, 30, line)
     for word in words:
         if probe.textlength(word, font=min_font) > max_w:
             raise ValueError(
@@ -6058,7 +6249,7 @@ def _fit_layout(line, kind, size=None):
         # Reel-bhar ka ek size (caption_size_for) — is line ke liye
         # dobara size nahi chunna, warna font phir upar-neeche hoga.
         size = _strict_int(size, "caption size", 30, 82)
-        font = _font(kind, size)
+        font = _font(kind, size, line)
         space = probe.textlength(" ", font=font)
         rows, cur, cur_w = [], [], 0.0
         for word in words:
@@ -6091,7 +6282,7 @@ def _fit_layout(line, kind, size=None):
         return out, chosen_size
 
     for size in range(82, 28, -3):
-        font = _font(kind, size)
+        font = _font(kind, size, line)
         space = probe.textlength(" ", font=font)
 
         word_widths = [probe.textlength(word, font=font) for word in words]
@@ -6129,7 +6320,7 @@ def _fit_layout(line, kind, size=None):
 
     if chosen_font is None:
         chosen_size = 30
-        chosen_font = _font(kind, chosen_size)
+        chosen_font = _font(kind, chosen_size, line)
         space = probe.textlength(" ", font=chosen_font)
         word_widths = [probe.textlength(word, font=chosen_font)
                        for word in words]

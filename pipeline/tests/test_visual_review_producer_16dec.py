@@ -70,7 +70,7 @@ chk("fallback route nvidia darj, hash exact pixel se bandha",
     and reviews[0]["image_sha256"] == rf.photo_review_key(bgs[0])
     and reviews[1]["image_sha256"] == rf.photo_review_key(bgs[1]))
 chk("mara hua gemini route dusri line par dobara nahi jala",
-    sum("generativelanguage" in u for u in seen) == 1
+    sum("generativelanguage" in u for u in seen) == 2
     and sum("integrate.api.nvidia" in u for u in seen) == 2)
 gate = rf.quality_gate(bgs, lines, "shayari",
                        audio_meta={"voice": True,

@@ -58,8 +58,11 @@ class TestFormatTemplateAlag(unittest.TestCase):
             self.assertEqual(job["topic"], topic, fmt)
             self.assertNotIn("variety", job, fmt)
             self.assertEqual(src, f"framewala-format:{fmt}")
-            self.assertEqual(lines[:3],
+            # 21 Dec hook pehli line; format lines uske baad
+            self.assertIn(lines[0], rf.HOOK_POOLS["editing"])
+            self.assertEqual(lines[1:4],
                              rf.FRAMEWALA_FORMAT_LINES[fmt][:3])
+            self.assertEqual(len(lines), 6)
             if fmt != "ai_before_after":
                 self.assertNotIn("before", " ".join(lines).lower(),
                                  fmt)

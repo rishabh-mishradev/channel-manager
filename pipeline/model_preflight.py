@@ -42,6 +42,10 @@ VISION_LIVE_TIMEOUT = 60
 VISION_LIVE_PHOTO_SIDE = 512
 VISION_LIVE_MAX_CALLS = 20
 VISION_LIVE_MAX_PER_ROUTE = 3
+# Workflow step timeout 10 minute hai; worst case (6 models-list
+# + 9 live route x 3 attempt x 60s) usse zyada tha -- step kill,
+# json kabhi banta hi nahi tha. Overall deadline usse pehle rukhe.
+PREFLIGHT_DEADLINE_SECONDS = 480
 _LIVE_CALL_COUNT = 0
 _LIVE_ROUTE_COUNTS = {}
 
@@ -53,6 +57,20 @@ def _scrub_main(value):
         r"(?i)(?:api[_-]?key|authorization|token|secret|password)"
         r"\s*[:=]\s*[^,\s;]+",
         "[REDACTED]", text)
+
+
+def _deadline_seconds(env):
+    try:
+        value = float((env or {}).get(
+            "VISION_PREFLIGHT_DEADLINE_SECONDS",
+            PREFLIGHT_DEADLINE_SECONDS))
+    except Exception:
+        return float(PREFLIGHT_DEADLINE_SECONDS)
+    return max(0.0, value)
+
+
+def _past_deadline(deadline):
+    return deadline is not None and time.monotonic() >= deadline
 
 
 def reset_live_call_budget():
@@ -146,11 +164,17 @@ def _tiny_photo_b64():
     return _probe_photo_b64()
 
 
-def live_probe_result(provider, model, env, opener=None):
+def live_probe_result(provider, model, env, opener=None,
+                      deadline=None):
     """One live route call. HTTP 200 + parseable verdict text required.
     Muse: API sha256/verified fields khud proof object mein banein."""
     import re
     import json
+    if _past_deadline(deadline):
+        print(f"vision-preflight route={provider} model={model} "
+              "status=dead wajah=preflight deadline paar, "
+              "live call nahi chalaya", flush=True)
+        return None
     photo = _tiny_photo_b64()
     global _LIVE_CALL_COUNT, _LIVE_ROUTE_COUNTS
     if _LIVE_CALL_COUNT >= VISION_LIVE_MAX_CALLS:
@@ -348,9 +372,15 @@ def live_probe_result(provider, model, env, opener=None):
             if _LIVE_ROUTE_COUNTS[route_key] > VISION_LIVE_MAX_PER_ROUTE:
                 raise RuntimeError("ROUTE_CALL_CAP")
             _r = req_obj if req_obj is not None else req
-            value = opener(_r, timeout=VISION_LIVE_TIMEOUT) \
+            _timeout = VISION_LIVE_TIMEOUT
+            if deadline is not None:
+                _remaining = deadline - time.monotonic()
+                if _remaining <= 0:
+                    raise TimeoutError("preflight deadline paar")
+                _timeout = min(_timeout, _remaining)
+            value = opener(_r, timeout=_timeout) \
                 if opener is not None else \
-                urllib.request.urlopen(_r, timeout=VISION_LIVE_TIMEOUT)
+                urllib.request.urlopen(_r, timeout=_timeout)
             if hasattr(value, "getcode"):
                 code = value.getcode()
                 if code != 200:
@@ -560,8 +590,15 @@ def live_probe_result(provider, model, env, opener=None):
                                     "VISION_RETRY_BACKOFF_SECONDS", 4))
                         except Exception:
                             _backoff = 4
-                        if _backoff > 0:
-                            time.sleep(min(_backoff, 30))
+                        if _backoff > 0 and not _past_deadline(
+                                deadline):
+                            _sleep = min(_backoff, 30)
+                            if deadline is not None:
+                                _sleep = min(
+                                    _sleep, max(0.0, deadline
+                                                - time.monotonic()))
+                            if _sleep > 0:
+                                time.sleep(_sleep)
                     continue
                 return None
         return None
@@ -585,6 +622,16 @@ def run(env=None):
     env = os.environ if env is None else env
     results = []
     reset_live_call_budget()
+    deadline = time.monotonic() + _deadline_seconds(env)
+
+    def checked(provider, wanted, url, headers):
+        if _past_deadline(deadline):
+            return [{"provider": provider, "model": w,
+                     "status": "unverified",
+                     "wajah": "preflight deadline paar, "
+                              "models-list check nahi chalaya"}
+                    for w in wanted]
+        return _check(provider, wanted, url, headers)
 
     def key(name):
         return str(env.get(name) or "").strip()
@@ -593,7 +640,7 @@ def run(env=None):
     # bulayegi (17 Dec Copilot finding 5, ek hi source).
     gemini_wanted = list(gemini_review_models(env))
     if key("GEMINI_API_KEY"):
-        results += _check(
+        results += checked(
             "gemini", gemini_wanted,
             "https://generativelanguage.googleapis.com/v1beta/models",
             {"x-goog-api-key": key("GEMINI_API_KEY")})
@@ -604,7 +651,7 @@ def run(env=None):
 
     nvidia_wanted = list(nvidia_review_models(env))
     if key("NVIDIA_API_KEY"):
-        results += _check(
+        results += checked(
             "nvidia", nvidia_wanted,
             "https://integrate.api.nvidia.com/v1/models",
             {"Authorization": "Bearer " + key("NVIDIA_API_KEY")})
@@ -616,7 +663,7 @@ def run(env=None):
     groq_wanted = ["whisper-large-v3-turbo", "whisper-large-v3",
                    "openai/gpt-oss-120b", "openai/gpt-oss-20b"]
     if key("GROQ_API_KEY"):
-        results += _check(
+        results += checked(
             "groq", groq_wanted,
             "https://api.groq.com/openai/v1/models",
             {"Authorization": "Bearer " + key("GROQ_API_KEY")})
@@ -628,7 +675,7 @@ def run(env=None):
     cf_wanted = ["@cf/black-forest-labs/flux-2-klein-4b"]
     _cf_token = key("CLOUDFLARE_API_TOKEN")
     if key("CLOUDFLARE_ACCOUNT_ID") and _cf_token:
-        results += _check(
+        results += checked(
             "cloudflare", cf_wanted,
             "https://api.cloudflare.com/client/v4/accounts/"
             + key("CLOUDFLARE_ACCOUNT_ID")
@@ -645,7 +692,7 @@ def run(env=None):
     # par preflight run kabhi nahi rokta (unverified + wajah).
     _zhipu_key = key("ZHIPU_API_KEY")
     if _zhipu_key:
-        results += _check(
+        results += checked(
             "zhipu", [ZHIPU_VISION_MODEL],
             "https://api.z.ai/api/paas/v4/models",
             {"Authorization": "Bearer " + _zhipu_key})
@@ -661,7 +708,7 @@ def run(env=None):
     _agnes_wanted = ["agnes-image-2.5-flash",
                      "agnes-image-2.1-flash", "agnes-video-v2.0"]
     if key("AGNES_API_KEY"):
-        results += _check(
+        results += checked(
             "agnes", _agnes_wanted,
             "https://apihub.agnes-ai.com/v1/models",
             {"Authorization": "Bearer " + key("AGNES_API_KEY")})
@@ -693,7 +740,12 @@ def run(env=None):
         from pipeline import model_health as _mh
     # OpenRouter models-list bhi fetch (public hai) — naam
     # list mein hai ya nahi apne aap pata chale.
-    _or_names, _or_wajah = _mh.fetch_model_names("openrouter", env)
+    if _past_deadline(deadline):
+        _or_names, _or_wajah = None, (
+            "preflight deadline paar, models-list check nahi chalaya")
+    else:
+        _or_names, _or_wajah = _mh.fetch_model_names(
+            "openrouter", env)
     for _m in OPENROUTER_VISION_MODELS:
         if _or_names is None:
             results.append({"provider": "openrouter", "model": _m,
@@ -706,15 +758,31 @@ def run(env=None):
                 "wajah": "" if _m in _or_names else
                          "models-list mein naam nahi"})
     for provider, model in live_models:
-        row = _mh.live_check(provider, model, env,
-                             probe=live_probe_result)
+        if _past_deadline(deadline):
+            results.append({
+                "provider": provider, "model": model,
+                "status": "dead", "http": None, "verified": False,
+                "wajah": "preflight deadline paar, live check "
+                         "nahi chalaya"})
+            continue
+        row = _mh.live_check(
+            provider, model, env,
+            probe=lambda p, m, e, opener=None:
+                live_probe_result(p, m, e, opener=opener,
+                                  deadline=deadline))
         results.append({
             "provider": provider, "model": model,
             "status": row.get("live"),
             "http": row.get("http"),
             "verified": row.get("live") == "alive",
             "wajah": row.get("wajah") or ""})
-    _groq = _mh.groq_live_check(env)
+    if _past_deadline(deadline):
+        _groq = {"model": "whisper-large-v3-turbo", "live": "dead",
+                 "http": None,
+                 "wajah": "preflight deadline paar, live check "
+                          "nahi chalaya"}
+    else:
+        _groq = _mh.groq_live_check(env)
     results.append({"provider": "groq", "model": _groq["model"],
                     "status": _groq.get("live"),
                     "http": _groq.get("http"),
@@ -722,73 +790,80 @@ def run(env=None):
     return results
 
 
-def main():
-    try:
-        results = run()
-    except Exception as exc:  # noqa: BLE001
-        print(f"::warning::model-preflight khud fail "
-              f"({type(exc).__name__}) — generation aage badhega")
-        return 0
-    # Audit B1 19 Dec: Groq text route vision gin liya jata tha,
-    # vision_alive jhootha true. Sirf vision provider ginno.
-    _vision_providers = {"gemini", "zhipu", "nvidia",
-                         "openrouter", "cloudflare"}
-    alive = [r for r in results
-             if isinstance(r, dict) and r.get("status") == "alive"
-             and r.get("provider") in _vision_providers]
-    if not alive:
-        # 18 Dec jad: FATAL gate se poora chakkar skip ho gaya,
-        # media bana hi nahi (#46/#47). Vision mare toh generation
-        # chalegi, media banega; Approval/proof gate fail-closed
-        # rahega — review bina kuch reviewable/post nahi hoga.
-        print("::error::VISION_ROUTE_DEAD: koi zinda vision route "
-              "nahi — generation chalegi, media banega, par visual "
-              "review/Approval gate band rahega jab tak route zinda "
-              "na ho. Per-route wajah neeche hai.")
-        for row in results:
-            print(
-                f"vision-route-summary route={row.get('provider')} "
-                f"model={row.get('model')} status={row.get('status')} "
-                f"wajah={_scrub_main(row.get('wajah') or '')}",
-                flush=True)
+
+def _write_preflight_json(results, vision_alive):
+    for _name in ("model-preflight.json", "model-health.json"):
         try:
-            with open("model-preflight.json", "w",
-                      encoding="utf-8") as fh:
+            with open(_name, "w", encoding="utf-8") as fh:
                 json.dump({"results": results,
-                           "vision_alive": False}, fh,
-                          ensure_ascii=False)
-            with open("model-health.json", "w",
-                      encoding="utf-8") as fh:
-                json.dump({"results": results,
-                           "vision_alive": False}, fh,
-                          ensure_ascii=False)
+                           "vision_alive": bool(vision_alive)},
+                          fh, ensure_ascii=False)
         except OSError:
             pass
-        return 0
-    for r in results:
-        line = (f"model-preflight: {r['provider']} {r['model']} "
-                f"{r['status'].upper()}")
-        if r.get("wajah"):
-            line += f" ({r['wajah']})"
-        print(line)
-        if r["status"] == "missing":
-            print(f"::warning::mara/galat model pehle pakda gaya: "
-                  f"{r['provider']} {r['model']} models-list mein "
-                  f"nahi hai — ye route generation mein fail hoga, "
-                  f"fallback chalega")
+
+
+def main():
+    results = []
+    vision_alive = False
     try:
-        with open("model-preflight.json", "w", encoding="utf-8") as fh:
-            json.dump({"results": results,
-                       "vision_alive": True}, fh,
-                      ensure_ascii=False)
-        with open("model-health.json", "w",
-                  encoding="utf-8") as fh:
-            json.dump({"results": results,
-                       "vision_alive": True}, fh,
-                      ensure_ascii=False)
-    except OSError:
-        pass
-    return 0
+        try:
+            results = run()
+        except Exception as exc:  # noqa: BLE001
+            # Json finally mein phir bhi banega (partial/khaali
+            # results, vision_alive False) -- pehle exception par
+            # koi json hi nahi banta tha, wajah gayab.
+            print(f"::warning::model-preflight khud fail "
+                  f"({type(exc).__name__}) — generation aage badhega")
+            results = []
+        if not isinstance(results, list):
+            results = []
+        # Audit B1 19 Dec: Groq text route vision gin liya jata
+        # tha, vision_alive jhootha true. Sirf vision provider.
+        _vision_providers = {"gemini", "zhipu", "nvidia",
+                             "openrouter", "cloudflare"}
+        alive = [r for r in results
+                 if isinstance(r, dict)
+                 and r.get("status") == "alive"
+                 and r.get("provider") in _vision_providers]
+        vision_alive = bool(alive)
+        if not alive:
+            # 18 Dec jad: FATAL gate se poora chakkar skip ho
+            # gaya, media bana hi nahi (#46/#47). Vision mare
+            # toh generation chalegi, media banega; Approval/
+            # proof gate fail-closed rahega.
+            print("::error::VISION_ROUTE_DEAD: koi zinda vision "
+                  "route nahi — generation chalegi, media "
+                  "banega, par visual review/Approval gate band "
+                  "rahega jab tak route zinda na ho. Per-route "
+                  "wajah neeche hai.")
+            for row in results:
+                if not isinstance(row, dict):
+                    continue
+                print(
+                    "vision-route-summary "
+                    f"route={row.get('provider')} "
+                    f"model={row.get('model')} "
+                    f"status={row.get('status')} "
+                    f"wajah={_scrub_main(row.get('wajah') or '')}",
+                    flush=True)
+            return 0
+        for r in results:
+            if not isinstance(r, dict):
+                continue
+            line = (f"model-preflight: {r.get('provider')} "
+                    f"{r.get('model')} "
+                    f"{str(r.get('status') or '').upper()}")
+            if r.get("wajah"):
+                line += f" ({r['wajah']})"
+            print(line)
+            if r.get("status") == "missing":
+                print("::warning::mara/galat model pehle pakda "
+                      f"gaya: {r.get('provider')} {r.get('model')} "
+                      "models-list mein nahi hai — ye route "
+                      "generation mein fail hoga, fallback chalega")
+        return 0
+    finally:
+        _write_preflight_json(results, vision_alive)
 
 
 if __name__ == "__main__":

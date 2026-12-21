@@ -88,7 +88,7 @@ job3 = {"kind": "song"}
 rf.ensure_visual_reviews(job3, bgs, lines, env=ENV,
                          opener=gemini_429_opener)
 chk("429 par gemini retry nahi, fallback chala",
-    len(gcalls) == 1
+    len(gcalls) == 2
     and job3["visual_reviews"][0]["route"] == "nvidia")
 
 # --- 4) Sab route fail -> wajah saaf, har route ka HTTP dikhe

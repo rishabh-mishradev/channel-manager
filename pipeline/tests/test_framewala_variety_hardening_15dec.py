@@ -92,6 +92,9 @@ finally:
     fv.pick_next = _orig_pick
     dynamic_prompt_engine.generate = _orig_gen
 assert _calls["n"] == 1, _calls
-assert lines == list(job["variety"]["lines"])
+# 21 Dec hook+25s: hook pehle, variety lines beech mein, kul 6
+assert lines[0] in reel_factory.HOOK_POOLS["editing"]
+assert all(x in lines for x in job["variety"]["lines"])
+assert len(lines) == 6
 assert src == f"framewala-variety:{job['variety']['style']}"
 print("framewala variety hardening PASS")

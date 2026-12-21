@@ -422,6 +422,30 @@ def approval_fingerprint(post):
 # ---------------------------------------------------------------------------
 # 3. per_destination_approval
 # ---------------------------------------------------------------------------
+def _approval_shape(ok, wajah, destination=None, fingerprint="",
+                    approved=False, approval_state=None):
+    """per_destination_approval ka ek hi return shape (har raaste par).
+
+    Docstring mein approval_state tha par koi return use deta hi
+    nahi tha -- caller shape par bharosa nahi kar sakta tha.
+    approved sirf ok ke saath True hoga (fail-closed), chahe
+    caller galti se approved=True bhej de. approval_state records
+    ki copy hai (asli post mutate nahi hota), malformed par {}.
+    """
+    ok = ok is True
+    return {
+        "ok": ok,
+        "wajah": str(wajah or ""),
+        "destination": dict(destination) if isinstance(
+            destination, dict) else {},
+        "fingerprint": fingerprint if isinstance(
+            fingerprint, str) else "",
+        "approved": bool(ok and approved is True),
+        "approval_state": dict(approval_state) if isinstance(
+            approval_state, dict) else {},
+    }
+
+
 def per_destination_approval(post, destination):
     """
     A per-destination approval record for (channel, platform).
@@ -446,8 +470,7 @@ def per_destination_approval(post, destination):
     """
     # Validate post
     if not isinstance(post, dict):
-        return {"ok": False, "wajah": "post malformed", "fingerprint": "",
-                "approved": False, "destination": {}}
+        return _approval_shape(False, "post malformed")
 
     # Normalize destination
     dest = None
@@ -455,49 +478,50 @@ def per_destination_approval(post, destination):
         dest = dict(destination)
     elif isinstance(destination, (tuple, list)):
         if len(destination) != 2:
-            return {"ok": False, "wajah": "bad destination", "fingerprint": "",
-                    "approved": False, "destination": {}}
+            return _approval_shape(False, "bad destination")
         dest = {"channel": destination[0], "platform": destination[1]}
     else:
-        return {"ok": False, "wajah": "bad destination", "fingerprint": "",
-                "approved": False, "destination": {}}
+        return _approval_shape(False, "bad destination")
 
     ch = dest.get("channel")
     pl = dest.get("platform")
     if not isinstance(ch, str) or not ch.strip() or not isinstance(pl, str) or not pl.strip():
-        return {"ok": False, "wajah": "bad destination", "fingerprint": "",
-                "approved": False, "destination": dest}
+        return _approval_shape(False, "bad destination", dest)
 
     fp = approval_fingerprint(post)
     if not fp:
-        return {"ok": False, "wajah": "no valid media sha / fingerprint",
-                "fingerprint": fp, "approved": False, "destination": dest}
+        return _approval_shape(
+            False, "no valid media sha / fingerprint", dest, fp)
 
     # approval_records must be a dict if present
     records = post.get("approval_records")
     if records is None:
         records = {}
     if not isinstance(records, dict):
-        return {"ok": False, "wajah": "approval_records malformed",
-                "fingerprint": fp, "approved": False, "destination": dest}
+        return _approval_shape(
+            False, "approval_records malformed", dest, fp)
 
     rec = records.get(f"{ch}:{pl}")
     if rec is None:
         rec = {}
     if not isinstance(rec, dict):
-        return {"ok": False, "wajah": "approval record malformed",
-                "fingerprint": fp, "approved": False, "destination": dest}
+        return _approval_shape(
+            False, "approval record malformed", dest, fp,
+            approval_state=records)
 
     if rec.get("approved") is not True:
-        return {"ok": True, "wajah": "no prior approval", "fingerprint": fp,
-                "approved": False, "destination": dest}
+        return _approval_shape(
+            True, "no prior approval", dest, fp,
+            approval_state=records)
 
     if rec.get("fingerprint") != fp:
-        return {"ok": False, "wajah": "stale approval", "fingerprint": fp,
-                "approved": False, "destination": dest}
+        return _approval_shape(
+            False, "stale approval", dest, fp,
+            approval_state=records)
 
-    return {"ok": True, "wajah": "fresh", "fingerprint": fp,
-            "approved": True, "destination": dest}
+    return _approval_shape(
+        True, "fresh", dest, fp, approved=True,
+        approval_state=records)
 
 
 # ---------------------------------------------------------------------------

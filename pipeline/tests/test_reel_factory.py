@@ -80,9 +80,9 @@ class QualityBar(unittest.TestCase):
     def test_gate_accepts_drawn_scenes_and_they_differ(self):
         for kind, fn in (("ramtech", rf.ramtech_scene),
                          ("editing", rf.editing_scene)):
-            scenes = [fn(i, 4) for i in range(4)]
             lines, _ = rf.script_lines(
                 [j for j in rf.QUEUE if j["kind"] == kind][0])
+            scenes = [fn(i, len(lines)) for i in range(len(lines))]
             gate = rf.quality_gate(
                 scenes, lines, kind, bg_source=(
                     "drawn-before-after MOCKUP" if kind == "editing" else None),

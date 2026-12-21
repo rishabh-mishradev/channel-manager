@@ -526,7 +526,11 @@ jobs:
           # bhi pehchano. generation_jobs._KIND_ALIASES song_reel/song_video
           # ko canonical "reel" kar deta hai, isliye sirf kind par depend
           # karna song ko chhooh sakta hai (ACE step false fail band).
-          _is_song = (j.get("kind") in ("song", "song_master", "song_reel")
+          def _is_song(j):
+              if not isinstance(j, dict):
+                  return False
+              return (j.get("kind")
+                      in ("song", "song_master", "song_reel")
                       or str(j.get("route") or "").startswith("ace-")
                       or bool(j.get("song_wait_status"))
                       or str(j.get("id") or "").startswith("snap-song-")
@@ -534,7 +538,7 @@ jobs:
                       in ("song", "song_master", "song_reel")
                       or (isinstance(j.get("song_outputs"), dict)
                           and bool(j.get("song_outputs"))))
-          songs = [j for j in jobs if _is_song]
+          songs = [j for j in jobs if _is_song(j)]
           for j in songs:
               print("song job:", scrub(j.get("id")),
                     "| status:", scrub(j.get("generation_status")),

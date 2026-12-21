@@ -3,6 +3,7 @@ clean scripts, Devanagari fallback, song requeue/carry-forward."""
 import os
 import sys
 import tempfile
+import datetime as _dt
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import generation_jobs as gj
@@ -14,6 +15,9 @@ import dynamic_prompt_engine as _dpe
 
 
 def _state(job_id="test-reel-20261220", channel="snap"):
+    _ist = _dt.timezone(_dt.timedelta(hours=5, minutes=30))
+    _now = _dt.datetime.now(_ist)
+    _iso = _now.isocalendar()
     item = {
         "id": job_id, "channel": channel, "platform": "youtube",
         "destinations": ["youtube", "instagram"],
@@ -22,7 +26,8 @@ def _state(job_id="test-reel-20261220", channel="snap"):
         "source": "workflow_dispatch test", "rights": "yellow",
         "status": "queued", "generation_status": "queued",
         "generation_kind": "reel", "reel_kind": "shayari",
-        "requested_at": "2026-12-20", "week_key": "2026-W51",
+        "requested_at": _now.date().isoformat(),
+        "week_key": f"{_iso[0]}-W{_iso[1]:02d}",
     }
     post = dict(item)
     post["post_id"] = job_id

@@ -1117,11 +1117,9 @@ def ensure_reel_job(state, env, force=False, skip_ids=None):
                               "image", "song", "song_reel", "song_master")
                         or rkind in ("photo_post", "photo-post", "song")):
                     continue
-                item_wk = str(it.get("week_key") or "").strip()
-                if not item_wk:
-                    mm = re.search(r"(20\d{2}-W\d{2})", iid)
-                    item_wk = mm.group(1) if mm else ""
-                if item_wk == wk_now:
+                # Shared week predicate: malformed week_key id ke
+                # asal hafte ko nahi dabayega.
+                if weekly_queue.week_relation(it, wk_now) == "current":
                     return True
         return False
 

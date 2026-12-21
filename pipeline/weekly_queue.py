@@ -217,6 +217,71 @@ def _iso_week_key(ist_dt):
     return f"{year}-W{week:02d}"
 
 
+_WEEK_KEY_RE = re.compile(r"^(20\d{2})-W(\d{2})$")
+_WEEK_IN_ID_RE = re.compile(r"(?<![0-9A-Za-z])(20\d{2}-W\d{2})(?![0-9])")
+
+
+def parse_week_key(value):
+    """Valid ISO week key -> (year, week), warna None.
+
+    Takkar hole (21 Dec): har jagah apna `!= current` tha, isliye
+    malformed week_key ("garbage"/"2026-W99") bhi "purana hafta"
+    ban kar job hamesha ke liye park/skip kar deta tha, aur aane
+    wala hafta bhi purana kahlata tha. Ab ek hi shared kasauti:
+    sirf asal ISO hafta (W53 sirf jab saal mein ho) hi hafta hai.
+    """
+    if not isinstance(value, str):
+        return None
+    m = _WEEK_KEY_RE.match(value.strip())
+    if not m:
+        return None
+    year, week = int(m.group(1)), int(m.group(2))
+    try:
+        datetime.date.fromisocalendar(year, week, 1)
+    except ValueError:
+        return None
+    return (year, week)
+
+
+def item_week_key(item):
+    """Item ka hafta: valid week_key pehle, warna id mein bandha
+    hafta. Dono na milein/malformed hon toh "" (anjaan — purana
+    kabhi nahi maana jayega). week_key jeet-ta hai kyunki requeue
+    par woh badalta hai, id purana reh sakta hai."""
+    if not isinstance(item, dict):
+        return ""
+    wk = item.get("week_key")
+    if parse_week_key(wk) is not None:
+        return wk.strip()
+    m = _WEEK_IN_ID_RE.search(str(item.get("id") or ""))
+    if m and parse_week_key(m.group(1)) is not None:
+        return m.group(1)
+    return ""
+
+
+def week_relation(item, current_week):
+    """'old' | 'current' | 'future' | 'unknown' — shared predicate.
+
+    Old sirf sakhti se pehle wala asal hafta hai. Future purana
+    nahi hai (park/skip alag wajah se ho sakta hai, par "dobara
+    generate nahi hoga" wala purana-hukm us par nahi lagega).
+    Malformed/anjaan hafta bhi old nahi — weekday aadi aam
+    niyam chalenge, job hamesha ke liye band nahi hoga."""
+    mine = parse_week_key(item_week_key(item))
+    cur = parse_week_key(current_week)
+    if mine is None or cur is None:
+        return "unknown"
+    if mine < cur:
+        return "old"
+    if mine > cur:
+        return "future"
+    return "current"
+
+
+def is_old_week_item(item, current_week):
+    return week_relation(item, current_week) == "old"
+
+
 def _week_key_from_date_str(date_str):
     """Given 'YYYY-MM-DD' (IST calendar date) return ISO week key."""
     dt = datetime.datetime.strptime(date_str, "%Y-%m-%d")
@@ -1089,15 +1154,15 @@ def _park_offday_seed_jobs(state, ist_now):
                 continue
             if item.get("seed_placeholder") is not True:
                 continue
-            # Purane hafte ka seed backlog (week_key/id se pehchano)
-            # aaj ke real kaam se slot/quota na khaye. Legacy entries
-            # mein scheduled_weekday missing ho tab bhi park honge.
-            item_week = str(item.get("week_key") or "").strip()
-            if not item_week:
-                _m = re.search(r"(20\d{2}-W\d{2})",
-                               str(item.get("id") or ""))
-                item_week = _m.group(1) if _m else ""
-            if item_week and item_week != week_key:
+            # Purane hafte ka seed backlog aaj ke real kaam se
+            # slot/quota na khaye (shared week_relation kasauti).
+            # Legacy entries mein scheduled_weekday missing ho tab
+            # bhi park honge. Aane wala hafta purana NAHI hai: woh
+            # tentative park hoga aur apne hafte mein unpark hoga.
+            # Malformed/anjaan hafta park nahi karega.
+            _rel = week_relation(item, week_key)
+            if _rel in ("old", "future"):
+                item_week = item_week_key(item)
                 _status = str(item.get("generation_status") or "")
                 if _status == "queued":
                     item["generation_status"] = "waiting"
@@ -1105,7 +1170,10 @@ def _park_offday_seed_jobs(state, ist_now):
                     item["deferred_seed"] = True
                     item["deferred_reason"] = (
                         f"purana hafta seed ({item_week}) — aaj ke "
-                        "kaam ke liye nahi, dobara generate nahi hoga")
+                        "kaam ke liye nahi, dobara generate nahi hoga"
+                        if _rel == "old" else
+                        f"aane wala hafta seed ({item_week}) — "
+                        "apne hafte tak tentative park")
                 continue
             weekday = item.get("scheduled_weekday")
             if isinstance(weekday, bool) \
@@ -1123,7 +1191,7 @@ def _park_offday_seed_jobs(state, ist_now):
             elif status == "waiting" \
                     and item.get("deferred_seed") is True \
                     and weekday == today_weekday \
-                    and item.get("week_key") == week_key:
+                    and item_week_key(item) == week_key:
                 item["generation_status"] = "queued"
                 item["status"] = "queued"
                 item["deferred_seed"] = False

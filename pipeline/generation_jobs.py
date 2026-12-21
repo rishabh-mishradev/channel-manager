@@ -4272,12 +4272,27 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
     _cur_week_priority = (
         f"{int(_iso_priority[0])}-W{int(_iso_priority[1]):02d}")
 
-    def _item_week(it):
-        wk = str(it.get("week_key") or "").strip()
-        if wk:
-            return wk
-        m = _re.search(r"(20\d{2}-W\d{2})", str(it.get("id") or ""))
-        return m.group(1) if m else ""
+    # Shared old-week predicate (weekly_queue) — malformed hafta
+    # purana nahi, aane wala hafta purana nahi. Import fail par
+    # purani sakht != kasauti (fail-closed, quota surakshit).
+    try:
+        import weekly_queue as _wq_week
+        _item_week = _wq_week.item_week_key
+        _week_relation = _wq_week.week_relation
+    except Exception:
+        def _item_week(it):
+            wk = str(it.get("week_key") or "").strip()
+            if wk:
+                return wk
+            m = _re.search(r"(20\d{2}-W\d{2})",
+                           str(it.get("id") or ""))
+            return m.group(1) if m else ""
+
+        def _week_relation(it, cur):
+            wk = _item_week(it)
+            if not wk:
+                return "unknown"
+            return "current" if wk == cur else "old"
 
     def _prio(e):
         # Current-week ke asal weekly jobs (song/snap/editing/ramtech)
@@ -4297,8 +4312,8 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             if kind in ("photo_post", "photo-post"):
                 return 3
             if it.get("seed_placeholder"):
-                wk = _item_week(it)
-                if wk and wk != _cur_week_priority:
+                if _week_relation(it, _cur_week_priority) in (
+                        "old", "future"):
                     return 7
                 return 1
             return 4
@@ -4431,15 +4446,19 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                                     "duplicate job id"))
                 continue
             seen.add(cid)
-            # Purane hafte ka queued seed placeholder aaj quota na
-            # jalaye (apply_weekly_plan park karta hai; ye dusri deewar).
+            # Purane/aane wale hafte ka queued seed placeholder aaj
+            # quota na jalaye (apply_weekly_plan park karta hai; ye
+            # dusri deewar, shared week_relation kasauti se).
+            _rel_skip = _week_relation(item, _cur_week_priority)
             if (item.get("seed_placeholder") is True
-                    and _item_week(item)
-                    and _item_week(item) != _cur_week_priority):
+                    and _rel_skip in ("old", "future")):
                 summary.append(_row(
                     cid, container, None, "queued",
-                    f"purana hafta seed ({_item_week(item)}) — "
-                    "aaj ke kaam ke liye nahi, skip",
+                    (f"purana hafta seed ({_item_week(item)}) — "
+                     "aaj ke kaam ke liye nahi, skip"
+                     if _rel_skip == "old" else
+                     f"aane wala hafta seed ({_item_week(item)}) — "
+                     "apne hafte tak tentative, skip"),
                     channel=item.get("channel")))
                 continue
             # Current-week real weekly jobs maujood hon toh test-reel

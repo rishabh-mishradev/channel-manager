@@ -222,34 +222,93 @@ def _validate_fp(fp):
             return False
     return True
 
+def _ledger_entry_error(e):
+    """Ek entry ki kharabi ki wajah, ya None agar entry sahi hai.
+    Har present *_sig 16-hex lazmi — sirf jaane-pehchane field
+    nahi; khaali/garbage sig wali entry corrupt hai."""
+    if not isinstance(e, dict):
+        return "ledger entry not dict"
+    ch = e.get("channel")
+    if not isinstance(ch, str) or ch not in CHANNELS:
+        return "ledger channel invalid"
+    has_sig = False
+    for key in e:
+        if isinstance(key, str) and key.endswith("_sig"):
+            has_sig = True
+            if not _validate_sig16(e[key]):
+                return f"{key} invalid"
+    if "_fp" in e:
+        if not _validate_fp(e["_fp"]):
+            return "_fp invalid"
+    if "seq" in e:
+        seq = e["seq"]
+        if isinstance(seq, bool) or not isinstance(seq, int) or seq < 0:
+            return "seq invalid"
+    if not has_sig and "_fp" not in e:
+        return "no sig/fp"
+    return None
+
+
 def _validate_ledger(state):
     if not isinstance(state, dict) or not isinstance(state.get("noveltyLedger"), list):
         return False, "novelty ledger nahi mila / padha nahi gaya"
     for e in state["noveltyLedger"]:
-        if not isinstance(e, dict):
-            return False, "ledger entry not dict"
-        ch = e.get("channel")
-        if not isinstance(ch, str) or ch not in CHANNELS:
-            return False, "ledger channel invalid"
-        has_sig = False
-        # Har present *_sig 16-hex lazmi — sirf jaane-pehchane field
-        # nahi; khaali/garbage sig wali purani entry ledger blocked
-        # karegi (gate dheela nahi, entry saaf karni hogi).
-        for key in e:
-            if isinstance(key, str) and key.endswith("_sig"):
-                has_sig = True
-                if not _validate_sig16(e[key]):
-                    return False, f"{key} invalid"
-        if "_fp" in e:
-            if not _validate_fp(e["_fp"]):
-                return False, "_fp invalid"
-        if "seq" in e:
-            seq = e["seq"]
-            if isinstance(seq, bool) or not isinstance(seq, int) or seq < 0:
-                return False, "seq invalid"
-        if not has_sig and "_fp" not in e:
-            return False, "no sig/fp"
+        err = _ledger_entry_error(e)
+        if err:
+            return False, err
     return True, ""
+
+
+_QUARANTINE_CAP = 200
+
+
+def quarantine_corrupt_ledger(state, own_job_id="", channel=""):
+    """Corrupt ledger entry quarantine mein alag karo (21 Dec
+    takkar hole): ek poison entry saare channel/job hamesha ke
+    liye band kar deti thi, recovery ka raasta hi nahi tha.
+    Kharab entry noveltyQuarantine mein wajah samet surakshit
+    rehti hai (delete nahi), valid entry par duplicate rok
+    poori taakat se barkarar hai.
+
+    Khud-ba-khud (channel diya ho) sirf doosre channel ki
+    corrupt entry alag hogi — woh is candidate ka duplicate ho
+    hi nahi sakti. Apne channel ki / anjaan corrupt entry
+    fail-closed block karegi (hardening niyam barkarar); use
+    saaf karna owner ka jaan-boojh kar kiya kaam hai: bina
+    channel ke yehi function saari corrupt entry quarantine
+    kar dega. Candidate ki APNI corrupt entry kabhi move
+    nahi hogi. Quarantine list kharab/bhari ho toh kuch move
+    nahi hoga (fail-closed). Return: quarantine ginti."""
+    if not isinstance(state, dict) \
+            or not isinstance(state.get("noveltyLedger"), list):
+        return 0
+    led = state["noveltyLedger"]
+    bad = [(e, _ledger_entry_error(e)) for e in led]
+    bad = [(e, err) for e, err in bad if err]
+    if not bad:
+        return 0
+    own = str(own_job_id or "")
+    movable = [(e, err) for e, err in bad
+               if not (own and isinstance(e, dict)
+                       and str(e.get("job_id") or "") == own)
+               and (not channel
+                    or (isinstance(e, dict)
+                        and e.get("channel") in CHANNELS
+                        and e.get("channel") != channel))]
+    if not movable:
+        return 0
+    quar = state.get("noveltyQuarantine")
+    if quar is None:
+        quar = []
+    if not isinstance(quar, list) \
+            or len(quar) + len(movable) > _QUARANTINE_CAP:
+        return 0
+    movable_ids = {id(e) for e, _err in movable}
+    state["noveltyLedger"] = [e for e in led
+                              if id(e) not in movable_ids]
+    quar.extend({"entry": e, "wajah": err} for e, err in movable)
+    state["noveltyQuarantine"] = quar
+    return len(movable)
 
 def _last60(state, channel):
     """Return last COOLDOWN entries for channel with chronological order.
@@ -496,6 +555,12 @@ def _copy_never_approved(item, entry=None, allow_queued=False):
     # hai. Generic waiting akela sakht rok hai; song_wait ke
     # saath wahi asal WAITING_FOR_* koshish hai.
     waiting_explained = song_wait.startswith("waiting_for_")
+    # Waiting tentative (21 Dec takkar hole): park kiya seed
+    # (deferred_seed) sirf tentative hai — woh bana/publish nahi
+    # hua, isliye uski ledger entry naye kaam ko nahi rokegi.
+    # Bina deferred nishan wala generic waiting pehle ki tarah
+    # sakht rok hai. Neeche ke approval/media guard barkarar.
+    waiting_tentative = item.get("deferred_seed") is True
     attempt = False
     for status in (gen, post, song_wait, lifecycle):
         if not status:
@@ -504,6 +569,9 @@ def _copy_never_approved(item, entry=None, allow_queued=False):
             attempt = True
             continue
         if status == "waiting" and waiting_explained:
+            continue
+        if status == "waiting" and waiting_tentative:
+            attempt = True
             continue
         if status in _POST_STAGE_STATUSES:
             continue
@@ -632,18 +700,23 @@ def _legacy_entry_stale(state, entry):
     return _copies_never_approved(_stale_copies(state, ids), entry)
 
 
-def _nonready_song_for_other_job(state, entry, candidate_job_id):
-    """Purana non-approved weekly song doosre job ko na roke.
+def _nonready_entry_for_other_job(state, entry, candidate_job_id):
+    """Purana non-approved weekly song/RamTech doosre job ko na roke.
 
     Run #61/#62: snap-song-2026-W51 ka purana package
     package_ready/remote_verified/media_url ke saath bhi
     approval_pending=False tha (Approval mein kabhi nahi gaya),
     isliye woh W52 ke naye song aur shorts ko block kar raha tha.
-    Ab sirf explicit approval_pending=False wala song doosre job
-    ko nahi rokta; approval_pending truthy ya missing (bina false
-    nishan) wala song pehle ki tarah sakht rokta hai. Package
-    complete hone alone Approval-ready nahi banata — approval
-    marker hi asli nishan hai.
+    21 Dec takkar hole: wahi haal RamTech ledger entry ka tha —
+    media/package ke saath approval_pending=False wala purana
+    RamTech reel naye RamTech job ko legacy/near-duplicate par
+    rokta raha, kyunki skip sirf song par tha. Ab song ya
+    RamTech entry, sirf explicit approval_pending=False ke saath,
+    doosre job ko nahi rokta; approval_pending truthy ya missing
+    (bina false nishan), published/approved nishan wala kaam
+    pehle ki tarah sakht rokta hai. Package complete hone alone
+    Approval-ready nahi banata — approval marker hi asli nishan
+    hai. Snap/editing aam reel par ye chhoot NAHI hai.
     """
     cid = str(candidate_job_id or "")
     if not cid:
@@ -654,20 +727,39 @@ def _nonready_song_for_other_job(state, entry, candidate_job_id):
     ids.discard("")
     if not ids or cid in ids:
         return False
-    saw_song = False
+    entry_channel = str(entry.get("channel") or "").strip().lower()
+    saw_eligible = False
     saw_explicit_false = False
     for _coll, item in _stale_copies(state, ids):
         if _is_derivative_copy(item):
             continue
-        if not _is_song_copy(item, entry):
+        is_ramtech = (
+            entry_channel == "ramtech"
+            or str(item.get("channel") or "").strip().lower()
+            == "ramtech")
+        if not _is_song_copy(item, entry) and not is_ramtech:
             continue
-        saw_song = True
+        # Published/approved nishan: rok poori taakat se barkarar,
+        # approval_pending=False ke bawjud.
+        if (item.get("published_url") or item.get("published_at")
+                or item.get("published") is True):
+            return False
+        for _f in ("status", "generation_status"):
+            if _status_norm(item.get(_f)) in (
+                    "posted", "published", "approved"):
+                return False
+        saw_eligible = True
         ap = item.get("approval_pending")
         if ap not in (None, False, ""):
             return False
         if ap is False:
             saw_explicit_false = True
-    return saw_song and saw_explicit_false
+    return saw_eligible and saw_explicit_false
+
+
+# Purana naam: media/audio/near-duplicate consumer yahi import
+# karte hain — unhe bhi RamTech stale-skip milega.
+_nonready_song_for_other_job = _nonready_entry_for_other_job
 
 
 def _channel_primary_missing(filled, channel):
@@ -999,6 +1091,10 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
             "fingerprint_version": FP_SCHEMA_VERSION,
         }
 
+    # Corrupt entry quarantine mein alag — ek poison entry sab
+    # band na kare; apni corrupt entry fail-closed rahegi.
+    _quarantined = quarantine_corrupt_ledger(
+        state, own_job_id=self_job_id, channel=channel)
     ok, err = _validate_ledger(state)
     if not ok:
         return _bad_ledger()
@@ -1146,6 +1242,7 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
         "missing_dimensions": [d for d in WEIGHTS if not _dim_available(filled["_fp"].get(d + "_fingerprint"))],
         "policy_version": POLICY_VERSION,
         "fingerprint_version": FP_SCHEMA_VERSION,
+        **({"quarantined": _quarantined} if _quarantined else {}),
     }
 
 def record(state, channel, job_id="", master_id="", derivative_of="", candidate_bag=None, post_id="", reserved=False, **kw):
@@ -1179,7 +1276,10 @@ def record(state, channel, job_id="", master_id="", derivative_of="", candidate_
     if not ok:
         return _bad_ledger()
 
+    # Corrupt entry quarantine (apni entry fail-closed), phir
     # validate ledger shape before duplicate check
+    quarantine_corrupt_ledger(state, own_job_id=job_id,
+                              channel=channel)
     ok, err = _validate_ledger(state)
     if not ok:
         return _bad_ledger()

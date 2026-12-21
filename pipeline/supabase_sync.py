@@ -2311,11 +2311,19 @@ def _maybe_requeue_blocked(item, now=None):
             _cur_week = f"{int(_iso[0])}-W{int(_iso[1]):02d}"
         except Exception:
             _cur_week = ""
-        _wk = str(item.get("week_key") or "").strip()
-        if not _wk:
-            _m = re.search(r"(20\d{2}-W\d{2})", _jid)
-            _wk = _m.group(1) if _m else ""
-        if _cur_week and _wk and _wk != _cur_week:
+        # Shared week predicate: purana/aane wala hafta requeue
+        # nahi; malformed hafta job ko hamesha band nahi karega.
+        try:
+            import weekly_queue as _wq_requeue
+            _rel = _wq_requeue.week_relation(item, _cur_week)
+        except Exception:
+            _wk = str(item.get("week_key") or "").strip()
+            if not _wk:
+                _m = re.search(r"(20\d{2}-W\d{2})", _jid)
+                _wk = _m.group(1) if _m else ""
+            _rel = ("old" if _cur_week and _wk
+                    and _wk != _cur_week else "unknown")
+        if _rel in ("old", "future"):
             return False
     err = str(item.get("generation_error") or "").lower()
     if _fix_resume_vetoed(item, err):
