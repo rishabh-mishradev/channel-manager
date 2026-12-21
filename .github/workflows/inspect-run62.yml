@@ -1,0 +1,43 @@
+name: inspect-run62
+on:
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect logs and pack
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          curl -sS -L -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -o /tmp/logs.zip https://api.github.com/repos/rishabh-mishradev/channel-manager/actions/runs/50767751934/logs
+          unzip -q -o /tmp/logs.zip -d /tmp/logs
+          echo ===LOGMATCH1===
+          grep -ihE "snap-song-2026-W5|WAITING_FOR_LYRICS|weekly song|weekly lyrics|song video package|Song job|song job|song_reel" /tmp/logs/* | tail -n 80 | cut -c1-1000
+          echo ===LOGMATCH2===
+          grep -ihE "approval_ready|preview_ready|not reviewable|gate fail|Gate|novelty block|legacy signature|voiceover" /tmp/logs/* | tail -n 60 | cut -c1-1000
+          curl -sS -L -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -o /tmp/pack.zip https://api.github.com/repos/rishabh-mishradev/channel-manager/actions/artifacts/17425832852/zip
+          unzip -q -o /tmp/pack.zip -d /tmp/pack
+          echo ===PACKFILES===
+          find /tmp/pack -maxdepth 2 -type f | head -n 60
+          echo ===PACKJSON===
+          python3 - <<'PY'
+import json,glob,os
+for f in glob.glob('/tmp/pack/**/*.json', recursive=True):
+    print('FILE', f, os.path.getsize(f))
+    try:
+        d=json.load(open(f))
+    except Exception as e:
+        print('ERR',e); continue
+    if isinstance(d, dict):
+        print('KEYS', sorted(d.keys())[:80])
+        for k in sorted(d.keys()):
+            if any(x in k.lower() for x in ('approval','gate','song','job','ready','proof','blocked','summary')):
+                s=json.dumps(d[k],ensure_ascii=False)
+                print(k, s[:3000])
+    else:
+        print('LEN', len(d))
+PY
