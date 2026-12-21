@@ -2643,6 +2643,10 @@ def _run_reel(item, out_dir, env):
     # regeneration kabhi hua hi nahi (Rishabh ka aadesh: bigdi photo
     # wajah sudhar kar dobara, 3 koshish), aur bana hua MP4 bhi
     # phenk diya jata tha isliye preview_ready/approval_ready dono 0.
+    # Run #60: producer-fail (vision route mare/khaali, verdict hi
+    # nahi bana) par photo regen jad nahi sudhaarta — ek retry,
+    # phir regen band. Negative verdict (photo bigdi) par 3 regen.
+    _producer_fails = 0
     for attempt in range(1, 4):
         try:
             meta = rf.render_with_meta(
@@ -2682,11 +2686,23 @@ def _run_reel(item, out_dir, env):
             _mf = meta.get("file")
             if isinstance(_mf, str) and _mf:
                 preview_file = _mf
+            _vr_err_now = str(meta.get("visual_review_error")
+                              or job.get("visual_review_error") or "")
+            if _vr_err_now.strip():
+                _producer_fails += 1
+                if _producer_fails >= 2:
+                    render_errors.append(
+                        "visual review producer-fail dusri baar — "
+                        "regen band (nayi photo mare vision route "
+                        "ko nahi sudhaarti), wajah upar hai")
+                    break
             if attempt < 3:
                 # Wajah sudhar kar regeneration: purani photo/review
                 # phenko, nayi photo naye seed se bane, review nayi
                 # image par ho. Wahi cached bigdi photo dobara
                 # parkhna regeneration nahi hai.
+                # _visual_dead_routes jaan-bujh kar nahi phenka:
+                # hard-dead route agle attempt mein yaad rahenge.
                 job["visual_reviews"] = []
                 job["visual_review_error"] = ""
                 job.pop("photo_manifest", None)

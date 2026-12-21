@@ -231,7 +231,7 @@ class TestVisualWajahAurLock(unittest.TestCase):
         peak = []
 
         def fake_inner(img, line, kind, env, opener,
-                       dead_routes=None):
+                       dead_routes=None, **kwargs):
             active.append(1)
             peak.append(len(active))
             time.sleep(0.05)

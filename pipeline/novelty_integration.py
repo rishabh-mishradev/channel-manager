@@ -4,6 +4,7 @@
 # Offline only. Fail-closed. No posting. No raw scripts stored.
 # ======================================================================
 
+import copy
 import hashlib
 import json
 import uuid
@@ -602,6 +603,151 @@ def _not_expired(expires_at, now_iso):
         return False
 
 
+def _item_script_text(item):
+    for field in ("script", "lyrics"):
+        value = item.get(field)
+        if isinstance(value, str) and value.strip():
+            return value
+    lines = item.get("lines")
+    if isinstance(lines, (list, tuple)):
+        return " ".join(str(x) for x in lines
+                        if isinstance(x, str))
+    return ""
+
+
+def _supersede_candidates(state, item, channel, job_id, cand,
+                          cand_script):
+    """Wahi script wali purani queued/QA/WAITING copy jo kabhi
+    approval nahi gayi (run #60 reserve supersede).
+
+    Pehchan do raaste se: ledger entry ka script_sig candidate
+    se takraye, ya copy ka asal script/lyrics/lines candidate
+    script se canon-mel khaye. Qualification registry ke
+    _copies_never_approved(allow_queued=True) se hai — done/
+    running/READY/APPROVED/POSTED, approval_pending/
+    package_ready, published, preview-bina media, complete
+    verified package, non-song artifact wali copy kabhi
+    supersede nahi hogi. Wapas: [(ids, copies), ...] jahan
+    copies (container, item) jode hain."""
+    try:
+        try:
+            from novelty_registry import (
+                _stale_copies, _copies_never_approved,
+                _is_derivative_copy, _status_norm)
+        except ImportError:
+            from .novelty_registry import (
+                _stale_copies, _copies_never_approved,
+                _is_derivative_copy, _status_norm)
+    except Exception:
+        return []
+    seeds = []
+    cand_sig = str((cand or {}).get("script_sig") or "").lower()
+    if cand_sig:
+        for entry in state.get("noveltyLedger") or []:
+            if not isinstance(entry, dict) \
+                    or entry.get("channel") != channel:
+                continue
+            if str(entry.get("script_sig") or "").lower() \
+                    != cand_sig:
+                continue
+            ids = {str(entry.get(k) or "")
+                   for k in ("job_id", "post_id")}
+            ids.discard("")
+            if ids:
+                seeds.append(ids)
+    cand_canon = ""
+    if cand_script:
+        try:
+            cand_canon = canonicalize_any(cand_script)
+        except Exception:
+            cand_canon = ""
+    if cand_canon:
+        for coll in ("generation_jobs", "posts"):
+            for old in state.get(coll) or []:
+                if not isinstance(old, dict) \
+                        or _is_derivative_copy(old):
+                    continue
+                text = _item_script_text(old)
+                if not text:
+                    continue
+                try:
+                    if canonicalize_any(text) != cand_canon:
+                        continue
+                except Exception:
+                    continue
+                ids = {str(old.get("id") or ""),
+                       str(old.get("post_id") or "")}
+                ids.discard("")
+                if ids:
+                    seeds.append(ids)
+    # Overlapping pehchan ek karo (wahi copy do seed se aaye toh
+    # ek hi baar mark/restore ho).
+    merged = []
+    for ids in seeds:
+        copies = _stale_copies(state, ids)
+        if not copies:
+            continue
+        copy_keys = {id(it) for _c, it in copies}
+        for slot in merged:
+            if slot[2] & copy_keys:
+                slot[0] |= ids
+                slot[1] = _stale_copies(state, slot[0])
+                slot[2] = {id(it) for _c, it in slot[1]}
+                break
+        else:
+            merged.append([set(ids), copies, copy_keys])
+    out = []
+    for ids, copies, _keys in merged:
+        # Apna hi job kabhi supersede nahi (retry hai).
+        if any(str(it.get("id") or "") == str(job_id)
+               for _c, it in copies):
+            continue
+        # Dusre channel ki copy haath nahi lagegi.
+        if any(it.get("channel") not in (None, "", channel)
+               for _c, it in copies):
+            continue
+        # Copy ka asal script badal chuka ho toh sig takraav ke
+        # bawjud supersede nahi — woh ab alag content hai, use
+        # maarna galat hoga (fail-closed).
+        _script_badla = False
+        if cand_canon:
+            for _c, it in copies:
+                if _is_derivative_copy(it):
+                    continue
+                _text = _item_script_text(it)
+                if not _text:
+                    continue
+                try:
+                    if canonicalize_any(_text) != cand_canon:
+                        _script_badla = True
+                except Exception:
+                    _script_badla = True
+        if _script_badla:
+            continue
+        if not _copies_never_approved(copies, allow_queued=True):
+            continue
+        # Supersede sirf queued/QA/WAITING atki copy ke liye hai;
+        # blocked/failed stale-skip + sweep se pehle hi saaf hai.
+        stuck = False
+        for _c, it in copies:
+            if _is_derivative_copy(it):
+                continue
+            song_wait = _status_norm(it.get("song_wait_status"))
+            for status in (
+                    _status_norm(it.get("generation_status")),
+                    _status_norm(it.get("status")), song_wait,
+                    _status_norm(it.get("generation_lifecycle"))):
+                if status in ("queued", "qa_failed") or (
+                        status and status.startswith(
+                            "waiting_for_")) or (
+                        status == "waiting" and song_wait
+                        and song_wait.startswith("waiting_for_")):
+                    stuck = True
+        if stuck:
+            out.append((ids, copies))
+    return out
+
+
 def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds=3600):
     # ttl_seconds: lifecycle commit ab expiry ke baad blocked hai, isliye
     # lambi generation wala caller bada ttl (1..86400) de sakta hai.
@@ -625,25 +771,66 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
     except Exception:
         pass
     try:
-        _terminal = {"blocked", "done", "failed", "published",
-                     "waiting", "generated", "released", "expired"}
-        _job_status = {}
+        # Sweep dono copy alag (run #60): pehle dict[id]=status
+        # mein posts copy generation_jobs copy ko overwrite kar
+        # deti thi — blocked job + MAKING posts copy par
+        # reservation atki rehti thi, aur queued job + blocked
+        # posts copy par galti se chhoot sakti thi. Ab har copy
+        # alag jaanchi jati hai: reservation tabhi chhoote jab
+        # kam se kam ek copy terminal ho aur koi copy active
+        # (queued/running/rendered) ya READY/APPROVED/POSTED na
+        # ho; IDEA/SCRIPT/MAKING posts stage terminal job ko
+        # nahi rokti.
+        _sweep_terminal = {"blocked", "done", "failed",
+                           "published", "waiting", "generated",
+                           "released", "expired", "qa_failed"}
+        _sweep_active = {"queued", "running", "rendered",
+                         "ready", "approved", "posted"}
+        _sweep_stage = {"idea", "script", "making", ""}
+        _copies_by_id = {}
         for _cont in ("generation_jobs", "posts"):
             _items = state.get(_cont)
             if isinstance(_items, list):
                 for _it in _items:
-                    if isinstance(_it, dict) and _it.get("id"):
-                        _job_status[str(_it["id"])] = str(
-                            _it.get("generation_status")
-                            or _it.get("status") or "").strip().lower()
+                    if not isinstance(_it, dict):
+                        continue
+                    for _key in {str(_it.get("id") or ""),
+                                 str(_it.get("post_id") or "")}:
+                        if _key:
+                            _copies_by_id.setdefault(
+                                _key, []).append(_it)
         _reservs0 = state.get("noveltyReservations")
         if isinstance(_reservs0, list):
             for _r in _reservs0:
-                if (isinstance(_r, dict)
-                        and _r.get("status") in ("RESERVED", "GENERATING")
-                        and str(_r.get("job_id") or "") != job_id
-                        and _job_status.get(str(_r.get("job_id") or ""))
-                        in _terminal):
+                if not (isinstance(_r, dict)
+                        and _r.get("status")
+                        in ("RESERVED", "GENERATING")
+                        and str(_r.get("job_id") or "") != job_id):
+                    continue
+                _copies = _copies_by_id.get(
+                    str(_r.get("job_id") or "")) or []
+                if not _copies:
+                    continue  # copy-na-mile: fail-closed, rok
+                _terminal_seen = False
+                _sweep_ok = True
+                for _it in _copies:
+                    _statuses = {
+                        str(_it.get(_f) or "").strip().lower()
+                        for _f in ("generation_status", "status",
+                                   "song_wait_status",
+                                   "generation_lifecycle")}
+                    _statuses.discard("")
+                    if _statuses & _sweep_active:
+                        _sweep_ok = False
+                        break
+                    if _statuses & _sweep_terminal or any(
+                            _st.startswith("waiting_for_")
+                            for _st in _statuses):
+                        _terminal_seen = True
+                    elif not _statuses <= _sweep_stage:
+                        _sweep_ok = False
+                        break
+                if _sweep_ok and _terminal_seen:
                     _safe_release(state, _r.get("reservation_id"),
                                   "terminal_job_sweep", now_iso)
     except Exception:
@@ -677,6 +864,89 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
     audio = _cf["audio"]
     hook = _cf["hook"]
     master_id = item.get("master_id")
+    # ---------- queued supersede (run #60) ----------
+    # Wahi script wali purani queued/QA/WAITING copy jo kabhi
+    # approval nahi gayi, naye reserve ko hamesha rok deti thi
+    # (gate par queued sakht rok hai, reservation lifecycle par
+    # takrati hai). Use blocked+superseded mark karke uski
+    # reservation chhodo; reserve kisi bhi kadam par fail ho
+    # toh purani copy + reservation snapshot se restore karo —
+    # aadha supersede kabhi state mein nahi bachega.
+    _superseded_ids = []
+    _supersede_snapshot = None
+    try:
+        _sup_candidates = _supersede_candidates(
+            state, item, channel, job_id, cand, script)
+    except Exception:
+        _sup_candidates = []
+    if _sup_candidates:
+        _snap_items = []
+        _seen_snap = set()
+        for _ids, _copies in _sup_candidates:
+            for _coll, _it in _copies:
+                if id(_it) not in _seen_snap:
+                    _seen_snap.add(id(_it))
+                    _snap_items.append((_it, copy.deepcopy(_it)))
+        _supersede_snapshot = (
+            _snap_items,
+            copy.deepcopy(state.get("noveltyReservations"))
+            if isinstance(state.get("noveltyReservations"), list)
+            else None,
+            copy.deepcopy(state.get("noveltyEvents"))
+            if isinstance(state.get("noveltyEvents"), list)
+            else None)
+        try:
+            from novelty_registry import \
+                _is_derivative_copy as _is_deriv_copy
+        except ImportError:
+            try:
+                from .novelty_registry import \
+                    _is_derivative_copy as _is_deriv_copy
+            except Exception:
+                _is_deriv_copy = lambda _it: False
+        for _ids, _copies in _sup_candidates:
+            for _coll, _it in _copies:
+                if _is_deriv_copy(_it):
+                    continue
+                _it["generation_status"] = "blocked"
+                _it["generation_lifecycle"] = "blocked"
+                _it["superseded"] = True
+                _it["superseded_by"] = str(job_id)
+                _it["superseded_at"] = str(now_iso)
+                if _coll == "generation_jobs":
+                    _it["status"] = "blocked"
+                elif str(_it.get("status") or "").strip().lower() \
+                        not in ("idea", "script", "making"):
+                    _it["status"] = "MAKING"
+                _superseded_ids.append(str(_it.get("id") or ""))
+            for _r in state.get("noveltyReservations") or []:
+                if (isinstance(_r, dict)
+                        and _r.get("status")
+                        in ("RESERVED", "GENERATING")
+                        and str(_r.get("job_id") or "") in _ids
+                        and str(_r.get("job_id") or "")
+                        != str(job_id)):
+                    _safe_release(state,
+                                  _r.get("reservation_id"),
+                                  "superseded", now_iso)
+        _superseded_ids = sorted({x for x in _superseded_ids if x})
+
+    def _restore_superseded():
+        if _supersede_snapshot is None:
+            return
+        _snap_items, _snap_reservs, _snap_events = \
+            _supersede_snapshot
+        for _it, _orig in _snap_items:
+            _it.clear()
+            _it.update(copy.deepcopy(_orig))
+        if _snap_reservs is not None and isinstance(
+                state.get("noveltyReservations"), list):
+            state["noveltyReservations"][:] = copy.deepcopy(
+                _snap_reservs)
+        if _snap_events is not None and isinstance(
+                state.get("noveltyEvents"), list):
+            state["noveltyEvents"][:] = copy.deepcopy(_snap_events)
+
 
     try:
         gate_res = _get_manifest_gate()(
@@ -689,6 +959,7 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
             self_job_id=str(job_id),
             self_post_id=str(item.get("post_id") or item.get("id") or ""))
     except Exception as e:
+        _restore_superseded()
         return {"ok": False, "status": "blocked", "verdict": "error",
                 "message": "gate failed"}
     # Wahi job apna hi purana (legacy) record takraye toh ye retry
@@ -711,12 +982,14 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
         or (_matched0 and _matched0 in (str(job_id), str(master_id or ""))))
     if not isinstance(gate_res, dict) or not gate_res.get("ok", False):
         if not _self_match:
+            _restore_superseded()
             return {"ok": False, "status": _g0.get("status", "blocked"),
                     "verdict": _g0.get("verdict", "error"),
                     "message": _g0.get("wajah") or _g0.get("reason_detail")
                     or "gate returned non-ok", "gate": _g0}
     if not _self_match and not gate_res.get("allowed", False):
         if not (master_id and gate_res.get("allowed_as_derivative")):
+            _restore_superseded()
             return {"ok": False, "status": gate_res.get("status", "blocked"),
                     "verdict": gate_res.get("verdict"), "message": gate_res.get("reasons", []),
                     "gate": gate_res}
@@ -757,6 +1030,7 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
     nd = {"allowed": True} if _self_match else near_duplicate_check(
         cand, state, channel, exclude_job_ids=tuple(_same_post_jobs))
     if not nd.get("allowed", False):
+        _restore_superseded()
         return {"ok": False, "status": nd.get("verdict", "blocked"),
                 "verdict": nd.get("verdict"), "message": nd.get("reasons", []),
                 "near_duplicate": nd}
@@ -777,18 +1051,23 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
                                            _strip_canon(cand.get("_fp")), now_iso,
                                            ttl_seconds=ttl_seconds)
     except Exception as e:
+        _restore_superseded()
         return {"ok": False, "status": "blocked", "verdict": "error",
                 "message": "reserve failed"}
     if not res.get("ok"):
+        _restore_superseded()
         return res
 
     res_id = res.get("reservation", {}).get("reservation_id") or res.get("reservation", {}).get("id")
     lease_ver = res.get("reservation", {}).get("lease_version")
 
-    return {"ok": True,
+    _out = {"ok": True,
             "reservation_id": res_id,
             "lease_version": lease_ver,
             "candidate": cand}
+    if _superseded_ids:
+        _out["superseded"] = _superseded_ids
+    return _out
 
 
 def commit_after_generation(state, reservation_id, lease_version, asset_sha,

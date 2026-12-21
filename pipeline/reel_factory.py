@@ -1236,47 +1236,288 @@ def _text(d, xy, s, size, fill, font_path=SANS_R, anchor=None):
            anchor=anchor)
 
 
-def ramtech_scene(idx, total, concept_demo=False):
+def ramtech_scene(idx, total, concept_demo=False, seed=""):
     """Motion-graphics shop + phone website scene (painting BAN hai).
     Har line par alag element highlight hota hai. concept_demo=True
     par screen par saaf "CONCEPT DEMO" label lagta hai — asal
-    screenshot ka jhootha daava kabhi nahi."""
+    screenshot ka jhootha daava kabhi nahi.
+
+    Run #60: seed diya ho toh palette/layout/deco seed se badalta
+    hai — pehle har RamTech concept-demo reel ka scene ek jaisa
+    tha, isliye doosre job ke per-line fingerprint se media
+    novelty par pakka takraav hota tha. Khaali seed = purana
+    legacy scene jyon ka tyon (byte-identical)."""
     from PIL import Image, ImageDraw
-    img = _gradient((6, 18, 44), (10, 44, 84))
-    d = ImageDraw.Draw(img, "RGBA")
-    for gx in range(60, W, 90):                    # grid dots
-        for gy in range(60, H, 90):
-            d.ellipse([gx, gy, gx + 5, gy + 5], fill=(120, 180, 255, 46))
-    d.ellipse([-260, 240, 340, 840], fill=(0, 190, 220, 42))     # glows
-    d.ellipse([780, 820, 1260, 1300], fill=(255, 150, 40, 22))
-    # dukaan awning (left)
-    for i in range(6):
-        c = (235, 84, 60) if i % 2 == 0 else (250, 240, 225)
-        d.polygon([(70 + i * 52, 470), (122 + i * 52, 470),
-                   (112 + i * 52, 545), (80 + i * 52, 545)], fill=c)
-    _rr(d, [82, 545, 370, 800], 14, fill=(16, 34, 66), outline=(90, 150, 220), width=3)
+    seed_text = str(seed or "").strip()
+    # Legacy defaults — khaali seed par yahi sab chalega.
+    top, bottom = (6, 18, 44), (10, 44, 84)
+    dot_step, dot_off = 90, 60
+    glow1 = (-260, 240, 340, 840, (0, 190, 220, 42))
+    glow2 = (780, 820, 1260, 1300, (255, 150, 40, 22))
+    awning = ((235, 84, 60), (250, 240, 225))
+    shop_fill, shop_dx, shop_dy = (16, 34, 66), 0, 0
+    sign_fill = (255, 176, 32)
+    sign_text_c = (30, 20, 0)
+    px, py, pw, ph = 470, 380, 470, 820
+    phone_tint = (246, 249, 252)
+    header_fill = (0, 150, 160)
+    order_fill = (255, 122, 26)
     jar_cols = [(255, 170, 60), (90, 200, 160), (240, 110, 130),
                 (110, 150, 255), (255, 220, 90), (170, 120, 255)]
-    for row, sy in enumerate(range(610, 800, 62)):  # shelf + samaan
-        d.line([(98, sy), (354, sy)], fill=(120, 165, 220), width=6)
+    tiles = [(255, 170, 60), (90, 200, 160), (240, 110, 130),
+             (110, 150, 255)]
+    tile_shape = "ellipse"
+    price_base, price_step = 199, 150
+    cards_x, cards_y, card_w = 70, 830, 375
+    card_fill = (13, 32, 64, 235)
+    card_text_c = (255, 255, 255)
+    card_sub_c = (180, 205, 240)
+    card_outline_c = (70, 110, 165)
+    accents = [(0, 190, 220), (255, 176, 32), (80, 220, 140)]
+    label_box, label_fill = (60, 250, 470, 330), (255, 176, 32, 240)
+    label_text_c = (24, 18, 8)
+    deco = []
+    if seed_text:
+        import random
+        rng = random.Random(hashlib.sha256(
+            seed_text.encode("utf-8")).hexdigest())
+        # Palette: luminance bhi alag, sirf hue nahi — warna
+        # dhash (grayscale) par scene wahi ka wahi dikhta tha.
+        (top, bottom, header_fill, sign_fill, label_rgb,
+         order_fill, awning, card_rgb) = rng.choice([
+            ((6, 18, 44), (10, 44, 84), (0, 150, 160),
+             (255, 176, 32), (255, 176, 32), (255, 122, 26),
+             ((235, 84, 60), (250, 240, 225)), (13, 32, 64)),
+            ((48, 8, 36), (110, 26, 64), (190, 40, 90),
+             (255, 214, 90), (120, 230, 200), (40, 170, 90),
+             ((255, 190, 60), (90, 30, 80)), (58, 16, 48)),
+            ((4, 42, 36), (12, 104, 78), (230, 120, 30),
+             (140, 240, 190), (255, 200, 70), (210, 50, 60),
+             ((30, 160, 120), (250, 245, 220)), (8, 52, 44)),
+            ((40, 30, 6), (116, 88, 20), (30, 110, 190),
+             (255, 240, 200), (255, 150, 80), (30, 150, 110),
+             ((200, 90, 30), (255, 235, 190)), (62, 48, 14)),
+            ((26, 10, 58), (76, 36, 128), (180, 110, 10),
+             (170, 220, 255), (255, 120, 170), (40, 190, 190),
+             ((140, 80, 230), (245, 240, 255)), (38, 20, 74)),
+            ((12, 36, 70), (84, 140, 190), (200, 60, 50),
+             (255, 220, 120), (160, 255, 190), (240, 140, 30),
+             ((40, 120, 210), (255, 255, 255)), (20, 52, 92)),
+            ((54, 54, 60), (122, 122, 130), (20, 160, 150),
+             (255, 190, 60), (255, 220, 90), (220, 70, 50),
+             ((90, 90, 100), (240, 240, 240)), (66, 66, 74)),
+            ((70, 22, 8), (150, 66, 26), (40, 140, 80),
+             (255, 230, 170), (140, 220, 255), (190, 40, 90),
+             ((240, 150, 60), (120, 50, 20)), (84, 36, 18)),
+        ])
+        label_fill = label_rgb + (240,)
+        card_fill = card_rgb + (235,)
+        shop_fill = card_rgb
+        dot_step = rng.choice([70, 90, 110])
+        dot_off = rng.choice([30, 60])
+        glow1 = rng.choice([
+            (-260, 240, 340, 840, (0, 190, 220, 42)),
+            (-320, 60, 280, 660, (255, 220, 120, 52)),
+            (-180, 520, 420, 1120, (150, 255, 190, 44)),
+            (-300, 900, 300, 1500, (255, 150, 200, 46))])
+        glow2 = rng.choice([
+            (780, 820, 1260, 1300, (255, 150, 40, 22)),
+            (720, 120, 1220, 620, (140, 220, 255, 40)),
+            (820, 1150, 1320, 1650, (255, 240, 160, 36)),
+            (640, 620, 1140, 1120, (190, 170, 255, 38))])
+        # Bade deco band/gole: seed ki pehchan background mein
+        # saaf dikhe, par text ke neeche hi rahe (pehle bante hain).
+        band_y = rng.choice([320, 680, 1040, 1400])
+        deco.append(("band", band_y, header_fill + (46,)))
+        for _ in range(3):
+            cx = rng.choice([80, 300, 540, 780, 980])
+            cy = rng.choice([180, 520, 900, 1280, 1620])
+            r = rng.choice([90, 140, 190])
+            deco.append(("ring", (cx - r, cy - r, cx + r, cy + r),
+                         sign_fill + (70,)))
+        shop_dx = rng.choice([-30, -10, 15, 40, 65])
+        shop_dy = rng.choice([-70, -35, 0, 45, 90])
+        px = rng.choice([440, 475, 510, 540])
+        py = rng.choice([300, 350, 400, 455])
+        pw = rng.choice([455, 485, 515])
+        ph = rng.choice([820, 860, 900])
+        phone_tint = rng.choice([(246, 249, 252), (252, 246, 232),
+                                 (235, 244, 252), (238, 250, 240),
+                                 (30, 34, 48), (52, 36, 64)])
+        # Element theme flip (run #60): kuch seed par card/
+        # dukaan/label/sign light-dark ulta — bade hisse ki
+        # luminance badalti hai, text rang saath badalta hai
+        # taaki padhna saaf rahe.
+        if rng.random() < 0.35:
+            card_fill = (242, 240, 234, 242)
+            card_text_c = (24, 28, 40)
+            card_sub_c = (70, 80, 100)
+            card_outline_c = (170, 175, 185)
+        if rng.random() < 0.30:
+            shop_fill = (238, 232, 220)
+        if rng.random() < 0.30:
+            label_fill = (24, 26, 38, 245)
+            label_text_c = (255, 220, 120)
+        if rng.random() < 0.30:
+            sign_fill = (30, 34, 52)
+            sign_text_c = (255, 214, 110)
+        jar_cols = rng.sample(jar_cols, len(jar_cols))
+        tiles = rng.sample(tiles, len(tiles))
+        tile_shape = rng.choice(["ellipse", "rect", "triangle"])
+        price_base = rng.choice([149, 199, 249, 299])
+        price_step = rng.choice([100, 150, 200])
+        cards_x = rng.choice([45, 70, 95])
+        cards_y = rng.choice([760, 820, 880, 940])
+        card_w = rng.choice([360, 375, 390])
+        accents = rng.sample(
+            [(0, 190, 220), (255, 176, 32), (80, 220, 140),
+             (255, 120, 170), (170, 140, 255)], 3)
+        label_x = rng.choice([45, 60, 80])
+        label_y = rng.choice([235, 250, 265])
+        label_box = (label_x, label_y, label_x + 410, label_y + 80)
+        if px + pw > 985:      # phone frame se bahar na jaye
+            px = 985 - pw
+        if cards_x + card_w > px - 15:  # card phone na dhaanke
+            cards_x = max(30, px - 15 - card_w)
+    img = _gradient(top, bottom)
+    d = ImageDraw.Draw(img, "RGBA")
+    if seed_text:
+        # Macro background split (run #60): horizon + side band
+        # ki jagah/shade seed se — dhash ke bade hisse badalte
+        # hain, sirf chhoti sajawat se distance nahi badhta tha.
+        import random as _random
+        hrng = _random.Random(hashlib.sha256(
+            ("split|" + seed_text).encode("utf-8")).hexdigest())
+        horizon = hrng.choice([520, 820, 1120, 1420])
+        ground = hrng.choice([(16, 60, 44), (74, 44, 22),
+                              (30, 34, 86), (92, 30, 54),
+                              (120, 96, 40), (20, 80, 96)])
+        d.rectangle([0, horizon, W, H], fill=ground + (185,))
+        band_w = hrng.choice([0, 180, 300, 430])
+        if band_w:
+            band_c = hrng.choice([(255, 226, 160), (160, 220, 255),
+                                  (255, 180, 200), (190, 255, 210)])
+            if hrng.random() < 0.5:
+                d.rectangle([0, 0, band_w, H], fill=band_c + (92,))
+            else:
+                d.rectangle([W - band_w, 0, W, H],
+                            fill=band_c + (92,))
+    for gx in range(dot_off, W, dot_step):        # grid dots
+        for gy in range(dot_off, H, dot_step):
+            d.ellipse([gx, gy, gx + 5, gy + 5], fill=(120, 180, 255, 46))
+    d.ellipse(list(glow1[:4]), fill=glow1[4])     # glows
+    d.ellipse(list(glow2[:4]), fill=glow2[4])
+    for kind_deco, shape, col in deco:
+        if kind_deco == "band":
+            d.polygon([(0, shape), (W, shape - 260),
+                       (W, shape - 60), (0, shape + 200)], fill=col)
+        else:
+            d.ellipse(list(shape), outline=col, width=10)
+    if seed_text:
+        # Seed-unique background (run #60): sirf palette badalne
+        # se dhash distance nahi badhta tha (macro layout ek
+        # jaisa), isliye chaand/baadal, latki light, confetti
+        # aur neeche skyline har seed par alag banti hai. Sab
+        # shop/phone/card ke PEECHE hai — text saaf rahega.
+        import math as _math
+        import random as _random
+        prng = _random.Random(hashlib.sha256(
+            ("bg|" + seed_text).encode("utf-8")).hexdigest())
+        moon_x = prng.choice([140, 320, 540, 760, 940])
+        moon_y = prng.choice([100, 150, 200])
+        moon_r = prng.choice([55, 80, 110])
+        moon_c = prng.choice([(255, 226, 140), (240, 244, 255),
+                              (255, 190, 150), (190, 240, 220)])
+        d.ellipse([moon_x - moon_r, moon_y - moon_r,
+                   moon_x + moon_r, moon_y + moon_r],
+                  fill=moon_c + (215,))
+        for _ in range(4):                    # baadal
+            cx = prng.randint(60, W - 60)
+            cy = prng.choice([80, 140, 210, 300])
+            cs = prng.choice([0.7, 1.0, 1.3])
+            cloud_c = prng.choice([(255, 255, 255), (200, 215, 240),
+                                   (90, 100, 140)])
+            for dx, dy, r in [(-70, 8, 46), (0, -16, 62),
+                              (72, 10, 48), (0, 18, 56)]:
+                d.ellipse([cx + (dx - r) * cs, cy + (dy - r * 0.62) * cs,
+                           cx + (dx + r) * cs, cy + (dy + r * 0.62) * cs],
+                          fill=cloud_c + (95,))
+        for row in range(2):                  # latki light
+            base_y = prng.choice([300, 380, 460]) + row * 90
+            phase = prng.uniform(0, 6.28)
+            sag = prng.choice([36, 54, 72])
+            for lx in range(30, W, 54):
+                ly = base_y + sag * abs(_math.sin(lx / 270.0 + phase))
+                lc = prng.choice(accents + [(255, 226, 140)])
+                d.ellipse([lx - 9, ly - 9, lx + 9, ly + 9],
+                          fill=lc + (200,))
+        for _ in range(26):                   # confetti
+            cx = prng.randint(20, W - 20)
+            cy = prng.randint(40, H - 40)
+            r = prng.choice([30, 48, 68, 90])
+            cc = prng.choice([(255, 220, 140), (140, 220, 255),
+                              (255, 150, 190), (170, 255, 200),
+                              (255, 255, 255)])
+            shape_kind = prng.choice(["circle", "rect", "triangle"])
+            if shape_kind == "circle":
+                d.ellipse([cx - r, cy - r, cx + r, cy + r],
+                          fill=cc + (130,))
+            elif shape_kind == "rect":
+                d.rectangle([cx - r, cy - r // 2, cx + r, cy + r // 2],
+                            fill=cc + (130,))
+            else:
+                d.polygon([(cx, cy - r), (cx - r, cy + r),
+                           (cx + r, cy + r)], fill=cc + (130,))
+        bx = 0                                # skyline (neeche)
+        while bx < W:
+            bw = prng.choice([90, 130, 170, 210])
+            btop = prng.choice([1380, 1460, 1540, 1620])
+            bshade = prng.choice([(18, 26, 52), (34, 44, 78),
+                                  (52, 40, 74), (24, 54, 60),
+                                  (70, 52, 40)])
+            d.rectangle([bx, btop, bx + bw, H], fill=bshade + (225,))
+            for wy in range(btop + 34, H - 30, 46):
+                for wx in range(bx + 16, bx + bw - 18, 34):
+                    if prng.random() < 0.45:
+                        d.rectangle([wx, wy, wx + 13, wy + 18],
+                                    fill=(255, 214, 120, 190))
+            bx += bw + prng.choice([4, 10, 18])
+    # dukaan awning (left)
+    for i in range(6):
+        c = awning[0] if i % 2 == 0 else awning[1]
+        d.polygon([(70 + shop_dx + i * 52, 470 + shop_dy),
+                   (122 + shop_dx + i * 52, 470 + shop_dy),
+                   (112 + shop_dx + i * 52, 545 + shop_dy),
+                   (80 + shop_dx + i * 52, 545 + shop_dy)], fill=c)
+    _rr(d, [82 + shop_dx, 545 + shop_dy, 370 + shop_dx, 800 + shop_dy],
+        14, fill=shop_fill, outline=(90, 150, 220), width=3)
+    for row, sy in enumerate(range(610 + shop_dy, 800 + shop_dy, 62)):
+        d.line([(98 + shop_dx, sy), (354 + shop_dx, sy)],
+               fill=(120, 165, 220), width=6)     # shelf + samaan
         for j in range(5):
-            jx = 108 + j * 50
+            jx = 108 + shop_dx + j * 50
             _rr(d, [jx, sy - 42, jx + 36, sy - 4], 7,
                 fill=jar_cols[(row * 5 + j) % len(jar_cols)])
-            d.rectangle([jx + 8, sy - 50, jx + 28, sy - 42], fill=(240, 240, 240))
-    for bx in range(110, 360, 62):                  # latke bulb
-        d.line([(bx, 545), (bx, 572)], fill=(200, 210, 230), width=3)
-        d.ellipse([bx - 11, 572, bx + 11, 596], fill=(255, 214, 110))
-    _rr(d, [112, 392, 340, 452], 16, fill=(255, 176, 32))
-    _text(d, (226, 422), "DUKAAN", 40, (30, 20, 0), SANS, "mm")
+            d.rectangle([jx + 8, sy - 50, jx + 28, sy - 42],
+                        fill=(240, 240, 240))
+    for bx in range(110 + shop_dx, 360 + shop_dx, 62):  # latke bulb
+        d.line([(bx, 545 + shop_dy), (bx, 572 + shop_dy)],
+               fill=(200, 210, 230), width=3)
+        d.ellipse([bx - 11, 572 + shop_dy, bx + 11, 596 + shop_dy],
+                  fill=(255, 214, 110))
+    _rr(d, [112 + shop_dx, 392 + shop_dy, 340 + shop_dx, 452 + shop_dy],
+        16, fill=sign_fill)
+    _text(d, (226 + shop_dx, 422 + shop_dy), "DUKAAN", 40,
+          sign_text_c, SANS, "mm")
     # phone mockup (right-centre)
-    px, py, pw, ph = 470, 380, 470, 820
     _rr(d, [px, py, px + pw, py + ph], 54, fill=(12, 14, 22),
         outline=(170, 200, 235), width=5)
-    _rr(d, [px + 22, py + 22, px + pw - 22, py + ph - 22], 40, fill=(246, 249, 252))
+    _rr(d, [px + 22, py + 22, px + pw - 22, py + ph - 22], 40,
+        fill=phone_tint)
     d.ellipse([px + pw // 2 - 11, py + 40, px + pw // 2 + 11, py + 62],
               fill=(30, 36, 50))
-    _rr(d, [px + 22, py + 84, px + pw - 22, py + 196], 0, fill=(0, 150, 160))
+    _rr(d, [px + 22, py + 84, px + pw - 22, py + 196], 0,
+        fill=header_fill)
     _text(d, (px + 52, py + 112), "Aapki Dukaan", 44, (255, 255, 255), SANS)
     _text(d, (px + 52, py + 162), "Online order chalu", 29, (210, 245, 245))
     # search bar (line 2 par highlight)
@@ -1290,17 +1531,26 @@ def ramtech_scene(idx, total, concept_demo=False):
     _text(d, (sb[0] + 92, sb[1] + 35), "dukaan near me", 31, (70, 80, 100),
           SANS_R, "lm")
     # product cards
-    tiles = [(255, 170, 60), (90, 200, 160), (240, 110, 130), (110, 150, 255)]
     for i, c in enumerate(tiles):
         cx = px + 48 + (i % 2) * 196; cy = py + 318 + (i // 2) * 196
         _rr(d, [cx, cy, cx + 178, cy + 178], 20, fill=(255, 255, 255),
             outline=(215, 224, 238), width=3)
         _rr(d, [cx + 16, cy + 14, cx + 162, cy + 96], 14, fill=c)
-        d.ellipse([cx + 58, cy + 26, cx + 120, cy + 88], fill=(255, 255, 255, 190))
-        _rr(d, [cx + 16, cy + 108, cx + 120, cy + 126], 8, fill=(190, 200, 215))
-        _text(d, (cx + 16, cy + 140), f"Rs {199 + i * 150}", 29, (20, 120, 90), SANS)
+        if tile_shape == "rect":
+            _rr(d, [cx + 58, cy + 26, cx + 120, cy + 88], 10,
+                fill=(255, 255, 255, 190))
+        elif tile_shape == "triangle":
+            d.polygon([(cx + 89, cy + 24), (cx + 56, cy + 88),
+                       (cx + 122, cy + 88)], fill=(255, 255, 255, 190))
+        else:
+            d.ellipse([cx + 58, cy + 26, cx + 120, cy + 88],
+                      fill=(255, 255, 255, 190))
+        _rr(d, [cx + 16, cy + 108, cx + 120, cy + 126], 8,
+            fill=(190, 200, 215))
+        _text(d, (cx + 16, cy + 140),
+              f"Rs {price_base + i * price_step}", 29, (20, 120, 90), SANS)
     _rr(d, [px + 48, py + ph - 118, px + pw - 48, py + ph - 44], 36,
-        fill=(255, 122, 26))
+        fill=order_fill)
     _text(d, (px + pw // 2, py + ph - 81), "Order karein", 38,
           (255, 255, 255), SANS, "mm")
     if idx == 0:                                   # website nahi — grey + X
@@ -1315,25 +1565,29 @@ def ramtech_scene(idx, total, concept_demo=False):
         _text(d, (px + pw // 2, py + 560), "Website nahi", 44,
               (255, 255, 255), SANS, "mm")
     # floating cards (left, line-wise highlight)
-    cards = [("Google par", "milega", (0, 190, 220)),
-             ("Live demo", "dekho", (255, 176, 32)),
-             ("Order seedha", "phone par", (80, 220, 140))]
+    cards = [("Google par", "milega", accents[0]),
+             ("Live demo", "dekho", accents[1]),
+             ("Order seedha", "phone par", accents[2])]
     for i, (a, b, c) in enumerate(cards):
-        cy = 830 + i * 138
+        cy = cards_y + i * 138
         hot = (idx == i + 1) or idx == total - 1
-        _rr(d, [70, cy, 445, cy + 122], 24, fill=(13, 32, 64, 235),
-            outline=c if hot else (70, 110, 165), width=6 if hot else 3)
-        d.ellipse([96, cy + 28, 162, cy + 94], fill=c)
+        _rr(d, [cards_x, cy, cards_x + card_w, cy + 122], 24,
+            fill=card_fill,
+            outline=c if hot else card_outline_c, width=6 if hot else 3)
+        d.ellipse([cards_x + 26, cy + 28, cards_x + 92, cy + 94], fill=c)
         if hot:  # check mark, glyph par bharosa nahi
-            d.line([(112, cy + 62), (126, cy + 78), (150, cy + 44)],
-                   fill=(10, 24, 44), width=9)
+            d.line([(cards_x + 42, cy + 62), (cards_x + 56, cy + 78),
+                    (cards_x + 80, cy + 44)], fill=(10, 24, 44), width=9)
         else:
-            d.ellipse([122, cy + 54, 136, cy + 68], fill=(10, 24, 44))
-        _text(d, (188, cy + 28), a, 36, (255, 255, 255), SANS)
-        _text(d, (188, cy + 74), b, 32, (180, 205, 240))
+            d.ellipse([cards_x + 52, cy + 54, cards_x + 66, cy + 68],
+                      fill=(10, 24, 44))
+        _text(d, (cards_x + 118, cy + 28), a, 36, card_text_c, SANS)
+        _text(d, (cards_x + 118, cy + 74), b, 32, card_sub_c)
     if concept_demo:
-        _rr(d, [60, 250, 470, 330], 20, fill=(255, 176, 32, 240))
-        _text(d, (265, 290), "CONCEPT DEMO", 42, (24, 18, 8), SANS, "mm")
+        _rr(d, list(label_box), 20, fill=label_fill)
+        _text(d, ((label_box[0] + label_box[2]) // 2,
+                  (label_box[1] + label_box[3]) // 2),
+              "CONCEPT DEMO", 42, label_text_c, SANS, "mm")
     return _scrim(img)
 
 
@@ -2420,7 +2674,19 @@ def backgrounds(job, n_lines, out_dir, lines=None):
         # bhi do taaki aage ke gate mein sach dikhe.
         job["visual_source"] = "concept_demo"
         job["concept_label"] = "concept demo"
-        return [ramtech_scene(i, n_lines, concept_demo=True)
+        # Run #60: scene seed job-id + novelty_variation + topic
+        # se — naya job/topic ya regen variation par scene alag,
+        # wahi job retry par wahi scene. Teeno khaali hon toh
+        # khaali seed = legacy scene.
+        _seed_id = str(job.get("id") or "").strip()
+        _seed_topic = str(job.get("topic") or "").strip()
+        _scene_seed = ("|".join([_seed_id,
+                                 str(job.get("novelty_variation")
+                                     or 0),
+                                 _seed_topic])
+                       if (_seed_id or _seed_topic) else "")
+        return [ramtech_scene(i, n_lines, concept_demo=True,
+                              seed=_scene_seed)
                 for i in range(n_lines)], \
             "concept demo label motion-graphics (asal screenshot nahi)"
 
@@ -3764,6 +4030,17 @@ def _vision_http_wajah(route, exc):
     return f"{route} network fail: {type(exc).__name__}"
 
 
+def _parse_fail_wajah(route, content):
+    """Har route ki parse wajah ek jaisi (run #60): khaali jawab
+    par '(khaali jawab)' pakka — pehle cloudflare/openrouter ki
+    wajah mein content tha hi nahi aur baaki mein khaali par
+    sirf 'fail: ' reh jata tha, jad dikhti hi nahi thi."""
+    if not isinstance(content, str) or not content.strip():
+        return f"{route} verdict parse/validate fail: (khaali jawab)"
+    return (f"{route} verdict parse/validate fail: "
+            + _scrub_secrets(content)[:200])
+
+
 def _vision_call(req, opener, timeout=60):
     if opener is not None:
         raw = opener(req, timeout)
@@ -3809,7 +4086,31 @@ def _gemini_review_one(img_b64, line, kind, env, opener, model=None):
             data=_body(with_optional),
             headers={"Content-Type": "application/json",
                      "x-goog-api-key": key.strip()})
+    def _extract(data):
+        """(text, promptFeedback, finishReason) — candidates hi
+        na hon (promptFeedback block) toh khaali text, KeyError
+        nahi (run #60: 'gemini network fail: KeyError' jad chhupa
+        raha tha)."""
+        if not isinstance(data, dict):
+            return "", None, None
+        pf = data.get("promptFeedback")
+        cands = data.get("candidates")
+        if not isinstance(cands, list) or not cands \
+                or not isinstance(cands[0], dict):
+            return "", pf, None
+        cand = cands[0]
+        content = cand.get("content")
+        parts = content.get("parts") if isinstance(content, dict) else None
+        text = ""
+        if isinstance(parts, list):
+            text = "\n".join(
+                p["text"] for p in parts
+                if isinstance(p, dict) and not p.get("thought")
+                and isinstance(p.get("text"), str))
+        return text, pf, cand.get("finishReason")
+
     try:
+        _plain = False
         try:
             data = _vision_call(_req(True), opener)
         except Exception as e:
@@ -3818,21 +4119,31 @@ def _gemini_review_one(img_b64, line, kind, env, opener, model=None):
             # se, warna route bina wajah mare. Sirf 400 par.
             if getattr(e, "code", None) != 400:
                 raise
+            _plain = True
             data = _vision_call(_req(False), opener)
-        _cand = data["candidates"][0]
-        _fr = _cand.get("finishReason")
+        text, _pf, _fr = _extract(data)
         if _fr not in (None, "STOP"):
             return None, f"gemini finishReason={_fr}"
-        parts = _cand["content"]["parts"]
-        text = "\n".join(p["text"] for p in parts
-                         if isinstance(p, dict) and not p.get("thought")
-                         and isinstance(p.get("text"), str))
+        if not text.strip() and not _plain:
+            # Run #60 FrameWala: gemini khaali jawab de raha tha
+            # (optional config par empty parts) aur chain aage
+            # badhe bina review missing ho gaya. Ek plain-body
+            # retry — wahi route, wahi cap slot.
+            data = _vision_call(_req(False), opener)
+            text, _pf, _fr = _extract(data)
+            if _fr not in (None, "STOP"):
+                return None, f"gemini finishReason={_fr}"
+        if not text.strip():
+            wajah = "gemini khaali jawab (empty response)"
+            if _pf:
+                wajah += (" promptFeedback="
+                          + _scrub_secrets(str(_pf))[:160])
+            return None, wajah
     except Exception as e:
         return None, _vision_http_wajah("gemini", e)
     verdict = _parse_vision_verdict(text)
     if verdict is None:
-        return None, ("gemini verdict parse/validate fail: "
-                      + _scrub_secrets(text)[:200])
+        return None, _parse_fail_wajah("gemini", text)
     return verdict, ""
 
 
@@ -3896,8 +4207,7 @@ def _nvidia_review_one(img_b64, line, kind, env, opener, model=None):
         return None, _vision_http_wajah("nvidia", e)
     verdict = _parse_vision_verdict(content)
     if verdict is None:
-        return None, ("nvidia verdict parse/validate fail: "
-                      + _scrub_secrets(content if isinstance(content,str) else "")[:200])
+        return None, _parse_fail_wajah("nvidia", content)
     return verdict, ""
 
 
@@ -3976,7 +4286,7 @@ def _cloudflare_vision_review_one(img_b64, line, kind, env, opener,
         return None, _vision_http_wajah("cloudflare-vision", exc)
     verdict = _parse_vision_verdict(content)
     if verdict is None:
-        return None, "cloudflare-vision verdict parse/validate fail"
+        return None, _parse_fail_wajah("cloudflare-vision", content)
     return verdict, ""
 
 
@@ -4048,10 +4358,7 @@ def _zhipu_review_one(img_b64, line, kind, env, opener, model=None):
         return None, _vision_http_wajah("zhipu-vision", e)
     verdict = _parse_vision_verdict(content)
     if verdict is None:
-        return None, ("zhipu-vision verdict parse/validate fail: "
-                      + _scrub_secrets(
-                          content if isinstance(content, str)
-                          else "")[:200])
+        return None, _parse_fail_wajah("zhipu-vision", content)
     return verdict, ""
 
 
@@ -4098,21 +4405,24 @@ def _openrouter_review_one(img_b64, line, kind, env, opener,
         return None, _vision_http_wajah("openrouter", e)
     verdict = _parse_vision_verdict(content)
     if verdict is None:
-        return None, "openrouter verdict parse/validate fail"
+        return None, _parse_fail_wajah("openrouter", content)
     return verdict, ""
 
 
 def _vision_review_one_detailed(img, line, kind, env, opener,
-                                dead_routes=None):
+                                dead_routes=None,
+                                hard_dead_routes=None):
     """Global lock ke saath asal review — ek samay par ek hi
     (Zhipu concurrency 1, quota suraksha)."""
     with _VISUAL_REVIEW_LOCK:
         return _vision_review_one_detailed_inner(
-            img, line, kind, env, opener, dead_routes=dead_routes)
+            img, line, kind, env, opener, dead_routes=dead_routes,
+            hard_dead_routes=hard_dead_routes)
 
 
 def _vision_review_one_detailed_inner(img, line, kind, env, opener,
-                                      dead_routes=None):
+                                      dead_routes=None,
+                                      hard_dead_routes=None):
     """Ek image: Gemini pehle, fail par NVIDIA. (review|None, wajah).
     Negative verdict bhi review bankar wapas aata hai taaki gate
     asal wajah bole; sirf route/parse fail par None + wajah."""
@@ -4138,7 +4448,7 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
             return default
     _max_negative = _cap("VISION_MAX_NEGATIVE_OPINIONS", 2, 4)
     _max_calls = _cap("VISION_MAX_ROUTE_CALLS", 4, 8)
-    _negatives = 0
+    _negative_providers = set()
     _calls = 0
     # Route chain (nightly #39: dono pehle route fail = chaaron
     # line missing, poora gaana blocked). Ab paanch route: Gemini
@@ -4153,6 +4463,10 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
     _route_chain = (
         ("gemini", _gemini_review_one, _gemini_models[0]),
         ("zhipu-vision", _zhipu_review_one, None),
+        # Run #60: gemini-lite chain mein tha hi nahi (sirf
+        # preflight/active list mein tha) — gemini khaali de toh
+        # dusra gemini quota pool kabhi milta hi nahi tha.
+        ("gemini-lite", _gemini_review_one, _gemini_models[1]),
         ("nvidia", _nvidia_review_one, _nvidia_models[0]),
         ("nvidia-glm", _nvidia_review_one, _nvidia_models[1]),
         ("nvidia-nemotron", _nvidia_review_one, _nvidia_models[2]),
@@ -4171,6 +4485,11 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
                 wajahs.append(
                     f"cloudflare-vision quota cap {_cf_count}/{_cf_cap} — skipped")
                 continue
+        if hard_dead_routes is not None and route in hard_dead_routes:
+            # Hard-dead attempton mein yaad (job _visual_dead_routes):
+            # cap slot khaye bina skip, rescue route ko mauka mile.
+            wajahs.append(f"{route} hard-dead (pichhle attempt) — skip")
+            continue
         if dead_routes is not None and route in dead_routes:
             wajahs.append(f"{route} pehle hi fail (quota/auth) — skip")
             continue
@@ -4185,8 +4504,10 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
         _calls += 1
         if route == "cloudflare-vision":
             _cf_count = increment_cloudflare_vision_count(env=env)
+        _t0 = time.monotonic()
         verdict, wajah = fn(img_b64, line, kind, env, opener,
                             model=_model)
+        _elapsed = time.monotonic() - _t0
         if verdict is not None:
             review = {"image_sha256": review_key, "route": route,
                       **verdict}
@@ -4205,10 +4526,15 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
                 return review, ""
             if first_negative is None:
                 first_negative = review
-            _negatives += 1
+            # Dusri raay dusre provider se hi matlab rakhti hai:
+            # gemini ke baad gemini-lite wahi provider hai (run
+            # #60 chain), uski negative raay cap nahi khayegi —
+            # warna zhipu key na ho toh nvidia ki asal dusri
+            # raay kabhi milti hi nahi.
+            _negative_providers.add(route.split("-")[0])
             wajahs.append(f"{route} negative verdict: "
                           + str(verdict.get("reason") or "")[:120])
-            if _negatives >= _max_negative:
+            if len(_negative_providers) >= _max_negative:
                 _baaki = [r for r, _f, _m
                           in _route_chain[_ridx + 1:]
                           if r in _active_routes]
@@ -4222,47 +4548,58 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
         # Wajah mein route ka naam pakka: gemini-lite/llama ki
         # wajah bhi 'gemini/nvidia HTTP' bolti thi, kaun sa
         # route mara pehchana nahi jaata tha (nightly #42).
+        _khaali = "khaali jawab" in wajah
+        _parse = "parse" in wajah.lower()
         if "env mein nahi" in wajah:
             # 4th trial A4: bina-key wala skip asal HTTP call nahi
             # hai — cap kha jaye toh rescue route kabhi nahi milta.
             _calls -= 1
+        elif (_parse or _khaali) and _elapsed < 15:
+            # Run #60: fast (<15s) parse/khaali fail ne cap kha
+            # liya aur rescue route (openrouter/cloudflare) tak
+            # pahunch hi nahi hui. Route dead-mark hoga (neeche),
+            # isliye refund se loop nahi banta — agla route milega.
+            _calls -= 1
         if not wajah.startswith(route):
             wajah = f"{route}: {wajah}"
         wajahs.append(wajah)
-        # Sirf auth/quota/not-found par route dead; 5xx/timeout
-        # transient hai, agli line par mauka milega. 429 provider
-        # level hai — wahi key wala dusra route bhi marega.
-        if dead_routes is not None:
-            if any(f"HTTP {c}" in wajah for c in (401, 403)):
-                if route.startswith("gemini"):
-                    dead_routes.update(("gemini", "gemini-lite"))
-                elif route.startswith("nvidia"):
-                    dead_routes.update(
-                        ("nvidia", "nvidia-glm", "nvidia-nemotron"))
-                elif route.startswith("zhipu"):
-                    # Auth fail = key hi galat; baaki lineon par
-                    # bekaar retry kabhi nahi (concurrency 1 bhi).
-                    dead_routes.add(route)
-            elif any(f"HTTP {c}" in wajah for c in (404, 410)):
-                dead_routes.add(route)
-            elif "HTTP 429" in wajah:
-                dead_routes.add(route)
-                if route.startswith("nvidia"):
-                    dead_routes.update(
-                        ("nvidia", "nvidia-glm", "nvidia-nemotron"))
-                elif route.startswith("gemini"):
-                    dead_routes.update(("gemini", "gemini-lite"))
-            elif "env mein nahi" in wajah:
-                dead_routes.add(route)
-            elif any(f"HTTP {c}" in wajah
-                     for c in (500, 502, 503, 504)) \
-                    or "network fail" in wajah \
-                    or "parse" in wajah.lower():
-                # Teesri trial: timeout/5xx/parse par route dead
-                # nahi hota tha, cap 4 pehle 4 route kha jata tha
-                # aur rescue (OpenRouter/CF) kabhi milta hi nahi
-                # tha -- bilkul wahi din jab rescue chahiye.
-                # Is job ke liye cooldown, agli line rescue degi.
+        # Hard-dead (auth/quota/not-found/env/khaali) attempton
+        # mein yaad rahega; transient 5xx/network/parse sirf is
+        # produce call ka cooldown hai — agle attempt par phir
+        # mauka (run #60: 5xx wala route har regen mein mara
+        # maan liya jata tha, zinda route bhi band).
+        def _mark_hard(*routes):
+            if dead_routes is not None:
+                dead_routes.update(routes)
+            if hard_dead_routes is not None:
+                hard_dead_routes.update(routes)
+        if any(f"HTTP {c}" in wajah for c in (401, 403, 429)):
+            # 429 provider level hai — wahi key wala dusra route
+            # bhi marega.
+            if route.startswith("gemini"):
+                _mark_hard("gemini", "gemini-lite")
+            elif route.startswith("nvidia"):
+                _mark_hard("nvidia", "nvidia-glm", "nvidia-nemotron")
+            else:
+                _mark_hard(route)
+        elif any(f"HTTP {c}" in wajah for c in (404, 410)):
+            _mark_hard(route)
+        elif "env mein nahi" in wajah:
+            _mark_hard(route)
+        elif _khaali:
+            # Khaali jawab dene wala route is job ke liye mara —
+            # har attempt/line par wahi khaali ghumana quota aur
+            # samay dono barbaad hai.
+            _mark_hard(route)
+        elif any(f"HTTP {c}" in wajah
+                 for c in (500, 502, 503, 504)) \
+                or "network fail" in wajah or _parse:
+            # Teesri trial: timeout/5xx/parse par route dead
+            # nahi hota tha, cap 4 pehle 4 route kha jata tha
+            # aur rescue kabhi milta hi nahi tha. Is produce
+            # call ke liye cooldown, hard-dead NAHI — agla
+            # attempt phir try karega.
+            if dead_routes is not None:
                 dead_routes.add(route)
     if first_negative is not None:
         return first_negative, ""
@@ -4277,7 +4614,7 @@ def _vision_review_one(img, line, kind, env, opener):
 
 
 def produce_visual_reviews_detailed(bg_images, lines, kind, env=None,
-                                    opener=None):
+                                    opener=None, hard_dead_routes=None):
     """(reviews|None, wajah) — wajah khaali sirf safalta par.
     All-or-nothing barkarar: ek line ka review na bane toh poora
     set None, par wajah ab saaf hai (kis line, kis route, kyun)."""
@@ -4296,7 +4633,8 @@ def produce_visual_reviews_detailed(bg_images, lines, kind, env=None,
         if not isinstance(line, str) or not line.strip():
             return None, f"line {i}: line khaali hai, review nahi banega"
         review, wajah = _vision_review_one_detailed(
-            img, line, kind, env, opener, dead_routes=dead_routes)
+            img, line, kind, env, opener, dead_routes=dead_routes,
+            hard_dead_routes=hard_dead_routes)
         if review is None:
             return None, f"line {i}: {wajah}"
         reviews.append({"line_id": i, "line": line, **review})
@@ -4371,6 +4709,14 @@ def ensure_visual_reviews(job, bg_images, lines, env=None, opener=None):
                 kept[lid] = {**review, "line": lines[lid]}
     wajahs = []
     dead_routes = set()
+    # Run #60: hard-dead route attempton mein yaad — regen par
+    # wahi mare route (auth/quota/khaali) phir nahi jalenge,
+    # transient 5xx ismein aata hi nahi isliye use phir mauka.
+    _saved_dead = job.get("_visual_dead_routes")
+    hard_dead_routes = ({r for r in _saved_dead
+                         if isinstance(r, str) and r}
+                        if isinstance(_saved_dead, (list, tuple, set))
+                        else set())
     for i, (img, line) in enumerate(zip(bg_images, lines)):
         if i in kept:
             continue
@@ -4378,11 +4724,16 @@ def ensure_visual_reviews(job, bg_images, lines, env=None, opener=None):
             wajahs.append(f"line {i}: line khaali hai")
             continue
         review, wajah = _vision_review_one_detailed(
-            img, line, kind, env_d, opener, dead_routes=dead_routes)
+            img, line, kind, env_d, opener, dead_routes=dead_routes,
+            hard_dead_routes=hard_dead_routes)
         if review is None:
             wajahs.append(f"line {i}: {wajah}")
         else:
             kept[i] = {"line_id": i, "line": line, **review}
+    if hard_dead_routes:
+        job["_visual_dead_routes"] = sorted(hard_dead_routes)
+    else:
+        job.pop("_visual_dead_routes", None)
     if kept:
         job["visual_reviews"] = [kept[i] for i in sorted(kept)]
     else:
@@ -4866,8 +5217,11 @@ def _component_fingerprints(job, bgs, bg_source, voice_parts, bed_wav,
     Wapas (components, error): fingerprint blocked/malformed par
     error non-None (fail-closed, chup pass nahi). Same-job dedupe
     canonical JSON key par — cyclic screenshot self-block nahi.
-    Role: ramtech=screenshot, editing composite=per_line (before/
-    after jhootha role nahi), hero sirf jab bg_source hero kahe aur
+    Role: screenshot sirf asal screenshot par (run #60: concept
+    demo ke bg_source mein "asal screenshot nahi" likha hai, us
+    substring se woh screenshot ban jata tha — concept demo ab
+    per_line hai), editing composite=per_line (before/after
+    jhootha role nahi), hero sirf jab bg_source hero kahe aur
     per-line photo na ho, warna per_line."""
     import media_novelty as _mn
     import audio_novelty as _an
@@ -4889,8 +5243,18 @@ def _component_fingerprints(job, bgs, bg_source, voice_parts, bed_wav,
         return None
 
     kind = job.get("kind")
-    if kind == "ramtech" and isinstance(bg_source, str) \
-            and "screenshot" in bg_source:
+    _bg_src = bg_source.strip().lower() \
+        if isinstance(bg_source, str) else ""
+    _concept_demo = (
+        str(job.get("visual_source") or "").strip().lower()
+        == "concept_demo"
+        or "concept demo" in _bg_src
+        or "screenshot nahi" in _bg_src)
+    _asal_screenshot = (
+        kind == "ramtech" and not _concept_demo
+        and (_bg_src.startswith("asal software screenshot")
+             or _bg_src.startswith("asal screenshot")))
+    if _asal_screenshot:
         img_role = "screenshot"
     elif isinstance(bg_source, str) and "hero-photo" in bg_source \
             and "generated-line-photo" not in bg_source \

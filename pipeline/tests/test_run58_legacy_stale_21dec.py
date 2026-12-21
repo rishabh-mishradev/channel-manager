@@ -74,9 +74,6 @@ for name, job, post in (
     ("package_ready",
      {"id": "snap-song-2026-W51", "generation_status": "blocked",
       "status": "blocked", "package_ready": True}, None),
-    ("preview_only",
-     {"id": "snap-song-2026-W51", "generation_status": "blocked",
-      "status": "blocked", "preview_only": True}, None),
     ("ek copy queued",
      {"id": "snap-song-2026-W51", "generation_status": "blocked",
       "status": "blocked"},
@@ -86,13 +83,25 @@ for name, job, post in (
      {"id": "snap-song-2026-W51", "post_id": "post-gaana",
       "generation_status": "blocked", "status": "blocked"},
      {"id": "post-gaana"}),
-    ("song_outputs media",
-     {"id": "snap-song-2026-W51", "generation_status": "failed",
-      "status": "failed",
-      "song_outputs": {"long": {"file": "gaana.mp4"}}}, None),
 ):
     chk("2 rok barkarar: " + name,
         _gate(_state(job, post)).get("ok") is not True)
+
+# 2b) Run #60 stale v2: preview-only aur partial song_outputs
+#     adhoori koshish hai (kabhi approval nahi gaya) — ab rok
+#     nahi. Poori jaanch test_run60_legacy_stale_21dec.py mein.
+for name, job in (
+    ("preview_only",
+     {"id": "snap-song-2026-W51", "generation_status": "blocked",
+      "status": "blocked", "preview_only": True,
+      "media_url": "https://x/preview.mp4"}),
+    ("partial song_outputs media",
+     {"id": "snap-song-2026-W51", "generation_status": "failed",
+      "status": "failed",
+      "song_outputs": {"long": {"file": "gaana.mp4"}}}),
+):
+    chk("2b v2 stale pass: " + name,
+        _gate(_state(job)).get("ok") is True)
 
 # 3) Near-duplicate doosri jaanch bhi stale entry nahi rokegi;
 #    done entry wahan bhi rokegi.

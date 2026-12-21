@@ -21,6 +21,8 @@ Hardening (15 Dec):
 - Animated images (multi-frame) rejected fail-closed.
 - Legacy solid entries without solid_color are accepted; review if colors cannot be compared.
 - Video solid color captured inside tempdir (fix FileNotFoundError).
+- Run #60: kabhi done/approval/published na hue purane job ki entry
+  stale-skip (novelty_registry kasauti; orphan/import-fail par rok).
 """
 import copy
 import hashlib
@@ -506,6 +508,32 @@ def _shadow(env=None):
     return str(env.get("MEDIA_NOVELTY_SHADOW", "")).strip() == "1"
 
 
+def _stale_entry_skip(state, entry, cache):
+    """Run #60 RamTech: purana job kabhi done/approval/published
+    hi nahi hua (novelty_registry._legacy_entry_stale kasauti),
+    toh uski media entry naye job ko nahi rokegi — exact-sha
+    takraav par bhi nahi, warna adhoori koshish ke per-line/
+    screenshot fingerprint har nayi koshish ko hamesha ke liye
+    band kar dete the. Orphan entry (job/post copy na mile) par
+    kasauti False deti hai — rok barkarar. Import ya kasauti
+    fail ho toh bhi skip nahi (fail-closed, rok barkarar)."""
+    key = (str(entry.get("job_id") or ""),
+           str(entry.get("post_id") or ""))
+    if key in cache:
+        return cache[key]
+    stale = False
+    try:
+        try:
+            from novelty_registry import _legacy_entry_stale
+        except ImportError:
+            from .novelty_registry import _legacy_entry_stale
+        stale = _legacy_entry_stale(state, entry) is True
+    except Exception:
+        stale = False
+    cache[key] = stale
+    return stale
+
+
 def check_media(state, fp, job_id, channel, role):
     """Sirf jaanch, register nahi. Fail-closed har malformed par."""
     if not isinstance(state, dict):
@@ -534,11 +562,14 @@ def check_media(state, fp, job_id, channel, role):
         return _blocked("solid/degenerate media — owner review chahiye",
                         status="WAITING_FOR_MEDIA_REVIEW")
     review = None
+    _stale_cache = {}
     for e in reg:
         if e.get("kind") == "audio":
             continue  # audio entry is gate ka vishay nahi (upar validate hui)
         if e["job_id"] == job_id:
             continue  # same job retry/derivative/thumbnail self-block nahi
+        if _stale_entry_skip(state, e, _stale_cache):
+            continue  # kabhi approval na hui koshish rok nahi (upar)
         if str(e["job_id"]).startswith("test-reel-"):
             # Run #57 test-reel asal short rok raha tha, par publish
             # ho chuki test-reel ki copy pass nahi hogi (audit Hole 1):

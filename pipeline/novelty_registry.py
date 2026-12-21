@@ -290,7 +290,8 @@ def _legacy_match(filled, entry):
 # entry master ko kabhi block nahi karegi (nightly #25: photo entry
 # alag post_id se thi, song commit record gate par legacy signature
 # match blocked). Asal master duplicate scan mein aage pakda jayega.
-_DERIVATIVE_KINDS = {"photo_post", "thumbnail", "image"}
+_DERIVATIVE_KINDS = {"photo_post", "photo-post", "photo",
+                     "thumbnail", "image"}
 _MASTER_KINDS = {"song", "song_reel", "song_master", "reel", "video", "long_video"}
 # Run #51 jad: weekly snap job ka kind "shayari"/"comedy" hota hai
 # (weekly_queue kind_field), editing/ramtech ka "reels" -- ye sab
@@ -329,32 +330,73 @@ def _derivative_legacy_skip(kind, entry, fields):
         return True
     return False
 
-def _legacy_entry_stale(state, entry):
-    """True sirf jab ledger entry ka job dono container mein
-    terminal blocked/failed ho aur media/approval bilkul khaali
-    ho. Kahin bhi done/published/media mile toh rok barkarar
-    (20 Dec novelty audit Hole 2).
+# Run #60 stale v2 pehchan set. Derivative copy master ke liye
+# banti hai — uska done/media master ko rok nahi sakta, par
+# published derivative rok barkarar rakhega.
+_DERIVATIVE_COPY_KINDS = {"photo_post", "photo-post", "photo",
+                          "thumbnail", "image"}
+_SONG_KINDS = {"song", "song_reel", "song_master", "song_video",
+               "gaana", "gaana_video", "song_long", "song_teaser",
+               "long_song"}
+# Koshish wale status: kaam hua, par kabhi done/approval tak
+# nahi pahuncha. WAITING_FOR_* prefix se pehchana jata hai.
+_ATTEMPT_STATUSES = {"blocked", "failed", "qa_failed"}
+_POST_STAGE_STATUSES = {"idea", "script", "making"}
 
-    Run #58 jad: (1) ye skip sirf derivative entry par tha, isliye
-    kind=reel wali purani snap-song entry fresh regen ke baad bhi
-    script takraav par rokti rahi — jo gaana kabhi bana/publish
-    hi nahi, uske lyrics dobara istemal duplicate nahi hai.
-    (2) Asal posts copy par blocked ke baad bhi status="MAKING"
-    rehta hai (supabase_sync.apply_job_result), isliye purani
-    jaanch asal state mein kabhi True hoti hi nahi thi. MAKING
-    sirf tab maaf hai jab generation_status terminal
-    blocked/failed ho aur media/approval/package/preview kahin
-    na ho; READY/APPROVED/published/queued/running/waiting wali
-    ek bhi copy rok barkarar rakhegi."""
-    if not isinstance(state, dict) or not isinstance(entry, dict):
-        return False
-    ids = {str(entry.get(k) or "") for k in ("job_id", "post_id")}
-    ids.discard("")
-    if not ids:
-        return False
-    # Pehchan band karo: entry post_id khaali ho toh bhi job ke
-    # post_id se posts copy milegi — bina terminal status wali
-    # copy stale nahi maani jayegi (nightly #23 duplicate-rok).
+
+def _status_norm(value):
+    """Status string normalize; present-par-non-string None
+    (malformed — fail-closed, stale kabhi nahi)."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        return None
+    return value.strip().lower()
+
+
+def _is_attempt_status(status):
+    return (status in _ATTEMPT_STATUSES
+            or status.startswith("waiting_for_"))
+
+
+def _copy_kind(item):
+    for field in ("generation_kind", "kind", "reel_kind"):
+        kind = str(item.get(field) or "").strip().lower()
+        if kind:
+            return kind
+    return ""
+
+
+def _is_derivative_copy(item):
+    return _copy_kind(item) in _DERIVATIVE_COPY_KINDS
+
+
+def _is_song_copy(item, entry=None):
+    kinds = {str(item.get(field) or "").strip().lower()
+             for field in ("generation_kind", "kind", "reel_kind")}
+    if kinds & _SONG_KINDS:
+        return True
+    if isinstance(entry, dict) and str(
+            entry.get("kind") or "").strip().lower() in _SONG_KINDS:
+        return True
+    if str(item.get("id") or "").startswith("snap-song-"):
+        return True
+    outs = item.get("song_outputs")
+    return isinstance(outs, dict) and bool(outs)
+
+
+def _stale_copies(state, ids):
+    """Identity closure ki saari copy (container, item) jode mein.
+
+    Pehchan band karo: entry post_id khaali ho toh bhi job ke
+    post_id se posts copy milegi; derivative copy apne
+    master_id/derivative_of/song_master_id se bhi milegi, par
+    uski id se aage pehchan nahi phailti (sibling master na
+    ghuse). Bina terminal status wali copy stale nahi maani
+    jayegi (nightly #23 duplicate-rok)."""
+    ids = {str(i) for i in (ids or ()) if i}
+    if not isinstance(state, dict) or not ids:
+        return []
     copies = []
     seen_items = set()
     changed = True
@@ -362,59 +404,188 @@ def _legacy_entry_stale(state, entry):
         changed = False
         for coll in ("generation_jobs", "posts"):
             for item in state.get(coll) or []:
-                if not isinstance(item, dict) or id(item) in seen_items:
+                if not isinstance(item, dict) \
+                        or id(item) in seen_items:
                     continue
                 item_ids = {str(item.get("id") or ""),
                             str(item.get("post_id") or "")}
                 item_ids.discard("")
-                if not (item_ids & ids):
+                link_ids = item_ids | {
+                    str(item.get(field) or "")
+                    for field in ("master_id", "derivative_of",
+                                  "song_master_id")}
+                link_ids.discard("")
+                if not (link_ids & ids):
                     continue
                 seen_items.add(id(item))
-                copies.append(item)
+                copies.append((coll, item))
                 if not item_ids <= ids:
                     ids |= item_ids
                     changed = True
-    if not copies:
+    return copies
+
+
+def _complete_verified_song_package(item):
+    outs = item.get("song_outputs")
+    if not isinstance(outs, dict):
         return False
-    for item in copies:
-        gen = str(item.get("generation_status") or "").strip().lower()
-        post = str(item.get("status") or "").strip().lower()
-        if gen:
-            if gen not in ("blocked", "failed"):
-                return False
-            if post not in ("", "blocked", "failed", "making"):
-                return False
-        elif post not in ("blocked", "failed"):
+    for key in ("teaser", "long", "mp3"):
+        out = outs.get(key)
+        if not isinstance(out, dict) or not out.get("media_url") \
+                or out.get("upload_status") != "uploaded" \
+                or out.get("remote_verified") is not True:
             return False
-        if (item.get("media_url") or item.get("video_url")
-                or item.get("audio_url")
-                or item.get("thumbnail_url")
-                or item.get("artifact")
-                or item.get("generation_artifact")
-                or item.get("approval_pending")
-                or item.get("package_ready")
-                or item.get("approval_ready")
-                or item.get("preview_only") is True
-                or item.get("remote_verified") is True
-                or item.get("published_url")
-                or item.get("published_at")
-                or str(item.get("upload_status") or "")
-                .strip().lower() == "uploaded"):
-            return False
-        # outputs planned naam bhi ho sakte hain (weekly seed);
-        # sirf asal media/file wala output rok barkarar rakhega.
-        for _outs in (item.get("outputs"), item.get("song_outputs")):
-            _vals = (_outs.values() if isinstance(_outs, dict)
-                     else _outs if isinstance(_outs, (list, tuple))
-                     else ())
-            for _o in _vals:
-                if isinstance(_o, dict) and (
-                        _o.get("media_url") or _o.get("file")
-                        or _o.get("artifact") or _o.get("url")
-                        or _o.get("audio_url")
-                        or _o.get("video_url")):
-                    return False
     return True
+
+
+def _copy_never_approved(item, entry=None, allow_queued=False):
+    """Ek master copy kabhi done/approval/published nahi hui?
+
+    Rok nahi: blocked/failed/QA_FAILED/WAITING_FOR_* koshish,
+    preview-only media, thumbnail, partial song_outputs, song
+    artifact, post IDEA/SCRIPT/MAKING.
+    Rok barkarar: done/rendered/running/queued (allow_queued
+    sirf reserve-supersede ke liye)/generic waiting/READY/
+    APPROVED/POSTED, approval_pending/package_ready, published,
+    preview-bina media, complete verified song package,
+    non-song artifact, malformed status/outputs."""
+    gen = _status_norm(item.get("generation_status"))
+    post = _status_norm(item.get("status"))
+    song_wait = _status_norm(item.get("song_wait_status"))
+    lifecycle = _status_norm(item.get("generation_lifecycle"))
+    if None in (gen, post, song_wait, lifecycle):
+        return False
+    # Phase5-off: WAITING_FOR_LYRICS aadi generation_status=
+    # "waiting" + song_wait_status="WAITING_FOR_*" bankar aata
+    # hai. Generic waiting akela sakht rok hai; song_wait ke
+    # saath wahi asal WAITING_FOR_* koshish hai.
+    waiting_explained = song_wait.startswith("waiting_for_")
+    attempt = False
+    for status in (gen, post, song_wait, lifecycle):
+        if not status:
+            continue
+        if _is_attempt_status(status):
+            attempt = True
+            continue
+        if status == "waiting" and waiting_explained:
+            continue
+        if status in _POST_STAGE_STATUSES:
+            continue
+        if allow_queued and status == "queued":
+            attempt = True
+            continue
+        return False
+    # Koshish ka saboot lazmi: attempt status, ya post abhi
+    # IDEA/SCRIPT par hai (shuru hi nahi hua). MAKING akela ya
+    # khaali copy active ho sakti hai — rok barkarar.
+    if not attempt and post not in ("idea", "script"):
+        return False
+    # Approval/published ka koi bhi nishan rok barkarar.
+    # approval_pending khaali dict bhi nishan hai (Mercury
+    # jaanch) — sirf False/None/khaali string maaf hai.
+    approval = item.get("approval_pending")
+    if approval not in (None, False, ""):
+        return False
+    if item.get("package_ready") not in (None, False, ""):
+        return False
+    if item.get("approval_ready") not in (None, False, ""):
+        return False
+    if (item.get("published_url") or item.get("published_at")
+            or item.get("published") is True):
+        return False
+    preview = item.get("preview_only") is True
+    # Preview-bina media asal bana hua content hai — rok.
+    # Preview-only media kabhi approval nahi gaya — rok nahi,
+    # uske uploaded/remote_verified nishan samet.
+    if (item.get("media_url") or item.get("video_url")
+            or item.get("audio_url")) and not preview:
+        return False
+    if not preview and (
+            item.get("remote_verified") is True
+            or str(item.get("upload_status") or "")
+            .strip().lower() in ("uploaded", "published")):
+        return False
+    # Artifact: gaane ka artifact adhoori koshish hai, non-song
+    # artifact bana hua content hai.
+    if (item.get("artifact") or item.get("generation_artifact")
+            or item.get("file")) and not _is_song_copy(item, entry):
+        return False
+    # Song package poora verified ho toh woh approval-layak
+    # asal package hai, preview nishan ke bawjud rok. Partial
+    # song_outputs (media samet) adhoori koshish hai.
+    song_outputs = item.get("song_outputs")
+    if song_outputs not in (None, "", {}):
+        if not isinstance(song_outputs, dict):
+            return False
+        if _complete_verified_song_package(item):
+            return False
+    # Generic outputs: planned naam chalega, asal media/file
+    # wala output bana hua content hai — rok.
+    outputs = item.get("outputs")
+    if outputs not in (None, "", [], {}):
+        values = (outputs.values() if isinstance(outputs, dict)
+                  else outputs if isinstance(outputs, (list, tuple))
+                  else None)
+        if values is None:
+            return False
+        for out in values:
+            if isinstance(out, dict) and (
+                    out.get("media_url") or out.get("file")
+                    or out.get("artifact") or out.get("url")
+                    or out.get("audio_url")
+                    or out.get("video_url")):
+                return False
+    return True
+
+
+def _copies_never_approved(copies, entry=None,
+                           allow_queued=False):
+    """Saari copy jaancho: master copy kam se kam ek lazmi
+    (copy-na-mile / sirf derivative mile toh rok), har master
+    copy kabhi-approval-na-hui, derivative copy sirf published
+    ho toh rokegi."""
+    master_seen = False
+    for _coll, item in copies or ():
+        if _is_derivative_copy(item):
+            post = _status_norm(item.get("status"))
+            gen = _status_norm(item.get("generation_status"))
+            if (item.get("published_url")
+                    or item.get("published_at")
+                    or item.get("published") is True
+                    or post in ("posted", "approved")
+                    or gen in ("posted", "published")):
+                return False
+            continue
+        master_seen = True
+        if not _copy_never_approved(item, entry,
+                                    allow_queued=allow_queued):
+            return False
+    return master_seen
+
+
+def _legacy_entry_stale(state, entry):
+    """Stale v2 (run #60): ledger entry ka kaam kabhi done/
+    approval/published hi nahi hua, toh uske lyrics/script
+    dobara istemal duplicate nahi hai.
+
+    Run #58 v1 sirf blocked/failed + media-khaali maanta tha;
+    run #60 mein wahi snap-song-2026-W51 entry QA_FAILED/
+    WAITING_FOR_* koshish, preview-only media, thumbnail,
+    partial song_outputs, song artifact, post IDEA/SCRIPT/
+    MAKING aur derivative photo/thumbnail copy ke saath phir
+    takra gayi. v2 ye sab adhoori koshish maanta hai, par gate
+    sakht hai: done/rendered/running/queued/generic waiting/
+    READY/APPROVED/POSTED, approval_pending/package_ready,
+    published, preview-bina media, complete verified song
+    package, non-song artifact, ya copy-na-mile — inmein se
+    kuch bhi mile toh rok poori taakat se barkarar."""
+    if not isinstance(state, dict) or not isinstance(entry, dict):
+        return False
+    ids = {str(entry.get(k) or "") for k in ("job_id", "post_id")}
+    ids.discard("")
+    if not ids:
+        return False
+    return _copies_never_approved(_stale_copies(state, ids), entry)
 
 
 def _channel_primary_missing(filled, channel):
@@ -780,8 +951,11 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
         # nahi sakta tha kyunki lyrics owner ke hain). Jo
         # content kabhi bana/publish hi nahi hua, woh duplicate
         # nahi hai — kind koi bhi ho, legacy ya near-duplicate
-        # dono par. Done/published/media wali entry ab bhi
-        # poori taakat se rokegi (_legacy_entry_stale sakht hai).
+        # dono par. Run #60 stale v2: QA/WAITING koshish,
+        # preview-only media, partial song package bhi adhoori
+        # koshish hai; done/approval/published/preview-bina
+        # media wali entry ab bhi poori taakat se rokegi
+        # (_legacy_entry_stale sakht hai).
         _stale_key = (str(e.get("job_id") or ""),
                       str(e.get("post_id") or ""))
         if _stale_key not in _stale_cache:
