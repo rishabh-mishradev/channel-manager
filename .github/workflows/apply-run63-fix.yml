@@ -1,0 +1,21 @@
+name: apply-run63-fix
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Apply fix patch
+        run: |
+          echo 'H4sIAM0AKWsAA51X3W7bNhS+z1McKDcyLNmxkxidhwAJ0O6yKNYCuygGgZaOLUYyqZFUUmMYsIfYE+5Jdg4pKf5r2s4JZJs8v9/5dZqmIKaNbLCWCqdKP2HtdpnBjbTO7CbN7mI8HsPqdZL7e0gX17fJ7BbG3fv9/QUUuIZMaWVQFLvMarXJ1tpk2pVoske9iq0TDhNARXISyIUqZEEnfJfJYrS8AH5FUfShNUIJIFmpaBpDJhTwjFjVO2CxUGhtDQLxQaWBKI2ucHIBFykL+LVVcLmYLcEq0aTMkM6v5ov0t9sZVBIaFi7BINapcA63jQsmBW5mmmIhnVSbqRFbh3nJWmrciJz050YSg2gNbIlKTEVbSA2NMIF9Veu8gkoYMKKU4EpJnpaixGB5cEfUqQcJiIKsL/WEjQ4CLhfzJXhTBUnNK7HBzBNPDW41ofWERq4lFlOvP2tNTQIUQoWdBeL5sS0GTVmDhLPa3P0iaotkkEhA2lruEJ51SZrmxElW7Dr2YCa5Z0ttnCWslWb/DxwTLGcCDyvAL00tc+kC81eUPotaBMGVtPIkfKUM3BRFJ34+EQLOtK7cwU7AVlrLJ/FKEm5rL1xJWwo1CiJeNDVY1sjxdoIMBiuq0gUNUAo5uRjvpcrUg34uXURIlyEUge1740LAWiFcCStycfwKQIQmxA/dHSWWVKR65bODHhuxE6MkCDgfupOonQ9YEEFRs9Ksh9B9O2ovAQsSuqj9v4AFEV3Uvj9g8GE/ArneNjU6DKkvan4+HNaWt3BFsSMB//79z2BlELAVpkLDBSgI0c6ckBl9FwofclnAHVDri48bFmhDZKNAJtfUrhxTL0N/vL1JZlfUH+n9jW+Pnqqwk0LaXJgiPmalO5bI+ij89K3rh74y0LVGgY/LS5lmg0VkIfFNqMFS8J+lK+PoJZt7PVY8+65MxEHQcNpnQhYq6u5AEd0HQA/YqLNDluu6pm5CPZRNzkh9jXTYSLR9syc/RnuOkK+ZtFlBtfIknHzy5LuYReyThRAr6sEtBjgXi2T2E8G58LD2eB659cm0+HIhGjpiyZMNujg6ztIels4sovZRUBC/p2xKgrMJR3gZkNhX2CPiNR7cruiqCjl2NnpHOqUN50fOn43KqbIBo3RPatYXx9CSwjDuulYP9g/7lHbyGaYBdEqDgXdP5mnCEuNhzp5SnzrdzYVw7e0aH9GHxqeKc8zAf34roQmsFFLojaTC32VdW4rXsq6x8BOa7xmVww3JoXXWPzPTqsUsa7QklQHQkO/zWYH5mc3pR1g5xWfXN8kCxvw2n/kMF9aiofasJnmJeZWRm90ehibOdF1kvsjiz/yR5jT+Pkog8wtJtm5iGhnw6iti41K/CHWLTjqLKOO7L9E3+Z+0zJG2MxONQo3pKhpxSodQXcJNMYG3PDwkcJ3zmjT04b4F9yOi9FtUP1uh0drwarRkOfwaxtUwnSTvkFrJnIR58dTNHxGdk9zIIWbYr0N/fxTFiMbfUBqU5n9WS/gzGoZ1tISodK6xy+n0yzSCMVTJYRkHn9um1iIg31pmCgdYRGfJj5YDYmBs/joi5W5a+d5DMREUdQ4DDbUNv2+b62hEHI2mVOIws/GRZFnR6c5yYkbk+b5ODlGX/T3BqYRKqsDOqcv5wlz+i25d0zrGYYD2VP/+ttQBkLyCTGZueOQqOTFIUNCMWCEBhNkGFRqaGlrFQcfZGkiAHbZ3nwe8uCwKmbv44/uHD9nHd+/e9ttU5y8MF58ZVxIReXxm83Q++3T1Znl1Rf9j/+zRca7OLFIDLuzdfLa4uhpdjLuCZQdO6yHx59ySLuF2Au++UB1z3u//sPE7G62Qz8L//uCa4KWOVoZGOPodUu+MzGm7KwVnPxcH+OLwGPAy2BFQfRj8o8UWKY+pW5pdv+HEvvOArWTj6WmZpML4D4rDAWsYDgAA' | base64 -d | gunzip > /tmp/fix63.patch
+          git apply --whitespace=fix /tmp/fix63.patch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pipeline/novelty_registry.py pipeline/tests/test_run61_poison_song_stale_21dec.py
+          git commit -m "Fix run63: only approval_pending=False song is stale for other jobs"
+          git push
