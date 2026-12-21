@@ -522,12 +522,19 @@ jobs:
           jobs = [j for j in summ.get("generation_jobs") or []
                   if isinstance(j, dict)]
           # Song job summary mein kind song/song_reel/reel(song) kuch bhi
-          # ho sakta hai — route/wait/id se bhi pehchano.
-          songs = [j for j in jobs
-                   if j.get("kind") in ("song", "song_master", "song_reel")
-                   or str(j.get("route") or "").startswith("ace-")
-                   or bool(j.get("song_wait_status"))
-                   or str(j.get("id") or "").startswith("snap-song-")]
+          # ho sakta hai — route/wait/id/song_outputs/generation_kind se
+          # bhi pehchano. generation_jobs._KIND_ALIASES song_reel/song_video
+          # ko canonical "reel" kar deta hai, isliye sirf kind par depend
+          # karna song ko chhooh sakta hai (ACE step false fail band).
+          _is_song = (j.get("kind") in ("song", "song_master", "song_reel")
+                      or str(j.get("route") or "").startswith("ace-")
+                      or bool(j.get("song_wait_status"))
+                      or str(j.get("id") or "").startswith("snap-song-")
+                      or str(j.get("generation_kind") or "").lower()
+                      in ("song", "song_master", "song_reel")
+                      or (isinstance(j.get("song_outputs"), dict)
+                          and bool(j.get("song_outputs"))))
+          songs = [j for j in jobs if _is_song]
           for j in songs:
               print("song job:", scrub(j.get("id")),
                     "| status:", scrub(j.get("generation_status")),

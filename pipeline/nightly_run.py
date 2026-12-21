@@ -1508,10 +1508,17 @@ def gate_verdict(summary, event="schedule"):
     def _st(j):
         return str(j.get("generation_status") or "").strip().lower()
     done = [j for j in jobs if _st(j) in ("done", "rendered")]
-    waiting = [j for j in jobs if _st(j) in WAITING_STATUSES
-               or _st(j).startswith("waiting")
-               or str(j.get("song_wait_status") or "").strip()]
-    blocked = [j for j in jobs if _st(j) == "blocked"]
+    # qa_failed/failed terminal FAIL hain, intezaar nahi — inhe waiting
+    # mein na daalo, warna sirf QA-fail song wali raat "waiting,
+    # exit 0" pass ho jaati thi (koi done nahi, asal fail). Run #58 jad.
+    _failed_st = ("qa_failed", "failed")
+    failed = [j for j in jobs if _st(j) in _failed_st]
+    waiting = [j for j in jobs
+               if j not in failed
+               and (_st(j) in WAITING_STATUSES
+                    or _st(j).startswith("waiting")
+                    or str(j.get("song_wait_status") or "").strip())]
+    blocked = [j for j in jobs if _st(j) == "blocked"] + failed
     queued = [j for j in jobs if _st(j) == "queued"]
     mp4_done = [j for j in done
                 if str(j.get("artifact") or "").lower().endswith(".mp4")
