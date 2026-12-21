@@ -13,7 +13,7 @@ jobs:
       - name: Apply fix patch
         run: |
           set -euo pipefail
-          cat run61.part.00 run61.part.01 run61.part.02 | base64 -d | gunzip > run61.patch
+          cat run61.part.00 run61.part.01 run61.part.02 | gunzip > run61.patch
           git apply --whitespace=nowarn run61.patch
           rm -f run61.patch
           git rm -q run61.part.00 run61.part.01 run61.part.02 .github/workflows/apply-run61-fix.yml
