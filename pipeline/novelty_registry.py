@@ -637,32 +637,48 @@ def _nonready_song_for_other_job(state, entry, candidate_job_id):
 
     Run #61: snap-song-2026-W51 ki purani reel-attempt entry
     snap/editing/ramtech ko legacy script aur media/audio par
-    block kar rahi thi, chahe song approval-ready hi na ho. Sirf
-    non-song candidate par lagta hai (snap-song-* candidate khud
-    song hai) aur ready song (approval_pending ya poora verified
-    package) par rok barkarar rehti hai.
+    block kar rahi thi, chahe song approval-ready hi na ho. Run
+    #62: W51 ka package_ready/remote_verified/media_url hone ke
+    bawjud approval_pending=False tha, isliye woh W52 ke naye
+    song aur shorts dono ko block kar raha tha. Ab explicit
+    approval_pending=False wala song kisi doosre job ko nahi
+    rokta; approval_pending truthy ya missing (bina false nishan)
+    wala song pehle ki tarah sakht rokta hai.
     """
     cid = str(candidate_job_id or "")
-    if not cid or cid.startswith("snap-song-"):
+    if not cid:
         return False
     if not isinstance(state, dict) or not isinstance(entry, dict):
         return False
     ids = {str(entry.get(k) or "") for k in ("job_id", "post_id")}
     ids.discard("")
-    if not ids:
+    if not ids or cid in ids:
         return False
+    song_candidate = cid.startswith("snap-song-")
     saw_song = False
+    saw_explicit_false = False
+    saw_ready = False
     for _coll, item in _stale_copies(state, ids):
         if _is_derivative_copy(item):
             continue
         if not _is_song_copy(item, entry):
             continue
         saw_song = True
-        if item.get("approval_pending") not in (None, False, ""):
-            return False
+        ap = item.get("approval_pending")
+        if ap not in (None, False, ""):
+            saw_ready = True
+            break
+        if ap is False:
+            saw_explicit_false = True
+            continue
         if _complete_verified_song_package(item):
-            return False
-    return saw_song
+            saw_ready = True
+            break
+    if not saw_song or saw_ready:
+        return False
+    if song_candidate:
+        return saw_explicit_false
+    return True
 
 
 def _channel_primary_missing(filled, channel):

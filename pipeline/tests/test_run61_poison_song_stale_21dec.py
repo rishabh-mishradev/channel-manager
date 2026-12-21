@@ -111,6 +111,30 @@ assert mn.check_media(st_ready, new_editing, "test-reel-editing-1",
 assert an.check_and_register(st_ready, _audio_fp(), "test-reel-ramtech-1",
                              "ramtech", "voiceover").get("ok") is not True
 
+# 4b. Run62 asli roop: W51 package verified hai par approval_pending=False
+#     (Approval mein nahi gaya), toh naya W52 song aur shorts na rukein.
+old_done = _song_job(generation_status="done", status="READY",
+                     approval_pending=False, package_ready=True,
+                     remote_verified=True,
+                     media_url="https://x.example/gaana.mp4")
+for k in ("generation_error", "retry_count"):
+    old_done.pop(k, None)
+_r4b = ni.reserve_before_generation(
+    _old_state([old_done]), dict(SNAP_SEED, id="snap-song-2026-W52"),
+    "snap", "snap-song-2026-W52", "2026-12-21T08:00:00+00:00",
+    ttl_seconds=21600)
+assert _r4b.get("ok") is True, _r4b
+_r4c = ni.reserve_before_generation(
+    _old_state([old_done]), dict(SNAP_SEED), "snap", SNAP_SEED["id"],
+    "2026-12-21T08:00:00+00:00", ttl_seconds=21600)
+assert _r4c.get("ok") is True, _r4c
+assert mn.check_media(_old_state([old_done]), new_editing,
+                      "test-reel-editing-1", "editing",
+                      "per_line").get("ok") is True
+assert an.check_and_register(_old_state([old_done]), _audio_fp(),
+                             "test-reel-ramtech-1", "ramtech",
+                             "voiceover").get("ok") is True
+
 # 5. Existing weekly song blocked/waiting ho aur dispatch lyrics khaali ho:
 #    state ke lyrics se requeue + retry nishan (stale skip ke liye).
 lines = ["सपनों की राहों पर चलते जाना है", "हर मुश्किल से आगे बढ़ते जाना है",
