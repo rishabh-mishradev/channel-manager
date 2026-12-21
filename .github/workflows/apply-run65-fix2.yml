@@ -1,0 +1,27 @@
+name: apply-run65-fix2
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Apply run65 fix
+        run: |
+          python3 - <<'PY'
+          import re, base64, gzip
+          s = open('.github/workflows/apply-run65-fix.yml').read()
+          b = re.search(r"echo '([A-Za-z0-9+/=]+)'", s).group(1)
+          missing = 'qJxxcKKQKGwopaKESyMEeR5JQXiRHRgieAg3oQktu6j3R30Jv9cHN3DjpJ2qW/bnmt229tMafk0/nPmkQFdIeKLzOrh7IKecs1PxuTqyz9uJtbNZHJp/Xj9vbCR+GoSzEh/dP7p7OpqcpnLQ4c88pg3stEtb640ucsOj93nei9eNKq3445SDqPeAPBop4wXxFtaw55ko6J/iUgAY8Jh+ZoX17QP5ouXGEtWBs/HLems0kh89QLjn9iSQbHUYnnqEaEBmhEVE+cKq14BbMW74v3WQkW3IshcA7UDmr1GxdXOc+oEynqcnf18NfjcQXlld4ycxX41wJLhhXEvsGvEl+g88ru/M+Ku7dgNm7xdTEXn/wNJvQzPJ+GS2'
+          full = b[:6573] + missing + b[6573:]
+          open('/tmp/run65_fix.patch', 'wb').write(gzip.decompress(base64.b64decode(full)))
+          PY
+          git apply --check /tmp/run65_fix.patch
+          git apply /tmp/run65_fix.patch
+          git rm -f .github/workflows/apply-run63-fix.yml .github/workflows/inspect-run63.yml .github/workflows/apply-run65-fix.yml .github/workflows/apply-run65-fix2.yml
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A pipeline
+          git commit -m 'Fix run65: prioritize weekly jobs, skip test reels, harden vision fallback'
+          git push
