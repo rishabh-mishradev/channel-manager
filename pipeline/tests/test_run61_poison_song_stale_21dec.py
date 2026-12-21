@@ -134,6 +134,21 @@ assert mn.check_media(_old_state([old_done]), new_editing,
 assert an.check_and_register(_old_state([old_done]), _audio_fp(),
                              "test-reel-ramtech-1", "ramtech",
                              "voiceover").get("ok") is True
+# 4d. Doosri copy par approval marker missing ho par package poora ho:
+#     explicit False wali canonical copy hi jeetti hai (run63 asli jad).
+_complete = {k: {"media_url": "https://x/" + k,
+                 "upload_status": "uploaded",
+                 "remote_verified": True}
+             for k in ("teaser", "long", "mp3")}
+post_done = {"id": "snap-song-2026-W51",
+             "post_id": "snap-song-2026-W51", "channel": "snap",
+             "kind": "song_reel", "song_outputs": _complete,
+             "package_ready": True, "remote_verified": True}
+_r4d = ni.reserve_before_generation(
+    _old_state([old_done], posts=[post_done]), dict(SNAP_SEED),
+    "snap", SNAP_SEED["id"], "2026-12-21T08:00:00+00:00",
+    ttl_seconds=21600)
+assert _r4d.get("ok") is True, _r4d
 
 # 5. Existing weekly song blocked/waiting ho aur dispatch lyrics khaali ho:
 #    state ke lyrics se requeue + retry nishan (stale skip ke liye).
