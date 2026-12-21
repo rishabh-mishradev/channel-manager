@@ -1086,6 +1086,49 @@ def ensure_reel_job(state, env, force=False, skip_ids=None):
         return {"seeded": False, "id": job_id,
                 "wajah": "is run mein chal chuki -- doosra pass "
                          "dobara nahi chalega"}
+
+    def _current_week_real_short() -> bool:
+        """Is channel ka current-week asal short seed maujood hai?
+
+        Run #63: W52 real jobs hone par bhi teen test-reel seed hokar
+        Gemini/photo quota aur hard-cap slots kha gaye.
+        """
+        now_ist = datetime.datetime.now(IST)
+        iso = now_ist.isocalendar()
+        wk_now = f"{int(iso[0])}-W{int(iso[1]):02d}"
+        for coll in ("generation_jobs", "posts"):
+            items = state.get(coll)
+            if not isinstance(items, list):
+                continue
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                if it.get("seed_placeholder") is not True:
+                    continue
+                iid = str(it.get("id") or "")
+                if iid.startswith("test-reel-"):
+                    continue
+                if str(it.get("channel") or "").strip().lower() != _ch:
+                    continue
+                ikind = str(it.get("generation_kind")
+                            or it.get("kind") or "").strip().lower()
+                rkind = str(it.get("reel_kind") or "").strip().lower()
+                if (ikind in ("photo_post", "photo-post", "thumbnail",
+                              "image", "song", "song_reel", "song_master")
+                        or rkind in ("photo_post", "photo-post", "song")):
+                    continue
+                item_wk = str(it.get("week_key") or "").strip()
+                if not item_wk:
+                    mm = re.search(r"(20\d{2}-W\d{2})", iid)
+                    item_wk = mm.group(1) if mm else ""
+                if item_wk == wk_now:
+                    return True
+        return False
+
+    if _current_week_real_short():
+        return {"seeded": False, "id": "",
+                "wajah": ("current-week real weekly short maujood "
+                          "hai — test-reel seed band")}
     for container in ("generation_jobs", "posts"):
         items = state.get(container)
         if not isinstance(items, list):

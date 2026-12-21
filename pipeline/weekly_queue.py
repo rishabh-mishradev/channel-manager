@@ -57,6 +57,7 @@ Contract (Bulk 2 + Bulk 3 + hardening):
 
 import os
 import math
+import re
 import datetime
 import unicodedata
 from collections.abc import Mapping
@@ -1087,6 +1088,24 @@ def _park_offday_seed_jobs(state, ist_now):
             if not isinstance(item, dict):
                 continue
             if item.get("seed_placeholder") is not True:
+                continue
+            # Purane hafte ka seed backlog (week_key/id se pehchano)
+            # aaj ke real kaam se slot/quota na khaye. Legacy entries
+            # mein scheduled_weekday missing ho tab bhi park honge.
+            item_week = str(item.get("week_key") or "").strip()
+            if not item_week:
+                _m = re.search(r"(20\d{2}-W\d{2})",
+                               str(item.get("id") or ""))
+                item_week = _m.group(1) if _m else ""
+            if item_week and item_week != week_key:
+                _status = str(item.get("generation_status") or "")
+                if _status == "queued":
+                    item["generation_status"] = "waiting"
+                    item["status"] = "waiting"
+                    item["deferred_seed"] = True
+                    item["deferred_reason"] = (
+                        f"purana hafta seed ({item_week}) — aaj ke "
+                        "kaam ke liye nahi, dobara generate nahi hoga")
                 continue
             weekday = item.get("scheduled_weekday")
             if isinstance(weekday, bool) \

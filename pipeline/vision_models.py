@@ -149,6 +149,27 @@ def active_vision_routes(env=None, preflight_results=None):
         if isinstance(row, dict)
         and str(row.get("status") or "").strip().lower() == "alive"
     }
+    # Preflight par 503/timeout se mara route transient ho sakta hai
+    # (run #63: gemini-3.5 quota 429 ke baad gemini-3.8 503 se dead
+    # tha, par demand kam hote hi zinda ho sakta hai). Provider ka
+    # koi model alive ho toh aise transient sibling ko chain mein rakho.
+    transient_dead = set()
+    for row in results:
+        if not isinstance(row, dict):
+            continue
+        st = str(row.get("status") or "").strip().lower()
+        if st == "alive":
+            continue
+        http = row.get("http")
+        wajah = str(row.get("wajah") or "").lower()
+        if ((isinstance(http, int) and not isinstance(http, bool)
+             and http in (408, 500, 502, 503, 504))
+                or any(x in wajah for x in
+                       ("503", "502", "504", "high demand",
+                        "timeout", "timed out", "temporarily"))):
+            transient_dead.add((
+                str(row.get("provider") or "").strip().lower(),
+                str(row.get("model") or "").strip()))
     # 4th trial C1: groq jaisa non-vision provider alive ho toh
     # chain khaali ho jati thi. Sirf vision provider ginno.
     alive = alive & {"gemini", "zhipu", "nvidia", "openrouter",
@@ -161,7 +182,9 @@ def active_vision_routes(env=None, preflight_results=None):
         # saare zinda route kram mein rahenge, producer negative
         # par dusri raay lega.
         exact = [route for route, provider, model in routes
-                 if (provider, model) in alive_exact]
+                 if ((provider, model) in alive_exact
+                     or (provider in alive
+                         and (provider, model) in transient_dead))]
         if exact:
             # Rescue = baaki ZINDA route (dusri raay / fail par
             # agla), mare route nahi. Preflight har route ko live

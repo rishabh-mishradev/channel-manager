@@ -4264,28 +4264,56 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
     if not isinstance(queued, list):
         queued = []
 
+    import datetime as _dt_priority
+    _ist_priority = _dt_priority.timezone(
+        _dt_priority.timedelta(hours=5, minutes=30))
+    _iso_priority = _dt_priority.datetime.now(
+        _ist_priority).isocalendar()
+    _cur_week_priority = (
+        f"{int(_iso_priority[0])}-W{int(_iso_priority[1]):02d}")
+
+    def _item_week(it):
+        wk = str(it.get("week_key") or "").strip()
+        if wk:
+            return wk
+        m = _re.search(r"(20\d{2}-W\d{2})", str(it.get("id") or ""))
+        return m.group(1) if m else ""
+
     def _prio(e):
-        # Rishabh ke haath se queue kiya kaam (photo_post/song) seed
-        # se pehle — warna din ki 1/1/1 seema mein seed pehle kha
-        # jata tha aur photo_post Queued hi reh jata tha (16 Dec).
+        # Current-week ke asal weekly jobs (song/snap/editing/ramtech)
+        # pehle — warna test-reel/photo_post/purana W51 backlog slot
+        # kha jata tha aur W52 media banti hi nahi thi (run #63).
         try:
             if not isinstance(e, dict) or not isinstance(e.get("item"), dict):
-                return 5
+                return 6
             it = e["item"]
             i = str(it.get("id") or "")
             kind = str(it.get("generation_kind") or it.get("kind") or "")
-            if i.startswith("song-reel-") or kind in ("song", "song_reel"):
+            if (i.startswith("song-reel-") or i.startswith("snap-song-")
+                    or kind in ("song", "song_reel", "song_master")):
                 return 0
-            if kind == "photo_post":
-                return 1
             if i.startswith("test-reel-"):
                 return 2
+            if kind in ("photo_post", "photo-post"):
+                return 3
             if it.get("seed_placeholder"):
-                return 4
-            return 3
+                wk = _item_week(it)
+                if wk and wk != _cur_week_priority:
+                    return 7
+                return 1
+            return 4
         except Exception:
-            return 5
+            return 6
     queued.sort(key=_prio)
+    _has_current_week_core = any(
+        isinstance(e, dict) and isinstance(e.get("item"), dict)
+        and e["item"].get("seed_placeholder") is True
+        and not str(e["item"].get("id") or "").startswith("test-reel-")
+        and str(e["item"].get("generation_kind")
+                or e["item"].get("kind") or "").strip().lower()
+        not in ("photo_post", "photo-post")
+        and _item_week(e["item"]) == _cur_week_priority
+        for e in queued)
 
     # Phase-6 worker_router wiring — flag exact "true" par hi; OFF par
     # zero behaviour change. Router lease bhi leta hai (real items par).
@@ -4403,6 +4431,26 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                                     "duplicate job id"))
                 continue
             seen.add(cid)
+            # Purane hafte ka queued seed placeholder aaj quota na
+            # jalaye (apply_weekly_plan park karta hai; ye dusri deewar).
+            if (item.get("seed_placeholder") is True
+                    and _item_week(item)
+                    and _item_week(item) != _cur_week_priority):
+                summary.append(_row(
+                    cid, container, None, "queued",
+                    f"purana hafta seed ({_item_week(item)}) — "
+                    "aaj ke kaam ke liye nahi, skip",
+                    channel=item.get("channel")))
+                continue
+            # Current-week real weekly jobs maujood hon toh test-reel
+            # helper slot/quota na khaye (run #63 jad).
+            if (cid.startswith("test-reel-")
+                    and _has_current_week_core):
+                summary.append(_row(
+                    cid, container, None, "queued",
+                    "current-week real weekly jobs maujood — "
+                    "test-reel skip", channel=item.get("channel")))
+                continue
             # Phase-6 WAITING_FOR_LYRICS skip guard: lyrics bina runner
             # bilkul nahi chalega (find_queued pehle hi rokta hai, ye
             # dusri deewaar hai).

@@ -4237,13 +4237,14 @@ def _cloudflare_vision_review_one(img_b64, line, kind, env, opener,
         "image": "data:image/jpeg;base64," + img_b64,
         "max_tokens": 1024,
     }
-    def _req():
-        return urllib.request.Request(
-            url, data=json.dumps(payload).encode(),
-            headers={"Content-Type": "application/json",
-                     "Authorization": "Bearer " + token.strip()},
-            method="POST")
-    try:
+
+    def _call(payload_obj):
+        def _req():
+            return urllib.request.Request(
+                url, data=json.dumps(payload_obj).encode(),
+                headers={"Content-Type": "application/json",
+                         "Authorization": "Bearer " + token.strip()},
+                method="POST")
         try:
             data = _vision_call(_req(), opener, timeout=60)
         except Exception as _e:
@@ -4282,9 +4283,44 @@ def _cloudflare_vision_review_one(img_b64, line, kind, env, opener,
         if not isinstance(content, str):
             content = json.dumps(result, ensure_ascii=False) \
                 if result is not None else None
+        return content
+
+    try:
+        content = _call(payload)
     except Exception as exc:
         return None, _vision_http_wajah("cloudflare-vision", exc)
     verdict = _parse_vision_verdict(content)
+    if verdict is None and isinstance(content, str) and content.strip():
+        # Llama vision kabhi JSON ki jagah prose deta hai (run #63).
+        # Ek hi compact JSON-only retry — strict parse/gate waisa hi,
+        # koi field dheela nahi.
+        _compact = (
+            "Return ONLY one valid JSON object, no prose, with keys "
+            '"subject_match", "photorealistic", "natural_appearance", '
+            '"anatomy_ok", "text_free", "detail_ok" as true/false booleans, '
+            '"face_status" as one of not_present/uncropped/cropped/missing/'
+            'uncertain, and "reason" as a short string. Judge the actual '
+            "image strictly. Subject line: "
+            + json.dumps(_scrub_secrets(line)[:300])
+            + "; kind: " + str(kind)
+        )
+        if kind == "editing":
+            _compact += (
+                "; known template overlays (label pills, BEFORE/AFTER, "
+                "slider panel, histogram, split line, crop guides) are "
+                "NOT generated text and must be ignored for text_free "
+                "and photorealistic.")
+        _payload2 = dict(payload)
+        _payload2["messages"] = [
+            {"role": "user", "content": _compact}]
+        _payload2["max_tokens"] = 512
+        try:
+            _content2 = _call(_payload2)
+            _verdict2 = _parse_vision_verdict(_content2)
+            if _verdict2 is not None:
+                return _verdict2, ""
+        except Exception:
+            pass
     if verdict is None:
         return None, _parse_fail_wajah("cloudflare-vision", content)
     return verdict, ""
@@ -4574,14 +4610,10 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
             if hard_dead_routes is not None:
                 hard_dead_routes.update(routes)
         if any(f"HTTP {c}" in wajah for c in (401, 403, 429)):
-            # 429 provider level hai — wahi key wala dusra route
-            # bhi marega.
-            if route.startswith("gemini"):
-                _mark_hard("gemini", "gemini-lite")
-            elif route.startswith("nvidia"):
-                _mark_hard("nvidia", "nvidia-glm", "nvidia-nemotron")
-            else:
-                _mark_hard(route)
+            # Sirf wahi route hard-dead — dusre model ka free quota
+            # pool alag ho sakta hai (run #63: gemini quota ke baad
+            # gemini-lite ko mauka milna chahiye).
+            _mark_hard(route)
         elif any(f"HTTP {c}" in wajah for c in (404, 410)):
             _mark_hard(route)
         elif "env mein nahi" in wajah:

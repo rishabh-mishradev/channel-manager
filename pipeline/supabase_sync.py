@@ -2296,6 +2296,27 @@ def _maybe_requeue_blocked(item, now=None):
     if status not in ("blocked", "WAITING_FOR_VOCAL_REVIEW",
                       "WAITING_FOR_LYRIC_ALIGNMENT", "QA_FAILED"):
         return False
+    _jid = str(item.get("id") or "")
+    # Test-reel sirf proof helper hai — blocked test reel ko har
+    # nightly auto-requeue karke Gemini/photo quota jalana band.
+    if _jid.startswith("test-reel-"):
+        return False
+    # Purane hafte ka seed placeholder dobara queue nahi hoga —
+    # W51 backlog W52 ke real jobs se aage slot na khaye.
+    if item.get("seed_placeholder") is True:
+        _today = _now_iso(now)[:10]
+        try:
+            _d = datetime.date.fromisoformat(_today)
+            _iso = _d.isocalendar()
+            _cur_week = f"{int(_iso[0])}-W{int(_iso[1]):02d}"
+        except Exception:
+            _cur_week = ""
+        _wk = str(item.get("week_key") or "").strip()
+        if not _wk:
+            _m = re.search(r"(20\d{2}-W\d{2})", _jid)
+            _wk = _m.group(1) if _m else ""
+        if _cur_week and _wk and _wk != _cur_week:
+            return False
     err = str(item.get("generation_error") or "").lower()
     if _fix_resume_vetoed(item, err):
         return False
