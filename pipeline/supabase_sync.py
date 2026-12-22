@@ -1205,8 +1205,15 @@ class SupabaseState:
         url = (f"{self.url}/storage/v1/object/"
                f"{urllib.parse.quote(bucket)}/"
                f"{urllib.parse.quote(object_path, safe='')}")
+        # 22 Dec 2026 jad: _headers() Content-Type application/json
+        # lagata hai aur body khaali hai — Supabase storage har
+        # delete HTTP 400 "Body cannot be empty when content-type
+        # is set to 'application/json'" se rok deta tha. Isiliye
+        # storage cleanup/purge kabhi asal delete kar hi nahi paya.
+        headers = {"apikey": self._key,
+                   "Authorization": f"Bearer {self._key}"}
         status, text = self._call_opener(
-            "DELETE", url, self._headers(), b"")
+            "DELETE", url, headers, b"")
         if status not in (200, 204, 404):
             return {"ok": False, "error": redact(
                 f"storage delete fail HTTP {status}: {text[:160]}",
