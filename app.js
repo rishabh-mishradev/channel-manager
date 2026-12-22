@@ -3944,13 +3944,17 @@ function aiRouterAsk(question){
  reply/paused/trend — script ya reply-text nahi, phone/email scrub).
  Key backend ke paas hai, browser mein kabhi nahi. Backend deploy owner
  ki haan ke bina nahi hoga — tab tak ye rasta flag/URL ke bina band hai. */
- const ctrl=(typeof AbortController!=="undefined")?new AbortController():null;
- const timer=ctrl?setTimeout(()=>ctrl.abort(),90000):null; /* Chotu 17 Dec: worker deadline 75s hai, 20s par app pehle abort kar deta tha */
+ /* Gehri jaanch 22 Dec: 90s timer har koshish ka alag — pehle
+    ek saajha timer 401-retry ko worker ke 75s deadline se kam
+    samay deta tha. Timer _askBackend ke andar banta hai. */
  /* Chotu 401 jad (16 Dec): purana access_token seedha ja raha tha,
    expire hote hi worker 401 deta tha. Sync jaisa raasta: pehle
    ensureToken se taaza token, 401 aaye toh ek baar force-refresh
    karke wahi sawal dobara. */
  const _askBackend=async(force)=>{
+  const ctrl=(typeof AbortController!=="undefined")?new AbortController():null;
+  const timer=ctrl?setTimeout(()=>ctrl.abort(),90000):null; /* worker deadline 75s, 90s app-side */ 
+  try{
   /* Token taaza ho toh seedha (sync) chalao — await ke peeche call
      atakti thi (JS test fail + der). Expire/force par hi refresh.
      Token hi na ho toh backend ko bina Authorization bhejkar pakka
@@ -3967,10 +3971,9 @@ function aiRouterAsk(question){
   if(!r.ok){ let _code=""; try{ const _d=await r.json(); _code=_d.error_code||_d.error||""; }catch{}
    const _wajah=chotuAuthWajah(_code);
    throw new Error("backend "+r.status+(_wajah?" — "+_wajah:(_code?" ("+_code+")":""))); }
-  return r.json(); };
+  return await r.json(); } finally { if(timer) clearTimeout(timer); } };
  _askBackend(false)
  .then(data=>{
- if(timer) clearTimeout(timer);
  const ans=String(data.answer||data.reply||"").trim();
  if(!ans) throw new Error("khaali jawab");
  saveAIQueue(loadAIQueue().map(x=>x.id===entry.id?{...x,status:"answered",answer:ans,provider:data.provider||data.model||"backend AI"}:x));
@@ -3980,7 +3983,6 @@ function aiRouterAsk(question){
  setMood("happy");
  })
  .catch(err=>{
- if(timer) clearTimeout(timer);
  /* Batch27: fail ka nishan queue par — sawal pending rahega,
     nightly jawab dega, par wajah/attempts dikhenge. */
  saveAIQueue(loadAIQueue().map(x=>x.id===entry.id?{...x,

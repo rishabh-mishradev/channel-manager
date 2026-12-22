@@ -609,6 +609,14 @@ jobs:
                         "copy nahi hua -- saboot gayab, jhootha "
                         "pass nahi")
                   raise SystemExit(1)
+              # Gehri jaanch 22 Dec: sirf MP4 copy ho aur MP3 na
+              # mile toh step chupchaap pass ho jata tha — MP3
+              # proof gayab. MP3 lazmi hai, warna saaf fail.
+              if not any(c.lower().endswith(".mp3") for c in copied):
+                  print("::error::song done par ace-out mein MP3 "
+                        "nahi mila (sirf MP4 copy hua) -- MP3 "
+                        "saboot gayab, jhootha pass nahi")
+                  raise SystemExit(1)
               raise SystemExit(0)
           quota = [j for j in songs
                    if "quota" in str(j.get("error") or "").lower()

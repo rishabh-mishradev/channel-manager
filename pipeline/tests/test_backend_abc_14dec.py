@@ -265,7 +265,10 @@ class TestAceSongJob(unittest.TestCase):
         self.assertIn("Space unavailable", result["generation_error"])
         self.assertEqual([call[0] for call in self.calls], ["fallback"])
 
-    def test_running_kaggle_timeout_never_duplicates_hf_generation(self):
+    def test_kaggle_poll_timeout_hf_backup_try_hota_hai(self):
+        # Gehri jaanch 22 Dec: poll budget khatm = is run mein
+        # Kaggle output nahi milega; HF (alag provider) backup
+        # chalega, dusra Kaggle push nahi hoga.
         import kaggle_api
         gj.ACE_SUBMITTERS["fallback"] = self._fake("fallback")
         env = {"ACE_ENABLED": "true", "ACE_ROUTE": "kaggle",
@@ -278,10 +281,9 @@ class TestAceSongJob(unittest.TestCase):
                      "error": "Kaggle poll budget khatm; kernel running"}):
                 result = gj._run_song(
                     {"id": "s7", "lyrics": ["मोहब्बत"]}, td, env)
-        self.assertEqual(result["generation_status"],
-                         "WAITING_FOR_FREE_GPU")
-        self.assertEqual(self.calls, [])
-        self.assertIn("still active", result["generation_error"])
+        self.assertEqual(result["generation_status"], "done")
+        self.assertEqual([call[0] for call in self.calls], ["fallback"])
+        self.assertEqual(result["route"], "ace-step-hf-spaces-fallback")
 
     def test_kaggle_failure_without_hf_credentials_skips_backup(self):
         import kaggle_api

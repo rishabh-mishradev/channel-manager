@@ -869,10 +869,23 @@ def _run_song(item, out_dir, env):
     reason = str(kaggle_result.get("error") or
                  kaggle_result.get("detail") or "").strip()
     fallback_reason = ""
-    kaggle_still_running = (
-        status in ("queued", "running")
-        or str(kaggle_result.get("existing_state") or "").lower()
+    # Gehri jaanch 22 Dec: running_timeout = poll budget (2400s)
+    # khatm, kernel shayad ab bhi chal raha hai — par is run mein
+    # uska output milega hi nahi, isliye HF backup (alag provider,
+    # dusra Kaggle push nahi) rokna gaana-proof ko us raat ke liye
+    # maar deta tha. Sirf taaza queued/running haal backup roke;
+    # poll-timeout par HF chalega, Kaggle output agle run ke
+    # check-existing se uth sakta hai (novelty gate duplicate
+    # registration rokega).
+    kaggle_poll_timeout = (
+        str(kaggle_result.get("existing_state") or "").lower()
         == "running_timeout")
+    kaggle_still_running = (
+        status in ("queued", "running") and not kaggle_poll_timeout)
+    if kaggle_poll_timeout:
+        attempts.append(
+            "kaggle poll budget khatm (running_timeout) — "
+            "HF backup try hoga")
     if (status != "audio-ready" or kaggle_qa_fail) \
             and not kaggle_still_running:
         fallback_allowed = (

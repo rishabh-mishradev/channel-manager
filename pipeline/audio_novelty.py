@@ -514,7 +514,11 @@ def check_and_register(state, fp, job_id, channel, role, env=None):
                     continue
             except Exception:
                 pass
-        if role == "bgm" and entry.get("role") == "bgm":
+        # Gehri jaanch 22 Dec: BGM candidate vs song_master entry
+        # coarse kasauti par jhootha sim=1.0 de sakta tha (legacy
+        # 6/8 band). BGM kisi bhi taraf ho toh bareek kasauti —
+        # asal repeat phir bhi pakda jayega, gate kamzor nahi.
+        if role == "bgm" or entry.get("role") == "bgm":
             sim = similarity_fine(fp, entry["fp"])
         else:
             sim = similarity(fp, entry["fp"])

@@ -1830,7 +1830,20 @@ def gate_verdict(summary, event="schedule"):
         or j.get("song_wait_status") for j in waiting)
     # #41: SUCCESS par Approval khaali — gate wajah mein Approval
     # READY (approval_pending) aur preview-review ginati saaf.
-    approval_ready = sum(1 for j in jobs if j.get("approval_pending"))
+    # Gehri jaanch 22 Dec: dict approval_pending truthy ginne se
+    # fail-proof wala item bhi approval_ready mein gin jata tha
+    # (annotation READY se zyada). Wahi sakht kasauti jo
+    # carry-forward mein hai: True bool, ya dict status=pending
+    # + probe_ok/remote_verified/package_ready teeno True.
+    def _approval_ready_ok(j):
+        _ap = j.get("approval_pending")
+        return _ap is True or (
+            isinstance(_ap, dict)
+            and _ap.get("status") == "pending"
+            and _ap.get("probe_ok") is True
+            and _ap.get("remote_verified") is True
+            and _ap.get("package_ready") is True)
+    approval_ready = sum(1 for j in jobs if _approval_ready_ok(j))
     preview_ready = sum(1 for j in jobs if j.get("preview_only")
                         and j.get("media_url"))
     if summary.get("proof_bundle_required") is True:
