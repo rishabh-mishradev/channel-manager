@@ -911,6 +911,14 @@ def _old_week_entry_stale(state, entry, candidate_job_id):
             if any(status in _HARD_BLOCK_STATUSES
                    or status == "ready" for status in statuses):
                 return False
+            # Done/running derivative asal bana content hai —
+            # master gayab ho tab bhi rok barkarar.
+            if any(status in _DONE_STATUSES or status == "running"
+                   for status in statuses):
+                return False
+            if _copy_has_media(item) \
+                    and item.get("preview_only") is not True:
+                return False
             checked += 1
             continue
         checked += 1
@@ -919,14 +927,20 @@ def _old_week_entry_stale(state, entry, candidate_job_id):
             return False
         if any(status in _DONE_STATUSES for status in statuses):
             return False
+        # Running copy asal mein ban rahi hai — purane hafte ki
+        # ho tab bhi rok barkarar (duplicate saath-saath na bane).
+        # Queued old-week copy park hai, kabhi chalegi nahi
+        # (run #68 old-week park), isliye woh stale hai.
+        if "running" in statuses:
+            return False
         if _complete_verified_song_package(item):
             return False
         preview = item.get("preview_only") is True
         attempt = any(_is_attempt_status(status)
                       for status in statuses if status) or (
             "waiting" in statuses
-            and item.get("deferred_seed") is True) or any(
-            status in _ACTIVE_STATUSES for status in statuses)
+            and item.get("deferred_seed") is True) or (
+            "queued" in statuses)
         if not preview and not attempt:
             return False
         if _copy_has_media(item) and not preview:
@@ -1477,6 +1491,14 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
         if _stale_cache[_stale_key]:
             continue
         if _nonready_song_for_other_job(state, e, self_job_id):
+            continue
+        # Run #71: purane hafte ki stale/orphan entry (W51 script
+        # signature) naye hafte ke candidate ko gate par bhi na
+        # roke — wahi sakht _old_week_entry_stale kasauti jo
+        # audio/media par thi (published/READY/done/package
+        # hard block barkarar). Gate par ye wiring gayab thi,
+        # isliye snap short fresh-reserve par takrata raha.
+        if self_job_id and _old_week_entry_stale(state, e, self_job_id):
             continue
         _lm_fields = _legacy_match_fields(filled, e)
         if _lm_fields and _derivative_legacy_skip(kind, e, _lm_fields):

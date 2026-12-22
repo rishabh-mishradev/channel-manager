@@ -58,6 +58,15 @@ st = _state(
      "status": "MAKING"})
 chk("1 stale reel entry gate rok nahi", _gate(st).get("ok") is True)
 
+# Run #71: ek copy queued old-week park hai — gate stale-skip.
+st_q = _state(
+    {"id": "snap-song-2026-W51", "generation_status": "blocked",
+     "status": "blocked"},
+    {"id": "snap-song-2026-W51", "generation_status": "queued",
+     "status": "MAKING"})
+chk("1b queued old-week copy gate stale-skip",
+    _gate(st_q).get("ok") is True)
+
 # 2) Done/media/READY/package/preview/queued copy -> rok barkarar.
 for name, job, post in (
     ("done+media",
@@ -74,11 +83,6 @@ for name, job, post in (
     ("package_ready",
      {"id": "snap-song-2026-W51", "generation_status": "blocked",
       "status": "blocked", "package_ready": True}, None),
-    ("ek copy queued",
-     {"id": "snap-song-2026-W51", "generation_status": "blocked",
-      "status": "blocked"},
-     {"id": "snap-song-2026-W51", "generation_status": "queued",
-      "status": "MAKING"}),
     ("posts copy bina terminal status (post_id se mili)",
      {"id": "snap-song-2026-W51", "post_id": "post-gaana",
       "generation_status": "blocked", "status": "blocked"},

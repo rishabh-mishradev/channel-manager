@@ -501,14 +501,23 @@ def near_duplicate_check(candidate_bag, state, channel, exclude_job_ids=(),
             try:
                 from novelty_registry import \
                     _legacy_entry_stale as _stale_entry, \
-                    _nonready_song_for_other_job as _nonready_song
+                    _nonready_song_for_other_job as _nonready_song, \
+                    _old_week_entry_stale as _old_week_stale, \
+                    _old_week_entry_stale as _old_week_stale
             except ImportError:
                 from .novelty_registry import \
                     _legacy_entry_stale as _stale_entry, \
-                    _nonready_song_for_other_job as _nonready_song
+                    _nonready_song_for_other_job as _nonready_song, \
+                    _old_week_entry_stale as _old_week_stale, \
+                    _old_week_entry_stale as _old_week_stale
             if _stale_entry(state, e):
                 continue
             if _nonready_song(state, e, candidate_job_id):
+                continue
+            # Run #71: old-week stale/orphan script entry near-
+            # duplicate par bhi skip (gate jaisi hi kasauti).
+            if candidate_job_id and _old_week_stale(
+                    state, e, candidate_job_id):
                 continue
         except Exception:
             pass

@@ -16,6 +16,11 @@ on:
         default: "false"
         type: choice
         options: ["false", "true"]
+      before:
+        description: "ISO8601 UTC cutoff — uske baad ki media bachegi"
+        required: false
+        default: ""
+        type: string
 concurrency:
   group: nightly-channel-loop
   cancel-in-progress: false
@@ -43,13 +48,20 @@ jobs:
           POSTING_ENABLED: "false"
           APPROVAL_PURGE_BACKUP: approval-purge-backup.json
           EXECUTE: ${{ inputs.execute }}
+          BEFORE: ${{ inputs.before }}
         run: |
           if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
             echo "::error::SUPABASE secrets missing — kuch delete nahi hua"
             exit 1
           fi
+          if [ "$EXECUTE" = "true" ] && [ -z "$BEFORE" ]; then
+            echo "::error::execute=true ke liye before zaroori hai — kuch delete nahi hua"
+            exit 1
+          fi
           if [ "$EXECUTE" = "true" ]; then
-            python3 pipeline/approval_purge.py --execute
+            python3 pipeline/approval_purge.py --execute --before "$BEFORE"
+          elif [ -n "$BEFORE" ]; then
+            python3 pipeline/approval_purge.py --before "$BEFORE"
           else
             python3 pipeline/approval_purge.py
           fi

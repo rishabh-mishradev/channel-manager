@@ -160,6 +160,17 @@ for name, jobs, posts in (
     chk(name + " pass",
         _gate(_state(jobs, posts)).get("ok") is True)
 
+# Run #71: queued old-week copy park hai (kabhi chalegi nahi),
+# gate par stale-skip; running ab bhi rok (case 11).
+chk("26 ek copy blocked, doosri queued old-week stale-skip",
+    _gate(_state(
+        [_job(generation_status="blocked", status="blocked")],
+        [_post(status="MAKING",
+               generation_status="queued")])).get("ok") is True)
+chk("12 queued old-week gate stale-skip",
+    _gate(_state([_job(generation_status="queued",
+                       status="queued")])).get("ok") is True)
+
 # ---- sakht rok: stale nahi, gate block ----
 _complete = {k: {"media_url": "https://x/" + k,
                  "upload_status": "uploaded",
@@ -174,8 +185,6 @@ for name, jobs, posts, entries in (
     ("11 running",
      [_job(generation_status="running", status="running")],
      [], None),
-    ("12 queued gate par rok (supersede sirf reserve mein)",
-     [_job(generation_status="queued", status="queued")], [], None),
     ("13 generic waiting bina song_wait",
      [_job(generation_status="waiting", status="waiting")],
      [], None),
@@ -224,9 +233,6 @@ for name, jobs, posts, entries in (
            approval_pending={})], [], None),
     ("25 MAKING akela bina attempt saboot", [],
      [_post(status="MAKING")], None),
-    ("26 ek copy blocked, doosri queued",
-     [_job(generation_status="blocked", status="blocked")],
-     [_post(status="MAKING", generation_status="queued")], None),
 ):
     chk(name + " rok",
         _gate(_state(jobs, posts, entries)).get("ok") is not True)

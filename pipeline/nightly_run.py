@@ -1685,9 +1685,16 @@ def _carry_forward_ready_song(jobs, state):
                 continue
             if st not in ("done", "rendered"):
                 continue
+            _ap = item.get("approval_pending")
+            _ap_ok = _ap is True or (
+                isinstance(_ap, dict)
+                and _ap.get("status") == "pending"
+                and _ap.get("probe_ok") is True
+                and _ap.get("remote_verified") is True
+                and _ap.get("package_ready") is True)
             if not (item.get("package_ready") is True
                     and item.get("remote_verified") is True
-                    and item.get("approval_pending") is True
+                    and _ap_ok
                     and str(item.get("media_url") or "").startswith(
                         "https://")):
                 continue

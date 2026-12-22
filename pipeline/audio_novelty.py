@@ -493,6 +493,27 @@ def check_and_register(state, fp, job_id, channel, role, env=None):
                 and (role == "voiceover"
                      or entry.get("role") == "voiceover")):
             continue
+        # Run #71: editing BGM (rich 32-band) purani W51 BGM
+        # (legacy 8-band) se sim=1.000 par takra gaya — legacy
+        # fp rich candidate se content-compare nahi ho sakta
+        # (voiceover jaisi hi jad). Sirf strictly purane hafte
+        # ki legacy BGM entry skip; same-week/rich-rich compare
+        # aur duplicate gate barkarar.
+        if (_is_rich(fp) and not _is_rich(entry.get("fp"))
+                and role == "bgm" and entry.get("role") == "bgm"):
+            try:
+                try:
+                    from novelty_registry import (
+                        _candidate_week_for_stale, _week_of_id)
+                except ImportError:
+                    from .novelty_registry import (
+                        _candidate_week_for_stale, _week_of_id)
+                _cw = _candidate_week_for_stale(state, job_id)
+                _ew = _week_of_id(str(entry.get("job_id") or ""))
+                if _cw and _ew and _ew < _cw:
+                    continue
+            except Exception:
+                pass
         if role == "bgm" and entry.get("role") == "bgm":
             sim = similarity_fine(fp, entry["fp"])
         else:
