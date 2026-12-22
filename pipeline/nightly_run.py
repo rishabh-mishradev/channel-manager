@@ -2134,6 +2134,65 @@ def gate_verdict(summary, event="schedule"):
             "mp4_required": False, "song_waiting": False}
 
 
+
+# Teen-fix 22 Dec: gaana deadline/pre-phase. Deadline ghadi
+# run-shuru se 100 min barkarar hai (step-kill 110 min; ghadi
+# generation se shuru karne par step-kill summary/state kha
+# jayega). Gaane ko 55 min reserve chahiye, matlab minute 45
+# tak shuru lazmi — par non-proof pre-phase (thumbnails,
+# storage cleanup, competitors, analytics) 45 min kha jaye
+# toh prio-0 gaana bhi deadline-blocked queued reh jata tha
+# (run #68). Ilaaj: gaana pending ho aur 20 min paar hon toh
+# non-proof pre-phase skip; weekly/seed/quota/proof raaste
+# barkarar. Har phase ka samay summary mein, taaki asal
+# eater andhere mein na rahe.
+_SONG_PREPHASE_SKIP_AFTER_MIN = 20.0
+
+
+def _song_pending(state, env):
+    """Is run mein gaana banna hai kya (seed hoga ya queued hai)."""
+    try:
+        if (_env_get(env, "ENSURE_REEL_JOB") == "true"
+                and str(_env_get(env, "ACE_LYRICS") or "").strip()):
+            return True
+        if _env_get(env, "WEEKLY_QUEUE_ENABLED") == "true":
+            return True
+        if isinstance(state, dict):
+            for _coll in ("posts", "generation_jobs"):
+                _items = state.get(_coll)
+                if not isinstance(_items, list):
+                    continue
+                for _it in _items:
+                    if not isinstance(_it, dict):
+                        continue
+                    _id = str(_it.get("id") or "")
+                    _kind = str(_it.get("kind") or "").lower()
+                    if not (_id.startswith(("snap-song-", "song-reel-"))
+                            or _kind in ("song", "song_reel",
+                                         "song_master", "song_video")):
+                        continue
+                    _st = str(_it.get("generation_status")
+                              or _it.get("status") or "").strip().lower()
+                    if _st in ("queued", "blocked", "failed",
+                               "qa_failed", "waiting",
+                               "waiting_for_vocal_review",
+                               "waiting_for_lyric_alignment", ""):
+                        return True
+    except Exception:
+        return False
+    return False
+
+
+def _prephase_skip(state, env, started_monotonic):
+    """Gaana pending + 20 min paar = non-proof pre-phase skip."""
+    try:
+        if not _song_pending(state, env):
+            return False
+        _elapsed_min = (time.monotonic() - started_monotonic) / 60.0
+        return _elapsed_min > _SONG_PREPHASE_SKIP_AFTER_MIN
+    except Exception:
+        return False
+
 def run(env=None, pack=None, client=None, runners=None,
         out_dir="output/generation", pack_path="nightly-pack.json",
         summary_path="nightly-summary.json", thumbnail_runner=None):
@@ -2141,6 +2200,16 @@ def run(env=None, pack=None, client=None, runners=None,
         env = os.environ
     elif not isinstance(env, collections.abc.Mapping):
         env = {}
+    _run_started = time.monotonic()
+    _phase_marks = {}
+
+    def _mark(_name):
+        try:
+            _phase_marks[_name] = round(
+                time.monotonic() - _run_started, 1)
+        except Exception:
+            pass
+
     # Final jaanch: deadline ghadi run ke shuru se, pre-phase
     # samet — generation se ginne par step-kill paar ho jata tha.
     try:
@@ -2264,9 +2333,15 @@ def run(env=None, pack=None, client=None, runners=None,
             return summary
     if not isinstance(out_dir, str) or not out_dir:
         out_dir = "output/generation"
-    summary["thumbnails"] = _nightly_thumbnails(
-        pack, env, client.upload_media, out_dir,
-        runner=thumbnail_runner)
+    _mark("fetch_pack_done_s")
+    if _prephase_skip(state, env, _run_started):
+        summary["thumbnails"] = []
+        summary["prephase_skipped"] = ["thumbnails"]
+    else:
+        summary["thumbnails"] = _nightly_thumbnails(
+            pack, env, client.upload_media, out_dir,
+            runner=thumbnail_runner)
+    _mark("thumbnails_done_s")
     try:
         state, merge_summary = supabase_sync.merge_pack_into_state(state, pack)
         if not isinstance(merge_summary, dict):
@@ -2356,28 +2431,49 @@ def run(env=None, pack=None, client=None, runners=None,
     # Storage cleanup (16 Dec): publish ke baad bucket copy + test
     # retention asal delete kare, par sirf STORAGE_CLEANUP_EXECUTE=1
     # par. Bina flag sirf plan summary mein aayega, kuch delete nahi.
-    try:
-        import storage_cleanup as _sc
-        _execute = _env_get(env, "STORAGE_CLEANUP_EXECUTE") == "1"  # default OFF (audit 17 Dec)
-        summary["storage_cleanup"] = _sc.run_cleanup(
-            state, getattr(client, "delete_media", None),
-            execute=_execute)
-    except Exception as e:  # noqa: BLE001
-        summary["storage_cleanup"] = {"error": type(e).__name__}
+    _mark("merge_weekly_done_s")
+    if _prephase_skip(state, env, _run_started):
+        summary["storage_cleanup"] = {
+            "skipped": "gaana deadline — non-proof pre-phase skip"}
+        summary.setdefault("prephase_skipped", []).append(
+            "storage_cleanup")
+    else:
+        try:
+            import storage_cleanup as _sc
+            _execute = _env_get(env, "STORAGE_CLEANUP_EXECUTE") == "1"  # default OFF (audit 17 Dec)
+            summary["storage_cleanup"] = _sc.run_cleanup(
+                state, getattr(client, "delete_media", None),
+                execute=_execute)
+        except Exception as e:  # noqa: BLE001
+            summary["storage_cleanup"] = {"error": type(e).__name__}
+    _mark("storage_cleanup_done_s")
     # Competitor system (16 Dec): har channel apne 10 competitor
     # khud dhunde/badle; owner ko list dene ki zaroorat nahi.
-    try:
-        import competitor_engine as _ce
-        summary["competitors"] = _ce.update_competitors(state, env=env)
-    except Exception as e:  # noqa: BLE001
-        summary["competitors"] = {"error": type(e).__name__}
+    if _prephase_skip(state, env, _run_started):
+        summary["competitors"] = {
+            "skipped": "gaana deadline — non-proof pre-phase skip"}
+        summary.setdefault("prephase_skipped", []).append(
+            "competitors")
+    else:
+        try:
+            import competitor_engine as _ce
+            summary["competitors"] = _ce.update_competitors(state, env=env)
+        except Exception as e:  # noqa: BLE001
+            summary["competitors"] = {"error": type(e).__name__}
+    _mark("competitors_done_s")
     # Analytics ingestion + seekhne wala loop (18 Dec, Copilot
     # kami): pehle analytics_api/learning bane the par nightly
     # unhe bulata hi nahi tha. Ab asal data pull hokar posts par
     # lagega aur directives state mein jayenge. Fail ho toh run
     # nahi rukega, wajah summary mein saaf dikhegi. Nakli number
     # kabhi nahi — token na ho toh khaali rows, directives khaali.
-    try:
+    if _prephase_skip(state, env, _run_started):
+        summary["analytics"] = {
+            "skipped": "gaana deadline — non-proof pre-phase skip",
+            "publishing_permission": False}
+        summary.setdefault("prephase_skipped", []).append("analytics")
+    else:
+      try:
         import analytics_api as _ana
         import analytics_learning as _learn
         _pulled = _ana.pull_all_channels(
@@ -2392,9 +2488,11 @@ def run(env=None, pack=None, client=None, runners=None,
             "directives": _directives.get("directives") or [],
             "claim_allowed": _directives.get("claim_allowed") is True,
             "publishing_permission": False}
-    except Exception as e:  # noqa: BLE001
+      except Exception as e:  # noqa: BLE001
         summary["analytics"] = {"error": type(e).__name__,
                                 "publishing_permission": False}
+    _mark("analytics_done_s")
+    summary["prephase_timings_s"] = dict(_phase_marks)
     try:
         summary["song_reel_seed"] = ensure_song_reel_job(state, env)
     except Exception as e:  # noqa: BLE001
@@ -2462,6 +2560,8 @@ def run(env=None, pack=None, client=None, runners=None,
     _quota_waiting = summary["cloudflare_quota"].get("waiting") or []
     _quota_waiting_ids = {str(w.get("id") or "")
                           for w in _quota_waiting}
+    _mark("generation_start_s")
+    summary["prephase_timings_s"] = dict(_phase_marks)
     try:
         jobs = generation_jobs.run_queued_jobs(
             state, out_dir, env=env, runners=runners, uploader=uploader,

@@ -2179,6 +2179,7 @@ def _run_reel(item, out_dir, env):
                "problem", "visual_source", "concept_label",
                "concept_only", "ai_photo_path", "retry_count",
                "novelty_variation", "_force_regen_photo",
+               "_regen_line_ids",
                "_photo_seed_salt", "bgm_nonce", "bed_mood",
                "_novelty_regen", "_bgm_avoid_entries"):
         if item.get(_k) is not None:
@@ -2697,16 +2698,51 @@ def _run_reel(item, out_dir, env):
                         "ko nahi sudhaarti), wajah upar hai")
                     break
             if attempt < 3:
-                # Wajah sudhar kar regeneration: purani photo/review
-                # phenko, nayi photo naye seed se bane, review nayi
-                # image par ho. Wahi cached bigdi photo dobara
-                # parkhna regeneration nahi hai.
-                # _visual_dead_routes jaan-bujh kar nahi phenka:
-                # hard-dead route agle attempt mein yaad rahenge.
-                job["visual_reviews"] = []
+                # Wajah sudhar kar regeneration: nayi photo naye
+                # seed se bane, review nayi image par ho. Wahi
+                # cached bigdi photo dobara parkhna regeneration
+                # nahi hai. _visual_dead_routes jaan-bujh kar nahi
+                # phenka: hard-dead route agle attempt mein yaad
+                # rahenge.
+                # Teen-fix 22 Dec: per-line regen. Fail line
+                # visual_reviews se pakki milein aur 1..n-1 hon
+                # toh sirf unhi ki photo dobara bane; pass photo
+                # cached + pass review exact-sha bandhan se bacha
+                # rahega (ensure_visual_reviews). Khaali set
+                # (ghair-visual fail), saari line fail, ya
+                # editing/ramtech (ek photo saari line ki jad)
+                # par purana global regen — wahi fail dohrana
+                # band, gate kahin kamzor nahi.
+                _fail_ids = set()
+                for _rv in (meta.get("visual_reviews")
+                            or job.get("visual_reviews") or []):
+                    if not isinstance(_rv, dict):
+                        continue
+                    _lid = _rv.get("line_id")
+                    if not isinstance(_lid, int) or \
+                            isinstance(_lid, bool):
+                        continue
+                    if (any(_rv.get(_f) is not True for _f in
+                            ("subject_match", "photorealistic",
+                             "detail_ok", "natural_appearance",
+                             "anatomy_ok", "text_free"))
+                            or _rv.get("face_status") not in
+                            ("not_present", "uncropped")):
+                        _fail_ids.add(_lid)
+                _n_lines = len(lines)
+                if (0 < len(_fail_ids) < _n_lines
+                        and job.get("kind") not in
+                        ("editing", "ramtech")):
+                    job["_regen_line_ids"] = sorted(_fail_ids)
+                    # Pass review rakho; fail line ki nayi photo
+                    # par purana review sha-mel na khaakar khud
+                    # stale ho jayega aur dobara review hoga.
+                else:
+                    job.pop("_regen_line_ids", None)
+                    job["visual_reviews"] = []
+                    job.pop("editing_photo_proof", None)
                 job["visual_review_error"] = ""
                 job.pop("photo_manifest", None)
-                job.pop("editing_photo_proof", None)
                 job["_force_regen_photo"] = True
                 job["_photo_seed_salt"] = attempt
                 continue

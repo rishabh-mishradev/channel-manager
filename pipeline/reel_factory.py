@@ -1280,6 +1280,14 @@ def script_lines(job, history=None, hook=None):
                  f"{_occ} wala kaam ab digital bhi",
                  f"{_svc} se customer khud aayega",
                  "Aaj demo dekho, kal customer badhao"),
+                (f"{_occ} ka kaam achha, par online dikhta nahi",
+                 "Customer pehle review padhta hai",
+                 f"{_svc} matlab bharosa pehle din se",
+                 "RamTech ke saath online shuruaat karo"),
+                ("Purana customer bhi phone par hai",
+                 f"{_topic} mein peeche rehna mehnga padega",
+                 "Ek link bhejo, poora kaam dikhao",
+                 "Demo free hai, faisla aapka hai"),
             )
         else:
             _pools = (
@@ -1299,13 +1307,35 @@ def script_lines(job, history=None, hook=None):
                  "Mummy ka phone, awaaz dheemi ho gayi",
                  "Dost hasa, main bhi has diya",
                  "Yehi toh asli student kahani hai"),
+                ("Subah ki class, neend abhi baaki hai",
+                 "Attendance kam, bahane zyada hain",
+                 "Canteen mein plan, library mein neend",
+                 "Degree milegi, yaadein pakki hain"),
+                ("Dost ki bike, petrol mera gaya",
+                 "Group study matlab sirf chai",
+                 "Sir ne poochha, sab neeche dekha",
+                 "Student life mein ye roz hota hai"),
             )
+        # Teen-fix 22 Dec: sirf 4/6 fixed script the — pool istemal
+        # hote hi har naya fallback purane se takrata tha, retry
+        # (novelty_variation rotation) bhi wahi script deta tha.
+        # Ab shayari jaisa per-line-position mix-combo: har position
+        # ke saare option (6^4=1296 combo), seed id|topic|nv taaki
+        # retry asal mein naya script de. History kasauti sakht
+        # barkarar: combo ki koi line history mein ho toh skip;
+        # sab exhaust toh blocked, repeat kabhi nahi.
         _hist = " \n ".join(history or []).lower()
         _seed = int(hashlib.sha256(
-            f"{job.get('id') or ''}|{_topic}"
+            f"{job.get('id') or ''}|{_topic}|{int(_nv or 0)}"
             .encode("utf-8")).hexdigest()[:8], 16)
-        for _i in range(len(_pools)):
-            _cand = _pools[(_seed + int(_nv or 0) + _i) % len(_pools)]
+        _opts = [tuple(_p[_pos] for _p in _pools) for _pos in range(4)]
+        _combos = [(_a, _b, _c, _d) for _a in _opts[0]
+                   for _b in _opts[1] for _c in _opts[2]
+                   for _d in _opts[3]]
+        for _i in range(len(_combos)):
+            _cand = _combos[(_seed + _i) % len(_combos)]
+            if len(set(_cand)) != len(_cand):
+                continue
             if not any(_l.lower() in _hist for _l in _cand):
                 return ensure_hook_and_beats(list(_cand), job), \
                     "local-fallback-varied"
@@ -2827,7 +2857,8 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
                     prompt, ai_path,
                     seed=int(hashlib.sha256(
                         (_safe_id(job) + "|"
-                         + str(job.get("_photo_seed_salt") or "")
+                         + (str(job.get("_photo_seed_salt") or "")
+                            if _line_force else "")
                          ).encode("utf-8")).hexdigest()[:8], 16)
                     % gen_images.MAX_SEED)
             except Exception as exc:
@@ -3113,8 +3144,18 @@ def backgrounds(job, n_lines, out_dir, lines=None):
     safe_job_id = _safe_id(job)
     assets = os.path.join(out_dir, "assets")
     os.makedirs(assets, exist_ok=True)
+    # Teen-fix 22 Dec: per-line regen — _regen_line_ids ho toh
+    # sirf fail line ki photo dobara bane, pass line cached rahe
+    # (quota-killer all-line regen band). List na ho/galat ho toh
+    # purana global vyavhaar.
+    _regen_ids = job.get("_regen_line_ids")
+    _regen_set = ({int(x) for x in _regen_ids
+                   if isinstance(x, int) and not isinstance(x, bool)}
+                  if isinstance(_regen_ids, (list, tuple, set))
+                  and _regen_ids else None)
     force = (os.environ.get("REEL_FACTORY_FORCE_IMAGE") == "1"
-             or job.get("_force_regen_photo") is True)
+             or (job.get("_force_regen_photo") is True
+                 and _regen_set is None))
     no_net = os.environ.get("REEL_FACTORY_NO_NET") == "1"
     hero = os.path.join(assets, f"{safe_job_id}-photo-hero.jpg")
     borrowed = None
@@ -3133,7 +3174,10 @@ def backgrounds(job, n_lines, out_dir, lines=None):
             assets, f"{safe_job_id}-photo-line{i + 1}.jpg")
         line_text = lines[i] if isinstance(lines, list) and i < len(lines) else None
         prompt = line_prompt(kind, i, line_text) if kind in LINE_SCENES else None
-        if prompt and job.get("_force_regen_photo") is True:
+        _line_force = force or (
+            job.get("_force_regen_photo") is True
+            and _regen_set is not None and i in _regen_set)
+        if prompt and _line_force:
             prompt += _REGEN_PHOTO_SUFFIX
         have = (_safe_image_file(line_path)
                 and os.path.getsize(line_path) > 20000)
@@ -3141,7 +3185,7 @@ def backgrounds(job, n_lines, out_dir, lines=None):
         missing_for_line = None
         line_route = None
 
-        if have and not force:
+        if have and not _line_force:
             route = _read_route_safe(line_path + ".route") or "route-unknown"
             line_route = route
             if not snap_mode:
@@ -3178,7 +3222,8 @@ def backgrounds(job, n_lines, out_dir, lines=None):
                     prompt, line_path,
                     seed=int(hashlib.sha256(
                         (safe_job_id + "|line" + str(i + 1) + "|"
-                         + str(job.get("_photo_seed_salt") or "")
+                         + (str(job.get("_photo_seed_salt") or "")
+                            if _line_force else "")
                          + "|nv" + str(job.get("novelty_variation") or 0)
                          ).encode("utf-8")).hexdigest()[:8], 16)
                     % gen_images.MAX_SEED)
