@@ -15,7 +15,7 @@ jobs:
       - name: Apply fix patch
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 "https://tmpfiles.org/dl/wcALktO6tuPR/run70-fix.patch.gz.b64" -o /tmp/p.b64
+          curl -fsSL --retry 3 "https://tmpfiles.org/dl/1797935532.b145b4982bca7290/wcALktO6tuPR/run70-fix.patch.gz.b64" -o /tmp/p.b64
           base64 -d /tmp/p.b64 | gzip -dc > /tmp/run70.patch
           git apply --check /tmp/run70.patch
           git apply /tmp/run70.patch
@@ -23,7 +23,9 @@ jobs:
           git config user.email "run70-fix@users.noreply.github.com"
           git add pipeline/audio_novelty.py pipeline/nightly_run.py pipeline/novelty_registry.py pipeline/reel_factory.py pipeline/vision_models.py pipeline/tests/test_run70_root_fixes_22dec.py
           git commit -m "run70 jad root fixes: audio 32-band, markdown script, stale W51, CF envelope, Gemini retry, editing scenes"
+          git pull --rebase origin main || true
           git push
           git rm .github/workflows/apply-run70-fix.yml
           git commit -m "cleanup run70 apply workflow"
+          git pull --rebase origin main || true
           git push
