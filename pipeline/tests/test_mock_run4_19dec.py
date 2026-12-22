@@ -30,7 +30,8 @@ def _fake_gen(prompt, path, seed=0, **kw):
                "route": route, "bytes": len(data),
                "sha256": hashlib.sha256(data).hexdigest(),
                "prompt_sha256": hashlib.sha256(
-                   prompt.encode()).hexdigest(),
+                   gen_images._subject_lock_prompt(
+                       prompt).encode()).hexdigest(),
                "width": 576, "height": 1024},
               open(path + ".json", "w"))
     return route
