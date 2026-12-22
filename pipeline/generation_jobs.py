@@ -4320,15 +4320,21 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
         except Exception:
             return 6
     queued.sort(key=_prio)
-    _has_current_week_core = any(
-        isinstance(e, dict) and isinstance(e.get("item"), dict)
+    # Run #66 jad: ye channel-blind tha — ek channel ka queued
+    # core har channel ka test-reel skip kar deta tha, missing-core
+    # channel bhukha reh jata tha. Ab per-channel set; test-reel
+    # sirf usi channel ke queued core par skip hoga. (queued list
+    # find_queued_jobs se aati hai — sirf queued status wale.)
+    _core_channels = {
+        str(e["item"].get("channel") or "").strip().lower()
+        for e in queued
+        if isinstance(e, dict) and isinstance(e.get("item"), dict)
         and e["item"].get("seed_placeholder") is True
         and not str(e["item"].get("id") or "").startswith("test-reel-")
         and str(e["item"].get("generation_kind")
                 or e["item"].get("kind") or "").strip().lower()
         not in ("photo_post", "photo-post")
-        and _item_week(e["item"]) == _cur_week_priority
-        for e in queued)
+        and _item_week(e["item"]) == _cur_week_priority}
 
     # Phase-6 worker_router wiring — flag exact "true" par hi; OFF par
     # zero behaviour change. Router lease bhi leta hai (real items par).
@@ -4464,7 +4470,8 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             # Current-week real weekly jobs maujood hon toh test-reel
             # helper slot/quota na khaye (run #63 jad).
             if (cid.startswith("test-reel-")
-                    and _has_current_week_core):
+                    and str(item.get("channel") or "").strip().lower()
+                    in _core_channels):
                 summary.append(_row(
                     cid, container, None, "queued",
                     "current-week real weekly jobs maujood — "

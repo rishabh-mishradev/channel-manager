@@ -1092,6 +1092,12 @@ def ensure_reel_job(state, env, force=False, skip_ids=None):
 
         Run #63: W52 real jobs hone par bhi teen test-reel seed hokar
         Gemini/photo quota aur hard-cap slots kha gaye.
+
+        Run #66 jad: status/weekday na dekhne se waiting-parked
+        (offday), blocked, done ya doosre-din ka seed bhi test-reel
+        band kar deta tha — channel bhukha, saboot nahi. Sirf
+        queued + aaj ka (ya weekday missing/invalid, jo park bhi
+        nahi karta aur aaj chalega) seed hi asal rok hai.
         """
         now_ist = datetime.datetime.now(IST)
         iso = now_ist.isocalendar()
@@ -1104,6 +1110,15 @@ def ensure_reel_job(state, env, force=False, skip_ids=None):
                 if not isinstance(it, dict):
                     continue
                 if it.get("seed_placeholder") is not True:
+                    continue
+                if str(it.get("generation_status") or ""
+                       ).strip().lower() != "queued":
+                    continue
+                _wd = it.get("scheduled_weekday")
+                if (isinstance(_wd, int)
+                        and not isinstance(_wd, bool)
+                        and 0 <= _wd <= 6
+                        and _wd != now_ist.weekday()):
                     continue
                 iid = str(it.get("id") or "")
                 if iid.startswith("test-reel-"):
@@ -1904,14 +1919,30 @@ def gate_verdict(summary, event="schedule"):
                 if _cand is None:
                     # Freebuff-4: gate pehli row (photo_post) dikha
                     # raha tha, asal short job peeche tha.
+                    # Run #66 jad: test-reel queued skip row (kind
+                    # khaali) candidate bankar asal real row ki
+                    # wajah daba deti thi — skip row candidate
+                    # kabhi nahi, real row ki wajah dikhegi.
+                    def _is_test_skip(j):
+                        # Queued test-reel chali hi nahi (core-skip/
+                        # limit) — uski scheduling wajah asal fail
+                        # nahi hai. Blocked/done test-reel candidate
+                        # ban sakti hai.
+                        return (
+                            str(j.get("id") or "").startswith(
+                                "test-reel-")
+                            and str(j.get("generation_status") or ""
+                                    ).strip().lower() == "queued")
                     _cand = next(
                         (j for j in jobs
-                         if str(j.get("channel") or "").lower()
+                         if not _is_test_skip(j)
+                         and str(j.get("channel") or "").lower()
                          == channel
                          and str(j.get("kind") or "").lower()
                          in _short_kinds), None) or next(
                         (j for j in jobs
-                         if str(j.get("channel") or "").lower()
+                         if not _is_test_skip(j)
+                         and str(j.get("channel") or "").lower()
                          == channel), None)
                 if isinstance(_cand, dict):
                     _why = (" [" + str(
@@ -2471,8 +2502,18 @@ def run(env=None, pack=None, client=None, runners=None,
     # per-channel seema mein atki), ya seed pehle hua hi nahi tha
     # (purana vyavhaar). Blocked wajah gate mein jayegi, chakkar
     # dobara nahi ghumega.
+    # Run #66 jad: queued skip row (limit/test-reel-skip mein atki)
+    # "ran" gin li jati thi, isliye doosra pass chalta hi nahi tha
+    # aur seeded test-reel kabhi chalti hi nahi thi. Ran = asal
+    # chali (queued nahi); skip_ids mein queued row bhi rahegi
+    # taaki ensure dobara seed na kare — pass-2 ka run_queued
+    # use state se utha kar asal chalayega.
     _ran_ids = {str(j.get("id") or "") for j in jobs
-                if isinstance(j, dict)}
+                if isinstance(j, dict)
+                and str(j.get("generation_status") or ""
+                        ).strip().lower() != "queued"}
+    _skip_ids = {str(j.get("id") or "") for j in jobs
+                 if isinstance(j, dict)}
     if _seeded_before:
         # Quota-waiting seed bhi 'sambhala gaya' hai -- doosra
         # pass quota par faltu nahi ghumega (run #51).
@@ -2487,7 +2528,7 @@ def run(env=None, pack=None, client=None, runners=None,
         try:
             summary["test_reel_seed"] = ensure_reel_job(
                 state, env, force=True,
-                skip_ids=(_ran_ids | _quota_waiting_ids)
+                skip_ids=(_skip_ids | _quota_waiting_ids)
                 if _seeded_before else None)
         except Exception as e:  # noqa: BLE001
             summary["test_reel_seed"] = {

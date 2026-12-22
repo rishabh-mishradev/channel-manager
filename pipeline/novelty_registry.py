@@ -700,62 +700,255 @@ def _legacy_entry_stale(state, entry):
     return _copies_never_approved(_stale_copies(state, ids), entry)
 
 
-def _nonready_entry_for_other_job(state, entry, candidate_job_id):
-    """Purana non-approved weekly song/RamTech doosre job ko na roke.
+_STATUS_FIELDS = ("status", "generation_status",
+                  "song_wait_status", "generation_lifecycle")
+_HARD_BLOCK_STATUSES = {"posted", "published", "approved"}
+_ACTIVE_STATUSES = {"queued", "running"}
+_DONE_STATUSES = {"done", "rendered", "generated"}
+_WEEK_TOKEN_RE = re.compile(
+    r"(?<![0-9A-Za-z])(\d{4})-W(\d{2})(?![0-9A-Za-z])")
 
-    Run #61/#62: snap-song-2026-W51 ka purana package
-    package_ready/remote_verified/media_url ke saath bhi
-    approval_pending=False tha (Approval mein kabhi nahi gaya),
-    isliye woh W52 ke naye song aur shorts ko block kar raha tha.
-    21 Dec takkar hole: wahi haal RamTech ledger entry ka tha —
-    media/package ke saath approval_pending=False wala purana
-    RamTech reel naye RamTech job ko legacy/near-duplicate par
-    rokta raha, kyunki skip sirf song par tha. Ab song ya
-    RamTech entry, sirf explicit approval_pending=False ke saath,
-    doosre job ko nahi rokta; approval_pending truthy ya missing
-    (bina false nishan), published/approved nishan wala kaam
-    pehle ki tarah sakht rokta hai. Package complete hone alone
-    Approval-ready nahi banata — approval marker hi asli nishan
-    hai. Snap/editing aam reel par ye chhoot NAHI hai.
+
+def _marker_allowed(value):
+    """approval marker ka maaf shape: missing/None, explicit
+    False (identity — 0 nahi), ya khaali string. Dict/True/{}/1/
+    []/"pending" sab live/malformed marker hai — rok."""
+    return (value is None or value is False
+            or (isinstance(value, str) and value == ""))
+
+
+def _published_block(item):
+    """Published nishan: url/at truthy, ya `published` field
+    present aur exactly False nahi (None/0/""/"false" samet)."""
+    if item.get("published_url") or item.get("published_at"):
+        return True
+    return "published" in item and item.get("published") is not False
+
+
+def _copy_has_media(item):
+    """Tier B media: asal media/artifact/output/upload nishan.
+    Thumbnail aur non-song artifact bhi media hai — preview
+    bina ye bana hua content hai. Malformed outputs bhi media
+    maano (fail-closed, preview lazmi hoga)."""
+    for field in ("media_url", "video_url", "audio_url",
+                  "thumbnail_url", "thumbnail", "artifact",
+                  "generation_artifact", "file"):
+        if item.get(field):
+            return True
+    if (item.get("remote_verified") is True
+            and str(item.get("upload_status") or "")
+            .strip().lower() in ("uploaded", "published")):
+        return True
+    for field in ("song_outputs", "outputs"):
+        outs = item.get(field)
+        if outs in (None, "", {}, []):
+            continue
+        if isinstance(outs, dict):
+            values = outs.values()
+        elif isinstance(outs, (list, tuple)):
+            values = outs
+        else:
+            return True
+        for out in values:
+            if isinstance(out, dict) and (
+                    out.get("media_url") or out.get("file")
+                    or out.get("artifact") or out.get("url")
+                    or out.get("audio_url")
+                    or out.get("video_url")):
+                return True
+    return False
+
+
+def _copy_has_package(item):
+    if item.get("package_ready"):
+        return True
+    if _complete_verified_song_package(item):
+        return True
+    return (item.get("remote_verified") is True
+            and str(item.get("upload_status") or "")
+            .strip().lower() in ("uploaded", "published"))
+
+
+def _week_of_id(value):
+    """Id se ISO hafta: (saal, hafta) tuple, hafta-token hi
+    nahi toh None, token hai par malformed/ambiguous toh
+    False. Boundary: token ke aage-peeche alnum nahi chalega
+    (x2026-W51y nahi), par hyphen chalega
+    (ramtech-reels-2026-W51-0 asal id hai). W53 sirf usi saal
+    mein jismein asal ISO 53va hafta hai."""
+    tokens = _WEEK_TOKEN_RE.findall(value)
+    if not tokens:
+        return None
+    import datetime as _dt
+    weeks = set()
+    for year_s, week_s in tokens:
+        year, week = int(year_s), int(week_s)
+        try:
+            _dt.date.fromisocalendar(year, week, 1)
+        except ValueError:
+            return False
+        weeks.add((year, week))
+    if len(weeks) != 1:
+        return False
+    return weeks.pop()
+
+
+def _nonready_entry_for_other_job(state, entry, candidate_job_id):
+    """Purani non-approved entry doosre job ko na roke (run #66 jad).
+
+    Jad: producers approval_pending pop karte hain, isliye
+    explicit False state mein banta hi nahi tha aur purani
+    W51 reel entry W52 candidate ko takra kar rok deti thi.
+    Ab teen tier, har copy par hard block pehle (any-copy-
+    blocks, channel/kind koi bhi):
+
+    Hard block (sab tier): candidate/entry id malformed
+    (non-string/khaali), self id, published nishan, chaaron
+    status field mein malformed (non-string), posted/
+    published/approved status, approval_pending ya
+    approval_ready ka live/malformed marker (dict/True/{}/1/
+    []/"pending"/0), active queued/running, bina
+    deferred_seed generic waiting. Derivative copy par
+    published/approved/ready/marker bhi block; sirf
+    derivative mile toh bhi block.
+
+    Tier A: kisi master copy par explicit
+    approval_pending=False aur baaki sab allowed shape —
+    READY/done/media/package ke bawjud skip (run #62 asal
+    roop: READY + False = Approval mein kabhi gaya hi nahi).
+    Status READY akela block nahi; READY + marker missing
+    live card ho sakta hai, isliye Tier B mein block hai.
+
+    Tier B: marker missing/None/"" — skip tabhi jab har
+    master copy preview_only=True ya attempt status
+    (blocked/failed/qa_failed/waiting_for_*/deferred waiting)
+    rakhti ho; media ho toh preview lazmi; done/package
+    sirf preview ke saath; complete verified song package
+    preview ke bawjud block (woh approval-layak asal
+    package hai). W51 kind=reel isi tier se skip hoti hai.
+
+    Tier G5 orphan: ek bhi copy na mile toh skip tabhi jab
+    entry ka ISO hafta (job/post id se) candidate ke hafte
+    se sakhti purana ho; same/future/unparseable/alag-alag
+    hafta block. Cleanup requeue karta hai, published copy
+    delete nahi hoti — purane hafte ki orphan entry adhoori
+    koshish ka bacha ledger hai, live kaam nahi.
     """
-    cid = str(candidate_job_id or "")
-    if not cid:
+    if not isinstance(candidate_job_id, str) \
+            or not candidate_job_id.strip():
         return False
     if not isinstance(state, dict) or not isinstance(entry, dict):
         return False
-    ids = {str(entry.get(k) or "") for k in ("job_id", "post_id")}
-    ids.discard("")
-    if not ids or cid in ids:
+    ids = set()
+    for key in ("job_id", "post_id"):
+        value = entry.get(key)
+        if value is None or value == "":
+            continue
+        if not isinstance(value, str) or not value.strip():
+            return False
+        ids.add(value)
+    if not ids or candidate_job_id in ids:
         return False
-    entry_channel = str(entry.get("channel") or "").strip().lower()
-    saw_eligible = False
-    saw_explicit_false = False
-    for _coll, item in _stale_copies(state, ids):
-        if _is_derivative_copy(item):
+    # Chhupi copy: kisi item ki pehchan field non-string
+    # container mein entry id rakhe toh identity closure use
+    # dhoondh nahi payegi — live copy chhup sakti hai, block.
+    for coll in ("generation_jobs", "posts"):
+        items = state.get(coll)
+        if not isinstance(items, (list, tuple)):
             continue
-        is_ramtech = (
-            entry_channel == "ramtech"
-            or str(item.get("channel") or "").strip().lower()
-            == "ramtech")
-        if not _is_song_copy(item, entry) and not is_ramtech:
-            continue
-        # Published/approved nishan: rok poori taakat se barkarar,
-        # approval_pending=False ke bawjud.
-        if (item.get("published_url") or item.get("published_at")
-                or item.get("published") is True):
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            for field in ("id", "post_id", "master_id",
+                          "derivative_of", "song_master_id"):
+                value = item.get(field)
+                if isinstance(value, (list, tuple, set)):
+                    if ids & {v for v in value
+                              if isinstance(v, str)}:
+                        return False
+                elif isinstance(value, dict):
+                    if ids & {v for v in value.values()
+                              if isinstance(v, str)}:
+                        return False
+                elif value is not None and not isinstance(value, str) \
+                        and str(value) in ids:
+                    return False
+    try:
+        copies = _stale_copies(state, ids)
+    except Exception:
+        return False
+    if not copies:
+        candidate_week = _week_of_id(candidate_job_id)
+        if not candidate_week:
             return False
-        for _f in ("status", "generation_status"):
-            if _status_norm(item.get(_f)) in (
-                    "posted", "published", "approved"):
+        entry_weeks = set()
+        for entry_id in ids:
+            week = _week_of_id(entry_id)
+            if week is False:
                 return False
-        saw_eligible = True
-        ap = item.get("approval_pending")
-        if ap not in (None, False, ""):
+            if week is not None:
+                entry_weeks.add(week)
+        if len(entry_weeks) != 1:
             return False
-        if ap is False:
-            saw_explicit_false = True
-    return saw_eligible and saw_explicit_false
-
+        return entry_weeks.pop() < candidate_week
+    masters = []
+    for _coll, item in copies:
+        if not isinstance(item, dict):
+            return False
+        statuses = [_status_norm(item.get(field))
+                    for field in _STATUS_FIELDS]
+        if any(status is None for status in statuses):
+            return False
+        if _published_block(item):
+            return False
+        if not _marker_allowed(item.get("approval_pending")):
+            return False
+        if not _marker_allowed(item.get("approval_ready")):
+            return False
+        if _is_derivative_copy(item):
+            if any(status in _HARD_BLOCK_STATUSES
+                   or status == "ready" for status in statuses):
+                return False
+            continue
+        masters.append((item, statuses))
+    if not masters:
+        return False
+    explicit_false = False
+    for item, statuses in masters:
+        if any(status in _HARD_BLOCK_STATUSES
+               for status in statuses):
+            return False
+        if any(status in _ACTIVE_STATUSES for status in statuses):
+            return False
+        song_wait = statuses[2] or ""
+        if "waiting" in statuses \
+                and not song_wait.startswith("waiting_for_") \
+                and item.get("deferred_seed") is not True:
+            return False
+        if item.get("approval_pending") is False:
+            explicit_false = True
+    if explicit_false:
+        return True
+    for item, statuses in masters:
+        if "ready" in statuses:
+            return False
+        preview = item.get("preview_only") is True
+        attempt = any(_is_attempt_status(status)
+                      for status in statuses if status) or (
+            "waiting" in statuses
+            and item.get("deferred_seed") is True)
+        if not preview and not attempt:
+            return False
+        if _copy_has_media(item) and not preview:
+            return False
+        if any(status in _DONE_STATUSES for status in statuses) \
+                and not preview:
+            return False
+        if _copy_has_package(item) and not preview:
+            return False
+        if _complete_verified_song_package(item):
+            return False
+    return True
 
 # Purana naam: media/audio/near-duplicate consumer yahi import
 # karte hain — unhe bhi RamTech stale-skip milega.
