@@ -2745,7 +2745,20 @@ def _image_portrait_dims(path):
         Image.MAX_IMAGE_PIXELS = old
 
 
-def _verify_cached_line_photo(line_path, route, allowed_routes):
+def _cached_prompt_sha(expected_prompt):
+    """Current prompt ka exact subject-lock SHA (cache match ke liye)."""
+    if not isinstance(expected_prompt, str) or not expected_prompt.strip():
+        return ""
+    try:
+        import gen_images as _gi_prompt
+        locked = _gi_prompt._subject_lock_prompt(expected_prompt)
+        return hashlib.sha256(locked.encode("utf-8")).hexdigest()
+    except Exception:
+        return ""
+
+
+def _verify_cached_line_photo(line_path, route, allowed_routes,
+                              expected_prompt=None):
     sidecar_path = line_path + ".json"
     if not os.path.lexists(sidecar_path):
         return False, "sidecar missing"
@@ -2780,6 +2793,15 @@ def _verify_cached_line_photo(line_path, route, allowed_routes):
     if not isinstance(prompt_sha, str) or \
             not re.fullmatch(r"[a-fA-F0-9]{64}", prompt_sha):
         return False, "prompt proof missing"
+    if expected_prompt is not None:
+        # Run #68 jad: purani/cached photo ka prompt_sha naye prompt
+        # se mel nahi khata tha, par cache verify pass ho jata tha
+        # aur quality gate baad mein 'exact prompt SHA-256 proof'
+        # se block kar deta tha. Ab cache wahi prompt hone par hi
+        # reuse hoga; mismatch par nayi photo banegi.
+        _want_prompt_sha = _cached_prompt_sha(expected_prompt)
+        if not _want_prompt_sha or prompt_sha.lower() != _want_prompt_sha:
+            return False, "prompt mismatch"
     w, h = obj.get("width"), obj.get("height")
     if isinstance(w, bool) or isinstance(h, bool) or \
             not isinstance(w, int) or not isinstance(h, int) or \
@@ -2917,7 +2939,8 @@ def backgrounds(job, n_lines, out_dir, lines=None):
                 src = f"cached-line-photo via {route}"
             elif route in allowed_routes:
                 ok, why = _verify_cached_line_photo(
-                    line_path, route, allowed_routes)
+                    line_path, route, allowed_routes,
+                    expected_prompt=prompt)
                 if ok:
                     src = f"cached-line-photo via {route} (prov)"
                 elif why == "sidecar missing":
@@ -2955,7 +2978,8 @@ def backgrounds(job, n_lines, out_dir, lines=None):
                     raise RuntimeError(f"draft route {route} used")
                 if snap_mode:
                     ok_gen, why_gen = _verify_cached_line_photo(
-                        line_path, route, allowed_routes)
+                        line_path, route, allowed_routes,
+                        expected_prompt=prompt)
                     if not ok_gen:
                         raise RuntimeError(
                             f"generated sidecar verify fail: {why_gen}")
@@ -4128,10 +4152,67 @@ def build_visual_proof(verdict, model, sha256):
     }
 
 
+def _parse_labeled_vision_verdict(text):
+    """Markdown/prose labeled verdict -> dict ya None (strict).
+
+    Llama vision kabhi JSON ki jagah '**Subject Match:** true' jaisi
+    lines deta hai (run #68). Saare 6 boolean fields + face_status
+    explicit hone lazmi hain; missing/yes/1/unknown -> None. Koi field
+    dheela nahi, gate waisa hi strict rehta hai.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return None
+    keymap = {
+        "subjectmatch": "subject_match",
+        "photorealistic": "photorealistic",
+        "naturalappearance": "natural_appearance",
+        "anatomyok": "anatomy_ok",
+        "textfree": "text_free",
+        "detailok": "detail_ok",
+        "facestatus": "face_status",
+        "reason": "reason",
+    }
+    got = {}
+    for raw_line in text.splitlines():
+        line = raw_line.strip().strip("-*• \t")
+        if not line:
+            continue
+        line = re.sub(r"^\*\*(.+?)\*\*\s*[:=]\s*", r"\1: ", line)
+        m = re.match(r"([A-Za-z][A-Za-z _-]{1,32}?)\s*[:=]\s*(.+)$",
+                     line)
+        if not m:
+            continue
+        k = re.sub(r"[^a-z]", "", m.group(1).lower())
+        field = keymap.get(k)
+        if not field:
+            continue
+        v = m.group(2).strip().strip("*`\"'").strip()
+        if field == "reason":
+            got["reason"] = v[:200]
+            continue
+        if field == "face_status":
+            fs = v.lower().rstrip(".").replace(" ", "_").replace("-", "_")
+            if fs in ("not_applicable", "n/a", "na", "none", "no_face"):
+                fs = "not_present"
+            got[field] = fs
+            continue
+        low = v.lower().rstrip(".")
+        if low not in ("true", "false"):
+            return None
+        got[field] = (low == "true")
+    need_bool = ("subject_match", "photorealistic", "detail_ok",
+                 "natural_appearance", "anatomy_ok", "text_free")
+    if any(field not in got for field in need_bool):
+        return None
+    if "face_status" not in got:
+        return None
+    return got
+
+
 def _parse_vision_verdict(text):
     """Model text -> saaf verdict dict ya None. ```json fence aur
-    aas-paas ki bakbak bardasht hai, par field type sakht hain:
-    bool ki jagah 'yes' aaya toh verdict hi reject (fail-closed)."""
+aas-paas ki bakbak bardasht hai, par field type sakht hain:
+bool ki jagah 'yes' aaya toh verdict hi reject (fail-closed)."""
     if not isinstance(text, str) or not text.strip():
         return None
     cleaned = text.strip()
@@ -4149,6 +4230,8 @@ def _parse_vision_verdict(text):
             except Exception:
                 verdict = None
     if not isinstance(verdict, dict):
+        verdict = _parse_labeled_vision_verdict(cleaned)
+    if not isinstance(verdict, dict):
         return None
     for field in ("subject_match", "photorealistic", "detail_ok",
                   "natural_appearance", "anatomy_ok", "text_free"):
@@ -4160,6 +4243,8 @@ def _parse_vision_verdict(text):
     fs = verdict.get("face_status")
     if isinstance(fs, str):
         fs = fs.strip().lower().replace(" ", "_").replace("-", "_")
+        if fs in ("not_applicable", "n/a", "na", "none", "no_face"):
+            fs = "not_present"
         verdict["face_status"] = fs
     if verdict.get("face_status") not in _FACE_STATUSES:
         return None
@@ -4781,7 +4866,19 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
         elif "HTTP 429" in wajah:
             # Quota model-level hai, dusre model ka pool alag ho
             # sakta hai (run #63): sirf ye route hard-dead.
-            _mark_hard(route)
+            # Cloudflare 429 bina quota/neuron shabd ke rate-limit
+            # ho sakta hai — is produce call mein cooldown, agle
+            # attempt/line par mauka (run #68 W51 backlog ke baad
+            # ek 429 ne poore job ka CF route hamesha band kar diya tha).
+            _low429 = wajah.lower()
+            if route == "cloudflare-vision" and not any(
+                    k in _low429 for k in (
+                        "neuron", "quota", "daily", "allocation",
+                        "exceeded")):
+                if dead_routes is not None:
+                    dead_routes.add(route)
+            else:
+                _mark_hard(route)
         elif any(f"HTTP {c}" in wajah for c in (404, 410)):
             _mark_hard(route)
         elif "env mein nahi" in wajah:

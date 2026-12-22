@@ -1152,8 +1152,9 @@ def _park_offday_seed_jobs(state, ist_now):
         for item in lst:
             if not isinstance(item, dict):
                 continue
-            if item.get("seed_placeholder") is not True:
-                continue
+            # Run #68 jad: purane hafte ka job seed_placeholder False
+            # hone ke baad bhi queued reh kar quota/deadline kha raha
+            # tha. Week park ab har item par hai, seed flag par nahi.
             # Purane hafte ka seed backlog aaj ke real kaam se
             # slot/quota na khaye (shared week_relation kasauti).
             # Legacy entries mein scheduled_weekday missing ho tab
@@ -1174,6 +1175,8 @@ def _park_offday_seed_jobs(state, ist_now):
                         if _rel == "old" else
                         f"aane wala hafta seed ({item_week}) — "
                         "apne hafte tak tentative park")
+                continue
+            if item.get("seed_placeholder") is not True:
                 continue
             weekday = item.get("scheduled_weekday")
             if isinstance(weekday, bool) \

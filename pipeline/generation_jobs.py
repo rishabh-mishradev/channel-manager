@@ -4311,10 +4311,10 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 return 2
             if kind in ("photo_post", "photo-post"):
                 return 3
+            if _week_relation(it, _cur_week_priority) in (
+                    "old", "future"):
+                return 7
             if it.get("seed_placeholder"):
-                if _week_relation(it, _cur_week_priority) in (
-                        "old", "future"):
-                    return 7
                 return 1
             return 4
         except Exception:
@@ -4452,18 +4452,17 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                                     "duplicate job id"))
                 continue
             seen.add(cid)
-            # Purane/aane wale hafte ka queued seed placeholder aaj
-            # quota na jalaye (apply_weekly_plan park karta hai; ye
-            # dusri deewar, shared week_relation kasauti se).
+            # Run #68 jad: purane/aane wale hafte ka queued job
+            # seed_placeholder False hone ke baad bhi chal jata tha.
+            # Week skip ab har item par hai (shared week_relation).
             _rel_skip = _week_relation(item, _cur_week_priority)
-            if (item.get("seed_placeholder") is True
-                    and _rel_skip in ("old", "future")):
+            if _rel_skip in ("old", "future"):
                 summary.append(_row(
                     cid, container, None, "queued",
-                    (f"purana hafta seed ({_item_week(item)}) — "
+                    (f"purana hafta job ({_item_week(item)}) — "
                      "aaj ke kaam ke liye nahi, skip"
                      if _rel_skip == "old" else
-                     f"aane wala hafta seed ({_item_week(item)}) — "
+                     f"aane wala hafta job ({_item_week(item)}) — "
                      "apne hafte tak tentative, skip"),
                     channel=item.get("channel")))
                 continue

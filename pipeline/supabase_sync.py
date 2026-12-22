@@ -2301,30 +2301,30 @@ def _maybe_requeue_blocked(item, now=None):
     # nightly auto-requeue karke Gemini/photo quota jalana band.
     if _jid.startswith("test-reel-"):
         return False
-    # Purane hafte ka seed placeholder dobara queue nahi hoga —
-    # W51 backlog W52 ke real jobs se aage slot na khaye.
-    if item.get("seed_placeholder") is True:
-        _today = _now_iso(now)[:10]
-        try:
-            _d = datetime.date.fromisoformat(_today)
-            _iso = _d.isocalendar()
-            _cur_week = f"{int(_iso[0])}-W{int(_iso[1]):02d}"
-        except Exception:
-            _cur_week = ""
-        # Shared week predicate: purana/aane wala hafta requeue
-        # nahi; malformed hafta job ko hamesha band nahi karega.
-        try:
-            import weekly_queue as _wq_requeue
-            _rel = _wq_requeue.week_relation(item, _cur_week)
-        except Exception:
-            _wk = str(item.get("week_key") or "").strip()
-            if not _wk:
-                _m = re.search(r"(20\d{2}-W\d{2})", _jid)
-                _wk = _m.group(1) if _m else ""
-            _rel = ("old" if _cur_week and _wk
-                    and _wk != _cur_week else "unknown")
-        if _rel in ("old", "future"):
-            return False
+    # Run #68 jad: purana hafta (W51) seed_placeholder False hone ke
+    # baad bhi requeue hokar W52 quota/deadline kha raha tha. Week
+    # veto ab har item par hai, seed_placeholder par nahi.
+    _today = _now_iso(now)[:10]
+    try:
+        _d = datetime.date.fromisoformat(_today)
+        _iso = _d.isocalendar()
+        _cur_week = f"{int(_iso[0])}-W{int(_iso[1]):02d}"
+    except Exception:
+        _cur_week = ""
+    # Shared week predicate: purana/aane wala hafta requeue
+    # nahi; malformed/anjaan hafta job ko hamesha band nahi karega.
+    try:
+        import weekly_queue as _wq_requeue
+        _rel = _wq_requeue.week_relation(item, _cur_week)
+    except Exception:
+        _wk = str(item.get("week_key") or "").strip()
+        if not _wk:
+            _m = re.search(r"(20\d{2}-W\d{2})", _jid)
+            _wk = _m.group(1) if _m else ""
+        _rel = ("old" if _cur_week and _wk
+                and _wk != _cur_week else "unknown")
+    if _rel in ("old", "future"):
+        return False
     err = str(item.get("generation_error") or "").lower()
     if _fix_resume_vetoed(item, err):
         return False

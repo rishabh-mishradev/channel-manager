@@ -793,6 +793,123 @@ def _week_of_id(value):
     return weeks.pop()
 
 
+def _candidate_week_for_stale(state, candidate_job_id):
+    """Candidate ka ISO week: id se, warna state item ke week/date se."""
+    week = _week_of_id(candidate_job_id)
+    if week:
+        return week
+    if not isinstance(state, dict):
+        return None
+    import datetime as _dt
+    for coll in ("generation_jobs", "posts"):
+        items = state.get(coll)
+        if not isinstance(items, (list, tuple)):
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            if candidate_job_id not in (str(item.get("id") or ""),
+                                        str(item.get("post_id") or "")):
+                continue
+            wk = _week_of_id(str(item.get("week_key") or ""))
+            if wk:
+                return wk
+            for field in ("requested_at", "created_at", "scheduled_date",
+                          "target_date", "post_date", "date"):
+                raw = item.get(field)
+                if not isinstance(raw, str):
+                    continue
+                try:
+                    d = _dt.date.fromisoformat(raw.strip()[:10])
+                    iso = d.isocalendar()
+                    return (int(iso[0]), int(iso[1]))
+                except Exception:
+                    continue
+            wk = _week_of_id(str(item.get("id") or ""))
+            if wk:
+                return wk
+    return None
+
+
+def _old_week_entry_stale(state, entry, candidate_job_id):
+    """Purane hafte ki active/queued entry naye candidate ko na roke.
+
+    Sirf audio/media stale-skip ke liye (gate par nahi). Sakht
+    hard blocks waise hi: published/approved/READY/done/running
+    completed package, preview-bina media, markers, malformed ids.
+    Sirf strictly purane hafte ki queued/running/attempt/preview
+    copy stale maani jati hai.
+    """
+    if not isinstance(state, dict) or not isinstance(entry, dict):
+        return False
+    candidate_week = _candidate_week_for_stale(state, candidate_job_id)
+    if not candidate_week:
+        return False
+    ids = set()
+    for key in ("job_id", "post_id"):
+        value = entry.get(key)
+        if value is None or value == "":
+            continue
+        if not isinstance(value, str) or not value.strip():
+            return False
+        ids.add(value)
+    if not ids:
+        return False
+    weeks = set()
+    for entry_id in ids:
+        wk = _week_of_id(entry_id)
+        if wk is False or wk is None:
+            return False
+        weeks.add(wk)
+    if len(weeks) != 1:
+        return False
+    if not weeks.pop() < candidate_week:
+        return False
+    copies = _stale_copies(state, ids)
+    if not copies:
+        return False
+    masters = 0
+    for _coll, item in copies:
+        if not isinstance(item, dict):
+            return False
+        statuses = [_status_norm(item.get(field))
+                    for field in _STATUS_FIELDS]
+        if any(status is None for status in statuses):
+            return False
+        if _published_block(item):
+            return False
+        if not _marker_allowed(item.get("approval_pending")):
+            return False
+        if not _marker_allowed(item.get("approval_ready")):
+            return False
+        if _is_derivative_copy(item):
+            if any(status in _HARD_BLOCK_STATUSES
+                   or status == "ready" for status in statuses):
+                return False
+            continue
+        masters += 1
+        if any(status in _HARD_BLOCK_STATUSES
+               or status == "ready" for status in statuses):
+            return False
+        if any(status in _DONE_STATUSES for status in statuses):
+            return False
+        if _complete_verified_song_package(item):
+            return False
+        preview = item.get("preview_only") is True
+        attempt = any(_is_attempt_status(status)
+                      for status in statuses if status) or (
+            "waiting" in statuses
+            and item.get("deferred_seed") is True) or any(
+            status in _ACTIVE_STATUSES for status in statuses)
+        if not preview and not attempt:
+            return False
+        if _copy_has_media(item) and not preview:
+            return False
+        if _copy_has_package(item) and not preview:
+            return False
+    return masters > 0
+
+
 def _nonready_entry_for_other_job(state, entry, candidate_job_id):
     """Purani non-approved entry doosre job ko na roke (run #66 jad).
 

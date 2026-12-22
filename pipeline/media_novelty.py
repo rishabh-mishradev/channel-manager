@@ -525,12 +525,15 @@ def _stale_entry_skip(state, entry, cache, job_id=""):
     try:
         try:
             from novelty_registry import (
-                _legacy_entry_stale, _nonready_song_for_other_job)
+                _legacy_entry_stale, _nonready_song_for_other_job,
+                _old_week_entry_stale)
         except ImportError:
             from .novelty_registry import (
-                _legacy_entry_stale, _nonready_song_for_other_job)
+                _legacy_entry_stale, _nonready_song_for_other_job,
+                _old_week_entry_stale)
         stale = (_legacy_entry_stale(state, entry) is True
-                 or _nonready_song_for_other_job(state, entry, job_id))
+                 or _nonready_song_for_other_job(state, entry, job_id)
+                 or _old_week_entry_stale(state, entry, job_id) is True)
     except Exception:
         stale = False
     cache[key] = stale
