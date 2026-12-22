@@ -2855,10 +2855,17 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
             try:
                 route = gen_images.generate(
                     prompt, ai_path,
+                    # Run #72 jad: yahan _line_force defined hi nahi
+                    # tha (woh line-photo loop ka local hai) — har
+                    # FrameWala AI-photo koshish NameError par girti
+                    # thi aur WAITING_FOR_FREE_QUOTA label ke peeche
+                    # chhupti thi. Seed salt ki shart wahi jo upar
+                    # prompt suffix ki hai: _force_regen_photo.
                     seed=int(hashlib.sha256(
                         (_safe_id(job) + "|"
                          + (str(job.get("_photo_seed_salt") or "")
-                            if _line_force else "")
+                            if job.get("_force_regen_photo") is True
+                            else "")
                          ).encode("utf-8")).hexdigest()[:8], 16)
                     % gen_images.MAX_SEED)
             except Exception as exc:

@@ -703,7 +703,8 @@ def _novelty():
 
 def novelty_gate(state, channel, script="", visual="", audio="", hook="",
                  topic="", title="", caption="", cta="", kind="",
-                 master_id="", derivative_of=""):
+                 master_id="", derivative_of="", self_job_id="",
+                 self_post_id=""):
     """Wrapper: validates types, catches delegate exceptions and returns
     safe fail-closed dict (never leaks exception text). Non-str non-None
     content -> blocked; None -> ''. Channel must be exact str in
@@ -720,15 +721,21 @@ def novelty_gate(state, channel, script="", visual="", audio="", hook="",
                         ("topic", topic), ("title", title),
                         ("caption", caption), ("cta", cta),
                         ("kind", kind), ("master_id", master_id),
-                        ("derivative_of", derivative_of)):
+                        ("derivative_of", derivative_of),
+                        ("self_job_id", self_job_id),
+                        ("self_post_id", self_post_id)):
         if _val is not None and not isinstance(_val, str):
             return {"ok": False, "result": "blocked",
                     "wajah": f"{_name} invalid for novelty gate"}
     _extra = {}
+    # Run #72: self ids aage badhao — bina inke wrapper raaste par
+    # old-week stale skip aur self-skip chal hi nahi sakte the.
     for _k, _v in (("topic", topic), ("title", title),
                    ("caption", caption), ("cta", cta), ("kind", kind),
                    ("master_id", master_id),
-                   ("derivative_of", derivative_of)):
+                   ("derivative_of", derivative_of),
+                   ("self_job_id", self_job_id),
+                   ("self_post_id", self_post_id)):
         _extra[_k] = _v if _v is not None else ""
     script = script if script is not None else ""
     visual = visual if visual is not None else ""

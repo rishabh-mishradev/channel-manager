@@ -65,6 +65,27 @@ def _has_media(item):
     return isinstance(so, dict) and bool(so)
 
 
+def _approval_ready_package(item):
+    """Reviewable Approval package (nightly gate kasauti) — purge
+    kabhi nahi chhuyega (Rishabh aadesh 22 Dec 21:54: jo reel
+    approval_ready hui woh gayab na ho)."""
+    if not isinstance(item, dict):
+        return False
+    _ap = item.get("approval_pending")
+    _ap_ok = _ap is True or (
+        isinstance(_ap, dict)
+        and _ap.get("status") == "pending"
+        and _ap.get("probe_ok") is True
+        and _ap.get("remote_verified") is True
+        and _ap.get("package_ready") is True)
+    _media = str(item.get("media_url")
+                 or item.get("video_url") or "")
+    return (item.get("package_ready") is True
+            and item.get("remote_verified") is True
+            and _ap_ok
+            and _media.startswith("https://"))
+
+
 def _protected(item):
     status = str(item.get("status") or "")
     gen = str(item.get("generation_status") or "")
@@ -207,6 +228,20 @@ def plan_purge(state, before=None):
     items = [(c, it) for c in ("posts", "generation_jobs")
              for it in (state.get(c) or [])
              if isinstance(it, dict)]
+    # Approval-ready package + juda counterpart hamesha surakshit,
+    # cutoff ho ya na ho — uski file/card purge target nahi banegi.
+    _ready_ids = set()
+    for _c, _it in items:
+        if _approval_ready_package(_it):
+            for _k in ("id", "post_id"):
+                if _it.get(_k):
+                    _ready_ids.add(str(_it[_k]))
+
+    def _ready_linked(item):
+        return _approval_ready_package(item) or bool(
+            ({str(item.get("id") or ""),
+              str(item.get("post_id") or "")} - {""})
+            & _ready_ids)
 
     def linked(item):
         ids = {str(item.get("id") or ""),
@@ -216,6 +251,8 @@ def plan_purge(state, before=None):
             str(it.get("post_id") or "")}]
 
     for container, item in items:
+        if _ready_linked(item):
+            continue
         if not approval_visible(item):
             continue
         if not _old_enough(item, before):
@@ -235,7 +272,8 @@ def plan_purge(state, before=None):
     # toh counterpart bhi purana hona lazmi hai.
     have = {id(it) for _, it in targets}
     for container, item in items:
-        if id(item) in have or _protected(item):
+        if id(item) in have or _protected(item) \
+                or _ready_linked(item):
             continue
         ids = {str(item.get("id") or ""),
                str(item.get("post_id") or "")}
@@ -245,6 +283,11 @@ def plan_purge(state, before=None):
     objects = set()
     for _, item in targets:
         objects.update(_item_paths(item))
+    # Approval-ready reel ki file kisi aur target ke saath saajha
+    # ho tab bhi delete nahi hogi.
+    for _c, _it in items:
+        if _ready_linked(_it):
+            objects -= _item_paths(_it)
     return {"targets": targets, "objects": sorted(objects)}
 
 

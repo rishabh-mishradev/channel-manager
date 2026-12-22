@@ -192,7 +192,8 @@ def _require_str(value, allow_none=False):
     return value
 
 
-def novelty_check(state, channel, script="", visual="", audio="", hook=""):
+def novelty_check(state, channel, script="", visual="", audio="", hook="",
+                  self_job_id="", self_post_id=""):
     if not isinstance(state, dict):
         raise TypeError("state must be a dict")
     channel = _require_str(channel)
@@ -207,7 +208,12 @@ def novelty_check(state, channel, script="", visual="", audio="", hook=""):
         cm = _cm()
     except (ImportError, ModuleNotFoundError):
         raise RuntimeError("channel_manifest unavailable")
-    return cm.novelty_gate(state, channel, script=script, visual=visual, audio=audio, hook=hook)
+    self_job_id = _require_str(self_job_id, allow_none=True)
+    self_post_id = _require_str(self_post_id, allow_none=True)
+    return cm.novelty_gate(state, channel, script=script, visual=visual,
+                           audio=audio, hook=hook,
+                           self_job_id=self_job_id or "",
+                           self_post_id=self_post_id or "")
 
 
 def novelty_record(state, channel, script="", visual="", audio="", hook="", job_id=""):

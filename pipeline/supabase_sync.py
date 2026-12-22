@@ -2608,6 +2608,29 @@ def photo_caption_lines_sha256(lines):
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _approval_ready_package(item):
+    """Reviewable Approval package ki sakht pehchan (nightly gate
+    wali kasauti): package_ready + remote_verified + https media +
+    approval_pending True ya dict pending/probe/remote/package
+    teeno True. Aisi reel safai kabhi nahi chhuyegi (Rishabh
+    aadesh 22 Dec 21:54: approval_ready wali reel gayab na ho)."""
+    if not isinstance(item, dict):
+        return False
+    _ap = item.get("approval_pending")
+    _ap_ok = _ap is True or (
+        isinstance(_ap, dict)
+        and _ap.get("status") == "pending"
+        and _ap.get("probe_ok") is True
+        and _ap.get("remote_verified") is True
+        and _ap.get("package_ready") is True)
+    _media = str(item.get("media_url")
+                 or item.get("video_url") or "")
+    return (item.get("package_ready") is True
+            and item.get("remote_verified") is True
+            and _ap_ok
+            and _media.startswith("https://"))
+
+
 def cleanup_stale_approval(state):
     """Purane khamosh/placeholder Approval card requeue karo.
 
@@ -2618,9 +2641,24 @@ def cleanup_stale_approval(state):
     out = []
     if not isinstance(state, dict):
         return out
+    # Approval-ready package + uska juda counterpart (post<->job)
+    # kabhi requeue/strip nahi hoga, caption/voice shape kuch bhi
+    # ho — safai sirf kharab/placeholder card ke liye hai.
+    _protected_ids = set()
+    for coll in ("posts", "generation_jobs"):
+        for item in state.get(coll) or []:
+            if _approval_ready_package(item):
+                for _k in ("id", "post_id"):
+                    if item.get(_k):
+                        _protected_ids.add(str(item[_k]))
     for coll in ("posts", "generation_jobs"):
         for item in state.get(coll) or []:
             if not isinstance(item, dict):
+                continue
+            if _approval_ready_package(item) or (
+                    {str(item.get("id") or ""),
+                     str(item.get("post_id") or "")}
+                    - {""}) & _protected_ids:
                 continue
             _visible = (item.get("status") == "READY"
                         or item.get("approval_pending")

@@ -19,6 +19,45 @@ _KEEP_STATUSES = {"READY", "APPROVED", "MAKING", "SCRIPT", "IDEA",
                   "queued", "running", "done", "rendered", "waiting"}
 
 
+def _approval_ready_package(item):
+    """Reviewable Approval package (nightly gate kasauti) — uski
+    file expiry/test/published-copy kisi raaste se delete nahi
+    hogi (Rishabh aadesh 22 Dec 21:54)."""
+    if not isinstance(item, dict):
+        return False
+    _ap = item.get("approval_pending")
+    _ap_ok = _ap is True or (
+        isinstance(_ap, dict)
+        and _ap.get("status") == "pending"
+        and _ap.get("probe_ok") is True
+        and _ap.get("remote_verified") is True
+        and _ap.get("package_ready") is True)
+    _media = str(item.get("media_url")
+                 or item.get("video_url") or "")
+    return (item.get("package_ready") is True
+            and item.get("remote_verified") is True
+            and _ap_ok
+            and _media.startswith("https://"))
+
+
+def _ready_linked_ids(state):
+    ids = set()
+    if isinstance(state, dict):
+        for container in ("posts", "generation_jobs"):
+            for item in state.get(container) or []:
+                if _approval_ready_package(item):
+                    for _k in ("id", "post_id"):
+                        if item.get(_k):
+                            ids.add(str(item[_k]))
+    return ids
+
+
+def _is_ready_linked(item, ready_ids):
+    return _approval_ready_package(item) or bool(
+        ({str(item.get("id") or ""),
+          str(item.get("post_id") or "")} - {""}) & ready_ids)
+
+
 def _parse_iso(s):
     try:
         dt = datetime.datetime.fromisoformat(
@@ -56,12 +95,14 @@ def plan_cleanup(state, now=None, test_retention_days=2,
                         v.get("media_path"), str) and v["media_path"]:
                     ps.append(v["media_path"])
         return ps
+    ready_ids = _ready_linked_ids(state)
     keep_paths = set()
     for container in ("posts", "generation_jobs"):
         for item in state.get(container) or []:
-            if isinstance(item, dict) and str(
-                    item.get("status") or "") in (
-                    "READY", "APPROVED"):
+            if isinstance(item, dict) and (
+                    str(item.get("status") or "") in (
+                        "READY", "APPROVED")
+                    or _is_ready_linked(item, ready_ids)):
                 keep_paths.update(_paths(item))
     seen = set()
     for container in ("posts", "generation_jobs"):
@@ -70,6 +111,8 @@ def plan_cleanup(state, now=None, test_retention_days=2,
             continue
         for item in items:
             if not isinstance(item, dict):
+                continue
+            if _is_ready_linked(item, ready_ids):
                 continue
             status = str(item.get("status")
                          or item.get("generation_status") or "")
@@ -145,9 +188,11 @@ def run_cleanup(state, deleter, execute=False, now=None, **kw):
             items = state.get(container)
             if not isinstance(items, list):
                 continue
+            _ready_ids = _ready_linked_ids(state)
             for item in items:
                 if isinstance(item, dict) and \
-                        item.get("media_path") in done_paths:
+                        item.get("media_path") in done_paths and \
+                        not _is_ready_linked(item, _ready_ids):
                     item["media_deleted_at"] = stamp
                     item["media_url"] = ""
     return result

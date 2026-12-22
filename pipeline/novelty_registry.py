@@ -845,55 +845,63 @@ def _candidate_week_for_stale(state, candidate_job_id):
     return None
 
 
-def _old_week_entry_stale(state, entry, candidate_job_id):
-    """Purane hafte ki active/queued entry naye candidate ko na roke.
+def _old_week_entry_stale_reason(state, entry, candidate_job_id):
+    """_old_week_entry_stale + False ki exact shart ka code.
 
-    Sirf audio/media stale-skip ke liye (gate par nahi). Sakht
-    hard blocks waise hi: published/approved/READY/done/running
-    completed package, preview-bina media, markers, malformed ids.
-    Sirf strictly purane hafte ki queued/running/attempt/preview
-    copy stale maani jati hai.
+    Run #72: W52 candidate phir W51 entry se takraya par wajah
+    annotation mein dikhi hi nahi — kaunsi shart False di, pata
+    hi nahi chala. Ab gate block wajah mein ye chhota code jata
+    hai (state value nahi, sirf shart ka naam), taaki agla run
+    sach dikhaye aur andhere mein fix na lage.
+    Wapas (stale_bool, reason_code).
     """
     if not isinstance(state, dict) or not isinstance(entry, dict):
-        return False
+        return False, "malformed-state-entry"
     candidate_week = _candidate_week_for_stale(state, candidate_job_id)
     if not candidate_week:
-        return False
+        return False, "candidate-week-na-mila"
     ids = set()
     for key in ("job_id", "post_id"):
         value = entry.get(key)
         if value is None or value == "":
             continue
         if not isinstance(value, str) or not value.strip():
-            return False
+            return False, "entry-id-malformed"
         ids.add(value)
     if not ids:
-        return False
+        return False, "entry-id-khaali"
     weeks = set()
     for entry_id in ids:
         wk = _week_of_id(entry_id)
-        if wk is False or wk is None:
-            return False
-        weeks.add(wk)
+        if wk is False:
+            return False, "entry-week-malformed"
+        if wk is not None:
+            weeks.add(wk)
+    # Run #72 jad-fix (a): bina-week post_id (legacy row ka stable
+    # post id) poori skip gira deta tha, jabki _nonready orphan
+    # tier bina-week id ignore karta hai. Ab kam se kam ek id mein
+    # week lazmi, week-wale saare id ek hi hafta dein; malformed
+    # week-token ab bhi rok. Copies ki sakht jaanch neeche waisi
+    # hi hai — week sirf pehchan hai, chhoot copies se milti hai.
     if len(weeks) != 1:
-        return False
+        return False, "entry-week-na-mila-ya-alag"
     if not weeks.pop() < candidate_week:
-        return False
+        return False, "entry-same-ya-naya-hafta"
     copies = _stale_copies(state, ids)
     if not copies:
         # Orphan old-week entry (uska job/post state se saf ho chuka):
         # naye hafte ka audio is purane ledger bache ko nahi rokta.
-        return True
+        return True, "orphan-old-week"
     checked = 0
     for _coll, item in copies:
         if not isinstance(item, dict):
-            return False
+            return False, "copy-malformed"
         statuses = [_status_norm(item.get(field))
                     for field in _STATUS_FIELDS]
         if any(status is None for status in statuses):
-            return False
+            return False, "copy-status-malformed"
         if _published_block(item):
-            return False
+            return False, "copy-published"
         if not _marker_allowed(item.get("approval_pending")):
             # Run #70: purane hafte ka preview-only ya parked waiting
             # copy pending marker ke saath pada reh sakta hai; woh
@@ -904,51 +912,78 @@ def _old_week_entry_stale(state, entry, candidate_job_id):
                             or (item.get("deferred_seed") is True
                                 and "waiting" in statuses))
             if not _preview_old:
-                return False
+                return False, "copy-approval-pending-marker"
         if not _marker_allowed(item.get("approval_ready")):
-            return False
+            return False, "copy-approval-ready-marker"
         if _is_derivative_copy(item):
+            # Run #72 jad-fix (b): derivative (photo/thumbnail) copy
+            # ka done/media master ko rokta tha, jabki
+            # _legacy_entry_stale mein derivative sirf published
+            # ho toh rokti hai. Master copy neeche alag se sakht
+            # jaanchi jati hai (published/READY/done/running/media
+            # hard block wahan barkarar); sirf derivative mile toh
+            # checked=0 se rok barkarar rehti hai.
             if any(status in _HARD_BLOCK_STATUSES
                    or status == "ready" for status in statuses):
-                return False
-            # Done/running derivative asal bana content hai —
-            # master gayab ho tab bhi rok barkarar.
-            if any(status in _DONE_STATUSES or status == "running"
-                   for status in statuses):
-                return False
-            if _copy_has_media(item) \
-                    and item.get("preview_only") is not True:
-                return False
-            checked += 1
+                return False, "derivative-hard-status"
             continue
         checked += 1
         if any(status in _HARD_BLOCK_STATUSES
                or status == "ready" for status in statuses):
-            return False
+            return False, "copy-hard-ya-ready-status"
         if any(status in _DONE_STATUSES for status in statuses):
-            return False
+            return False, "copy-done-status"
         # Running copy asal mein ban rahi hai — purane hafte ki
         # ho tab bhi rok barkarar (duplicate saath-saath na bane).
         # Queued old-week copy park hai, kabhi chalegi nahi
         # (run #68 old-week park), isliye woh stale hai.
         if "running" in statuses:
-            return False
+            return False, "copy-running"
         if _complete_verified_song_package(item):
-            return False
+            return False, "copy-complete-song-package"
         preview = item.get("preview_only") is True
         attempt = any(_is_attempt_status(status)
                       for status in statuses if status) or (
             "waiting" in statuses
             and item.get("deferred_seed") is True) or (
             "queued" in statuses)
+        if not attempt:
+            # Run #72 jad-fix (c): posts copy sirf IDEA/SCRIPT
+            # stage par padi ho (kaam shuru hi nahi hua,
+            # _legacy_entry_stale bhi yahi maanta hai) aur
+            # generation field khaali hon toh attempt saboot nahi
+            # milta tha. MAKING akela ab bhi rokega (run #60
+            # pakka faisla: MAKING bina attempt saboot active ho
+            # sakta hai) — sirf idea/script, baaki status
+            # khaali/queued/attempt hon tabhi.
+            attempt = (
+                statuses[0] in ("idea", "script")
+                and all(not st or st == "queued"
+                        or _is_attempt_status(st)
+                        for st in statuses[1:]))
         if not preview and not attempt:
-            return False
+            return False, "copy-attempt-saboot-nahi"
         if _copy_has_media(item) and not preview:
-            return False
+            return False, "copy-media-bina-preview"
         if _copy_has_package(item) and not preview:
-            return False
-    return checked > 0
+            return False, "copy-package-bina-preview"
+    if checked > 0:
+        return True, "old-week-stale-copy"
+    return False, "sirf-derivative-copy"
 
+
+def _old_week_entry_stale(state, entry, candidate_job_id):
+    """Purane hafte ki active/queued entry naye candidate ko na roke.
+
+    Gate, near-duplicate aur audio/media — teeno raaston par
+    wired hai (run #71 se gate par bhi). Sakht hard blocks waise
+    hi: published/approved/READY/done/running completed package,
+    preview-bina media, markers, malformed ids. Sirf strictly
+    purane hafte ki queued/attempt/preview copy stale maani jati
+    hai; running copy ab bhi rokegi.
+    """
+    return _old_week_entry_stale_reason(
+        state, entry, candidate_job_id)[0]
 
 def _nonready_entry_for_other_job(state, entry, candidate_job_id):
     """Purani non-approved entry doosre job ko na roke (run #66 jad).
@@ -1383,6 +1418,23 @@ def _entry_post_id(state, entry):
     return ""
 
 
+def _old_week_skip_diag(state, entry, self_job_id):
+    """Gate block wajah ke liye old-week skip ki exact shart.
+
+    Run #72: block wajah mein ye nahi tha ki skip kyun nahi hua,
+    isliye jad andhere mein dhoondhna pada. Sirf shart ka code
+    jata hai, state ki koi value nahi.
+    """
+    if not self_job_id:
+        return ""
+    try:
+        _stale, _reason = _old_week_entry_stale_reason(
+            state, entry, self_job_id)
+    except Exception:
+        return " [old-week-skip: jaanch-giri]"
+    return f" [old-week-skip: {_reason}]"
+
+
 def gate(state, channel, script="", visual="", audio="", hook="", topic="",
          structure=None, title="", caption="", cta="", kind="",
          master_id="", derivative_of="", self_job_id="", self_post_id=""):
@@ -1509,7 +1561,8 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
                 + "+".join(_lm_fields)
                 + f" purane job {e.get('job_id') or '?'}"
                 + f" ({e.get('kind') or 'kind?'}) se takraya"
-                + " — wahi content dobara band, naya content do")
+                + " — wahi content dobara band, naya content do"
+                + _old_week_skip_diag(state, e, self_job_id))
             best = {
                 "verdict": "EXACT_DUPLICATE", "allowed": False,
                 "allowed_as_derivative": False,
@@ -1533,7 +1586,8 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
                     + "+".join(_legacy_match_fields(filled, e))
                     + f" purane job {e.get('job_id') or '?'}"
                     + f" ({e.get('kind') or 'kind?'}) se takraya"
-                    + " — wahi content dobara band, naya content do")
+                    + " — wahi content dobara band, naya content do"
+                    + _old_week_skip_diag(state, e, self_job_id))
                 best = {
                     "verdict": "EXACT_DUPLICATE",
                     "allowed": False,

@@ -569,17 +569,51 @@ def _ace_fallback(payload, out_dir, env):
 ACE_SUBMITTERS = {"official": _ace_official, "fallback": _ace_fallback}
 
 
+_CODE_BUG_MARKERS = (
+    "is not defined", "has no attribute", "unexpected keyword",
+    "positional argument", "list index out of range",
+    "division by zero", "unsupported operand", "not callable",
+    "cannot import", "no module named", "nameerror", "typeerror",
+    "attributeerror", "importerror", "modulenotfounderror",
+    "keyerror", "indexerror", "syntaxerror", "indentationerror",
+    "zerodivisionerror", "recursionerror", "assertionerror",
+    "unboundlocalerror", "valueerror: invalid literal",
+)
+_FRAMEWALA_WAIT_MARKERS = (
+    "network band hai", "draft route", "ai photo bhi nahi bani",
+    "quota", "429", "neuron", "rate limit", "photo route fail",
+    "timed out", "timeout", "connection", "temporarily unavailable",
+    "service unavailable", "502", "503", "504",
+)
+
+
 def _framewala_photo_wait(exc, job):
     """FrameWala asal/AI photo na mile toh nakli before/after kabhi
     nahi — WAITING_FOR_FREE_QUOTA, agla nightly retry (ChatGPT
-    Generation Fix). Doosri crash blocked hi rahegi."""
+    Generation Fix). Doosri crash blocked hi rahegi.
+
+    Run #72 jad: har "FrameWala render blocked" ko quota wait maan
+    liya jata tha, isliye _line_force NameError bhi
+    WAITING_FOR_FREE_QUOTA label ke peeche chhup gaya. Ab code-bug
+    nishan mile toh blocked asal wajah ke saath; quota wait sirf
+    jaane-pehchane photo/quota/route sandesh par; anjaan sandesh
+    bhi blocked (fail-closed, quota ka jhootha label nahi)."""
     msg = str(exc)[:400]
-    if "FrameWala render blocked" in msg:
+    if "FrameWala render blocked" not in msg:
+        return None
+    low = msg.lower()
+    if any(marker in low for marker in _CODE_BUG_MARKERS):
+        return _with_snap_plan(_blocked(
+            msg + " — ye code bug hai, photo quota nahi; "
+                  "fix ke bina retry bekaar hai"), job)
+    if any(marker in low for marker in _FRAMEWALA_WAIT_MARKERS):
         out = _waiting(
             "WAITING_FOR_FREE_QUOTA",
             msg + " — asal photo ka intezaar, nakli before/after band")
         return _with_snap_plan(out, job)
-    return None
+    return _with_snap_plan(_blocked(
+        msg + " — wajah quota/route sabit nahi, isliye quota wait "
+              "nahi; asal wajah upar hai"), job)
 
 
 def _quota_error(text):
@@ -946,6 +980,22 @@ def _run_song(item, out_dir, env):
                             + str(kaggle_qa_fail.get(
                                 "generation_error") or ""))[:900]
                         hf_done["attempts"] = attempts
+                    # Idle jaanch 19:57 (22 Dec): Kaggle poll-timeout
+                    # ke baad HF QA fail ho toh kernel version saath
+                    # rakho, warna agla run check-existing nahi
+                    # karega aur duplicate Kaggle push/quota jalega,
+                    # late output orphan rahega. Shart sakht hai:
+                    # sirf running_timeout + HF QA-fail (done nahi)
+                    # par — bina shart version jodne se kharab take
+                    # baar-baar uthne ka loop ban sakta hai.
+                    if kaggle_poll_timeout \
+                            and hf_done.get("generation_status") \
+                            != "done":
+                        _hkv = kaggle_result.get("kernel_version")
+                        if isinstance(_hkv, int) \
+                                and not isinstance(_hkv, bool) \
+                                and _hkv > 0:
+                            hf_done["kaggle_kernel_version"] = _hkv
                     return hf_done
                 fallback_error = (
                     "audio-ready status par file missing/empty"
