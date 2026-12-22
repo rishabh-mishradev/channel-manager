@@ -52,9 +52,10 @@
 # karta hai (secret value kabhi nahi), dobara generation sirf tab jab
 # main step ne song try hi nahi kiya aur lyrics diye gaye hon.
 name: nightly-channel-loop
+# 22 Dec 2026 Rishabh aadesh: scheduled run BAND — bina uski
+# presence koi run apne aap nahi chalega. Sirf manual
+# workflow_dispatch (uski haan se) chalega.
 on:
-  schedule:
-    - cron: "30 20 * * *"   # 02:00 IST
   workflow_dispatch:
     inputs:
       ensure_reel_channel:
@@ -222,7 +223,7 @@ jobs:
         # backup (per-space cap) + audio QA/Whisper/render.
         # (default 2700s) beech mein kill ho jaata tha, MP3 download
         # hi nahi hota tha.
-        timeout-minutes: 75
+        timeout-minutes: 110
         env:
           POSTING_ENABLED: "false"
           POSTING_NOT_BEFORE: "2026-12-17"
@@ -254,7 +255,7 @@ jobs:
           THUMBNAIL_NIGHTLY: "true"
           # Teesri trial: 75min step kill se pehle generation
           # deadline par rukhe, summary/state bache.
-          GENERATION_DEADLINE_MINUTES: "65"
+          GENERATION_DEADLINE_MINUTES: "100"
           # Final jaanch: cleanup execute flag kahin set hi nahi
           # tha, bucket bharna pakka tha. READY/APPROVED surakshit.
           STORAGE_CLEANUP_EXECUTE: "1"

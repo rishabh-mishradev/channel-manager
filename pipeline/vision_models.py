@@ -192,9 +192,22 @@ def active_vision_routes(env=None, preflight_results=None):
             # sabit hai -- use chain mein rakhna har line par
             # timeout/quota barbaad karta hai aur route-call cap
             # kha kar asal zinda backup tak pahunchne nahi deta.
-            # (19 Dec final jaanch mein saare route rescue bolkar
-            # jud gaye the; wahi 4 test fail ki jad thi.)
-            return exact
+            # Run68 jad: ek alive route poora run kha gaya, snap
+            # ke baad woh mara toh editing ki har line missing --
+            # rescue route bulaya hi nahi gaya. Ab exact ke baad
+            # rescue: hard-dead (401/403/404/410/missing) chhodkar
+            # baaki sab. Producer route-call cap 4 barkarar hai,
+            # isliye samay/quota deewar nahi tootegi.
+            hard = {(str(r.get("provider") or "").strip().lower(),
+                     str(r.get("model") or "").strip())
+                    for r in results if isinstance(r, dict)
+                    and (r.get("http") in (401, 403, 404, 410)
+                         or str(r.get("status") or "").strip().lower()
+                         == "missing")}
+            rescue = [route for route, provider, model in routes
+                      if route not in exact
+                      and (provider, model) not in hard]
+            return exact + rescue
         by_provider = [route for route, provider, model in routes
                        if provider in alive]
         if by_provider:
@@ -210,7 +223,7 @@ def active_vision_routes(env=None, preflight_results=None):
         # Muse: Zhipu/Cloudflare are live-call tested; models-list
         # missing is not a dead verdict for these routes.
         if provider in ("zhipu", "cloudflare", "openrouter"):
-            if provider in alive or not preflight_results:
+            if provider in alive or not results:
                 active.append(route)
             continue
         if (provider, model) in missing:

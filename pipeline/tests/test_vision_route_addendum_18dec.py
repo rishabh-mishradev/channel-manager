@@ -70,7 +70,7 @@ class VisionRouteAddendumTests(unittest.TestCase):
                 {"provider": "gemini", "model":
                  "gemini-3.5-flash-lite", "status": "alive"}
             ])
-        self.assertEqual(routes, ["gemini"])
+        self.assertEqual(routes[0], "gemini")  # run68 rescue
 
     def test_timeout_first_retry_second_alive(self):
         calls = {"n": 0}

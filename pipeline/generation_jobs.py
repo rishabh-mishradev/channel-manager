@@ -4303,9 +4303,14 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 return 6
             it = e["item"]
             i = str(it.get("id") or "")
-            kind = str(it.get("generation_kind") or it.get("kind") or "")
+            kind = str(it.get("generation_kind") or it.get("kind")
+                       or "").strip().lower()
             if (i.startswith("song-reel-") or i.startswith("snap-song-")
-                    or kind in ("song", "song_reel", "song_master")):
+                    or kind in ("song", "song_reel", "song_master",
+                                "song_video", "gaana_video", "gaana",
+                                "audio", "ace")
+                    or str(it.get("reel_kind") or "").strip().lower()
+                    == "song"):
                 return 0
             if i.startswith("test-reel-"):
                 return 2
@@ -4526,7 +4531,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 or kind in ("photo_post", "photo-post")
                 or is_song
                 or str(cid).startswith("test-reel-"))
-            _need_min = (45 if is_song else
+            _need_min = (55 if is_song else
                          20 if kind == "agnes_video" else
                          12 if kind in ("reel", "template") else 5)
             _deadline_hit = (

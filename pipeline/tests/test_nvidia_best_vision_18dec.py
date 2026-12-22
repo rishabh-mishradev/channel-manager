@@ -47,7 +47,8 @@ class NvidiaBestVisionTests(unittest.TestCase):
             {}, preflight_results=[{
                 "provider": "nvidia", "model": BEST[1],
                 "status": "alive"}])
-        self.assertEqual(routes, ["nvidia-glm"])
+        # Run68: alive pehle, rescue baad mein
+        self.assertEqual(routes[0], "nvidia-glm")
 
     def test_missing_stepfun_keeps_glm_and_nemotron(self):
         routes = vm.active_vision_routes(

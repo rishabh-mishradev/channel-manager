@@ -33,7 +33,8 @@ class DeepseekSujhavTests(unittest.TestCase):
                 {"provider": "cloudflare",
                  "model": vision_models.CLOUDFLARE_VISION_MODEL_DEFAULT,
                  "status": "alive"}])
-        self.assertEqual(routes, ["gemini", "cloudflare-vision"])
+        # Run68: alive pehle, rescue baad mein
+        self.assertEqual(routes[:2], ["gemini", "cloudflare-vision"])
 
     def test_429_retry_se_pehle_backoff(self):
         calls = {"n": 0}

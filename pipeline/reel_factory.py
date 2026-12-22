@@ -896,7 +896,8 @@ def clean_script_lines(text):
 
 def _seed_pick(pool, job, salt):
     seed = int(hashlib.sha256(
-        f"{job.get('id') or ''}|{salt}".encode("utf-8")
+        f"{job.get('id') or ''}|{job.get('novelty_variation') or 0}"
+        f"|{job.get('topic') or ''}|{salt}".encode("utf-8")
     ).hexdigest()[:8], 16)
     return pool[seed % len(pool)]
 
@@ -922,7 +923,8 @@ def ensure_hook_and_beats(lines, job, spoken=True):
     i = 0
     while len(body) < 6 and beats:
         cand = beats[(int(hashlib.sha256(
-            str(job.get("id") or "").encode()).hexdigest()[:4], 16)
+            f"{job.get('id') or ''}|{job.get('novelty_variation') or 0}"
+            f"|{job.get('topic') or ''}".encode()).hexdigest()[:4], 16)
             + i) % len(beats)]
         i += 1
         if cand not in body:
@@ -1106,6 +1108,64 @@ def script_lines(job, history=None, hook=None):
         raise RuntimeError(
             "shayari fallback blocked: fresh shayari nahi mili, "
             "purani repeat band — naya topic/history chahiye")
+    if kind in ("ramtech", "bakchodi"):
+        # Run68 jad: fixed fallback har retry par wahi script ->
+        # voiceover duplicate sim=1.0, retry badal hi nahi sakta tha.
+        # Topic+nv seed se varied pools; history takraav par agli
+        # combination, sab exhaust toh blocked (repeat band).
+        _nv = job.get("novelty_variation") or 0
+        if kind == "ramtech":
+            _occ = str(job.get("occupation") or "business").strip()
+            _svc = str(job.get("service") or "website").strip()
+            _pools = (
+                (f"{_occ} hai, {_svc} abhi nahi?",
+                 f"{_topic} — customer pehle phone par dekhta hai",
+                 "Online nahi toh customer dusri dukaan gaya",
+                 f"{_occ} ke liye {_svc} aaj hi shuru karo"),
+                (f"Customer {_occ} ko Google par dhoondhta hai",
+                 f"{_svc} bina bharosa kaise banega",
+                 "Demo pehle dekho, paisa baad mein",
+                 "RamTech Labs — pehla kadam aaj"),
+                (f"{_topic} ka hal phone mein hai",
+                 f"{_occ} ki pehchan ab online bhi ho",
+                 f"{_svc} live matlab customer seedha aap tak",
+                 "Chhota business, badi pehchan — RamTech"),
+                ("WhatsApp par order, website par bharosa",
+                 f"{_occ} wala kaam ab digital bhi",
+                 f"{_svc} se customer khud aayega",
+                 "Aaj demo dekho, kal customer badhao"),
+            )
+        else:
+            _pools = (
+                ("Exam kal hai, syllabus aaj khula hai",
+                 "Notes dost ke, neend meri gayab hai",
+                 "Padhai kam, confidence full hai",
+                 "Result jo bhi ho, bakchodi pakki hai"),
+                (f"{_topic} — ye scene sabke saath hua hai",
+                 "Ghar wale bole, padhai kab hogi",
+                 "Phone bola, ek reel aur dekh lo",
+                 "Kal se pakka, ye roz ka jhooth hai"),
+                ("Hostel ki raat, maggi ka saath",
+                 "Dost bola, assignment bhej de",
+                 "Teacher ne dekha, sab chup ho gaye",
+                 "Student life hai, tension free nahi"),
+                ("Pocket khaali, plan full hai",
+                 "Mummy ka phone, awaaz dheemi ho gayi",
+                 "Dost hasa, main bhi has diya",
+                 "Yehi toh asli student kahani hai"),
+            )
+        _hist = " \n ".join(history or []).lower()
+        _seed = int(hashlib.sha256(
+            f"{job.get('id') or ''}|{_topic}"
+            .encode("utf-8")).hexdigest()[:8], 16)
+        for _i in range(len(_pools)):
+            _cand = _pools[(_seed + int(_nv or 0) + _i) % len(_pools)]
+            if not any(_l.lower() in _hist for _l in _cand):
+                return ensure_hook_and_beats(list(_cand), job), \
+                    "local-fallback-varied"
+        raise RuntimeError(
+            f"{kind} fallback blocked: fresh script nahi mili, "
+            "purani repeat band")
     fall = {
         "song": list(LYRICS),
         "bakchodi": ["Exam kal hai, syllabus aaj khula hai",
@@ -4741,7 +4801,8 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
     # Zhipu free vision glm-4.6v-flash (17 Dec backup, aakhri).
     _gemini_models = gemini_review_models(env)
     _nvidia_models = nvidia_review_models(env)
-    _active_routes = set(active_vision_routes(env))
+    _active_list = list(active_vision_routes(env))
+    _active_routes = set(_active_list)
     _cf_count = cloudflare_vision_count()
     _cf_cap = cloudflare_vision_call_limit(env)
     _route_chain = (
@@ -4760,6 +4821,15 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
          OPENROUTER_VISION_MODELS[1]),
         ("cloudflare-vision", _cloudflare_vision_review_one,
          CLOUDFLARE_VISION_MODEL_DEFAULT))
+    # Run68 blocker: chain fixed order thi, active sirf filter --
+    # alive route aakhir mein ho toh route-call cap 4 mare rescue
+    # route kha jate the, alive tak pahunch hi nahi hoti thi.
+    # Ab alive-first: active list ke kram se sort (alive, phir
+    # rescue), baaki chain order tie-break.
+    _rank = {r: i for i, r in enumerate(_active_list)}
+    _route_chain = tuple(sorted(
+        _route_chain,
+        key=lambda t: _rank.get(t[0], len(_rank))))
     for _ridx, (route, fn, _model) in enumerate(_route_chain):
         if route not in _active_routes:
             wajahs.append(f"{route} preflight missing model — skipped")

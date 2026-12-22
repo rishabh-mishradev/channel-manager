@@ -45,10 +45,12 @@ class TestNightlyWorkflowHardening(unittest.TestCase):
         self.assertEqual(env["POSTING_ENABLED"], "false")
         self.assertEqual(env["POSTING_NOT_BEFORE"], "2026-12-17")
 
-    def test_schedule_cron_preserved(self):
+    def test_no_scheduled_run_manual_only(self):
+        # 22 Dec 2026 Rishabh aadesh: bina uski presence koi
+        # scheduled run nahi — sirf manual workflow_dispatch.
         on = self.wf.get("on", self.wf.get(True))  # yaml 1.1: on -> True
-        crons = [s["cron"] for s in on["schedule"]]
-        self.assertIn("30 20 * * *", crons)
+        self.assertNotIn("schedule", on)
+        self.assertIn("workflow_dispatch", on)
 
     def test_ensure_reel_job_only_dispatch(self):
         nightly = self._step_by_name("Nightly chakkar")
@@ -157,7 +159,7 @@ class TestNightlyWorkflowHardening(unittest.TestCase):
         nightly = self._step_by_name("Nightly chakkar")
         self.assertIn("timeout-minutes", nightly)
         # 16 Dec: Kaggle poll 2400s + ACE budget ke liye main step 70m
-        self.assertLessEqual(nightly["timeout-minutes"], 75)  # 17 Dec: HF backup budget samet 75m cap
+        self.assertLessEqual(nightly["timeout-minutes"], 110)  # 22 Dec run68: song+reel budget
         ace = self._step_by_name("ACE-Step")
         self.assertIn("timeout-minutes", ace)
         probe = self._step_by_name("MP4 saboot")

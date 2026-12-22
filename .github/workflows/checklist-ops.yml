@@ -25,10 +25,10 @@
 # - Report pura JSON file + artifact (truncate nahi); summary
 #   GITHUB_STEP_SUMMARY mein; mandatory subsystem fail par exit 1.
 name: checklist-ops
+# 22 Dec 2026 Rishabh aadesh: scheduled run BAND — bina uski
+# presence koi run apne aap nahi chalega. Sirf manual
+# workflow_dispatch (uski haan se) chalega.
 on:
-  schedule:
-    - cron: "30 3 * * *"    # 09:00 IST subah approval alert + keep-alive
-    - cron: "0 18 * * 0"    # Sunday 23:30 IST self-improvement review
   workflow_dispatch:
 permissions:
   contents: read
