@@ -25,13 +25,18 @@ def _state(job):
 
 class BlockedResumeTest(unittest.TestCase):
     def test_42_song_vocal_blocked_resume(self):
-        job = {"id": "snap-song-2026-W51", "kind": "song",
+        # Run68 niyam: purana hafta resume nahi; isliye job
+        # current week ka rakha hai (W51/W52 hardcode nahi).
+        import datetime as _dt
+        _iso = _dt.date.today().isocalendar()
+        _wk = f"{int(_iso[0])}-W{int(_iso[1]):02d}"
+        job = {"id": f"snap-song-{_wk}", "kind": "song",
                "generation_kind": "song", "generation_status": "blocked",
                "generation_error": "gaana 3 baar vocal/lyric jaanch "
                "fail — line 0 mein mile shabd bahut kam (3/6)"}
         out = ss.find_queued_jobs(_state(job))
         self.assertEqual([o["item"]["id"] for o in out],
-                         ["snap-song-2026-W51"])
+                         [f"snap-song-{_wk}"])
         self.assertEqual(job["fix_resume_count"], 1)
 
     def test_reel_visual_review_404_resume(self):
