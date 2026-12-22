@@ -1,0 +1,63 @@
+# Approval kharab media safai — sirf haath se (workflow_dispatch).
+# 22 Dec 2026 Rishabh aadesh: Approval ki kharab media jahan
+# stored hai (Supabase media-temp bucket + app_state card) wahan
+# se delete karo. Schedule NAHI hai — bina Rishabh presence koi
+# run apne aap nahi chalega. Posting ismein hai hi nahi.
+# Concurrency nightly wali hi hai: chal rahe nightly run ke
+# beech mein delete nahi hoga, uske baad queue se chalega —
+# warna nightly ka sync purani media wapas la deta.
+name: approval-purge
+on:
+  workflow_dispatch:
+    inputs:
+      execute:
+        description: "Asal delete karna hai toh true likho (false = sirf ginati)"
+        required: true
+        default: "false"
+        type: choice
+        options: ["false", "true"]
+concurrency:
+  group: nightly-channel-loop
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  approval-purge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Guard — dispatch sirf main branch se
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::approval-purge sirf main se chalega"
+          exit 1
+      - name: Approval media purge (posting band)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_STATE_ROW_ID: ${{ secrets.SUPABASE_STATE_ROW_ID }}
+          SUPABASE_MEDIA_BUCKET: "media-temp"
+          POSTING_ENABLED: "false"
+          APPROVAL_PURGE_BACKUP: approval-purge-backup.json
+          EXECUTE: ${{ inputs.execute }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            echo "::error::SUPABASE secrets missing — kuch delete nahi hua"
+            exit 1
+          fi
+          if [ "$EXECUTE" = "true" ]; then
+            python3 pipeline/approval_purge.py --execute
+          else
+            python3 pipeline/approval_purge.py
+          fi
+      - name: Backup record (signed URL bina)
+        if: inputs.execute == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: approval-purge-backup
+          path: approval-purge-backup.json
+          if-no-files-found: ignore
+          retention-days: 30
