@@ -1746,7 +1746,21 @@ def _merge_pass2_rows(jobs, extra):
         _new_wajah = str(_new.get("generation_error")
                          or _new.get("error")
                          or _new.get("note") or "").strip()
-        if _old_wajah and not _new_wajah:
+        if _new_status == "queued" and _old_wajah:
+            # Run #70 song jad: pass-2 deadline par job wapas queued
+            # hua aur uski 'deadline' wajah ne pass-1 blocked wajah
+            # daba di — asal karan diagnostics se gayab. Queued row
+            # par pass-1 wajah bhi rakho.
+            if _new_wajah and _old_wajah not in _new_wajah:
+                _merged = (f"pass1: {_old_wajah} | pass2: "
+                           f"{_new_wajah}")
+                _new["generation_error"] = _merged
+                _new["error"] = _merged
+            elif not _new_wajah:
+                _new["generation_error"] = _old_wajah
+                if not _new.get("error"):
+                    _new["error"] = _old_wajah
+        elif _old_wajah and not _new_wajah:
             _new["generation_error"] = _old_wajah
             if not _new.get("error"):
                 _new["error"] = _old_wajah

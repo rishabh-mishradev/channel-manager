@@ -162,8 +162,13 @@ def active_vision_routes(env=None, preflight_results=None):
             continue
         http = row.get("http")
         wajah = str(row.get("wajah") or "").lower()
+        _hard_429 = (http == 429 and any(
+            x in wajah for x in ("quota", "billing", "daily limit",
+                                 "current quota", "exceeded")))
         if ((isinstance(http, int) and not isinstance(http, bool)
              and http in (408, 500, 502, 503, 504))
+                or (isinstance(http, int) and not isinstance(http, bool)
+                    and http == 429 and not _hard_429)
                 or any(x in wajah for x in
                        ("503", "502", "504", "high demand",
                         "timeout", "timed out", "temporarily"))):
@@ -183,8 +188,7 @@ def active_vision_routes(env=None, preflight_results=None):
         # par dusri raay lega.
         exact = [route for route, provider, model in routes
                  if ((provider, model) in alive_exact
-                     or (provider in alive
-                         and (provider, model) in transient_dead))]
+                     or (provider, model) in transient_dead)]
         if exact:
             # Rescue = baaki ZINDA route (dusri raay / fail par
             # agla), mare route nahi. Preflight har route ko live
@@ -223,7 +227,8 @@ def active_vision_routes(env=None, preflight_results=None):
         # Muse: Zhipu/Cloudflare are live-call tested; models-list
         # missing is not a dead verdict for these routes.
         if provider in ("zhipu", "cloudflare", "openrouter"):
-            if provider in alive or not results:
+            if (provider in alive or not results
+                    or (provider, model) in transient_dead):
                 active.append(route)
             continue
         if (provider, model) in missing:

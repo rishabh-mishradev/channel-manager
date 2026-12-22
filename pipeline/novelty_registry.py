@@ -798,6 +798,20 @@ def _candidate_week_for_stale(state, candidate_job_id):
     week = _week_of_id(candidate_job_id)
     if week:
         return week
+    # Run #70: test-reel-ramtech-20261222 jaisi id mein ISO week token
+    # nahi hota — id ke 8-digit date se hafta nikalo (warna purani W51
+    # entry naye test-reel ko rok deti thi).
+    m = re.search(r"(?<!\d)(20\d{2})(\d{2})(\d{2})(?!\d)",
+                  str(candidate_job_id or ""))
+    if m:
+        import datetime as _dt
+        try:
+            d = _dt.date(int(m.group(1)), int(m.group(2)),
+                         int(m.group(3)))
+            iso = d.isocalendar()
+            return (int(iso[0]), int(iso[1]))
+        except ValueError:
+            pass
     if not isinstance(state, dict):
         return None
     import datetime as _dt
@@ -867,8 +881,10 @@ def _old_week_entry_stale(state, entry, candidate_job_id):
         return False
     copies = _stale_copies(state, ids)
     if not copies:
-        return False
-    masters = 0
+        # Orphan old-week entry (uska job/post state se saf ho chuka):
+        # naye hafte ka audio is purane ledger bache ko nahi rokta.
+        return True
+    checked = 0
     for _coll, item in copies:
         if not isinstance(item, dict):
             return False
@@ -879,15 +895,25 @@ def _old_week_entry_stale(state, entry, candidate_job_id):
         if _published_block(item):
             return False
         if not _marker_allowed(item.get("approval_pending")):
-            return False
+            # Run #70: purane hafte ka preview-only ya parked waiting
+            # copy pending marker ke saath pada reh sakta hai; woh
+            # Approval/published nahi hai, naye hafte ka audio na roke.
+            # READY/published/approved/media snapshot hard block upar
+            # aur neeche waise hi hai.
+            _preview_old = (item.get("preview_only") is True
+                            or (item.get("deferred_seed") is True
+                                and "waiting" in statuses))
+            if not _preview_old:
+                return False
         if not _marker_allowed(item.get("approval_ready")):
             return False
         if _is_derivative_copy(item):
             if any(status in _HARD_BLOCK_STATUSES
                    or status == "ready" for status in statuses):
                 return False
+            checked += 1
             continue
-        masters += 1
+        checked += 1
         if any(status in _HARD_BLOCK_STATUSES
                or status == "ready" for status in statuses):
             return False
@@ -907,7 +933,7 @@ def _old_week_entry_stale(state, entry, candidate_job_id):
             return False
         if _copy_has_package(item) and not preview:
             return False
-    return masters > 0
+    return checked > 0
 
 
 def _nonready_entry_for_other_job(state, entry, candidate_job_id):

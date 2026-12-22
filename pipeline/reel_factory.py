@@ -804,6 +804,79 @@ FRAMEWALA_TEMPLATES = {
     "ai_before_after": "split_wipe",
 }
 
+# Run #70 jad: editing photo prompt har format ke liye same generic
+# "real-life photograph for photo editing lesson" tha — Hanle Milky Way
+# par kameenay ka galat subject banta tha aur visual gate fail hota tha.
+# Ab har format ka apna asli scene/subject prompt hai.
+FRAMEWALA_FORMAT_SCENES = {
+    "portrait_grade": (
+        "a real portrait photograph of a smiling young Indian woman "
+        "in soft window light, natural skin texture, plain warm "
+        "background, face clearly visible"),
+    "bicycle_crop": (
+        "a real street photograph of a parked bicycle beside a "
+        "colourful wall, full bicycle in frame, natural daylight, "
+        "simple background"),
+    "architecture_perspective": (
+        "a real architectural photograph of a modern building from "
+        "street level, strong vertical lines, clear sky, whole "
+        "facade visible"),
+    "night_market_low_light": (
+        "a real night-market photograph of Indian street food stalls "
+        "glowing with warm lights and vendors, dark evening sky, "
+        "colourful produce and lanterns"),
+    "monsoon_bw": (
+        "a real monsoon street photograph of rain falling on a wet "
+        "Indian lane with a person holding an umbrella and "
+        "monsoon trees, strong contrast"),
+    "sprinter_panning": (
+        "a real sports photograph of a sprinting athlete on a running "
+        "track, side view, sharp runner against motion-blurred track "
+        "and stands"),
+    "macro_marigold": (
+        "a real macro photograph of orange marigold flowers with "
+        "dew drops, petals filling the frame, soft green bokeh "
+        "background"),
+    "narmada_panorama": (
+        "a real wide landscape photograph of the Narmada river with "
+        "rocky riverbank, distant hills and open sky, panoramic view"),
+    "thali_white_balance": (
+        "a real overhead food photograph of a steel Indian thali with "
+        "roti, dal, sabzi and rice on a wooden table, natural colours"),
+    "bhopal_hdr": (
+        "a real cityscape photograph of Bhopal at golden hour with a "
+        "mosque dome and buildings under a bright sky with clouds, "
+        "balanced light on land and sky"),
+    "bee_falls_nd": (
+        "a real landscape photograph of Bee Falls waterfall "
+        "cascading down rocks surrounded by green forest, silky "
+        "long-exposure water, daylight"),
+    "hanle_milky_way": (
+        "a real night-sky landscape photograph at Hanle, Ladakh: the "
+        "Milky Way galaxy arch bright and clear across a dense "
+        "star-filled sky above a dark mountain horizon and empty "
+        "desert foreground, no people"),
+    "potter_flash": (
+        "a real photograph of an Indian potter shaping a clay pot on "
+        "a spinning wheel in a dim workshop, hands and wet clay "
+        "clearly lit by warm side light"),
+    "cpl_glass_bangles": (
+        "a real close-up photograph of colourful glass bangles on a "
+        "woman's wrist in daylight, bright reflections and "
+        "transparent glass colours"),
+    "aperture_old_delhi": (
+        "a real street photograph of a busy Old Delhi lane with "
+        "shopfronts and a person in the foreground, soft blurred "
+        "background, warm daylight"),
+    "kite_silhouette": (
+        "a real sunset photograph of a paper kite flying high in a "
+        "warm orange sky above rooftops, silhouette of a person "
+        "flying the kite"),
+    "ai_before_after": (
+        "a real photograph of a scenic Indian travel scene with "
+        "clear subject, natural light and detail"),
+}
+
 
 # ------------------------------------------------- hook + duration (21 Dec)
 # Approval jaanch: kisi reel mein hook nahi tha (audience rukti
@@ -860,9 +933,18 @@ def _is_meta_line(line):
                      r"setup|punchline|payoff|scene\s*\d*|shot\s*\d*)"
                      r"\s*\**\s*:?", t, _re.IGNORECASE):
         return True
+    # Markdown headings jaise "Hook Line", "Beech (The Proof & Process)",
+    # "Visuals (Har line ke sath...)" — ye bolne ki line nahi hain.
+    if _re.fullmatch(
+            r"\**\s*(?:\d+[.)]\s*)?(hook|body|cta|intro|outro|"
+            r"ending|setup|punchline|payoff|scene|shot|beech|middle|"
+            r"visuals?|audio(?:\s*/\s*voiceover)?|voiceover|"
+            r"script|heading|title|reel\s+script)\b"
+            r"(?:\s*\([^)]*\))?\s*\**\s*:?", t, _re.IGNORECASE):
+        return True
     if _re.match(r"^(here is|here's|this (script|reel)|sure|"
-                 r"certainly|y?le lo|yeh? lo|theek hai|bilkul|"
-                 r"chalo)\b", t, _re.IGNORECASE):
+                 r"certainly|y?le lo|ye?h?\s*(?:lo|lijiye|liye|li?jiye)|"
+                 r"theek hai|bilkul|chalo)\b", t, _re.IGNORECASE):
         return True
     # "Length:** 30 seconds", "Shot 1:** ...", "Script & ...",
     # "Topic: ...", "Visual prompt: ..." — label wala meta
@@ -880,17 +962,81 @@ def _is_meta_line(line):
     return False
 
 
+_AUDIO_LABEL_RE = re.compile(
+    r"^\s*(?:[-*•]\s*)?\*{0,2}\s*"
+    r"(audio(?:\s*/\s*voiceover|\s*/\s*voice\s*over)?|"
+    r"voiceover|voice\s*over|narration|dialogue|cta)"
+    r"\b\s*\*{0,2}\s*:\s*\*{0,2}\s*(.*)$",
+    re.IGNORECASE)
+
+
+def _clean_spoken_value(val):
+    v = str(val or "").strip()
+    v = re.sub(r"^\s*[-*•]\s*", "", v)
+    v = v.replace("**", "").strip()
+    v = v.strip("*_` ").strip()
+    if len(v) >= 2 and v[0] in '\"“”' and v[-1] in '\"“”':
+        v = v[1:-1].strip()
+    return v.strip("*_` ").strip()
+
+
+def _looks_like_direction(val, label):
+    """Audio/Voiceover label ke andar delivery direction (spoken nahi)."""
+    low = str(val or "").lower()
+    if any(q in low for q in ('"', '“', '”')):
+        return False
+    markers = ("tone", "delivery", "naram", "polite", "muskurahat",
+               "voice", "energy", "pause", "warm", "calm", "friendly",
+               "soft", "dheere", "tez", "awaaz", "bolne", "padhne",
+               "ke sath", "ke saath")
+    hits = sum(1 for m in markers if m in low)
+    _lbl = str(label or "").lower()
+    _combined = "/" in _lbl or "voiceover" in _lbl
+    if hits >= 2 and len(low.split()) <= 18:
+        return True
+    return _combined and hits >= 1 and len(low.split()) <= 18
+
+
 def clean_script_lines(text):
-    """LLM script text -> saaf spoken lines (meta kabhi nahi)."""
-    import re as _re
+    """LLM script text -> saaf spoken lines (meta kabhi nahi).
+
+    Run #70 jad: Markdown script mein **Audio:**/**Audio/Voiceover:** asal
+    spoken lines hoti hain aur **Visual:**/**Visuals:** meta. Pehle sirf
+    Visual lines bach jaati thi aur Audio lines gayab ho jati thi. Ab
+    pehle explicit Audio/Voiceover labels se spoken lines nikalte hain;
+    labels na hon toh purana line-wise safai fallback.
+    """
+    raw_text = str(text or "")
+    audio_lines = []
+    for raw in raw_text.splitlines():
+        m = _AUDIO_LABEL_RE.match(raw)
+        if not m:
+            continue
+        label, value = m.group(1), _clean_spoken_value(m.group(2))
+        if not value or _is_meta_line(value):
+            continue
+        if _looks_like_direction(value, label):
+            continue
+        audio_lines.append(value)
+    if audio_lines:
+        return audio_lines
     out = []
-    for raw in str(text or "").splitlines():
+    for raw in raw_text.splitlines():
         t = raw.strip(" -*#`")
-        t = _re.sub(r"^\[?\d{1,2}:\d{2}(\s*[-–]+\s*\d{1,2}:\d{2})?"
-                    r"\]?\s*", "", t).strip(" :*#-")
+        t = re.sub(r"^\[?\d{1,2}:\d{2}(\s*[-–]+\s*\d{1,2}:\d{2})?"
+                   r"\]?\s*", "", t).strip(" :*#-")
         t = t.replace("**", "").strip()
-        if t and not _is_meta_line(t):
-            out.append(t)
+        if not t or _is_meta_line(t):
+            continue
+        # Numbered visual-direction bullets ("1. Ek real-life photo ...")
+        # bolne ki line nahi hain — LLM script plan se aati hain.
+        _low = t.lower()
+        if (re.match(r"^\d+[.)]\s*", t)
+                and any(k in _low for k in (
+                    "real-life photo", "real life photo", "visual",
+                    "photo ek", "screen par", "shot"))):
+            continue
+        out.append(t)
     return out
 
 
@@ -2669,8 +2815,11 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
                     "network band hai (REEL_FACTORY_NO_NET=1) aur "
                     "asal before/after jodi bhi nahi hai")
             import gen_images
+            _scene = FRAMEWALA_FORMAT_SCENES.get(fmt) or (
+                f"a real-life photograph that clearly shows {topic}")
             prompt = ensure_real_photo_prompt(
-                f"real-life photograph for photo editing lesson: {topic}")
+                f"{_scene}. This is a real-life photograph for a photo "
+                f"editing lesson about {topic}.")
             if job.get("_force_regen_photo") is True:
                 prompt += _REGEN_PHOTO_SUFFIX
             try:
@@ -4098,7 +4247,11 @@ def _vision_prompt(line, kind):
             "call-to-action, not a literal scene. "
             "KNOWN EDITOR OVERLAYS — these are drawn by us, are "
             "expected, and must be IGNORED when judging every "
-            "field: a format-name label pill and a BEFORE / "
+            "field: a format-name label pill (its text can be ANY "
+            "format title such as 'Hanle Milky Way', 'Bhopal HDR', "
+            "'Portrait grade', 'Monsoon black and white', 'Thali "
+            "white balance' — never treat that pill as generated "
+            "text inside the photo) and a BEFORE / "
             "EDIT... / AFTER state pill near the top; BEFORE/AFTER "
             "pills near the bottom; one format tag pill "
             "such as RANG, B&W, CROP, CROP DONE, PANORAMA, TEDHA, "
@@ -4269,6 +4422,54 @@ def _parse_labeled_vision_verdict(text):
     return got
 
 
+def _repair_json_newlines(text):
+    """JSON strings ke andar raw newline/tab ko space karo.
+
+    Run #70 Gemini: '"anatomy_ok\n": true' — key ke andar newline se
+    json.loads fail. Quotes ke andar control chars replace hote hain;
+    bahar ka structure waisa hi rehta hai, validation strict rehti hai.
+    """
+    out = []
+    in_str = False
+    esc = False
+    for ch in str(text or ""):
+        if in_str:
+            if esc:
+                out.append(ch)
+                esc = False
+            elif ch == "\\":
+                out.append(ch)
+                esc = True
+            elif ch in "\r\n\t":
+                out.append(" ")
+            else:
+                out.append(ch)
+        else:
+            if ch == '"':
+                in_str = True
+            out.append(ch)
+    return "".join(out)
+
+
+def _json_object_from_candidate(cand):
+    base = str(cand or "").strip()
+    if not base:
+        return None
+    tries = [base, _repair_json_newlines(base)]
+    for b in list(tries):
+        start, end = b.find("{"), b.rfind("}")
+        if 0 <= start < end:
+            tries.append(b[start:end + 1])
+    for t in tries:
+        try:
+            v = json.loads(t)
+        except Exception:
+            continue
+        if isinstance(v, dict):
+            return v
+    return None
+
+
 def _parse_vision_verdict(text):
     """Model text -> saaf verdict dict ya None. ```json fence aur
 aas-paas ki bakbak bardasht hai, par field type sakht hain:
@@ -4276,23 +4477,32 @@ bool ki jagah 'yes' aaya toh verdict hi reject (fail-closed)."""
     if not isinstance(text, str) or not text.strip():
         return None
     cleaned = text.strip()
-    if cleaned.startswith("```"):
-        cleaned = re.sub(r"^```[A-Za-z]*\s*", "", cleaned)
-        cleaned = re.sub(r"\s*```$", "", cleaned)
+    candidates = []
+    for m in re.finditer(r"```[A-Za-z0-9_-]*\s*(.*?)```",
+                         cleaned, re.S):
+        candidates.append(m.group(1))
+    stripped = re.sub(r"^```[A-Za-z0-9_-]*\s*", "", cleaned)
+    stripped = re.sub(r"\s*```\s*$", "", stripped)
+    candidates.append(cleaned)
+    candidates.append(stripped)
     verdict = None
-    try:
-        verdict = json.loads(cleaned)
-    except Exception:
-        start, end = cleaned.find("{"), cleaned.rfind("}")
-        if 0 <= start < end:
-            try:
-                verdict = json.loads(cleaned[start:end + 1])
-            except Exception:
-                verdict = None
+    for cand in candidates:
+        verdict = _json_object_from_candidate(cand)
+        if isinstance(verdict, dict):
+            break
     if not isinstance(verdict, dict):
         verdict = _parse_labeled_vision_verdict(cleaned)
     if not isinstance(verdict, dict):
         return None
+    # Key ke andar whitespace/newline ho toh normalize (field names
+    # sakht allowlist se hi guzarte hain).
+    norm = {}
+    for k, v in verdict.items():
+        if not isinstance(k, str):
+            continue
+        nk = re.sub(r"[\s-]+", "_", k.strip().lower()).strip("_")
+        norm[nk] = v
+    verdict = norm
     for field in ("subject_match", "photorealistic", "detail_ok",
                   "natural_appearance", "anatomy_ok", "text_free"):
         v = verdict.get(field)
@@ -4320,6 +4530,44 @@ bool ki jagah 'yes' aaya toh verdict hi reject (fail-closed)."""
                        if isinstance(reason, str) else "")}
 
 
+def _vision_error_body(exc):
+    """HTTPError body ek hi baar padho aur cache karo (retry check +
+    wajah dono ke liye; read() stream consume kar leta hai)."""
+    cached = getattr(exc, "_vision_body_cache", None)
+    if isinstance(cached, str):
+        return cached
+    detail = ""
+    try:
+        body = exc.read(2048)
+        if isinstance(body, (bytes, bytearray)):
+            detail = bytes(body).decode("utf-8", "replace")
+    except Exception:
+        detail = ""
+    try:
+        setattr(exc, "_vision_body_cache", detail)
+    except Exception:
+        pass
+    return detail
+
+
+def _vision_transient_error(exc):
+    """503/500/502/504 aur rate-limit 429 transient hain; hard quota
+    429 (billing/current quota/exceeded) retry nahi."""
+    code = getattr(exc, "code", None)
+    if not isinstance(code, int) or isinstance(code, bool):
+        return False
+    if code in (500, 502, 503, 504):
+        return True
+    if code == 429:
+        low = _vision_error_body(exc).lower()
+        if any(k in low for k in (
+                "quota", "billing", "daily limit", "rate limit",
+                "too many requests")):
+            return False
+        return True
+    return False
+
+
 def _vision_http_wajah(route, exc):
     """HTTP/network fail ki saaf, secret-free wajah. Provider ka
     error body chhota scrub karke saath hai taaki 'API key not
@@ -4328,10 +4576,8 @@ def _vision_http_wajah(route, exc):
     if isinstance(code, int):
         detail = ""
         try:
-            body = exc.read(2048)
-            if isinstance(body, (bytes, bytearray)):
-                detail = _scrub_secrets(
-                    bytes(body).decode("utf-8", "replace"))[:160]
+            detail = _scrub_secrets(
+                _vision_error_body(exc))[:160]
         except Exception:
             detail = ""
         return f"{route} HTTP {code}" + (f": {detail}" if detail else "")
@@ -4417,10 +4663,35 @@ def _gemini_review_one(img_b64, line, kind, env, opener, model=None):
                 and isinstance(p.get("text"), str))
         return text, pf, cand.get("finishReason")
 
+    def _gemini_call(with_optional):
+        # Run #70: Gemini 503 high-demand transient tha aur ek hi
+        # call par route mar jata tha. Bounded retry + backoff
+        # (hard quota 429 retry nahi hota).
+        retries = 1
+        try:
+            raw_r = (env or {}).get("VISION_TRANSIENT_RETRIES", 1)
+            retries = max(0, min(2, int(float(raw_r))))
+        except Exception:
+            retries = 1
+        last = None
+        for attempt in range(retries + 1):
+            try:
+                return _vision_call(_req(with_optional), opener)
+            except Exception as e:
+                last = e
+                if attempt < retries and _vision_transient_error(e):
+                    try:
+                        time.sleep(min(3.0, 1.0 * (attempt + 1)))
+                    except Exception:
+                        pass
+                    continue
+                raise
+        raise last if last is not None else RuntimeError("gemini call fail")
+
     try:
         _plain = False
         try:
-            data = _vision_call(_req(True), opener)
+            data = _gemini_call(True)
         except Exception as e:
             # Nightly #40: kuch model optional config (thinking/
             # mime) par HTTP 400 dete hain — ek retry saade body
@@ -4428,7 +4699,7 @@ def _gemini_review_one(img_b64, line, kind, env, opener, model=None):
             if getattr(e, "code", None) != 400:
                 raise
             _plain = True
-            data = _vision_call(_req(False), opener)
+            data = _gemini_call(False)
         text, _pf, _fr = _extract(data)
         if _fr not in (None, "STOP"):
             return None, f"gemini finishReason={_fr}"
@@ -4437,7 +4708,7 @@ def _gemini_review_one(img_b64, line, kind, env, opener, model=None):
             # (optional config par empty parts) aur chain aage
             # badhe bina review missing ho gaya. Ek plain-body
             # retry — wahi route, wahi cap slot.
-            data = _vision_call(_req(False), opener)
+            data = _gemini_call(False)
             text, _pf, _fr = _extract(data)
             if _fr not in (None, "STOP"):
                 return None, f"gemini finishReason={_fr}"
@@ -4521,6 +4792,68 @@ def _nvidia_review_one(img_b64, line, kind, env, opener, model=None):
 
 
 
+def _extract_provider_text(obj, _depth=0):
+    """Cloudflare/OpenAI envelope se asal model text nikalo.
+
+    Run #70: Cloudflare ka result OpenAI chat.completion envelope tha
+    (choices[0].message.content) aur code sirf result['response']
+    dekhta tha, isliye poora envelope content ban kar parse fail hua.
+    """
+    if _depth > 4:
+        return None
+    if isinstance(obj, str):
+        return obj
+    if not isinstance(obj, dict):
+        return None
+    _empty_seen = False
+    for key in ("response", "content", "text", "output_text",
+                "generated_text"):
+        val = obj.get(key)
+        if isinstance(val, str):
+            if val.strip():
+                return val
+            _empty_seen = True
+            continue
+        if isinstance(val, (dict, list)):
+            got = _extract_provider_text(val, _depth + 1)
+            if got:
+                return got
+            if got == "":
+                _empty_seen = True
+    choices = obj.get("choices")
+    if isinstance(choices, list) and choices:
+        c0 = choices[0]
+        if isinstance(c0, dict):
+            msg = c0.get("message")
+            if isinstance(msg, dict):
+                got = _extract_provider_text(msg, _depth + 1)
+                if got:
+                    return got
+                if got == "":
+                    _empty_seen = True
+            txt = c0.get("text")
+            if isinstance(txt, str):
+                if txt.strip():
+                    return txt
+                _empty_seen = True
+    if isinstance(obj, list):
+        parts = []
+        for item in obj:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict):
+                got = _extract_provider_text(item, _depth + 1)
+                if got:
+                    parts.append(got)
+                elif got == "":
+                    _empty_seen = True
+        if parts:
+            return "\n".join(parts)
+    if _empty_seen:
+        return ""
+    return None
+
+
 def _cloudflare_vision_review_one(img_b64, line, kind, env, opener,
                                   model=None):
     """Cloudflare llama vision fallback; FLUX neuron pool ke saath cap."""
@@ -4585,9 +4918,11 @@ def _cloudflare_vision_review_one(img_b64, line, kind, env, opener,
         if isinstance(data, dict) and data.get("success") is False:
             raise RuntimeError(str(data.get("errors") or "cloudflare fail")[:200])
         result = data.get("result") if isinstance(data, dict) else None
-        content = None
-        if isinstance(result, dict):
-            content = result.get("response")
+        if result is None and isinstance(data, dict) and any(
+                k in data for k in ("choices", "response", "content",
+                                    "text")):
+            result = data
+        content = _extract_provider_text(result)
         if not isinstance(content, str):
             content = json.dumps(result, ensure_ascii=False) \
                 if result is not None else None
@@ -4614,10 +4949,11 @@ def _cloudflare_vision_review_one(img_b64, line, kind, env, opener,
         )
         if kind == "editing":
             _compact += (
-                "; known template overlays (label pills, BEFORE/AFTER, "
-                "slider panel, histogram, split line, crop guides) are "
-                "NOT generated text and must be ignored for text_free "
-                "and photorealistic.")
+                "; known template overlays (format-name label pills "
+                "including 'Hanle Milky Way' or any other format title, "
+                "BEFORE/AFTER, slider panel, histogram, split line, "
+                "crop guides) are NOT generated text and must be "
+                "ignored for text_free and photorealistic.")
         _payload2 = dict(payload)
         _payload2["messages"] = [
             {"role": "user", "content": _compact}]
