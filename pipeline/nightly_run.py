@@ -1656,65 +1656,244 @@ WAITING_STATUSES = (
     "waiting_for_lyric_alignment", "qa_failed")
 
 
-def _carry_forward_ready_song(jobs, state):
-    """Done weekly song jo already Approval-ready hai, gate summary mein lao.
+def _approval_pending_ready(value):
+    if value is True:
+        return True
+    if isinstance(value, dict):
+        return (value.get("status") == "pending"
+                and value.get("probe_ok") is True
+                and value.get("remote_verified") is True
+                and value.get("package_ready") is True)
+    return False
 
-    ensure_weekly_song_job aise song ko requeue nahi karta, isliye woh
-    is run ke jobs mein nahi hota aur gate jhootha 'song not reviewable'
-    deta tha. Sirf state ke verified ready item ko copy karta hai.
+
+def _fallback_caption_problem(item):
+    """Fallback render hua aur caption saboot nahi (False ya None)
+    toh reviewable nahi — sab channel, fail-closed (Prompt4 Fix 2)."""
+    if not isinstance(item, dict):
+        return ""
+    if not str(item.get("render_fallback") or "").strip():
+        return ""
+    if item.get("render_fallback_captions_ok") is not True:
+        return "fallback render: caption gayab"
+    return ""
+
+
+def _ready_reviewable_item(item):
+    if not isinstance(item, dict):
+        return False
+    if _fallback_caption_problem(item):
+        return False
+    st = str(item.get("generation_status") or "").strip().lower()
+    if st not in ("done", "rendered"):
+        return False
+    if not (item.get("package_ready") is True
+            and item.get("remote_verified") is True):
+        return False
+    if not _approval_pending_ready(item.get("approval_pending")):
+        return False
+    return str(item.get("media_url") or "").startswith("https://")
+
+
+def _item_is_song(item):
+    if not isinstance(item, dict):
+        return False
+    kinds = {str(item.get(k) or "").strip().lower()
+             for k in ("kind", "generation_kind", "reel_kind")}
+    return bool(kinds & {"song", "song_reel", "song_master",
+                         "song_video", "gaana", "gaana_video"}
+                or str(item.get("id") or "").startswith("snap-song-")
+                or (isinstance(item.get("song_outputs"), dict)
+                    and bool(item.get("song_outputs"))))
+
+
+CARRY_FORWARD_MAX_AGE_DAYS = 7
+
+
+def _item_is_fresh_for_carry(item, now=None,
+                             max_age_days=CARRY_FORWARD_MAX_AGE_DAYS):
+    """Carry-forward taazgi jaanch: sirf current week ya pichhle
+    max_age_days dinon ke andar bana ready item hi carry ho.
+    Date/week na mile toh fail-closed (False). State mutate nahi."""
+    if not isinstance(item, dict):
+        return False
+    if now is None:
+        now = datetime.datetime.now(datetime.timezone.utc)
+    elif isinstance(now, datetime.date) and not isinstance(
+            now, datetime.datetime):
+        now = datetime.datetime(
+            now.year, now.month, now.day, tzinfo=datetime.timezone.utc)
+    elif now.tzinfo is None:
+        now = now.replace(tzinfo=datetime.timezone.utc)
+    now_iso = now.isocalendar()
+    now_week = (int(now_iso[0]), int(now_iso[1]))
+
+    # Sirf bane hue waqt wale field — updated_at/target/scheduled
+    # tareekh purane item ko taaza dikha sakti hai (Mercury audit).
+    for field in ("created_at", "requested_at",
+                  "generated_at", "uploaded_at"):
+        raw = item.get(field)
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        s = raw.strip()
+        try:
+            if "T" in s or " " in s:
+                dt = datetime.datetime.fromisoformat(
+                    s.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=datetime.timezone.utc)
+            else:
+                d = datetime.date.fromisoformat(s[:10])
+                dt = datetime.datetime(
+                    d.year, d.month, d.day, tzinfo=datetime.timezone.utc)
+            age_days = (now - dt).total_seconds() / 86400.0
+            return (-1.0 <= age_days <= float(max_age_days))
+        except Exception:
+            continue
+
+    # ID mein ISO week (e.g. snap-song-2026-W52) ya 8-digit date
+    _iid = str(item.get("id") or "")
+    _mw = re.search(r"(?<![0-9A-Za-z])(\d{4})-W(\d{2})(?![0-9A-Za-z])", _iid)
+    if _mw:
+        return (int(_mw.group(1)), int(_mw.group(2))) == now_week
+    _md = re.search(r"(?<!\d)(20\d{2})(\d{2})(\d{2})(?!\d)", _iid)
+    if _md:
+        try:
+            d = datetime.date(
+                int(_md.group(1)), int(_md.group(2)), int(_md.group(3)))
+            dt = datetime.datetime(
+                d.year, d.month, d.day, tzinfo=datetime.timezone.utc)
+            age_days = (now - dt).total_seconds() / 86400.0
+            return (-1.0 <= age_days <= float(max_age_days))
+        except ValueError:
+            return False
+    return False
+
+
+def _ready_row_from_state(item, note):
+    _iid = item.get("id")
+    return {
+        "id": _iid,
+        "channel": item.get("channel") or "snap",
+        "kind": item.get("kind") or ("song" if _item_is_song(item)
+                                      else "reel"),
+        "generation_kind": item.get("generation_kind")
+        or ("song_reel" if _item_is_song(item) else "reel"),
+        "reel_kind": item.get("reel_kind")
+        or ("song" if _item_is_song(item) else ""),
+        "generation_status": str(
+            item.get("generation_status") or "done").strip().lower(),
+        "approval_pending": True,
+        "package_ready": True,
+        "remote_verified": True,
+        "media_url": item.get("media_url"),
+        "audio_url": item.get("audio_url"),
+        "artifact": item.get("artifact") or "",
+        "song_outputs": item.get("song_outputs"),
+        "photo_proof": item.get("photo_proof"),
+        "visual_reviews": item.get("visual_reviews"),
+        "quality": item.get("quality"),
+        "probe": item.get("probe"),
+        "render_fallback": item.get("render_fallback") or "",
+        "render_fallback_captions_ok": item.get(
+            "render_fallback_captions_ok"),
+        "preview_only": False,
+        "carried_forward": True,
+        "carried_from_id": str(_iid or ""),
+        "note": note,
+    }
+
+
+def _carry_forward_ready_song(jobs, state, now=None):
+    """Done weekly song jo already Approval-ready AUR taaza hai, gate summary mein lao.
+
+    Run #75 jad: pehle koi bhi song row (queued/blocked bhi) milte hi
+    carry-forward band ho jata tha. Ab sirf tab band jab koi song row
+    asal reviewable ho; state ka taaza ready song alag id ke saath carry hota
+    hai taaki ek channel/row ki rukawat doosre ready item ko na giraye.
+    Purana stale ready song carry nahi hoga (jhootha proof rok).
     """
     if not isinstance(jobs, list) or not isinstance(state, dict):
         return jobs
-    for j in jobs:
-        if not isinstance(j, dict):
-            continue
-        k = str(j.get("kind") or "").lower()
-        gk = str(j.get("generation_kind") or "").lower()
-        if k in ("song", "song_reel", "song_master", "gaana") \
-                or gk in ("song_reel", "song_master") \
-                or isinstance(j.get("song_outputs"), dict):
-            return jobs
+    if any(isinstance(j, dict) and _item_is_song(j)
+           and _ready_reviewable_item(j) for j in jobs):
+        return jobs
+    existing_ids = {str(j.get("id") or "") for j in jobs
+                    if isinstance(j, dict)}
     for coll in ("generation_jobs", "posts"):
-        for item in state.get(coll) or []:
-            if not isinstance(item, dict):
+        items = state.get(coll)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not _item_is_song(item) or not _ready_reviewable_item(item):
                 continue
-            gk = str(item.get("generation_kind") or "").lower()
-            rk = str(item.get("reel_kind") or "").lower()
-            st = str(item.get("generation_status") or "").lower()
-            if not (gk in ("song_reel", "song_master") or rk == "song"):
+            if not _item_is_fresh_for_carry(item, now=now):
                 continue
-            if st not in ("done", "rendered"):
+            if str(item.get("id") or "") in existing_ids:
                 continue
-            _ap = item.get("approval_pending")
-            _ap_ok = _ap is True or (
-                isinstance(_ap, dict)
-                and _ap.get("status") == "pending"
-                and _ap.get("probe_ok") is True
-                and _ap.get("remote_verified") is True
-                and _ap.get("package_ready") is True)
-            if not (item.get("package_ready") is True
-                    and item.get("remote_verified") is True
-                    and _ap_ok
-                    and str(item.get("media_url") or "").startswith(
-                        "https://")):
-                continue
-            row = {
-                "id": item.get("id"),
-                "channel": item.get("channel") or "snap",
-                "kind": "song",
-                "generation_kind": "song_reel",
-                "generation_status": st,
-                "approval_pending": True,
-                "package_ready": True,
-                "remote_verified": True,
-                "media_url": item.get("media_url"),
-                "audio_url": item.get("audio_url"),
-                "song_outputs": item.get("song_outputs"),
-                "photo_proof": item.get("photo_proof"),
-                "visual_reviews": item.get("visual_reviews"),
-                "note": "ready weekly song state se carry-forward",
-            }
+            row = _ready_row_from_state(
+                item, "ready weekly song state se carry-forward")
+            row["kind"] = "song"
+            row["generation_kind"] = "song_reel"
+            row["reel_kind"] = "song"
+            row["channel"] = item.get("channel") or "snap"
             return list(jobs) + [row]
+    return jobs
+
+
+def _carry_forward_ready_items(jobs, state, now=None):
+    """Har channel ka state-ready AUR taaza item summary mein lao (run #75 jad).
+
+    Ek channel ka blocked/queued row doosre channel ke ready item ko
+    summary se nahi girata. Purana stale ready item carry nahi hota.
+    Ready item ki state copy bilkul nahi chhui jati — sirf gate/proof
+    ke liye row copy hoti hai.
+    """
+    jobs = _carry_forward_ready_song(jobs, state, now=now)
+    if not isinstance(jobs, list) or not isinstance(state, dict):
+        return jobs
+    existing_ids = {str(j.get("id") or "") for j in jobs
+                    if isinstance(j, dict)}
+    have_ready = {
+        str(j.get("channel") or "").strip().lower()
+        for j in jobs
+        if isinstance(j, dict) and _ready_reviewable_item(j)
+        and not _item_is_song(j)
+        and str(j.get("kind") or "").lower() not in (
+            "photo_post", "photo-post", "thumbnail", "image")
+    }
+    for channel in ("snap", "editing", "ramtech"):
+        if channel in have_ready:
+            continue
+        found = None
+        for coll in ("generation_jobs", "posts"):
+            items = state.get(coll)
+            if not isinstance(items, list):
+                continue
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                if str(item.get("channel") or "").strip().lower() \
+                        != channel:
+                    continue
+                if _item_is_song(item) or not _ready_reviewable_item(item):
+                    continue
+                if not _item_is_fresh_for_carry(item, now=now):
+                    continue
+                if str(item.get("kind") or "").lower() in (
+                        "photo_post", "photo-post", "thumbnail", "image"):
+                    continue
+                if str(item.get("id") or "") in existing_ids:
+                    continue
+                found = item
+                break
+            if found is not None:
+                break
+        if found is not None:
+            jobs = list(jobs) + [_ready_row_from_state(
+                found, f"{channel} ready item state se carry-forward")]
+            existing_ids.add(str(found.get("id") or ""))
+            have_ready.add(channel)
     return jobs
 
 
@@ -1910,12 +2089,24 @@ def gate_verdict(summary, event="schedule"):
             return (job.get("package_ready") is True
                     and job.get("remote_verified") is True
                     and job.get("approval_pending") is True
-                    and str(job.get("media_url") or "").startswith("https://"))
+                    and str(job.get("media_url") or "").startswith("https://")
+                    and not _fallback_caption_problem(job))
+
+        _carried_used = []
+        _fallback_used = []
 
         def _is_song_job(job):
             kind = str(job.get("kind") or "").lower()
+            gk = str(job.get("generation_kind") or "").lower()
+            rk = str(job.get("reel_kind") or "").lower()
             outputs = job.get("song_outputs")
             return (kind in ("song", "song_reel", "song_master")
+                    or gk in ("song", "song_reel", "song_master",
+                              "song_video", "gaana_video")
+                    or rk == "song"
+                    or str(job.get("id") or "").startswith("snap-song-")
+                    or str(job.get("route") or "").lower().startswith("ace-")
+                    or bool(job.get("song_wait_status"))
                     or (isinstance(outputs, dict)
                         and "long" in outputs))
 
@@ -1943,7 +2134,38 @@ def gate_verdict(summary, event="schedule"):
                 reels[_ch_key] = j
         for channel in ("snap", "editing", "ramtech"):
             reel = reels.get(channel)
+            # Prompt4 niyam (23 Dec, Rishabh pakka): sirf PURANA
+            # (stale) carried item gate rokega — stale item carry
+            # hi nahi hota (_item_is_fresh_for_carry). TAAZA ready
+            # carried item current blocked/queued row ke saath bhi
+            # ready gina jayega; annotation mein "carried: <id>"
+            # ke saath current row ki haalat bhi dikhegi taaki
+            # nakami chhupe nahi, par proof jhootha fail bhi na ho.
+            _ch_current_bad = any(
+                str(j.get("channel") or "").lower() == channel
+                and not _is_song_job(j)
+                and j.get("carried_forward") is not True
+                and str(j.get("generation_status") or "").strip().lower()
+                in ("blocked", "failed", "qa_failed", "error", "queued")
+                for j in jobs if isinstance(j, dict))
+            if reel is not None and _reviewable(reel):
+                if reel.get("carried_forward") is True:
+                    _carried_used.append(
+                        "carried: " + str(reel.get("carried_from_id")
+                                          or reel.get("id") or channel)
+                        + (" (current row blocked/queued, taaza carried "
+                           "ready gina gaya)" if _ch_current_bad else ""))
+                if str(reel.get("render_fallback") or "").strip():
+                    _fallback_used.append(
+                        "fallback: " + str(reel.get("id") or channel))
             if reel is None or not _reviewable(reel):
+                _fb_prob = (_fallback_caption_problem(reel)
+                            if isinstance(reel, dict) else "")
+                if _fb_prob:
+                    missing.append(
+                        channel + " short not reviewable in Approval ["
+                        + _fb_prob + "]")
+                    continue
                 # Run #50 jad: wajah sirf 'not reviewable' thi, asal
                 # karan (quality/awaaz/upload) log mein kahin nahi --
                 # har baar andaza lagana padta tha. Ab har short ki
@@ -2061,6 +2283,10 @@ def gate_verdict(summary, event="schedule"):
                 "song video package not reviewable in Approval"
                 + _swhy)
         else:
+            if song.get("carried_forward") is True:
+                _carried_used.append(
+                    "carried: " + str(song.get("carried_from_id")
+                                      or song.get("id") or "song"))
             outputs = song.get("song_outputs")
             for name in ("teaser", "long", "mp3"):
                 asset = outputs.get(name) if isinstance(outputs, dict) else None
@@ -2075,16 +2301,21 @@ def gate_verdict(summary, event="schedule"):
             elif not _verified_visual_review_proof(
                     song, song.get("photo_proof")):
                 missing.append("song missing verified visual review")
+        _notes_extra = _carried_used + _fallback_used
+        _notes_tail = (
+            " | " + "; ".join(_notes_extra) if _notes_extra else "")
         if missing:
             return {"exit_code": 1, "verdict": "fail",
-                    "wajah": "proof bundle incomplete: " + "; ".join(missing),
+                    "wajah": "proof bundle incomplete: " + "; ".join(missing)
+                             + _notes_tail,
                     "mp4_required": False, "song_waiting": song_waiting,
                     "approval_ready": approval_ready,
                     "preview_ready": preview_ready}
         return {"exit_code": 0, "verdict": "pass",
                 "wajah": "four-item proof bundle: three channel shorts + "
                          "verified song teaser/long/MP3 and per-line photos; "
-                         "all remotely verified and Approval READY",
+                         "all remotely verified and Approval READY"
+                         + _notes_tail,
                 "mp4_required": True, "song_waiting": False,
                 "approval_ready": approval_ready,
                 "preview_ready": preview_ready}
@@ -2609,7 +2840,7 @@ def run(env=None, pack=None, client=None, runners=None,
                 or ""})
     try:
         if isinstance(state, dict):
-            jobs = _carry_forward_ready_song(jobs, state)
+            jobs = _carry_forward_ready_items(jobs, state)
     except Exception:
         pass
     summary["generation_jobs"] = _scrub_recursive(jobs)
@@ -2698,6 +2929,11 @@ def run(env=None, pack=None, client=None, runners=None,
         # par pass-1 ki blocked wajah khaali nayi row mein carry
         # hogi, gate se karan nahi mitega (_merge_pass2_rows).
         jobs = _merge_pass2_rows(jobs, extra)
+        try:
+            if isinstance(state, dict):
+                jobs = _carry_forward_ready_items(jobs, state)
+        except Exception:
+            pass
         summary["generation_jobs"] = _scrub_recursive(jobs)
         summary["provider_usage"] = _record_provider_usage(
             state, jobs, env)

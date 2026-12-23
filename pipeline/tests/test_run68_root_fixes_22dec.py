@@ -202,8 +202,15 @@ chk("4d published old audio still blocks audio gate",
 
 st_media = _media_state({"media_url": "https://x/old.mp4",
                          "preview_only": False}, old_id=old_id)
-chk("4e old non-preview media still hard-block",
+chk("4e old incomplete media (bina preview) stale -> naya content aage",
     nreg._old_week_entry_stale(st_media, _audio_entry(old_id),
+                               TEST_REEL_ID) is True)
+st_media_ready = _media_state({
+    "media_url": "https://x/old.mp4", "preview_only": False,
+    "package_ready": True, "remote_verified": True,
+    "approval_pending": True}, old_id=old_id)
+chk("4e2 reviewable old media still hard-block",
+    nreg._old_week_entry_stale(st_media_ready, _audio_entry(old_id),
                                TEST_REEL_ID) is False)
 
 cur_id = f"snap-song-{CUR_WEEK}"

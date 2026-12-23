@@ -497,6 +497,33 @@ def _complete_verified_song_package(item):
     return True
 
 
+def _copy_reviewable_in_approval(item):
+    """Purane hafte ki copy Approval mein reviewable/ready hai?
+
+    Sirf yahi roop naye hafte ke content ko rok sakta hai (published,
+    done, ready, running aur complete verified song package alag hard
+    blocks hain). Baaki har adhura roop stale hai.
+    """
+    if not isinstance(item, dict):
+        return False
+    media = item.get("media_url")
+    if not (isinstance(media, str) and media.startswith("https://")):
+        return False
+    if not (item.get("package_ready") is True
+            and item.get("remote_verified") is True):
+        return False
+    ap = item.get("approval_pending")
+    if ap is True:
+        return True
+    if isinstance(ap, dict):
+        if (ap.get("status") == "pending"
+                and ap.get("probe_ok") is True
+                and ap.get("remote_verified") is True
+                and ap.get("package_ready") is True):
+            return True
+    return item.get("approval_ready") is True
+
+
 def _has_prior_attempt_evidence(item, entry=None):
     """Queued copy pichhli failed koshish ka saaf nishan rakhti hai?
 
@@ -902,46 +929,15 @@ def _old_week_entry_stale_reason(state, entry, candidate_job_id):
             return False, "copy-status-malformed"
         if _published_block(item):
             return False, "copy-published"
-        if not _marker_allowed(item.get("approval_pending")):
-            # Run #70: purane hafte ka preview-only ya parked waiting
-            # copy pending marker ke saath pada reh sakta hai; woh
-            # Approval/published nahi hai, naye hafte ka audio na roke.
-            # Run #74: purane hafte ki (week < candidate_week) aisi copy
-            # jis par sirf stale/incomplete approval_pending bacha ho:
-            #   (a) dict jismein probe_ok/remote_verified/package_ready
-            #       explicitly False hai (kabhi Approval-ready nahi tha), ya
-            #   (b) terminal-failed status (blocked/failed/qa_failed/
-            #       rejected/cancelled) aur koi media/package/approval_ready/
-            #       published nahi (bina approval ke ruki purani koshish).
-            # READY/published/approved/done/running/media/complete song
-            # package aur live queued {"status": "pending"} hard block
-            # upar aur neeche waise hi barkarar hain.
-            _ap = item.get("approval_pending")
-            _ap_incomplete_dict = (
-                isinstance(_ap, dict)
-                and any(_ap.get(k) is False
-                        for k in ("probe_ok", "remote_verified",
-                                  "package_ready")))
-            _ap_failed_empty = (
-                not isinstance(_ap, dict)
-                and any(s in ("blocked", "failed", "qa_failed",
-                              "rejected", "cancelled") for s in statuses)
-                and not any(s in _HARD_BLOCK_STATUSES
-                            or s == "ready" or s in _DONE_STATUSES
-                            or s == "running" for s in statuses)
-                and _marker_allowed(item.get("approval_ready"))
-                and not _copy_has_media(item)
-                and not _copy_has_package(item))
-            _preview_old = (
-                item.get("preview_only") is True
-                or (item.get("deferred_seed") is True
-                    and "waiting" in statuses)
-                or _ap_incomplete_dict
-                or _ap_failed_empty)
-            if not _preview_old:
-                return False, "copy-approval-pending-marker"
-        if not _marker_allowed(item.get("approval_ready")):
-            return False, "copy-approval-ready-marker"
+        # Run #75 jad: purane hafte ki copy sirf tab roke jab woh
+        # Approval mein reviewable/ready ho (package_ready + remote_verified
+        # + media_url + valid approval_pending/approval_ready). Baaki har
+        # adhura roop — marker, media bina preview, package_ready None,
+        # preview_error, kind reel/song — stale hai aur naye hafte ka
+        # content nahi rokta. Published/hard/ready/done/running/complete
+        # song package upar/neeche hard block barkarar hain.
+        if _copy_reviewable_in_approval(item):
+            return False, "copy-reviewable-in-approval"
         if _is_derivative_copy(item):
             # Run #72 jad-fix (b): derivative (photo/thumbnail) copy
             # ka done/media master ko rokta tha, jabki
@@ -990,10 +986,6 @@ def _old_week_entry_stale_reason(state, entry, candidate_job_id):
                         for st in statuses[1:]))
         if not preview and not attempt:
             return False, "copy-attempt-saboot-nahi"
-        if _copy_has_media(item) and not preview:
-            return False, "copy-media-bina-preview"
-        if _copy_has_package(item) and not preview:
-            return False, "copy-package-bina-preview"
     if checked > 0:
         return True, "old-week-stale-copy"
     return False, "sirf-derivative-copy"

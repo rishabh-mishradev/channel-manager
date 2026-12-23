@@ -190,16 +190,21 @@ for _name, _over, _diag in (
         res.get("ok") is False
         and _diag in str(res.get("wajah")), res)
 
-# 2i media bina preview, marker live — rok barkarar
+# 2i old-week media bina preview + marker: adhura roop skip (run #75)
 res = _gate(_state([_master(media_url="https://example.com/o.mp4",
                             preview_only=False)]))
-chk("2i media bina preview block + diag",
-    res.get("ok") is False
-    and "copy-media-bina-preview" in str(res.get("wajah")), res)
+chk("2i old-week media-bina-preview skip", res.get("ok") is True, res)
 res = _gate(_state([_master(approval_pending={"status": "pending"})]))
-chk("2j approval marker live block + diag",
+chk("2j old-week incomplete marker skip", res.get("ok") is True, res)
+# 2j2 reviewable old-week copy ab bhi block
+res = _gate(_state([_master(
+    approval_pending={"status": "pending", "probe_ok": True,
+                      "remote_verified": True, "package_ready": True},
+    package_ready=True, remote_verified=True,
+    media_url="https://example.com/o.mp4")]))
+chk("2j2 reviewable old-week block + diag",
     res.get("ok") is False
-    and "copy-approval-pending-marker" in str(res.get("wajah")), res)
+    and "copy-reviewable-in-approval" in str(res.get("wajah")), res)
 
 # 2k sirf derivative copy, master gayab — rok barkarar
 res = _gate(_state([dict(_deriv_done, post_id="photo-w51")]))

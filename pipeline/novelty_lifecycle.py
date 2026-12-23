@@ -5,8 +5,11 @@ Hardened novelty lifecycle management.
 import copy
 from datetime import datetime, timedelta, timezone
 import re
+import threading
 import uuid
 from typing import Any, Dict, List, Optional, Set, Tuple
+
+_STATE_LOCK = threading.RLock()
 
 STATES: Tuple[str, ...] = (
     "CANDIDATE", "CHECKING", "BLOCKED", "HOLD", "RESERVED",
@@ -180,6 +183,25 @@ def _append_event(
     return new_event
 
 def reserve(
+    state: Dict[str, Any],
+    channel: str,
+    job_id: str,
+    candidate_fp: Dict[str, Any],
+    now_iso: str,
+    ttl_seconds: int = 3600,
+    lease_owner: str = "nightly",
+    derivative_of: str = "",
+) -> Dict[str, Any]:
+    # Run #75: do thread ek saath reserve karein toh check-then-append
+    # race dono ko winner bana deta tha. Poora check+mutate ek lock mein.
+    with _STATE_LOCK:
+        return _reserve_unlocked(
+            state, channel, job_id, candidate_fp, now_iso,
+            ttl_seconds=ttl_seconds, lease_owner=lease_owner,
+            derivative_of=derivative_of)
+
+
+def _reserve_unlocked(
     state: Dict[str, Any],
     channel: str,
     job_id: str,

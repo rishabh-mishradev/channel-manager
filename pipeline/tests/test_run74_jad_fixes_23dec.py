@@ -82,18 +82,29 @@ res = _gate([_master(generation_status="blocked", status="blocked",
 chk("1c old-week blocked empty approval_pending=True skip",
     res.get("ok") is True, res)
 
-# 1d live bare queued pending dict STILL blocks with diagnostic
+# 1d old-week incomplete queued pending dict skip (run #75 niyam:
+# purane hafte ka adhura marker naye content ko nahi rokta)
 res = _gate([_master(approval_pending={"status": "pending"})])
-chk("1d live queued pending dict still blocks + diag",
-    res.get("ok") is False
-    and "copy-approval-pending-marker" in str(res.get("wajah")), res)
+chk("1d old-week incomplete pending dict skip",
+    res.get("ok") is True, res)
 
-# 1e blocked copy WITH media_url STILL blocks
+# 1e old-week blocked copy with media bina preview skip (adhura roop)
 res = _gate([_master(generation_status="blocked", status="blocked",
                      approval_pending=True,
                      media_url="https://example.com/song.mp4")])
-chk("1e blocked copy with media_url still blocks",
-    res.get("ok") is False, res)
+chk("1e old-week blocked media-bina-preview skip",
+    res.get("ok") is True, res)
+
+# 1e2 reviewable old-week copy ab bhi hard block
+res = _gate([_master(
+    generation_status="blocked", status="blocked",
+    approval_pending={"status": "pending", "probe_ok": True,
+                      "remote_verified": True, "package_ready": True},
+    package_ready=True, remote_verified=True,
+    media_url="https://example.com/song.mp4")])
+chk("1e2 reviewable old-week copy still blocks",
+    res.get("ok") is False
+    and "copy-reviewable-in-approval" in str(res.get("wajah")), res)
 
 # 1f published copy with incomplete dict STILL blocks
 res = _gate([_master(published_url="https://youtube.example/x",

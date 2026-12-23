@@ -1304,7 +1304,9 @@ def _photo_caption_lines(item):
             import reel_factory as _rf_cap
             return _rf_cap.sanitize_caption_lines(raw_lines, hook_text=_hook_val)
         except Exception:
-            return raw_lines
+            # Run #75 fail-closed: sanitizer toote toh meta/prompt caption
+            # mein kabhi na ghuse; pipeline bhi na ruke (khaali caption).
+            return []
 
     def _split(val):
         if not isinstance(val, str):
@@ -2436,6 +2438,9 @@ def _run_reel(item, out_dir, env):
             except Exception as e:
                 _song_render_errors.append(
                     f"attempt {_attempt} render crash: {_safe_err(e)}")
+                if _attempt == 1:
+                    # Doosra attempt pehle se alag: saral concat raasta.
+                    job["_render_simple"] = True
                 meta = None
                 continue
             if isinstance(meta, dict) and meta.get("status") == \
@@ -2733,6 +2738,9 @@ def _run_reel(item, out_dir, env):
                 return _fw
             render_errors.append(
                 f"attempt {attempt} render crash: {_safe_err(e)}")
+            if attempt == 1:
+                # Doosra attempt pehle se alag: saral concat raasta.
+                job["_render_simple"] = True
             meta = None
             continue
 
@@ -2884,6 +2892,9 @@ def _run_reel(item, out_dir, env):
                   "probe": probe, "variety": job.get("variety"),
                   "rendered_effect": meta.get("rendered_effect")
                   or job.get("rendered_effect"),
+                  "render_fallback": meta.get("render_fallback") or "",
+                  "render_fallback_captions_ok":
+                      meta.get("render_fallback_captions_ok"),
                   "quality": meta.get("quality"),
                   "audio": meta.get("audio")
                   if isinstance(meta.get("audio"), dict) else None,
@@ -4276,7 +4287,16 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             lifecycle = "blocked" if status == "blocked" else status
         return {
             "id": cid, "container": container, "channel": channel,
-            "kind": kind, "generation_status": status,
+            "kind": kind,
+            "generation_kind": (
+                "song_reel" if str(cid or "").startswith("snap-song-")
+                or str(kind or "").lower() in ("song", "song_master")
+                else kind),
+            "reel_kind": (
+                "song" if str(cid or "").startswith("snap-song-")
+                or str(kind or "").lower() in ("song", "song_master")
+                else ""),
+            "generation_status": status,
             "generation_lifecycle": lifecycle,
             "media_url": _safe_url(media_url),
             "thumbnail_url": _safe_url(thumb_url),

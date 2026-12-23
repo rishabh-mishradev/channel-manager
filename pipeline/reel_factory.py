@@ -99,6 +99,72 @@ def _regen_feedback_extra(review_feedback=None):
     return full
 
 
+def _final_video_filter(n_segments, xfade_filters, prev, caption_chain,
+                        simple=False):
+    """Final render ka video filter graph.
+
+    Run #75 jad: khali caption_chain (hook line ya sanitize-empty) se
+    '[vx],format=...' banta tha aur ffmpeg 'No such filter: ''' par
+    crash hota tha. Ab khaali chain par sirf format lagta hai, koi
+    khaali filter nahi.
+    """
+    if simple:
+        if n_segments == 1:
+            return "[0:v]format=yuv420p[vout]"
+        cin = "".join(f"[{i}:v]" for i in range(n_segments))
+        return (f"{cin}concat=n={n_segments}:v=1:a=0,"
+                "format=yuv420p[vout]")
+    # Caption chain ko comma par split NAHI karte: drawtext ke expressions
+    # mein comma hote hain (between(t,1,2), min(1,(t-...))). Khaali chains
+    # render_with_meta mein pehle hi filter ho jate hain.
+    chain = caption_chain.strip() if isinstance(caption_chain, str) else ""
+    if n_segments == 1:
+        if chain:
+            return f"[0:v]{chain},format=yuv420p[vout]"
+        return "[0:v]format=yuv420p[vout]"
+    base = ";".join(xfade_filters) + f";[{prev}]"
+    if chain:
+        return base + f"{chain},format=yuv420p[vout]"
+    return base + "format=yuv420p[vout]"
+
+
+def _run_final_render_ffmpeg(final_cmd, n_segments, timeout):
+    """Final ffmpeg render + surakshit saral-concat fallback.
+
+    Pehla fail hone par stderr tail exact diagnostic ke liye rakha
+    jata hai; doosra raasta bina xfade/caption ka simple concat hai.
+    Dono fail hon toh dono wajah ValueError mein aati hain.
+    """
+    def _tail(err):
+        txt = _scrub_secrets(str(err or ""))[-600:]
+        return txt.strip() or "stderr khaali"
+    try:
+        subprocess.run(final_cmd, check=True, timeout=timeout,
+                       capture_output=True, text=True)
+        return ""
+    except subprocess.TimeoutExpired:
+        raise ValueError("ffmpeg timed out during final render")
+    except subprocess.CalledProcessError as exc:
+        err1 = _tail(exc.stderr)
+        simple = _final_video_filter(n_segments, [], "", "", simple=True)
+        fb_cmd = list(final_cmd)
+        idx = fb_cmd.index("-filter_complex")
+        fb_cmd[idx + 1] = simple
+        try:
+            subprocess.run(fb_cmd, check=True, timeout=timeout,
+                           capture_output=True, text=True)
+            return ("simple concat fallback: " + err1)[:700]
+        except subprocess.TimeoutExpired:
+            raise ValueError(
+                "ffmpeg timed out during final render "
+                "(simple fallback bhi)")
+        except subprocess.CalledProcessError as exc2:
+            raise ValueError(
+                "ffmpeg failed during final render: "
+                + err1[:350] + " | simple fallback: "
+                + _tail(exc2.stderr)[:350])
+
+
 def _intra_reel_photo_dup_lines(paths, max_dist=10):
     """Ek reel ke andar kaunsi line ki photo pehle ki line se match
     karti hai (perceptual dhash). Returns set of 0-based line indices
@@ -3480,6 +3546,17 @@ def backgrounds(job, n_lines, out_dir, lines=None):
                 job["photo_manifest"] = photo_manifest
                 job["_regen_line_ids"] = sorted(_regen_merged)
     if missing_lines:
+        # Run #75: missing line bhi per-line regen mein aaye — warna
+        # _regen_line_ids None rehne par retry saari lines dobara
+        # banata tha (quota waste) aur pass line cached nahi rehti.
+        _miss_merge = {
+            int(x) for x in (job.get("_regen_line_ids") or [])
+            if isinstance(x, int) and not isinstance(x, bool)}
+        for _mi in missing_lines:
+            if isinstance(_mi, int) and not isinstance(_mi, bool) and _mi > 0:
+                _miss_merge.add(_mi - 1)
+        if _miss_merge:
+            job["_regen_line_ids"] = sorted(_miss_merge)
         unique = sorted(set(missing_lines))
         reasons, seen = [], set()
         for idx, ln in enumerate(missing_lines):
@@ -6102,12 +6179,17 @@ def _drawtext_chain(job, line, duration, tmp, timings=None, start_time=0.0,
             r"[A-Za-z0-9_-]{0,40}", text_prefix):
         raise ValueError("text_prefix galat hai")
 
-    # Run #74b: written caption render mein hook/meta/prompt kabhi na jaye
+    # Run #74b/#75: written caption render mein hook/meta/prompt kabhi na
+    # jaye — timings wale raaste par bhi sanitized line hi use ho.
+    _orig_line = line
     _san_cap = sanitize_caption_lines([line], hook_text=job.get("hook_text"))
     if not _san_cap:
         return ""
-    if timings is None:
-        line = _san_cap[0]
+    line = _san_cap[0]
+    if timings is not None and line != _orig_line:
+        # Timings original line ke hain, sanitized line se mel nahi khate;
+        # pace timings se safe render (galat/hook caption kabhi nahi).
+        timings = None
     rows, size = layout_line(line, job["kind"],
                              size=job.get("_caption_size"))
     if timings is None:
@@ -6517,48 +6599,58 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
         else:
             af = "loudnorm=I=-14:TP=-1.5:LRA=11"
 
+        caption_chain = ""
+        _seg_captions_drawn = False
         if framewala_post_transition_captions:
             caption_offset = 0.0
             caption_chains = []
             for i, (line, dur, timings) in enumerate(caption_segments):
-                caption_chains.append(_drawtext_chain(
+                _chain = _drawtext_chain(
                     job, line, dur, tmp, timings, start_time=caption_offset,
-                    text_prefix=f"line{i}_"))
+                    text_prefix=f"line{i}_")
+                if _chain and _chain.strip():
+                    caption_chains.append(_chain)
                 if i < len(caption_segments) - 1:
                     caption_offset += dur - xfade
-            caption_chain = ",".join(caption_chains)
-            if len(segments) == 1:
-                filter_complex = (
-                    f"[0:v]{caption_chain},format=yuv420p[vout]")
-            else:
-                filter_complex = (
-                    ";".join(filt)
-                    + f";[{prev}]{caption_chain},format=yuv420p[vout]")
-        elif len(segments) == 1:
-            filter_complex = f"[0:v]format=yuv420p[vout]"
+            caption_chain = ",".join(
+                c for c in caption_chains if c.strip())
         else:
-            filter_complex = ";".join(filt) + f";[{prev}]format=yuv420p[vout]"
+            # Caption asal mein bane tabhi True — sirf lines hona
+            # kaafi nahi, hook/meta sanitize hokar khaali ho sakti hain.
+            _seg_captions_drawn = bool(sanitize_caption_lines(
+                list(lines or []), hook_text=job.get("hook_text")))
+        _simple_mode = (job.get("_render_simple") is True)
+        filter_complex = _final_video_filter(
+            len(segments), filt, prev, caption_chain,
+            simple=_simple_mode)
 
         created_outside.append(mp4)
-        try:
-            # Teesri trial: lambi reel/long 5M par 50MiB seema
-            # paar; duration hisaab se maxrate (44MiB lakshya).
-            _mr = min(5_000_000, max(800_000, int(
-                44 * 1024 * 1024 * 8 / max(total, 1)) - 192_000))
-            subprocess.run(["ffmpeg", "-y", "-v", "error", *inputs, "-i", wav,
-                            "-filter_complex", filter_complex,
-                            "-map", "[vout]", "-map", f"{len(segments)}:a",
-                            "-c:v", "libx264", "-crf", "19",
-                            "-maxrate", str(_mr),
-                            "-bufsize", str(_mr * 2), "-preset", "medium",
-                            "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
-                            "-af", af,
-                            "-t", f"{total:.2f}", "-movflags", "+faststart", mp4],
-                           check=True, timeout=_FFMPEG_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            raise ValueError("ffmpeg timed out during final render")
-        except subprocess.CalledProcessError:
-            raise ValueError("ffmpeg failed during final render")
+        # Teesri trial: lambi reel/long 5M par 50MiB seema
+        # paar; duration hisaab se maxrate (44MiB lakshya).
+        _mr = min(5_000_000, max(800_000, int(
+            44 * 1024 * 1024 * 8 / max(total, 1)) - 192_000))
+        _final_cmd = ["ffmpeg", "-y", "-v", "error", *inputs, "-i", wav,
+                      "-filter_complex", filter_complex,
+                      "-map", "[vout]", "-map", f"{len(segments)}:a",
+                      "-c:v", "libx264", "-crf", "19",
+                      "-maxrate", str(_mr),
+                      "-bufsize", str(_mr * 2), "-preset", "medium",
+                      "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+                      "-af", af,
+                      "-t", f"{total:.2f}", "-movflags", "+faststart", mp4]
+        _render_fallback = _run_final_render_ffmpeg(
+            _final_cmd, len(segments), _FFMPEG_TIMEOUT)
+        if not _render_fallback and _simple_mode:
+            _render_fallback = "simple concat fallback (_render_simple)"
+        if _render_fallback:
+            if framewala_post_transition_captions:
+                # Simple concat drops post-transition caption_chain.
+                _render_fallback_captions_ok = False
+            else:
+                # Non-FrameWala captions are baked inside each segment.
+                _render_fallback_captions_ok = _seg_captions_drawn
+        else:
+            _render_fallback_captions_ok = True
 
         probe_ok = False
         try:
@@ -6604,6 +6696,8 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
                 "quality": gate,
                 "audio": audio_meta,
                 "rendered_effect": job.get("rendered_effect"),
+                "render_fallback": _render_fallback,
+                "render_fallback_captions_ok": _render_fallback_captions_ok,
                 "probe": {"ok": probe_ok, "reason": "ok" if probe_ok else "invalid output media"},
                 "status": status}
     except BaseException:

@@ -199,16 +199,11 @@ for name, jobs, posts, entries in (
      [_job(generation_status="blocked", status="blocked",
            published_url="https://youtube.example/watch")],
      [_post(status="POSTED", generation_status="blocked")], None),
-    ("17 approval_pending dict",
+    ("17 reviewable package + media + marker",
      [_job(generation_status="blocked", status="blocked",
-           approval_pending={"job_id": OLD, "status": "pending"})],
+           approval_pending=True, package_ready=True,
+           remote_verified=True, media_url="https://x/v.mp4")],
      [], None),
-    ("18 package_ready",
-     [_job(generation_status="blocked", status="blocked",
-           package_ready=True)], [], None),
-    ("19 preview-bina media",
-     [_job(generation_status="blocked", status="blocked",
-           media_url="https://x/v.mp4")], [], None),
     ("20 complete verified package preview nishan ke bawjud",
      [_job(generation_status="blocked", status="blocked",
            preview_only=True, media_url="https://x/t.mp4",
@@ -228,14 +223,30 @@ for name, jobs, posts, entries in (
        "generation_kind": "photo_post", "kind": "photo_post",
        "generation_status": "done", "status": "done",
        "media_url": "https://x/photo.jpg"}], [], None),
-    ("24 approval_pending khaali dict bhi nishan",
-     [_job(generation_status="blocked", status="blocked",
-           approval_pending={})], [], None),
     ("25 MAKING akela bina attempt saboot", [],
      [_post(status="MAKING")], None),
 ):
     chk(name + " rok",
         _gate(_state(jobs, posts, entries)).get("ok") is not True)
+
+# Run #75 niyam: purane hafte ke adhure marker/package_ready/media-bina-
+# preview/khaali dict stale hain — naye hafte ka content nahi rukta.
+for name, job in (
+    ("approval_pending dict adhura",
+     _job(generation_status="blocked", status="blocked",
+          approval_pending={"job_id": OLD, "status": "pending"})),
+    ("package_ready akela",
+     _job(generation_status="blocked", status="blocked",
+          package_ready=True)),
+    ("preview-bina media",
+     _job(generation_status="blocked", status="blocked",
+          media_url="https://x/v.mp4")),
+    ("approval_pending khaali dict",
+     _job(generation_status="blocked", status="blocked",
+          approval_pending={})),
+):
+    chk("17b old-week adhura skip: " + name,
+        _gate(_state([job], [], None)).get("ok") is True)
 
 # ---- reserve supersede ----
 def _reserve(state):

@@ -72,17 +72,16 @@ for name, job, post in (
     ("done+media",
      {"id": "snap-song-2026-W51", "generation_status": "done",
       "status": "done", "media_url": "https://x/v.mp4"}, None),
-    ("blocked par media",
-     {"id": "snap-song-2026-W51", "generation_status": "blocked",
-      "status": "blocked", "media_url": "https://x/v.mp4"}, None),
     ("posts READY",
      {"id": "snap-song-2026-W51", "generation_status": "blocked",
       "status": "blocked"},
      {"id": "snap-song-2026-W51", "generation_status": "blocked",
       "status": "READY"}),
-    ("package_ready",
+    ("reviewable package + media",
      {"id": "snap-song-2026-W51", "generation_status": "blocked",
-      "status": "blocked", "package_ready": True}, None),
+      "status": "blocked", "media_url": "https://x/v.mp4",
+      "package_ready": True, "remote_verified": True,
+      "approval_pending": True}, None),
     ("posts copy bina terminal status (post_id se mili)",
      {"id": "snap-song-2026-W51", "post_id": "post-gaana",
       "generation_status": "blocked", "status": "blocked"},
@@ -90,6 +89,19 @@ for name, job, post in (
 ):
     chk("2 rok barkarar: " + name,
         _gate(_state(job, post)).get("ok") is not True)
+
+# Run #75 niyam: purane hafte ka adhura media/package copy stale hai —
+# naye content ko nahi rokta (reviewable/done/READY upar hard block hain).
+for name, job in (
+    ("blocked par media bina preview",
+     {"id": "snap-song-2026-W51", "generation_status": "blocked",
+      "status": "blocked", "media_url": "https://x/v.mp4"}),
+    ("package_ready akela adhura",
+     {"id": "snap-song-2026-W51", "generation_status": "blocked",
+      "status": "blocked", "package_ready": True}),
+):
+    chk("2b old-week adhura skip: " + name,
+        _gate(_state(job, None)).get("ok") is True)
 
 # 2b) Run #60 stale v2: preview-only aur partial song_outputs
 #     adhoori koshish hai (kabhi approval nahi gaya) — ab rok
