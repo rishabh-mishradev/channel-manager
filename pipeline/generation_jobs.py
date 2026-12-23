@@ -1295,7 +1295,17 @@ def _photo_caption_lines(item):
     Explicit lyrics fields are authoritative. A script is accepted only
     when the job is unambiguously a song master/derivative; generic
     photo_post scripts/topics must not become the on-image caption.
+    Run #74b: sanitize_caption_lines() se guzarkar hook/meta/prompt hatao.
     """
+    _hook_val = (item.get("hook_text") or item.get("hook_line")) if isinstance(item, dict) else None
+
+    def _clean_out(raw_lines):
+        try:
+            import reel_factory as _rf_cap
+            return _rf_cap.sanitize_caption_lines(raw_lines, hook_text=_hook_val)
+        except Exception:
+            return raw_lines
+
     def _split(val):
         if not isinstance(val, str):
             return []
@@ -1311,7 +1321,7 @@ def _photo_caption_lines(item):
             elif isinstance(row, str):
                 lines.extend(_split(row))
         if lines:
-            return lines
+            return _clean_out(lines)
     elif isinstance(_lyr, list):
         lines = []
         for row in _lyr:
@@ -1320,11 +1330,11 @@ def _photo_caption_lines(item):
             elif isinstance(row, dict):
                 lines.extend(_split(row.get("display_text") or row.get("text")))
         if lines:
-            return lines
+            return _clean_out(lines)
 
     lines = _split(item.get("lyrics"))
     if lines:
-        return lines
+        return _clean_out(lines)
     if isinstance(item.get("lines"), list):
         lines = []
         for ln in item["lines"]:
@@ -1332,7 +1342,7 @@ def _photo_caption_lines(item):
                          _split(ln.get("display_text") or ln.get("text"))
                          if isinstance(ln, dict) else [])
         if lines:
-            return lines
+            return _clean_out(lines)
 
     _kinds = {
         str(item.get(k) or "").strip().lower()
@@ -1342,7 +1352,7 @@ def _photo_caption_lines(item):
     if _is_song:
         lines = _split(item.get("script"))
         if lines:
-            return lines
+            return _clean_out(lines)
 
     # 18 Dec: caption field social caption/label hai, lyrics
     # kabhi nahi — multiline ho tab bhi photo par nahi jayegi.

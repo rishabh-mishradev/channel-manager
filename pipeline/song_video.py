@@ -466,6 +466,11 @@ def _drawtext_chain(line, duration, tmp, w, h, word_timings=None):
     if not isinstance(w, int) or not isinstance(h, int) or w <= 0 or h <= 0:
         raise ValueError("drawtext dimensions invalid")
 
+    _san_song = rf.sanitize_caption_lines([line])
+    if not _san_song:
+        return ""
+    if word_timings is None:
+        line = _san_song[0]
     boxes, size = _word_layout(line, w, h)
     timings = (word_timings if word_timings is not None
                else rf.word_timings(line, duration))

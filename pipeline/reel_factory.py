@@ -88,10 +88,23 @@ def _build_regen_feedback_suffix(review_feedback=None):
     return _REGEN_PHOTO_SUFFIX + " Focus fix: " + "; ".join(hints) + "."
 
 
+def _regen_feedback_extra(review_feedback=None):
+    """Visual review fail wajah se sirf extra focus-fix suffix.
+
+    Empty string returns when no specific defect feedback exists.
+    """
+    full = _build_regen_feedback_suffix(review_feedback)
+    if full.startswith(_REGEN_PHOTO_SUFFIX):
+        return full[len(_REGEN_PHOTO_SUFFIX):]
+    return full
+
+
 def _intra_reel_photo_dup_lines(paths, max_dist=10):
     """Ek reel ke andar kaunsi line ki photo pehle ki line se match
     karti hai (perceptual dhash). Returns set of 0-based line indices
-    that are too similar to an earlier line."""
+    that are too similar to an earlier line. Solid blank images are
+    skipped (same rule as media_novelty) — they are caught by the
+    real-photo gate instead."""
     dups = set()
     try:
         from PIL import Image
@@ -105,6 +118,9 @@ def _intra_reel_photo_dup_lines(paths, max_dist=10):
             continue
         try:
             with Image.open(p) as im:
+                if _mn._is_solid(im):
+                    hashes.append(None)
+                    continue
                 h = _mn._dhash(im)
         except Exception:
             hashes.append(None)
@@ -1077,7 +1093,7 @@ def _looks_like_direction(val, label):
     return _combined and hits >= 1 and len(low.split()) <= 18
 
 
-def clean_script_lines(text):
+def clean_script_lines(text, hook_text=None):
     """LLM script text -> saaf spoken lines (meta kabhi nahi).
 
     Run #70 jad: Markdown script mein **Audio:**/**Audio/Voiceover:** asal
@@ -1085,6 +1101,7 @@ def clean_script_lines(text):
     Visual lines bach jaati thi aur Audio lines gayab ho jati thi. Ab
     pehle explicit Audio/Voiceover labels se spoken lines nikalte hain;
     labels na hon toh purana line-wise safai fallback.
+    Run #74b: dono raaste sanitize_caption_lines() se guzarte hain.
     """
     raw_text = str(text or "")
     audio_lines = []
@@ -1099,7 +1116,7 @@ def clean_script_lines(text):
             continue
         audio_lines.append(value)
     if audio_lines:
-        return audio_lines
+        return sanitize_caption_lines(audio_lines, hook_text=hook_text)
     out = []
     for raw in raw_text.splitlines():
         t = raw.strip(" -*#`")
@@ -1117,7 +1134,7 @@ def clean_script_lines(text):
                     "photo ek", "screen par", "shot"))):
             continue
         out.append(t)
-    return out
+    return sanitize_caption_lines(out, hook_text=hook_text)
 
 
 _CAPTION_META_PREFIX_RE = re.compile(
@@ -1179,6 +1196,7 @@ def ensure_hook_and_beats(lines, job, spoken=True):
     job["hook_text"] = hook
     if not spoken:
         return lines
+    lines = sanitize_caption_lines(lines)
     if lines and lines[0].lower() == hook.lower():
         body = lines
     else:
@@ -2970,7 +2988,8 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
                 f"{_scene}. This is a real-life photograph for a photo "
                 f"editing lesson about {topic}.")
             if job.get("_force_regen_photo") is True:
-                prompt += _build_regen_feedback_suffix(
+                prompt += _REGEN_PHOTO_SUFFIX
+                prompt += _regen_feedback_extra(
                     job.get("_regen_line_feedback"))
             try:
                 route = gen_images.generate(
@@ -3308,7 +3327,8 @@ def backgrounds(job, n_lines, out_dir, lines=None):
             _fb = job.get("_regen_line_feedback")
             if isinstance(_fb, dict):
                 _fb = _fb.get(i) or _fb.get(str(i)) or _fb.get("*")
-            prompt += _build_regen_feedback_suffix(_fb)
+            prompt += _REGEN_PHOTO_SUFFIX
+            prompt += _regen_feedback_extra(_fb)
         have = (_safe_image_file(line_path)
                 and os.path.getsize(line_path) > 20000)
         src = None
@@ -3436,20 +3456,29 @@ def backgrounds(job, n_lines, out_dir, lines=None):
 
     if snap_mode:
         job["photo_manifest"] = photo_manifest
-        # Run #74: ek reel ke andar bhi do line ki photo ek jaisi
-        # (perceptual dhash dist <= 10) nahi honi chahiye.
-        if not missing_lines and len(photo_manifest) > 1:
-            _dup_idxs = _intra_reel_photo_dup_lines(
-                [m.get("path") for m in photo_manifest])
+        # Run #74b: ek reel ke andar bhi do line ki photo ek jaisi
+        # (perceptual dhash dist <= 10) nahi honi chahiye — missing_lines
+        # chahe khaali ho ya bhari, maujood photos ki dup jaanch hamesha chale.
+        if len(photo_manifest) > 1:
+            _present_paths = [
+                (m.get("path") if m.get("status") == "ready" else None)
+                for m in photo_manifest]
+            _dup_idxs = _intra_reel_photo_dup_lines(_present_paths)
             if _dup_idxs:
+                _existing_missing = set(missing_lines)
+                _regen_merged = {
+                    int(x) for x in (job.get("_regen_line_ids") or [])
+                    if isinstance(x, int) and not isinstance(x, bool)}
                 for _di in sorted(_dup_idxs):
                     photo_manifest[_di]["status"] = "missing"
-                    missing_lines.append(_di + 1)
-                    missing_reasons.append(
-                        f"line{_di + 1}: intra-reel duplicate photo "
-                        "(too similar to an earlier line in this reel)")
+                    _regen_merged.add(_di)
+                    if (_di + 1) not in _existing_missing:
+                        missing_lines.append(_di + 1)
+                        missing_reasons.append(
+                            f"line{_di + 1}: intra-reel duplicate photo "
+                            "(too similar to an earlier line in this reel)")
                 job["photo_manifest"] = photo_manifest
-                job["_regen_line_ids"] = sorted(_dup_idxs)
+                job["_regen_line_ids"] = sorted(_regen_merged)
     if missing_lines:
         unique = sorted(set(missing_lines))
         reasons, seen = [], set()
@@ -6073,6 +6102,12 @@ def _drawtext_chain(job, line, duration, tmp, timings=None, start_time=0.0,
             r"[A-Za-z0-9_-]{0,40}", text_prefix):
         raise ValueError("text_prefix galat hai")
 
+    # Run #74b: written caption render mein hook/meta/prompt kabhi na jaye
+    _san_cap = sanitize_caption_lines([line], hook_text=job.get("hook_text"))
+    if not _san_cap:
+        return ""
+    if timings is None:
+        line = _san_cap[0]
     rows, size = layout_line(line, job["kind"],
                              size=job.get("_caption_size"))
     if timings is None:

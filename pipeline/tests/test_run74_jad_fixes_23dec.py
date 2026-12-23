@@ -181,7 +181,96 @@ chk("5c spoken Hinglish + Devanagari kept cleanly",
                "Kabhi jarurat ban jayegi",
                "मोहब्बत का क्या कसूर था जालिम"], _clean)
 
-# ---------- 6) preflight missing model skip + agnes fail-fast ----------
+# ---------- 5b) Production caption wiring integration ----------
+import generation_jobs as gj  # noqa: E402
+
+_pipe_clean = rf.clean_script_lines(
+    "Hook: Ruko zara\n"
+    "Ruko! Yeh galti sab karte hain\n"
+    "Prompt: candid daylight photo\n"
+    "Situation: hostel exam stress\n"
+    "Visual: student at desk\n"
+    "Asal line boli hui\n"
+    "Doosri saaf line",
+    hook_text="Ruko! Yeh galti sab karte hain")
+chk("5d clean_script_lines wired to sanitize_caption_lines",
+    _pipe_clean == ["Asal line boli hui", "Doosri saaf line"], _pipe_clean)
+
+_photo_item = {
+    "kind": "song",
+    "hook_text": "Suno ye dil ki baat",
+    "lyrics": "Suno ye dil ki baat\nPrompt: tea stall\nSituation: evening\nDil abhi bhi zinda hai",
+}
+_photo_clean = gj._photo_caption_lines(_photo_item)
+chk("5e _photo_caption_lines strips hook/prompt/situation",
+    _photo_clean == ["Dil abhi bhi zinda hai"], _photo_clean)
+
+with tempfile.TemporaryDirectory() as td:
+    _dt_hook = rf._drawtext_chain(
+        {"kind": "bakchodi", "hook_text": "Ruko zara bhai"},
+        "Ruko zara bhai", 3.0, td)
+    chk("5f _drawtext_chain omits hook line from caption",
+        _dt_hook == "", _dt_hook)
+
+# ---------- 4c) Intra-reel dup scan runs EVEN WHEN a line is missing ----------
+import gen_images as _gi  # noqa: E402
+
+_real_gen = _gi.generate
+_call_n = [0]
+
+
+def _mock_gen_miss_and_dup(prompt, out_path, seed=None, **kw):
+    _call_n[0] += 1
+    if _call_n[0] == 1:
+        raise RuntimeError("transient quota fail line 1")
+    im = Image.new("RGB", (720, 1280), (40, 80, 120))
+    d = ImageDraw.Draw(im)
+    d.rectangle([20, 40, 420, 660], fill=(220, 180, 140))
+    im.save(out_path, "JPEG", quality=92)
+    with open(out_path + ".route", "w", encoding="utf-8") as fh:
+        fh.write("cloudflare")
+    import hashlib as _hl
+    with open(out_path, "rb") as fh:
+        _sha = _hl.sha256(fh.read()).hexdigest()
+    with open(out_path + ".json", "w", encoding="utf-8") as fh:
+        _prov_p, _prov_m = sorted(_gi.APPROVED_PROVIDER_MODELS)[0]
+        json.dump({
+            "version": 2,
+            "source": "generated",
+            "route": "cloudflare",
+            "provider": _prov_p,
+            "model": _prov_m,
+            "sha256": _sha,
+            "bytes": os.path.getsize(out_path),
+            "width": 720,
+            "height": 1280,
+            "prompt_sha256": rf._cached_prompt_sha(prompt),
+        }, fh)
+    return "cloudflare"
+
+
+_gi.generate = _mock_gen_miss_and_dup
+_old_nonet = os.environ.pop("REEL_FACTORY_NO_NET", None)
+try:
+    with tempfile.TemporaryDirectory() as td:
+        _job = {"id": "snap-dup-miss-test", "channel": "snap", "kind": "shayari"}
+        try:
+            rf.backgrounds(_job, 3, td, lines=["line one", "line two", "line three"])
+            chk("4c missing+dup raises SnapPhotoUnavailable", False, "did not raise")
+        except rf.SnapPhotoUnavailable as exc:
+            chk("4c missing line 1 AND dup line 3 both caught",
+                1 in exc.missing and 3 in exc.missing
+                and any("intra-reel duplicate" in r for r in exc.reasons),
+                (exc.missing, exc.reasons))
+            chk("4d _regen_line_ids includes dup line index 2",
+                2 in (_job.get("_regen_line_ids") or []),
+                _job.get("_regen_line_ids"))
+finally:
+    _gi.generate = _real_gen
+    if _old_nonet is not None:
+        os.environ["REEL_FACTORY_NO_NET"] = _old_nonet
+
+# ---------- 6) preflight missing model skip + vision exemption ----------
 _pf_rows = [
     {"provider": "agnes", "model": "agnes-video-v2.0", "status": "missing"},
     {"provider": "zhipu", "model": vm.ZHIPU_VISION_MODEL, "status": "missing"},
@@ -189,8 +278,22 @@ _pf_rows = [
 chk("6a is_model_missing_in_preflight True for agnes-video-v2.0",
     vm.is_model_missing_in_preflight("agnes", "agnes-video-v2.0",
                                      preflight_results=_pf_rows) is True)
-chk("6b active_vision_routes excludes explicitly missing zhipu",
+chk("6b active_vision_routes drops missing zhipu when no provider alive",
     "zhipu-vision" not in vm.active_vision_routes(preflight_results=_pf_rows))
+_pf_hard = [
+    {"provider": "gemini", "model": vm.gemini_review_models()[0], "status": "alive"},
+    {"provider": "zhipu", "model": vm.ZHIPU_VISION_MODEL, "status": "missing"},
+]
+_routes_rescue = vm.active_vision_routes(preflight_results=_pf_hard)
+chk("6b2 gemini alive + zhipu models-list missing keeps 2+ providers",
+    "gemini" in _routes_rescue and "zhipu-vision" in _routes_rescue,
+    _routes_rescue)
+_pf_dead = [
+    {"provider": "gemini", "model": vm.gemini_review_models()[0], "status": "alive"},
+    {"provider": "zhipu", "model": vm.ZHIPU_VISION_MODEL, "status": "dead", "http": 404},
+]
+chk("6b3 zhipu live HTTP 404 IS excluded from rescue",
+    "zhipu-vision" not in vm.active_vision_routes(preflight_results=_pf_dead))
 with tempfile.TemporaryDirectory() as td:
     _pf_path = os.path.join(td, "model-preflight.json")
     with open(_pf_path, "w", encoding="utf-8") as fh:

@@ -13,7 +13,7 @@ import io
 import re
 import unicodedata
 
-REAL_LIFE_STYLE = 'real-life photograph of the exact subject, unedited candid smartphone snapshot in natural daylight, unposed, natural grain, real skin pores and imperfect faces, sharp focus, true-to-life colours, real surface texture, natural five-finger hands in relaxed poses, no plastic or airbrushed skin, no studio glow, modest everyday dress covering shoulders and torso, only described people appear, vertical photo, no text, letters, captions, banners, watermark or logo'
+REAL_LIFE_STYLE = 'real-life photograph of the exact subject, unedited candid snapshot on a phone, natural daylight, grain, real skin pores, imperfect faces, sharp focus, true-to-life colours, natural five-finger hands, no plastic or airbrushed skin, fully clothed in modest dress, only the people described appear, vertical photo, absolutely no writing, text, letters, captions, banners, watermark or logo'
 PHOTO_STYLE = REAL_LIFE_STYLE
 
 BANNED_STYLES = (

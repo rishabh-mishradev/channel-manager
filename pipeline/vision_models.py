@@ -202,12 +202,20 @@ def active_vision_routes(env=None, preflight_results=None):
             # rescue: hard-dead (401/403/404/410/missing) chhodkar
             # baaki sab. Producer route-call cap 4 barkarar hai,
             # isliye samay/quota deewar nahi tootegi.
+            # Run #74b: zhipu/cloudflare/openrouter live-call se
+            # parkhe jate hain — sirf models-list missing unhe
+            # hard-dead nahi banata (401/403/404/410 live fail
+            # par hi hard-dead). Taaki kam se kam do alag vision
+            # provider rescue ke liye zinda reh sakein.
+            _live_tested = {"zhipu", "cloudflare", "openrouter"}
             hard = {(str(r.get("provider") or "").strip().lower(),
                      str(r.get("model") or "").strip())
                     for r in results if isinstance(r, dict)
                     and (r.get("http") in (401, 403, 404, 410)
-                         or str(r.get("status") or "").strip().lower()
-                         == "missing")}
+                         or (str(r.get("status") or "").strip().lower()
+                             == "missing"
+                             and str(r.get("provider") or "").strip().lower()
+                             not in _live_tested))}
             rescue = [route for route, provider, model in routes
                       if route not in exact
                       and (provider, model) not in hard]
@@ -224,9 +232,10 @@ def active_vision_routes(env=None, preflight_results=None):
         alive = set()
     active = []
     for route, provider, model in routes:
-        # Run #74: preflight explicitly missing model ko fallback
-        # ke raaste se hatao taaki dead model mid-run quota/time
-        # barbaad na kare.
+        # Preflight par koi provider alive nahi aur models-list
+        # missing hai -> drop (test_fourth_run_sudhra_18dec contract).
+        # Jab kam se kam ek provider alive ho, upar rescue branch
+        # zhipu/cloudflare/openrouter ko live-call ke liye rakhta hai.
         if (provider, model) in missing:
             continue
         if provider in ("zhipu", "cloudflare", "openrouter"):
