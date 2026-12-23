@@ -108,14 +108,59 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Render deps (ffmpeg + fonts)
+      # Run #73 jad: andha apt install timeout par atka. Yahan
+      # bhi check-first + apt timeout/retry, step timeout ke saath.
+      - name: Render deps (ffmpeg + fonts — check-first)
+        timeout-minutes: 12
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core fonts-noto-core
+          need=()
+          if ! command -v ffmpeg >/dev/null \
+             || ! command -v ffprobe >/dev/null; then
+            need+=(ffmpeg)
+          fi
+          for f in NotoSerif-Bold NotoSans-Bold \
+                   NotoSansDevanagari-Bold; do
+            if [ ! -f "/usr/share/fonts/truetype/noto/$f.ttf" ]; then
+              need+=(fonts-noto-core)
+              break
+            fi
+          done
+          if [ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf ] \
+             && [ ! -f /usr/share/fonts/truetype/noto/NotoSans-Bold.ttf ]; then
+            need+=(fonts-dejavu-core)
+          fi
+          if [ "${#need[@]}" -eq 0 ]; then
+            echo "render deps pehle se maujood — apt skip"
+          else
+            echo "apt install chahiye: ${need[*]}"
+            export DEBIAN_FRONTEND=noninteractive
+            APT_OPTS=(-o Acquire::Retries=3
+                      -o Acquire::http::Timeout=30
+                      -o Acquire::https::Timeout=30
+                      -o DPkg::Lock::Timeout=120)
+            ok=0
+            for attempt in 1 2; do
+              if timeout 60 sudo apt-get update -qq "${APT_OPTS[@]}"; then
+                ok=1; break
+              fi
+              echo "::warning::apt-get update attempt $attempt fail, retry"
+            done
+            [ "$ok" -eq 1 ] || { echo "::error::apt-get update dono attempt fail"; exit 1; }
+            ok=0
+            for attempt in 1 2; do
+              if timeout 180 sudo apt-get install -y -qq \
+                   --no-install-recommends "${APT_OPTS[@]}" "${need[@]}"; then
+                ok=1; break
+              fi
+              echo "::warning::apt-get install attempt $attempt fail, retry"
+            done
+            [ "$ok" -eq 1 ] || { echo "::error::apt-get install dono attempt fail: ${need[*]}"; exit 1; }
+          fi
           # Pin wahi jo nightly asal render mein istemal karta hai
           # (requirements-render.txt) — unpinned pillow/numpy se CI
           # aur nightly alag version par chal sakte the.
-          python -m pip install -q -r requirements-render.txt "pyyaml==6.0.2"
+          python -m pip install -q --timeout 30 --retries 5 \
+            --progress-bar off -r requirements-render.txt "pyyaml==6.0.2"
 
       - name: Pipeline tests (offline)
         run: |

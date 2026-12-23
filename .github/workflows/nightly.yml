@@ -186,18 +186,77 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: python3 pipeline/model_preflight.py
 
-      - name: Render deps (ffmpeg + fonts — runner par bharosa nahi)
+      # Run #73 jad (22 Dec): ek hi 8-min step mein pip (bina
+      # cache faster-whisper/av) + apt update + bhaari
+      # fonts-noto-extra install tha — step timeout, generation
+      # shuru hi nahi hua. Ab pip/system alag step, check-first
+      # (jo hai woh dobara install nahi), apt timeout+retry ke
+      # saath, aur noto-extra band (sirf ExtraBold ke liye tha;
+      # SANS ab NotoSans-Bold fallback leta hai).
+      - name: Render deps pip (requirements-render.txt)
+        # Pehla run cache-miss hoga (requirements hash badla,
+        # faster-whisper/av pehli baar) — 5 min tang tha, 8 rakha.
         timeout-minutes: 8
         run: |
-          pip install --quiet -r requirements-render.txt
-          # Whisper alternate free raasta: Groq 403/quota par
-          # local faster-whisper (tiny) — vocal jaanch atke nahi
-          # (#19 Groq Whisper HTTP 403 + faster-whisper nahi tha).
-          pip install --quiet "faster-whisper==1.1.1" "av>=12.3,<14" "huggingface-hub<1"  # metadata_errors version takraav band
-          sudo apt-get update -qq
-          # Run #5 jad (14 Dec): ubuntu runner par ffmpeg tha hi nahi,
-          # render wahi gira. Ab pakka install + asal jaanch neeche.
-          sudo apt-get install -y -qq ffmpeg fonts-noto-core fonts-noto-extra fonts-dejavu-core
+          pip install --quiet --timeout 30 --retries 5 \
+            --progress-bar off -r requirements-render.txt
+
+      - name: Render deps system (ffmpeg + fonts — check-first)
+        # Worst-case apt: update 60x2 + install 180x2 = 480s,
+        # 8-min step mein bilkul kinare par tha —
+        # retry loop + dpkg lock margin ke saath 12 rakha.
+        timeout-minutes: 12
+        run: |
+          need=()
+          # Run #5 jad (14 Dec): runner par ffmpeg nahi tha. Par
+          # har run andha install bhi galat hai (run #73) — pehle
+          # jaancho, sirf kami ho tab apt chalao.
+          if ! command -v ffmpeg >/dev/null \
+             || ! command -v ffprobe >/dev/null \
+             || ! ffmpeg -hide_banner -encoders 2>/dev/null \
+                  | grep -q libx264 \
+             || ! ffmpeg -hide_banner -encoders 2>/dev/null \
+                  | grep -qw aac; then
+            need+=(ffmpeg)
+          fi
+          for f in NotoSerif-Bold NotoSans-Bold \
+                   NotoSansDevanagari-Bold; do
+            if [ ! -f "/usr/share/fonts/truetype/noto/$f.ttf" ]; then
+              need+=(fonts-noto-core)
+              break
+            fi
+          done
+          if [ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf ] \
+             && [ ! -f /usr/share/fonts/truetype/noto/NotoSans-Bold.ttf ]; then
+            need+=(fonts-dejavu-core)
+          fi
+          if [ "${#need[@]}" -eq 0 ]; then
+            echo "render deps pehle se maujood — apt skip"
+          else
+            echo "apt install chahiye: ${need[*]}"
+            export DEBIAN_FRONTEND=noninteractive
+            APT_OPTS=(-o Acquire::Retries=3
+                      -o Acquire::http::Timeout=30
+                      -o Acquire::https::Timeout=30
+                      -o DPkg::Lock::Timeout=120)
+            ok=0
+            for attempt in 1 2; do
+              if timeout 60 sudo apt-get update -qq "${APT_OPTS[@]}"; then
+                ok=1; break
+              fi
+              echo "::warning::apt-get update attempt $attempt fail, retry"
+            done
+            [ "$ok" -eq 1 ] || { echo "::error::apt-get update dono attempt fail"; exit 1; }
+            ok=0
+            for attempt in 1 2; do
+              if timeout 180 sudo apt-get install -y -qq \
+                   --no-install-recommends "${APT_OPTS[@]}" "${need[@]}"; then
+                ok=1; break
+              fi
+              echo "::warning::apt-get install attempt $attempt fail, retry"
+            done
+            [ "$ok" -eq 1 ] || { echo "::error::apt-get install dono attempt fail: ${need[*]}"; exit 1; }
+          fi
           ffmpeg -version | head -1
           ffprobe -version | head -1
           ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libx264

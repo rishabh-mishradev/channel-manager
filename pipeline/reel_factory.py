@@ -97,6 +97,10 @@ SERIF = _pick_font("/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf",
                    r"C:\Windows\Fonts\georgiab.ttf",
                    r"C:\Windows\Fonts\timesbd.ttf")
 SANS = _pick_font("/usr/share/fonts/truetype/noto/NotoSans-ExtraBold.ttf",
+                  # Run #73: fonts-noto-extra (sirf ExtraBold)
+                  # install bhaari tha, render-deps timeout hua.
+                  # Runner par ab NotoSans-Bold (noto-core) chalega.
+                  "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
                   "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
                   "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
                   r"C:\Windows\Fonts\arialbd.ttf")

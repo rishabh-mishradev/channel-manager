@@ -246,8 +246,12 @@ check("font asal load + voice validation", t_font_voice_validation)
 def t_ffmpeg_workflow_schema():
     root = os.path.join(os.path.dirname(__file__), "..", "..")
     wf = open(os.path.join(root, ".github/workflows/nightly.yml"), encoding="utf-8").read()
-    # Run #5 jad: runner par ffmpeg nahi tha — install + jaanch pakki
-    assert "apt-get install -y -qq ffmpeg" in wf
+    # Run #5 jad: runner par ffmpeg nahi tha — install + jaanch pakki.
+    # Run #73: andha install timeout par atka — ab check-first,
+    # kami ho tabhi apt (timeout+retry ke saath) chalega.
+    assert "command -v ffmpeg" in wf
+    assert "need+=(ffmpeg)" in wf
+    assert "apt-get install -y -qq" in wf
     assert "ffmpeg -version" in wf and "ffprobe -version" in wf
     assert "libx264" in wf
     schema = open(os.path.join(root, "schema.sql"), encoding="utf-8").read()

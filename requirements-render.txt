@@ -15,3 +15,11 @@ pillow==10.2.0
 numpy==1.26.4
 edge-tts==7.4.2
 websockets==17.4
+# Whisper alternate free raasta: Groq 403/quota par local
+# faster-whisper (tiny) — vocal jaanch atke nahi (#19).
+# Run #73: ye teen alag pip install mein the, pip cache key
+# (is file ka hash) inhe cover nahi karta tha — har run
+# dobara download, render-deps step timeout. Ab yahi file.
+faster-whisper==1.1.1
+av>=12.3,<14
+huggingface-hub<1

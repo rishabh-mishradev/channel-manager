@@ -50,10 +50,14 @@ ok(req.includes("ffmpeg + ffprobe"), "ffmpeg system dep likha hai");
 
 const nightly = read(".github/workflows/nightly.yml");
 ok(nightly.includes('python-version: "3.12"'), "nightly Python 3.12 pin");
-ok(nightly.includes("pip install --quiet -r requirements-render.txt"),
+// Run #73 (22 Dec): render-deps split + check-first — andha
+// install timeout par atka tha. Ab pip alag step, apt sirf
+// kami par, timeout+retry ke saath.
+ok(nightly.includes("pip install --quiet --timeout 30 --retries 5"),
    "nightly render deps install karta hai");
-ok(nightly.includes("apt-get install -y -qq ffmpeg"),
-   "nightly ffmpeg khud install karta hai");
+ok(nightly.includes("command -v ffmpeg")
+   && nightly.includes("apt-get install -y -qq"),
+   "nightly ffmpeg check-first install karta hai");
 ok(nightly.includes("import edge_tts, websockets"),
    "nightly import jaanch (chup-chaap fail nahi)");
 ok(nightly.includes('POSTING_ENABLED: "false"'), "nightly posting band");
