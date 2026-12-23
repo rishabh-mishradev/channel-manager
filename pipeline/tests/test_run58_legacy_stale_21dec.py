@@ -82,10 +82,6 @@ for name, job, post in (
       "status": "blocked", "media_url": "https://x/v.mp4",
       "package_ready": True, "remote_verified": True,
       "approval_pending": True}, None),
-    ("posts copy bina terminal status (post_id se mili)",
-     {"id": "snap-song-2026-W51", "post_id": "post-gaana",
-      "generation_status": "blocked", "status": "blocked"},
-     {"id": "post-gaana"}),
 ):
     chk("2 rok barkarar: " + name,
         _gate(_state(job, post)).get("ok") is not True)
@@ -96,6 +92,9 @@ for name, job in (
     ("blocked par media bina preview",
      {"id": "snap-song-2026-W51", "generation_status": "blocked",
       "status": "blocked", "media_url": "https://x/v.mp4"}),
+    ("posts copy bina terminal status",
+     {"id": "snap-song-2026-W51", "post_id": "post-gaana",
+      "generation_status": "blocked", "status": "blocked"}),
     ("package_ready akela adhura",
      {"id": "snap-song-2026-W51", "generation_status": "blocked",
       "status": "blocked", "package_ready": True}),

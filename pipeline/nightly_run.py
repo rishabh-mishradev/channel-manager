@@ -1873,8 +1873,7 @@ def _carry_forward_ready_items(jobs, state, now=None):
             for item in items:
                 if not isinstance(item, dict):
                     continue
-                if str(item.get("channel") or "").strip().lower() \
-                        != channel:
+                if _channel_of(item) != channel:
                     continue
                 if _item_is_song(item) or not _ready_reviewable_item(item):
                     continue
@@ -1958,6 +1957,24 @@ def _merge_pass2_rows(jobs, extra):
             if str(j.get("id") or "") not in _extra_by_id] + extra
 
 
+def _channel_of(job):
+    """Row ka channel: field, warna kind/id se pehchan (RamTech row
+    channel khaali hone se gate use dhoondh hi nahi pata tha)."""
+    ch = str(job.get("channel") or "").strip().lower()
+    if ch in ("snap", "editing", "ramtech"):
+        return ch
+    kind = str(job.get("kind") or job.get("generation_kind")
+               or "").strip().lower()
+    jid = str(job.get("id") or "").lower()
+    if kind == "ramtech" or "ramtech" in jid:
+        return "ramtech"
+    if kind == "editing" or "editing" in jid or "framewala" in jid:
+        return "editing"
+    if kind in ("shayari", "bakchodi", "comedy", "song") or "snap" in jid:
+        return "snap"
+    return ch
+
+
 def gate_verdict(summary, event="schedule"):
     """Nightly gate ka ek sach: waiting job = intezaar, fail nahi.
 
@@ -1985,6 +2002,9 @@ def gate_verdict(summary, event="schedule"):
                 "mp4_required": False, "song_waiting": False}
     jobs = [j for j in summary.get("generation_jobs") or []
             if isinstance(j, dict)]
+    for _j in jobs:
+        if not str(_j.get("channel") or "").strip():
+            _j["channel"] = _channel_of(_j)
     def _st(j):
         return str(j.get("generation_status") or "").strip().lower()
     done = [j for j in jobs if _st(j) in ("done", "rendered")]
@@ -2220,6 +2240,10 @@ def gate_verdict(summary, event="schedule"):
                         + " preview_error="
                         + str(_cand.get("preview_upload_error")
                               or "-")[:200] + "]")
+                if not _why:
+                    _why = (" [job chala hi nahi: is run mein "
+                            + channel + " ki koi row nahi mili; "
+                            "seed/carry bhi nahi hua]")
                 missing.append(channel
                                + " short not reviewable in Approval"
                                + _why)
@@ -2279,6 +2303,8 @@ def gate_verdict(summary, event="schedule"):
                     + " preview_error="
                     + str(_scand.get("preview_upload_error")
                           or "-")[:200] + "]")
+            if not _swhy:
+                _swhy = " [gaana job chala hi nahi: koi song row nahi]"
             missing.append(
                 "song video package not reviewable in Approval"
                 + _swhy)

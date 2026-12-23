@@ -2838,6 +2838,7 @@ def _run_reel(item, out_dir, env):
                 job.pop("photo_manifest", None)
                 job["_force_regen_photo"] = True
                 job["_photo_seed_salt"] = attempt
+                job["_regen_attempt"] = attempt + 1
                 continue
             break
 

@@ -1311,9 +1311,11 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
                   "timing_source": timing_source}
     # Batch28: visual review producer (reel_factory) — review na
     # hon toh Gemini vision se bharo, fail par gate fail-closed.
-    rf.ensure_visual_reviews(job, bgs, lines)
+    _raw_map = job.get("_raw_review_images") or {}
+    _review_bgs = [_raw_map.get(_i, bgs[_i]) for _i in range(len(bgs))]
+    rf.ensure_visual_reviews(job, _review_bgs, lines)
     gate = rf.quality_gate(
-        bgs, lines, "song", audio_meta, bg_source=bg_source,
+        _review_bgs, lines, "song", audio_meta, bg_source=bg_source,
         visual_reviews=job.get("visual_reviews"),
         photo_manifest=(job.get("photo_manifest")
                         if job.get("photo_manifest") else None))

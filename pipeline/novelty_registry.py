@@ -427,7 +427,11 @@ def _copy_kind(item):
 
 
 def _is_derivative_copy(item):
-    return _copy_kind(item) in _DERIVATIVE_COPY_KINDS
+    kinds = {str(item.get(field) or "").strip().lower()
+             for field in ("generation_kind", "kind", "reel_kind")}
+    if kinds & _SONG_KINDS:
+        return False
+    return bool(kinds & _DERIVATIVE_COPY_KINDS)
 
 
 def _is_song_copy(item, entry=None):
@@ -478,6 +482,8 @@ def _stale_copies(state, ids):
                     continue
                 seen_items.add(id(item))
                 copies.append((coll, item))
+                if _is_derivative_copy(item):
+                    continue
                 if not item_ids <= ids:
                     ids |= item_ids
                     changed = True
@@ -752,6 +758,21 @@ def _published_block(item):
     return "published" in item and item.get("published") is not False
 
 
+def _published_asal(item):
+    """Old-week band soochi: sirf asal published saboot roke —
+    url/at, True/1, ya saaf published shabd. None/0/""/"false"
+    adhura roop hai, asal gaana nahi rokega."""
+    if item.get("published_url") or item.get("published_at"):
+        return True
+    value = item.get("published")
+    return value is True or (value == 1
+                             and not isinstance(value, bool)) \
+        or (isinstance(value, str)
+            and value.strip().lower() in
+            ("true", "yes", "1", "published", "posted",
+             "released", "public", "live"))
+
+
 def _copy_has_media(item):
     """Tier B media: asal media/artifact/output/upload nishan.
     Thumbnail aur non-song artifact bhi media hai — preview
@@ -911,6 +932,14 @@ def _old_week_entry_stale_reason(state, entry, candidate_job_id):
     # week-token ab bhi rok. Copies ki sakht jaanch neeche waisi
     # hi hai — week sirf pehchan hai, chhoot copies se milti hai.
     if len(weeks) != 1:
+        for _coll, _item in _stale_copies(state, ids):
+            if not isinstance(_item, dict):
+                continue
+            _wk = _week_of_id(str(_item.get("week_key") or ""))
+            if _wk:
+                weeks.add(_wk)
+        weeks.discard(False)
+    if len(weeks) != 1:
         return False, "entry-week-na-mila-ya-alag"
     if not weeks.pop() < candidate_week:
         return False, "entry-same-ya-naya-hafta"
@@ -919,76 +948,43 @@ def _old_week_entry_stale_reason(state, entry, candidate_job_id):
         # Orphan old-week entry (uska job/post state se saf ho chuka):
         # naye hafte ka audio is purane ledger bache ko nahi rokta.
         return True, "orphan-old-week"
-    checked = 0
+    # NAYI BAND SOOCHI (23 Dec, Rishabh aadesh): purane hafte ki
+    # copy sirf tab roke jab asal suraksha ka saboot ho —
+    # (1) published, (2) Approval mein reviewable,
+    # (3) master done/running/ready/approved/posted/published,
+    # (4) complete verified song package,
+    # (5) derivative published/reviewable (1-2 se hi pakda jata hai).
+    # Is soochi ke bahar har roop stale hai: marker, media-bina-
+    # preview, derivative ready/approved akela, attempt-saboot
+    # na hona, malformed/anjaan status, sirf-derivative copy.
+    # Sakhti barkarar: asal duplicate/published hamesha rukega.
+    _canon = {"complete": "done", "completed": "done",
+              "finished": "done", "success": "done",
+              "in_progress": "running", "processing": "running",
+              "generating": "running", "live": "published"}
     for _coll, item in copies:
         if not isinstance(item, dict):
-            return False, "copy-malformed"
-        statuses = [_status_norm(item.get(field))
+            continue
+        statuses = [_canon.get(_status_norm(item.get(field)) or "",
+                               _status_norm(item.get(field)) or "")
                     for field in _STATUS_FIELDS]
-        if any(status is None for status in statuses):
-            return False, "copy-status-malformed"
-        if _published_block(item):
+        if _published_asal(item) or "published" in statuses \
+                or "posted" in statuses:
             return False, "copy-published"
-        # Run #75 jad: purane hafte ki copy sirf tab roke jab woh
-        # Approval mein reviewable/ready ho (package_ready + remote_verified
-        # + media_url + valid approval_pending/approval_ready). Baaki har
-        # adhura roop — marker, media bina preview, package_ready None,
-        # preview_error, kind reel/song — stale hai aur naye hafte ka
-        # content nahi rokta. Published/hard/ready/done/running/complete
-        # song package upar/neeche hard block barkarar hain.
         if _copy_reviewable_in_approval(item):
             return False, "copy-reviewable-in-approval"
         if _is_derivative_copy(item):
-            # Run #72 jad-fix (b): derivative (photo/thumbnail) copy
-            # ka done/media master ko rokta tha, jabki
-            # _legacy_entry_stale mein derivative sirf published
-            # ho toh rokti hai. Master copy neeche alag se sakht
-            # jaanchi jati hai (published/READY/done/running/media
-            # hard block wahan barkarar); sirf derivative mile toh
-            # checked=0 se rok barkarar rehti hai.
-            if any(status in _HARD_BLOCK_STATUSES
-                   or status == "ready" for status in statuses):
-                return False, "derivative-hard-status"
             continue
-        checked += 1
         if any(status in _HARD_BLOCK_STATUSES
                or status == "ready" for status in statuses):
             return False, "copy-hard-ya-ready-status"
         if any(status in _DONE_STATUSES for status in statuses):
             return False, "copy-done-status"
-        # Running copy asal mein ban rahi hai — purane hafte ki
-        # ho tab bhi rok barkarar (duplicate saath-saath na bane).
-        # Queued old-week copy park hai, kabhi chalegi nahi
-        # (run #68 old-week park), isliye woh stale hai.
         if "running" in statuses:
             return False, "copy-running"
         if _complete_verified_song_package(item):
             return False, "copy-complete-song-package"
-        preview = item.get("preview_only") is True
-        attempt = any(_is_attempt_status(status)
-                      for status in statuses if status) or (
-            "waiting" in statuses
-            and item.get("deferred_seed") is True) or (
-            "queued" in statuses)
-        if not attempt:
-            # Run #72 jad-fix (c): posts copy sirf IDEA/SCRIPT
-            # stage par padi ho (kaam shuru hi nahi hua,
-            # _legacy_entry_stale bhi yahi maanta hai) aur
-            # generation field khaali hon toh attempt saboot nahi
-            # milta tha. MAKING akela ab bhi rokega (run #60
-            # pakka faisla: MAKING bina attempt saboot active ho
-            # sakta hai) — sirf idea/script, baaki status
-            # khaali/queued/attempt hon tabhi.
-            attempt = (
-                statuses[0] in ("idea", "script")
-                and all(not st or st == "queued"
-                        or _is_attempt_status(st)
-                        for st in statuses[1:]))
-        if not preview and not attempt:
-            return False, "copy-attempt-saboot-nahi"
-    if checked > 0:
-        return True, "old-week-stale-copy"
-    return False, "sirf-derivative-copy"
+    return True, "old-week-stale-copy"
 
 
 def _old_week_entry_stale(state, entry, candidate_job_id):

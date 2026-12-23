@@ -342,11 +342,10 @@ def hero_prompt(kind):
 # Har line ka apna scene — ek hi photo ke crop nahi, alag photo
 LINE_SCENES = {
     "shayari": [
-        "ordinary young Indian man in a blue buttoned shirt and jeans and "
-        "young Indian woman in a green salwar kameez with dupatta over "
-        "her shoulders, sitting two metres apart on concrete river steps "
-        "in bright daylight, looking away from each other, sad faces, "
-        "plain railing and trees behind them",
+        "ordinary young Indian man in a blue buttoned shirt sitting alone "
+        "on concrete river steps in bright daylight, medium shot, sad "
+        "face looking away, hands out of frame, plain railing and trees "
+        "behind him",
         "ordinary young Indian man in a dark kurta sitting alone on a "
         "plastic chair on a plain rooftop in daytime, head in his "
         "hands, water tank and neighbouring houses behind him",
@@ -365,9 +364,9 @@ LINE_SCENES = {
         "in daytime, notebook and pen beside him, simple room",
         "open notebook pages on a rooftop parapet in daytime over a "
         "small Indian town, houses and water tanks behind, no people",
-        "ordinary young Indian man and woman in everyday clothes "
-        "holding hands while walking on a village road in bright "
-        "daylight, trees and fields beside the road",
+        "ordinary young Indian man in everyday clothes walking alone on "
+        "a village road in bright daylight, medium shot, hands out of "
+        "frame, trees and fields beside the road",
     ],
     "bakchodi": [
         "ordinary Indian college student in a t-shirt at a hostel desk "
@@ -378,8 +377,9 @@ LINE_SCENES = {
         "pleading expression",
         "ordinary Indian student asleep with his head on open books at "
         "a hostel desk in daytime, empty chai cup beside him",
-        "group of ordinary Indian college students laughing outside a "
-        "college building in bright morning daylight, holding notebooks",
+        "ordinary Indian college student laughing outside a college "
+        "building in bright morning daylight, medium shot, hands out "
+        "of frame",
     ],
 }
 
@@ -394,9 +394,7 @@ def line_prompt(kind, idx, line=None):
         "song": ("same adult Indian man whenever he appears: medium-brown "
                  "skin, short black hair, neat stubble; keep any recurring "
                  "woman's face, hair and clothing consistent too"),
-        "shayari": ("same adult Indian man and same adult Indian woman "
-                    "whenever they appear: consistent faces, hair and "
-                    "clothing across every scene"),
+        "shayari": "same adult Indian man, consistent face and clothing",
         "bakchodi": ("same adult Indian college student whenever he appears: "
                      "medium-brown skin, short black hair, consistent face "
                      "and clothing"),
@@ -404,12 +402,10 @@ def line_prompt(kind, idx, line=None):
     # WP2c: scene cycle ke saath deterministic composition/camera/light
     # variation — 4 ke baad wahi prompt repeat nahi hoga
     cycle = idx // len(scenes)
-    _comp = ("wide shot with the subject left of centre",
-             "medium shot with the subject right of centre",
+    _comp = ("medium shot at eye level",
+             "medium shot, subject centred",
              "close shot at eye level",
-             "slightly high angle looking down",
-             "low angle looking up",
-             "over-the-shoulder framing")
+             "medium shot, slightly high angle")
     _cam = ("shot on a phone camera", "shot on a DSLR camera",
             "shot on a compact camera", "shot on a film camera")
     _light = ("soft morning light", "bright midday light",
@@ -433,8 +429,8 @@ def line_prompt(kind, idx, line=None):
         if not isinstance(line, str) or not line.strip() or len(line) > 500:
             raise ValueError("line must be non-empty text up to 500 characters")
         visual_context = (
-            f". Exact spoken line for scene meaning only: {line.strip()}. "
-            "Show the described moment, never write the line into the photo")
+            f". Scene meaning: {line.strip()}. "
+            "Never write any words into the photo")
     return _ensure_real_photo_prompt(
         scene + ", " + variation + ", " + locks[kind] + visual_context)
 
@@ -1765,7 +1761,7 @@ def _scrim(img):
     return Image.fromarray(np.clip(a, 0, 255).astype("uint8"))
 
 
-def _hero_variants(hero_path, n, start=0):
+def _hero_variants(hero_path, n, start=0, scrim=True):
     """Ek hero photo se per-line alag crop/pan/grade variants."""
     from PIL import Image, ImageEnhance
     if not _safe_image_file(hero_path):
@@ -1806,7 +1802,7 @@ def _hero_variants(hero_path, n, start=0):
         img = Image.merge("RGB", (r.point(lambda v: min(255, int(v * tr))),
                                   g.point(lambda v: min(255, int(v * tg))),
                                   b.point(lambda v: min(255, int(v * tb)))))
-        out.append(_scrim(img))
+        out.append(_scrim(img) if scrim else img)
     return out
 
 
@@ -3395,6 +3391,10 @@ def backgrounds(job, n_lines, out_dir, lines=None):
                 _fb = _fb.get(i) or _fb.get(str(i)) or _fb.get("*")
             prompt += _REGEN_PHOTO_SUFFIX
             prompt += _regen_feedback_extra(_fb)
+            if int(job.get("_regen_attempt") or 0) >= 2:
+                prompt += (" Simpler composition: one person only, "
+                           "medium shot, hands out of frame, plain "
+                           "background.")
         have = (_safe_image_file(line_path)
                 and os.path.getsize(line_path) > 20000)
         src = None
@@ -3436,6 +3436,9 @@ def backgrounds(job, n_lines, out_dir, lines=None):
                 import gen_images
                 route = gen_images.generate(
                     prompt, line_path,
+                    prefer_route=("agnes" if int(
+                        job.get("_regen_attempt") or 0) >= 3
+                        else None),
                     seed=int(hashlib.sha256(
                         (safe_job_id + "|line" + str(i + 1) + "|"
                          + (str(job.get("_photo_seed_salt") or "")
@@ -3490,6 +3493,8 @@ def backgrounds(job, n_lines, out_dir, lines=None):
         if src is not None:
             try:
                 imgs.append(_hero_variants(line_path, 1, start=i)[0])
+                job.setdefault("_raw_review_images", {})[i] = \
+                    _hero_variants(line_path, 1, start=i, scrim=False)[0]
             except Exception as e:
                 errs.append(_scrub_secrets(
                     f"line{i + 1} photo khuli nahi: "
@@ -4441,10 +4446,10 @@ def _visual_review_gate(bg_images, lines, kind, visual_reviews):
                      "natural_appearance", "anatomy_ok", "text_free"))
                 or review.get("face_status") not in
                 ("not_present", "uncropped")):
-            reasons.append(
+            reasons.insert(0,
                 f"line {i}: visual review wajah "
                 f"({review.get('route') or 'vision'}): "
-                + _scrub_secrets(_vr_reason)[:200])
+                + _scrub_secrets(_vr_reason)[:400])
 
     if isinstance(visual_reviews, list) and len(visual_reviews) != len(bg_images):
         reasons.append("visual review count does not match image count")
@@ -4632,13 +4637,13 @@ def _vision_thumb(img):
     bandha hai jo gate dekhega, thumbnail sirf model ko jaata hai."""
     review_key = photo_review_key(img)
     thumb = img.convert("RGB")
-    scale = min(768 / thumb.width, 1024 / thumb.height, 1.0)
+    scale = min(1024 / thumb.width, 1365 / thumb.height, 1.0)
     if scale < 1.0:
         thumb = thumb.resize(
             (max(1, round(thumb.width * scale)),
              max(1, round(thumb.height * scale))))
     buf = io.BytesIO()
-    thumb.save(buf, format="JPEG", quality=82)
+    thumb.save(buf, format="JPEG", quality=88)
     return review_key, base64.b64encode(buf.getvalue()).decode("ascii")
 
 
@@ -6489,9 +6494,12 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
         # Batch28: visual review producer — job mein review na hon
         # toh Gemini vision se exact-image review bharo; fail ho
         # toh gate fail-closed rahega (nakli review kabhi nahi).
-        ensure_visual_reviews(job, bgs, lines)
+        _raw_map = job.get("_raw_review_images") or {}
+        _review_bgs = [_raw_map.get(_i, bgs[_i])
+                       for _i in range(len(bgs))]
+        ensure_visual_reviews(job, _review_bgs, lines)
         gate = quality_gate(
-            bgs, lines, job["kind"], audio_meta, bg_source=bg_source,
+            _review_bgs, lines, job["kind"], audio_meta, bg_source=bg_source,
             visual_reviews=job.get("visual_reviews"),
             photo_manifest=(job.get("photo_manifest")
                             if job.get("photo_manifest") else None))

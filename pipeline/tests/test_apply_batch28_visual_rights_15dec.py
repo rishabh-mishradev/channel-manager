@@ -184,8 +184,8 @@ sv_src = open(os.path.join(os.path.dirname(__file__), "..",
                            "song_video.py"),
               encoding="utf-8").read()
 chk("wiring reel_factory + song_video",
-    "ensure_visual_reviews(job, bgs, lines)" in rf_src
-    and "rf.ensure_visual_reviews(job, bgs, lines)" in sv_src)
+    "ensure_visual_reviews(job, _review_bgs, lines)" in rf_src
+    and "rf.ensure_visual_reviews(job, _review_bgs, lines)" in sv_src)
 
 # rights evidence journal
 SHA = "sha256-" + "a" * 64

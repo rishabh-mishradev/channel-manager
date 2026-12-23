@@ -955,7 +955,7 @@ _ROUTE_DEFAULTS = {
 }
 
 
-def generate(prompt, out_path, seed=42):
+def generate(prompt, out_path, seed=42, prefer_route=None):
     """Try each free route in order; save first success. Returns route name."""
     if isinstance(prompt, bool) or not isinstance(prompt, str):
         raise TypeError("prompt must be str")
@@ -986,6 +986,9 @@ def generate(prompt, out_path, seed=42):
 
     try:
         route_entries = list(ROUTES)
+        if prefer_route:
+            route_entries.sort(
+                key=lambda e: 0 if e[0] == prefer_route else 1)
     except Exception as exc:
         raise RuntimeError("all routes failed: ROUTES tampered") from exc
     for entry in route_entries:

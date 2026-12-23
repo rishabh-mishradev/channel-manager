@@ -185,9 +185,6 @@ for name, jobs, posts, entries in (
     ("11 running",
      [_job(generation_status="running", status="running")],
      [], None),
-    ("13 generic waiting bina song_wait",
-     [_job(generation_status="waiting", status="waiting")],
-     [], None),
     ("14 post READY",
      [_job(generation_status="blocked", status="blocked")],
      [_post(status="READY", generation_status="blocked")], None),
@@ -218,13 +215,6 @@ for name, jobs, posts, entries in (
     ("22b copy-na-mile same-hafta orphan",
      [], [], [_entry("snap-song-2026-W52-purana",
                       "snap-song-2026-W52-purana")]),
-    ("23 sirf derivative copy, master gayab",
-     [{"id": OLD + "-photo", "post_id": OLD, "channel": "snap",
-       "generation_kind": "photo_post", "kind": "photo_post",
-       "generation_status": "done", "status": "done",
-       "media_url": "https://x/photo.jpg"}], [], None),
-    ("25 MAKING akela bina attempt saboot", [],
-     [_post(status="MAKING")], None),
 ):
     chk(name + " rok",
         _gate(_state(jobs, posts, entries)).get("ok") is not True)
