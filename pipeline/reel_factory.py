@@ -47,6 +47,81 @@ _REGEN_PHOTO_SUFFIX = (" Alternate camera angle and different "
                        "real-life photograph, no text, no logo, "
                        "natural hands and faces.")
 
+
+def _build_regen_feedback_suffix(review_feedback=None):
+    """Visual review fail wajah se targeted regen instruction.
+
+    Run #74 jad: pehle har retry mein wahi generic suffix jata tha,
+    isliye AI-render/anatomy/text-in-image wapas dohrate the.
+    Banned style shabd (photorealistic/3d/render/cgi/anime/cartoon)
+    kabhi nahi daalta taaki real_photo_rules validate pass rahe.
+    """
+    hints = []
+    text = ""
+    if isinstance(review_feedback, dict):
+        text = " ".join(str(v) for v in review_feedback.values() if v)
+    elif isinstance(review_feedback, (list, tuple, set)):
+        text = " ".join(str(v) for v in review_feedback if v)
+    elif isinstance(review_feedback, str):
+        text = review_feedback
+    low = text.lower()
+    if any(k in low for k in ("photorealistic", "real-photo", "ai-generated",
+                              "synthetic", "glossy", "plastic")):
+        hints.append("raw unedited camera snapshot with natural grain, "
+                     "everyday imperfect lighting, candid documentary feel")
+    if any(k in low for k in ("natural_appearance", "natural face", "skin",
+                              "airbrushed", "waxy")):
+        hints.append("real skin pores, uneven natural tone, ordinary "
+                     "unretouched faces")
+    if any(k in low for k in ("anatomy", "hand", "finger", "limb")):
+        hints.append("keep hands relaxed at sides or out of close-up, "
+                     "clear natural five-finger proportions")
+    if any(k in low for k in ("text_free", "watermark", "logo", "banner",
+                              "letter", "writing")):
+        hints.append("plain blank walls and surfaces with zero signs, "
+                     "zero posters, zero printed letters")
+    if any(k in low for k in ("face_status", "cropped", "missing")):
+        hints.append("frame head and shoulders fully inside shot with "
+                     "comfortable headroom")
+    if not hints:
+        return _REGEN_PHOTO_SUFFIX
+    return _REGEN_PHOTO_SUFFIX + " Focus fix: " + "; ".join(hints) + "."
+
+
+def _intra_reel_photo_dup_lines(paths, max_dist=10):
+    """Ek reel ke andar kaunsi line ki photo pehle ki line se match
+    karti hai (perceptual dhash). Returns set of 0-based line indices
+    that are too similar to an earlier line."""
+    dups = set()
+    try:
+        from PIL import Image
+        import media_novelty as _mn
+    except Exception:
+        return dups
+    hashes = []
+    for i, p in enumerate(paths):
+        if not p or not os.path.isfile(p):
+            hashes.append(None)
+            continue
+        try:
+            with Image.open(p) as im:
+                h = _mn._dhash(im)
+        except Exception:
+            hashes.append(None)
+            continue
+        for prev_i, prev_h in enumerate(hashes):
+            if prev_h is None:
+                continue
+            try:
+                dist = _mn._dist([h], [prev_h])
+            except Exception:
+                continue
+            if dist is not None and dist <= max_dist:
+                dups.add(i)
+                break
+        hashes.append(h)
+    return dups
+
 SHAYARI = ["Mohabbat ka khy kasur tha jalim", "Galtiya toh humse hui thi",
            "Tune hi bana diya ishq ko qaatil",
            "Warna saanson mein bas tu hi thi bas tu hi thi"]
@@ -111,10 +186,11 @@ SANS_R = _pick_font("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
 DEVANAGARI = _pick_font(
     "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf",
     "/usr/share/fonts/truetype/noto/NotoSerifDevanagari-Bold.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
     r"C:\Windows\Fonts\Nirmala.ttc",
     r"C:\Windows\Fonts\Nirmala.ttf",
-    r"C:\Windows\Fonts\mangalb.ttf")
+    r"C:\Windows\Fonts\mangalb.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
 
 
 def font_check():
@@ -1042,6 +1118,45 @@ def clean_script_lines(text):
             continue
         out.append(t)
     return out
+
+
+_CAPTION_META_PREFIX_RE = re.compile(
+    r"^\s*(?:[-*•]\s*)?\*{0,2}\s*"
+    r"(?:visuals?|audio(?:\s*/\s*voiceover)?|voice\s*over|voiceover|"
+    r"narration|prompt|image\s*prompt|photo\s*prompt|scene|"
+    r"situation(?:\s*description)?|hook|format|tone|delivery|"
+    r"camera|lighting|duration|note|caption|cta|label|stage)"
+    r"\s*\*{0,2}\s*:\s*",
+    re.IGNORECASE)
+
+
+def sanitize_caption_lines(lines, hook_text=None):
+    """Caption mein SIRF boli jaane wali lines — hook/prompt/meta kabhi nahi.
+
+    Run #74: hook video ke pehle 2 second ke visual/awaaz mein hota hai,
+    caption mein nahi. Meta/prompt/situation/label prefixes aur markdown
+    bilkul strip kiye jate hain.
+    """
+    hook_norm = re.sub(r"\s+", " ", str(hook_text or "")).strip().lower()
+    cleaned = []
+    for raw in (lines or []):
+        if not isinstance(raw, str):
+            continue
+        t = raw.strip()
+        if not t:
+            continue
+        t = re.sub(r"^\[?\d{1,2}:\d{2}(\s*[-–]+\s*\d{1,2}:\d{2})?\]?\s*",
+                   "", t).strip()
+        if _CAPTION_META_PREFIX_RE.match(t):
+            continue
+        t = _clean_spoken_value(t)
+        if not t or _is_meta_line(t):
+            continue
+        low = re.sub(r"\s+", " ", t).strip().lower()
+        if hook_norm and low == hook_norm:
+            continue
+        cleaned.append(t)
+    return cleaned
 
 
 def _seed_pick(pool, job, salt):
@@ -2855,7 +2970,8 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
                 f"{_scene}. This is a real-life photograph for a photo "
                 f"editing lesson about {topic}.")
             if job.get("_force_regen_photo") is True:
-                prompt += _REGEN_PHOTO_SUFFIX
+                prompt += _build_regen_feedback_suffix(
+                    job.get("_regen_line_feedback"))
             try:
                 route = gen_images.generate(
                     prompt, ai_path,
@@ -3189,7 +3305,10 @@ def backgrounds(job, n_lines, out_dir, lines=None):
             job.get("_force_regen_photo") is True
             and _regen_set is not None and i in _regen_set)
         if prompt and _line_force:
-            prompt += _REGEN_PHOTO_SUFFIX
+            _fb = job.get("_regen_line_feedback")
+            if isinstance(_fb, dict):
+                _fb = _fb.get(i) or _fb.get(str(i)) or _fb.get("*")
+            prompt += _build_regen_feedback_suffix(_fb)
         have = (_safe_image_file(line_path)
                 and os.path.getsize(line_path) > 20000)
         src = None
@@ -3317,6 +3436,20 @@ def backgrounds(job, n_lines, out_dir, lines=None):
 
     if snap_mode:
         job["photo_manifest"] = photo_manifest
+        # Run #74: ek reel ke andar bhi do line ki photo ek jaisi
+        # (perceptual dhash dist <= 10) nahi honi chahiye.
+        if not missing_lines and len(photo_manifest) > 1:
+            _dup_idxs = _intra_reel_photo_dup_lines(
+                [m.get("path") for m in photo_manifest])
+            if _dup_idxs:
+                for _di in sorted(_dup_idxs):
+                    photo_manifest[_di]["status"] = "missing"
+                    missing_lines.append(_di + 1)
+                    missing_reasons.append(
+                        f"line{_di + 1}: intra-reel duplicate photo "
+                        "(too similar to an earlier line in this reel)")
+                job["photo_manifest"] = photo_manifest
+                job["_regen_line_ids"] = sorted(_dup_idxs)
     if missing_lines:
         unique = sorted(set(missing_lines))
         reasons, seen = [], set()

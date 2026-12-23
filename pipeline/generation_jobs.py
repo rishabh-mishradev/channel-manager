@@ -2777,6 +2777,7 @@ def _run_reel(item, out_dir, env):
                 # par purana global regen — wahi fail dohrana
                 # band, gate kahin kamzor nahi.
                 _fail_ids = set()
+                _fail_feedback = {}
                 for _rv in (meta.get("visual_reviews")
                             or job.get("visual_reviews") or []):
                     if not isinstance(_rv, dict):
@@ -2785,13 +2786,24 @@ def _run_reel(item, out_dir, env):
                     if not isinstance(_lid, int) or \
                             isinstance(_lid, bool):
                         continue
-                    if (any(_rv.get(_f) is not True for _f in
-                            ("subject_match", "photorealistic",
-                             "detail_ok", "natural_appearance",
-                             "anatomy_ok", "text_free"))
-                            or _rv.get("face_status") not in
-                            ("not_present", "uncropped")):
+                    _bad_fields = [
+                        _f for _f in (
+                            "subject_match", "photorealistic",
+                            "detail_ok", "natural_appearance",
+                            "anatomy_ok", "text_free")
+                        if _rv.get(_f) is not True]
+                    if _rv.get("face_status") not in (
+                            "not_present", "uncropped"):
+                        _bad_fields.append("face_status")
+                    if _bad_fields:
                         _fail_ids.add(_lid)
+                        _fail_feedback[_lid] = (
+                            " ".join(_bad_fields) + " "
+                            + str(_rv.get("reason") or ""))[:400]
+                if _fail_feedback:
+                    job["_regen_line_feedback"] = _fail_feedback
+                else:
+                    job.pop("_regen_line_feedback", None)
                 _n_lines = len(lines)
                 if (0 < len(_fail_ids) < _n_lines
                         and job.get("kind") not in

@@ -906,11 +906,38 @@ def _old_week_entry_stale_reason(state, entry, candidate_job_id):
             # Run #70: purane hafte ka preview-only ya parked waiting
             # copy pending marker ke saath pada reh sakta hai; woh
             # Approval/published nahi hai, naye hafte ka audio na roke.
-            # READY/published/approved/media snapshot hard block upar
-            # aur neeche waise hi hai.
-            _preview_old = (item.get("preview_only") is True
-                            or (item.get("deferred_seed") is True
-                                and "waiting" in statuses))
+            # Run #74: purane hafte ki (week < candidate_week) aisi copy
+            # jis par sirf stale/incomplete approval_pending bacha ho:
+            #   (a) dict jismein probe_ok/remote_verified/package_ready
+            #       explicitly False hai (kabhi Approval-ready nahi tha), ya
+            #   (b) terminal-failed status (blocked/failed/qa_failed/
+            #       rejected/cancelled) aur koi media/package/approval_ready/
+            #       published nahi (bina approval ke ruki purani koshish).
+            # READY/published/approved/done/running/media/complete song
+            # package aur live queued {"status": "pending"} hard block
+            # upar aur neeche waise hi barkarar hain.
+            _ap = item.get("approval_pending")
+            _ap_incomplete_dict = (
+                isinstance(_ap, dict)
+                and any(_ap.get(k) is False
+                        for k in ("probe_ok", "remote_verified",
+                                  "package_ready")))
+            _ap_failed_empty = (
+                not isinstance(_ap, dict)
+                and any(s in ("blocked", "failed", "qa_failed",
+                              "rejected", "cancelled") for s in statuses)
+                and not any(s in _HARD_BLOCK_STATUSES
+                            or s == "ready" or s in _DONE_STATUSES
+                            or s == "running" for s in statuses)
+                and _marker_allowed(item.get("approval_ready"))
+                and not _copy_has_media(item)
+                and not _copy_has_package(item))
+            _preview_old = (
+                item.get("preview_only") is True
+                or (item.get("deferred_seed") is True
+                    and "waiting" in statuses)
+                or _ap_incomplete_dict
+                or _ap_failed_empty)
             if not _preview_old:
                 return False, "copy-approval-pending-marker"
         if not _marker_allowed(item.get("approval_ready")):

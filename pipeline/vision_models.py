@@ -224,17 +224,37 @@ def active_vision_routes(env=None, preflight_results=None):
         alive = set()
     active = []
     for route, provider, model in routes:
-        # Muse: Zhipu/Cloudflare are live-call tested; models-list
-        # missing is not a dead verdict for these routes.
+        # Run #74: preflight explicitly missing model ko fallback
+        # ke raaste se hatao taaki dead model mid-run quota/time
+        # barbaad na kare.
+        if (provider, model) in missing:
+            continue
         if provider in ("zhipu", "cloudflare", "openrouter"):
             if (provider in alive or not results
                     or (provider, model) in transient_dead):
                 active.append(route)
             continue
-        if (provider, model) in missing:
-            continue
         active.append(route)
     return active
+
+
+def is_model_missing_in_preflight(provider, model, preflight_results=None,
+                                  env=None):
+    """True jab model-preflight.json mein provider+model missing ho."""
+    p = str(provider or "").strip().lower()
+    m = str(model or "").strip()
+    if not p or not m:
+        return False
+    results = _load_preflight_results(preflight_results, env)
+    for row in results:
+        if not isinstance(row, dict):
+            continue
+        if (str(row.get("provider") or "").strip().lower() == p
+                and str(row.get("model") or "").strip() == m
+                and str(row.get("status") or "").strip().lower()
+                == "missing"):
+            return True
+    return False
 
 
 def vision_chain_names(env=None):

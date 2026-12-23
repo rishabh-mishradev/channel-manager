@@ -54,6 +54,16 @@ def generate_video(prompt, seconds=5, width=720, height=1280,
     """Text-to-video MP4 bytes + provenance dict return karo."""
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("agnes video: prompt khaali hai")
+    # Run #74: preflight mein model missing ho toh call karne se pehle
+    # saaf fail taaki fallback seedha chal sake.
+    try:
+        import vision_models as _vm
+        if _vm.is_model_missing_in_preflight("agnes", AGNES_VIDEO_MODEL):
+            raise RuntimeError(
+                f"agnes video: model {AGNES_VIDEO_MODEL} preflight "
+                "models-list mein missing hai — fallback route chalao")
+    except ImportError:
+        pass
     tok = (os.environ.get("AGNES_API_KEY") or "").strip()
     if not tok:
         raise RuntimeError(
