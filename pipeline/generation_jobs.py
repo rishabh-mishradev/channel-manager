@@ -4427,9 +4427,13 @@ def _fresh_regen_item(item, channel, kind, attempt, state=None):
                 _used.add(_wq._topic_key(_old_topic))
             _gen = _wq._generate_job(
                 channel, _wk, _week, _today, _slot, used_keys=_used)
+            # scheduled_weekday/day bhi skip: novelty slot ghumta
+            # number hai, usse bana din asal job ke din ko badal
+            # kar use offday park kar deta tha (25 Dec slot-din).
             _skip = {"id", "channel", "generation_kind", "reel_kind",
                      "kind", "status", "generation_status", "script",
                      "seed_placeholder", "week_key", "requested_at",
+                     "scheduled_weekday", "scheduled_day",
                      "destinations", "platform", "outputs",
                      "derivatives", "source", "rights", "lines"}
             for _k, _v in _gen.items():

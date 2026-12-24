@@ -482,7 +482,12 @@ class TestPublishLedgerView(unittest.TestCase):
         p2 = make_post(id="1", title="b")
         state = {"posts": [p1, p2], "postingLedger": [{"post_id": "1", "platform": "youtube", "status": "posted", "attempts": 1}]}
         view = publish_ledger_view(state)
-        self.assertEqual(view, {})  # ambiguous post skipped entirely
+        # 25 Dec loophole band: ambiguous entry gayab nahi hoti,
+        # placeholder + dono roop outcome_unknown par rukte hain.
+        self.assertEqual(
+            view["__ambiguous__:1:youtube"]["status"],
+            "outcome_unknown")
+        self.assertEqual(len(view), 3)
 
     def test_malformed_attempts(self):
         p = make_post(id="1")

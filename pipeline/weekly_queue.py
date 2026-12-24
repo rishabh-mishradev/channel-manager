@@ -576,6 +576,52 @@ def _collect_existing_ids(state, ist_now):
     return ids
 
 
+def _collect_today_buckets(state, ist_now):
+    """Aaj ke din ka kaam pehle se hai wale bucket.
+
+    Slot-din sach (25 Dec loophole): pehle hafte ki kul ginti
+    (existing_count > slot) aaj ka faisla karti thi — Somvaar
+    ek manual extra job ban jaye toh Mangalvaar ka cadence slot
+    hi choot jata tha, halanki Mangalvaar ka kaam tha hi nahi.
+    Ab din se faisla: scheduled_weekday pakka ho toh wahi din,
+    warna requested_at ka din. Sirf aaj wala item aaj rokega."""
+    buckets = set()
+    if not isinstance(state, Mapping):
+        return buckets
+    current_week = _iso_week_key(ist_now)
+    today_str = ist_now.strftime("%Y-%m-%d")
+    today_wd = ist_now.weekday()
+    for list_name in _SUFFIX_LIST_NAMES:
+        lst = state.get(list_name)
+        if not isinstance(lst, list):
+            continue
+        for item in lst:
+            if not isinstance(item, Mapping):
+                continue
+            if not _is_valid_id(_safe_get(item, "id")):
+                continue
+            if not _status_allowed(_get_effective_status(item)):
+                continue
+            date_str, valid = _parse_requested_at(
+                _safe_get(item, "requested_at"))
+            if not valid or date_str > today_str:
+                continue
+            if _week_key_from_date_str(date_str) != current_week:
+                continue
+            bucket = _classify_item(item)
+            if bucket is None:
+                continue
+            wd = _safe_get(item, "scheduled_weekday")
+            if isinstance(wd, int) and not isinstance(wd, bool) \
+                    and 0 <= wd <= 6:
+                if wd != today_wd:
+                    continue
+            elif date_str != today_str:
+                continue
+            buckets.add(bucket)
+    return buckets
+
+
 # Display naam (brand_bible/channel_manifest se verified, 15 Dec):
 # "editing" internal key hai, final display naam FrameWala hai.
 _SEED_DISPLAY = {
@@ -996,9 +1042,24 @@ def _generate_job(channel, kind, week_key, date_str, slot,
     except Exception:
         pass  # C49:OPTIONAL-IMPORT
     _days = _CADENCE_DAYS.get((channel, kind), (0,))
-    _weekday = weekday if isinstance(weekday, int) \
-        and not isinstance(weekday, bool) and 0 <= weekday <= 6 \
-        else _days[slot % len(_days)]
+    # Slot-din sach (25 Dec loophole): slot sirf cadence ke andar
+    # din deta hai. Refill/novelty slot cadence se bahar hota hai
+    # (slot>=len(_days), novelty mein 996 tak) — pehle
+    # _days[slot % len] use ghuma kar galat din bana deta tha
+    # (Budhvaar ka refill Somvaar ka job ban kar park ho jata).
+    # Cadence-bahar slot ka din date_str se aayega; explicit
+    # weekday (compute_weekly_plan aaj ka din deta hai) sabse upar.
+    if isinstance(weekday, int) and not isinstance(weekday, bool) \
+            and 0 <= weekday <= 6:
+        _weekday = weekday
+    elif slot < len(_days):
+        _weekday = _days[slot]
+    else:
+        try:
+            _weekday = datetime.date.fromisoformat(
+                str(date_str)[:10]).weekday()
+        except (TypeError, ValueError):
+            _weekday = _days[slot % len(_days)]
     return {
         "scheduled_weekday": _weekday,
         "scheduled_day": _DAY_NAMES[_weekday],
@@ -1086,8 +1147,8 @@ def compute_weekly_plan(state, env=None, now=None):
         week_key = _iso_week_key(ist_now)
         date_str = ist_now.strftime("%Y-%m-%d")
 
-        existing = _collect_existing(state, ist_now)
         existing_ids = _collect_existing_ids(state, ist_now)
+        today_buckets = _collect_today_buckets(state, ist_now)
         reserved_ids = _collect_all_ids(state)
         used_keys = used_topic_keys(state)
 
@@ -1105,12 +1166,13 @@ def compute_weekly_plan(state, env=None, now=None):
                 if today_weekday not in days:
                     continue  # aaj is bucket ki chhutti / din nahi
                 slot = days.index(today_weekday)
-                existing_count = existing.get((channel, kind), 0)
-                if existing_count > slot:
-                    continue  # aaj ka kaam pehle se hai (roz 1)
                 candidate_id = f"{channel}-{kind}-{week_key}-{slot}"
                 if candidate_id in existing_ids:
                     continue  # aaj ka slot pehle se seed hai
+                if candidate_id not in reserved_ids \
+                        and (channel, kind) in today_buckets:
+                    continue  # aaj ka kaam pehle se hai (roz 1);
+                    # pichhle din ka extra aaj nahi rokega
                 if candidate_id in reserved_ids \
                         or candidate_id in plan_ids:
                     # Refill pehle se ginna gaya hai toh dobara nahi.

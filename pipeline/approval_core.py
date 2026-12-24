@@ -742,6 +742,18 @@ def dedup_key(post, destination):
     return f"{ch}:{pl}:{fp}"
 
 
+def _ambiguous_placeholder_key(post_id, platform):
+    """Duplicate/orphan ledger entry ki placeholder key.
+
+    25 Dec loophole: duplicate post-id par publish_ledger_view
+    entry chhod deta tha (comment mein placeholder ki baat thi,
+    code mein tha hi nahi) aur duplicate_check seedha diye gaye
+    post se key banata hai — isliye posted ledger hote hue bhi
+    "new" bol kar allowed mil jata tha. Ab placeholder asal mein
+    banta hai aur duplicate_check use pehchanta hai."""
+    return f"__ambiguous__:{post_id}:{platform}"
+
+
 def duplicate_check(post, destination, state, ledger=None):
     """
     ledger: dict keyed by dedup_key → {"status": ..., "attempts": int, ...}
@@ -763,6 +775,29 @@ def duplicate_check(post, destination, state, ledger=None):
             ledger = {}
     if not isinstance(ledger, dict):
         return {"allowed": False, "wajah": "ledger malformed", "key": key}
+
+    # Duplicate/orphan placeholder: ledger entry hai par post ki
+    # pehchan pakki nahi (duplicate id / post gayab / fingerprint
+    # nahi bana) — fingerprint key mile ya na mile, rok pakki.
+    _plat = destination.get("platform") if isinstance(destination, dict) \
+        else destination[1] if isinstance(destination, (tuple, list)) \
+        and len(destination) == 2 else None
+    _pid = post.get("id") if isinstance(post, dict) else None
+    if _pid is not None and _ambiguous_placeholder_key(
+            str(_pid), _plat) in ledger:
+        return {"allowed": False,
+                "wajah": "duplicate ambiguous post id", "key": key}
+    # State mein wahi id ek se zyada baar: candidate teesra roop
+    # ho tab bhi pehchan ambiguous hai, ledger khaali ho tab bhi.
+    if _pid is not None and isinstance(state, dict) \
+            and isinstance(state.get("posts"), list):
+        _same = sum(1 for _p in state["posts"]
+                    if isinstance(_p, dict)
+                    and _p.get("id") is not None
+                    and str(_p["id"]) == str(_pid))
+        if _same > 1:
+            return {"allowed": False,
+                    "wajah": "duplicate ambiguous post id", "key": key}
 
     rec = ledger.get(key)
     if rec is None:
@@ -862,14 +897,13 @@ def comment_dm_approval_gate(reply_text, comment_id, approval_state):
 def publish_ledger_view(state):
     """state.postingLedger LIST se duplicate_check ke liye dict view.
     Key channel:platform:fingerprint — fingerprint usi post se banta
-    hai jo state.posts mein hai; post na mile toh entry view mein
-    nahi aati (jhoothi key nahi banegi, _already_posted caller par
-    pehle se rokta hai). Legacy publishLedger dict store NAHI hai —
-    mile toh bhi ignore, canonical list hi sach hai.
-
-    Hardening: duplicate post ids in state.posts are ambiguous; any
-    ledger entry referencing such an id is marked "blocked" to prevent
-    accidental posting. Malformed attempts are sanitized to MAX_ATTEMPTS.
+    hai jo state.posts mein hai. Post na mile / duplicate id ho /
+    fingerprint na bane toh entry gayab NAHI hoti: placeholder key
+    par outcome_unknown banta hai, taaki duplicate_check usi id ke
+    kisi bhi roop ko rok sake (25 Dec loophole: pehle entry chhod
+    dene se posted ledger ke baad bhi "new" allowed milta tha).
+    Legacy publishLedger dict store NAHI hai — mile toh bhi ignore,
+    canonical list hi sach hai. Malformed attempts MAX_ATTEMPTS.
     """
     view = {}
     if not isinstance(state, dict):
@@ -877,7 +911,8 @@ def publish_ledger_view(state):
 
     # Build post id -> list of posts (detect duplicates)
     posts_by_id = {}
-    for p in state.get("posts") or []:
+    _posts = state.get("posts")
+    for p in _posts if isinstance(_posts, list) else []:
         if isinstance(p, dict) and p.get("id") is not None:
             pid = str(p["id"])
             posts_by_id.setdefault(pid, []).append(p)
@@ -906,34 +941,33 @@ def publish_ledger_view(state):
         if plat not in ("youtube", "instagram"):
             continue
 
-        # If ambiguous id, mark blocked
+        # Ambiguous/orphan/no-fingerprint: placeholder +
+        # har candidate roop ki key, dono outcome_unknown.
+        # "blocked" status yahan nahi chalega — duplicate_check
+        # use "attempt nahi hua" maan kar allowed deta hai.
+        def _rok(k):
+            cur = view.get(k)
+            if cur is None or cur.get("status") != "posted":
+                view[k] = {"status": "outcome_unknown",
+                           "attempts": MAX_ATTEMPTS,
+                           "posted_url": e.get("posted_url") or ""}
+
         if pid in ambiguous_ids:
-            # Need a key? We can't compute fingerprint reliably, so skip? 
-            # To be safe, we mark any entry with ambiguous post as blocked
-            # by using a placeholder key? Actually we can't compute dedup_key
-            # without a valid post. So we skip such entries entirely,
-            # but that would allow posting (since no view entry). 
-            # Instead, we choose to skip the entry (no view entry) to be safe?
-            # The instruction says "either skip post entirely or mark blocked".
-            # Skipping would allow posting, which is unsafe. So we must mark blocked.
-            # But we need a key. We can't compute fingerprint without a post.
-            # We could use the post_id as part of key? But that would not match
-            # the dedup_key format. Better to skip the entry entirely and also
-            # ensure that the post is not used for dedup. However, if the post
-            # is skipped, then dedup_key for that post will be None (since post
-            # not in posts map), so duplicate_check will return "no dedup key"
-            # and block. That is fail-closed. So skipping is acceptable.
-            # But the instruction says "either skip post entirely or mark blocked".
-            # Skipping the post entirely means the ledger entry won't appear,
-            # but the post itself won't be in posts map, so dedup_key returns None,
-            # which blocks. So we can just continue (skip) for ambiguous posts.
+            _rok(_ambiguous_placeholder_key(pid, plat))
+            for cand in posts_by_id[pid]:
+                ck = dedup_key(cand, {"channel": cand.get("channel"),
+                                      "platform": plat})
+                if ck:
+                    _rok(ck)
             continue
 
         post = posts.get(pid)
         if post is None:
+            _rok(_ambiguous_placeholder_key(pid, plat))
             continue
         key = dedup_key(post, {"channel": post.get("channel"), "platform": plat})
         if not key:
+            _rok(_ambiguous_placeholder_key(pid, plat))
             continue
 
         # Sanitize attempts
@@ -947,8 +981,8 @@ def publish_ledger_view(state):
             status = "blocked"
 
         cur = view.get(key)
-        rank = {"blocked": 0, "failed": 1, "attempting": 2,
-                "outcome_unknown": 3, "posted": 4}
+        rank = {"blocked": 0, "failed": 1, "failed_retryable": 1,
+                "attempting": 2, "outcome_unknown": 3, "posted": 4}
         if cur is None or rank.get(status, -1) >= rank.get(cur.get("status"), -1):
             view[key] = {"status": status,
                          "attempts": attempts,

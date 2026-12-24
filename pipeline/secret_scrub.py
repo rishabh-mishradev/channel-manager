@@ -10,6 +10,14 @@ import math
 import re
 from functools import partial  # noqa: F401  (alias banane ke liye re-export)
 
+# Bearer ka ek hi roop har profile mein (25 Dec loophole): pehle
+# comment/dry_run/pack sirf "Bearer <token>" (bada B, space, lamba
+# token) pakadte the — "bearer x", "Bearer: x", 'Bearer="x"' aur
+# chhota token nikal jata tha, media profile mein Bearer tha hi
+# nahi. Ab case/colon/barabar/quote/tab sab ek canonical regex se.
+BEARER_RE = re.compile(
+    r"(?i)\bbearer(?:\s*[:=]\s*|\s+)[\"']?[^\s\"',;\]]+[\"']?")
+
 # --- manifest / checklist: poora text hi scrub (wajah field) ---
 MANIFEST_SCRUB_PATTERNS = (
     "token", "key", "secret", "password", "bearer", "apikey", "api_key",
@@ -52,7 +60,7 @@ DYNAMIC_SECRET_PATTERNS = [
     re.compile(r"ghp_[A-Za-z0-9]{8,}"),
     re.compile(r"gsk_[A-Za-z0-9]{8,}"),
     re.compile(r"nvapi-[A-Za-z0-9_-]{8,}"),
-    re.compile(r"Bearer\s+\S+", re.IGNORECASE),
+    BEARER_RE,
     re.compile(r"(?:api[_-]?key|authorization|token)\s*[:=]\s*\S+",
                re.IGNORECASE),
     re.compile(r"\d{8,10}:[A-Za-z0-9_-]{35}"),
@@ -107,7 +115,7 @@ def _comment(s):
         s = str(s)
     s = re.sub(r"\b(access_token|access-token|oauth_token|client_secret|api_key|apikey)=[^&\s\"']+",
                r"\1=[SCRUBBED]", s, flags=re.I)
-    s = re.sub(r"Bearer\s+[A-Za-z0-9._~+/=-]+", "Bearer [SCRUBBED]", s)
+    s = BEARER_RE.sub("Bearer [SCRUBBED]", s)
     s = re.sub(r"([?&](?:token|key|secret|sig)=)[^&\s\"']+",
                r"\1[SCRUBBED]", s, flags=re.I)
     s = re.sub(r"gsk_[A-Za-z0-9]{4,}", "[SCRUBBED]", s)
@@ -123,7 +131,7 @@ def _dry_run(s):
     if not isinstance(s, str):
         s = str(s)
     s = re.sub(r"(access_token|access-token|oauth_token|client_secret|api_key|apikey)=[^&\s\"']+", r"\1=[SCRUBBED]", s, flags=re.I)
-    s = re.sub(r"Bearer\s+[A-Za-z0-9._~+/=-]+", "Bearer [SCRUBBED]", s)
+    s = BEARER_RE.sub("Bearer [SCRUBBED]", s)
     s = re.sub(r"([?&](?:token|key|secret|sig)=)[^&\s\"']+", r"\1[SCRUBBED]", s, flags=re.I)
     s = re.sub(r"ghp_[A-Za-z0-9]+", "ghp_[SCRUBBED]", s)
     s = re.sub(r"gsk_[A-Za-z0-9]+", "gsk_[SCRUBBED]", s)
@@ -145,6 +153,7 @@ _MEDIA_SECRET_RE = re.compile("|".join((
     r"token[:=][^\s,;\"']{4,}",
     r"https?://[^/\s:@]+:[^/\s@]+@",
     r"(?:t\.me|telegram\.org)/[A-Za-z0-9_\-]{4,}",
+    r"\bbearer(?:\s*[:=]\s*|\s+)[\"']?[^\s\"',;\]]+[\"']?",
 )), re.IGNORECASE)
 _MEDIA_BIDI_RE = re.compile(
     r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u00ad\u061c]")
@@ -187,6 +196,10 @@ REMOTION_API_KEY_RE = re.compile(r"\b(gsk_|ghp_|AIza)[A-Za-z0-9_-]{10,}")
 def _remotion(text):
     if not text:
         return ""
+    # Bearer pehle: warna assign regex "Bearer: tok" ko
+    # "Bearer:[REDACTED]" bana deta aur canonical regex usi
+    # redacted roop ko dobara kha kar "]" chhod deta tha.
+    text = BEARER_RE.sub("Bearer [REDACTED]", text)
     text = REMOTION_SECRET_ASSIGN_SPACED_RE.sub(
         lambda m: m.group(1) + m.group(2) + "[REDACTED]", text)
     text = REMOTION_SECRET_ASSIGN_RE.sub(
@@ -194,7 +207,6 @@ def _remotion(text):
     text = re.sub(r"\bgsk_[A-Za-z0-9_-]{10,}\b", "gsk_[REDACTED]", text)
     text = re.sub(r"\bghp_[A-Za-z0-9]{36,}\b", "ghp_[REDACTED]", text)
     text = re.sub(r"\bAIza[A-Za-z0-9_-]{20,}\b", "AIza[REDACTED]", text)
-    text = re.sub(r"(?i)\bBearer\s+\S+", "Bearer [REDACTED]", text)
     text = re.sub(r"(?i)([a-z][a-z0-9+.-]*://)[^/@\s]+@", r"\1[REDACTED]@", text)
     return text[-400:]
 
@@ -206,7 +218,7 @@ PACK_SCRUB_PATTERNS = [
     re.compile(r'\bgsk_[A-Za-z0-9]{4,}\b'),
     re.compile(r'\bAIza[0-9A-Za-z_-]{4,}\b'),
     re.compile(r'[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+:[^/\s@]+@'),
-    re.compile(r'\bBearer\s+[A-Za-z0-9._~+/=-]{10,}\b'),
+    BEARER_RE,
 ]
 
 
