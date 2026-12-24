@@ -40,6 +40,76 @@ except ImportError:
 
 CHANNELS = ("snap", "editing", "ramtech")
 COOLDOWN = 60
+# A34: ek window paribhasha — script/near-dup/media/audio sab
+# perceptual jaanch aakhiri NOVELTY_WINDOW entry/channel par;
+# exact sha/sig hamesha poori registry par (sasta dict lookup).
+NOVELTY_WINDOW = COOLDOWN
+
+
+def window_entries(entries, channel, window=NOVELTY_WINDOW):
+    """Channel ki aakhiri `window` entry, kram barkarar."""
+    rows = [e for e in (entries or [])
+            if isinstance(e, dict) and e.get("channel") == channel]
+    return rows[-window:] if window and len(rows) > window else rows
+
+
+def stale_entry_skip(state, entry, job_id=""):
+    """A33: stale-skip ek function — registry/integration/media/
+    audio chaaron yahi bulayenge. Orphan/import-fail = skip nahi
+    (fail-closed, rok barkarar) — likha hua niyam."""
+    try:
+        return (_legacy_entry_stale(state, entry) is True
+                or _nonready_song_for_other_job(state, entry, job_id)
+                or _old_week_entry_stale(state, entry, job_id) is True)
+    except Exception:
+        return False
+
+
+def unified_novelty_verdict(script=None, near=None, media=None, audio=None):
+    """A39: teen faisla-jagah, ek verdict + ek wajah-code.
+    Kram: exact > near-dup > media > audio > review > distinct.
+    Har saboot record mein rahega, faisla ek hoga."""
+    saboot = {"script": script, "near": near,
+              "media": media, "audio": audio}
+    def _code(res):
+        if not isinstance(res, dict):
+            return ""
+        return str(res.get("reason_code") or res.get("verdict")
+                   or res.get("status") or "")
+    for name, res in (("script", script), ("near", near)):
+        if isinstance(res, dict) and res.get("allowed") is False:
+            return {"ok": False, "allowed": False,
+                    "status": "blocked",
+                    "reason_code": _code(res) or "NOVELTY_BLOCK",
+                    "source": name, "saboot": saboot,
+                    "wajah": str(res.get("wajah")
+                                 or res.get("message") or name)}
+    for name, res in (("media", media), ("audio", audio)):
+        if isinstance(res, dict) and res.get("ok") is False:
+            st = str(res.get("status") or "blocked")
+            return {"ok": False, "allowed": False, "status": st,
+                    "reason_code": (
+                        "MEDIA_REVIEW" if "REVIEW" in st.upper()
+                        else _code(res) or "MEDIA_REPEAT"),
+                    "source": name, "saboot": saboot,
+                    "wajah": str(res.get("wajah") or name)}
+    return {"ok": True, "allowed": True, "status": "ok",
+            "reason_code": "DISTINCT", "source": "",
+            "saboot": saboot, "wajah": "sab novelty jaanch pass"}
+
+
+def owner_clear_quarantine(state, confirm=False):
+    """A32: quarantine bhara ho toh owner raasta — confirm=True
+    par hi saaf, ginati wapas (chup-chaap delete nahi)."""
+    if not isinstance(state, dict) or confirm is not True:
+        return {"ok": False, "cleared": 0,
+                "wajah": "owner confirm=True chahiye"}
+    quar = state.get("noveltyQuarantine")
+    n = len(quar) if isinstance(quar, list) else 0
+    state["noveltyQuarantine"] = []
+    state["noveltyQuarantineCleared"] = int(
+        state.get("noveltyQuarantineCleared") or 0) + n
+    return {"ok": True, "cleared": n}
 MAX_LEGACY_LEDGER = 2000
 
 _SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
@@ -302,6 +372,11 @@ def quarantine_corrupt_ledger(state, own_job_id="", channel=""):
         quar = []
     if not isinstance(quar, list) \
             or len(quar) + len(movable) > _QUARANTINE_CAP:
+        # A32: bhara haal wajah ke saath — owner_clear_quarantine
+        # raasta hai, chup park nahi.
+        state["noveltyQuarantineFullWajah"] = (
+            f"quarantine bhara hai ({len(quar) if isinstance(quar, list) else 'kharab'}"
+            f"/{_QUARANTINE_CAP}) — owner_clear_quarantine(confirm=True) chalao")
         return 0
     movable_ids = {id(e) for e, _err in movable}
     state["noveltyLedger"] = [e for e in led
@@ -1855,13 +1930,41 @@ def record(state, channel, job_id="", master_id="", derivative_of="", candidate_
     return r
 
 def reserve_candidate(state, channel, **kw):
-    """Stub: reservations are next bulk. Fails closed."""
-    return {"ok": False, "status": "blocked",
-            "wajah": "reservations not implemented in this bulk (next bulk)",
-            "verdict": "NOVELTY_CHECK_BLOCKED", "allowed": False,
-            "policy_version": POLICY_VERSION,
-            "fingerprint_version": FP_SCHEMA_VERSION}
+    """A29: stub band — asal lifecycle reserve (fail-closed wahi)."""
+    try:
+        try:
+            from novelty_lifecycle import reserve as _reserve
+        except ImportError:
+            from .novelty_lifecycle import reserve as _reserve
+        cand = candidate(channel=channel, **{
+            k: v for k, v in kw.items()
+            if k in ("script", "visual", "audio", "hook", "topic",
+                     "kind")})
+        return _reserve(
+            state, channel=channel,
+            job_id=str(kw.get("job_id") or ""),
+            candidate_fp=cand.get("_fp") or {},
+            now_iso=str(kw.get("now_iso") or ""),
+            ttl_seconds=int(kw.get("ttl_seconds") or 3600))
+    except Exception as e:
+        return {"ok": False, "status": "blocked",
+                "wajah": f"reserve fail: {type(e).__name__}: {e}"[:300],
+                "verdict": "NOVELTY_CHECK_BLOCKED", "allowed": False,
+                "policy_version": POLICY_VERSION,
+                "fingerprint_version": FP_SCHEMA_VERSION}
 
-def release_reservation(state, reservation_id):
-    return {"ok": False, "status": "blocked",
-            "wajah": "reservations not implemented in this bulk (next bulk)"}
+def release_reservation(state, reservation_id, reason="owner",
+                        now_iso=""):
+    try:
+        try:
+            from novelty_lifecycle import release as _release
+        except ImportError:
+            from .novelty_lifecycle import release as _release
+        import datetime as _dt
+        return _release(
+            state, reservation_id, reason,
+            now_iso or _dt.datetime.now(
+                _dt.timezone.utc).isoformat())
+    except Exception as e:
+        return {"ok": False, "status": "blocked",
+                "wajah": f"release fail: {type(e).__name__}: {e}"[:300]}

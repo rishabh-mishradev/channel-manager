@@ -1034,6 +1034,44 @@ def probe_audio(path, min_duration=5, max_duration=600):
     return out
 
 
+def probe_decision(summary, event="schedule"):
+    """A17: MP4 probe skip/pass ek niyam, nightly gate se mel.
+    "quota" shabd error mein hona skip nahi hai — asal
+    WAITING_FOR_FREE_QUOTA status / reason_code QUOTA_WAIT hi
+    skip hai, woh bhi done job na ho tab. Wapas (skip, wajah)."""
+    if not isinstance(summary, dict):
+        return False, "summary nahi — probe fail"
+    jobs = [j for j in summary.get("generation_jobs") or []
+            if isinstance(j, dict)]
+    done = [j for j in jobs if j.get("generation_status")
+            in ("done", "rendered")]
+    gate = summary.get("gate") or {}
+    if done and gate.get("mp4_required"):
+        return False, "done MP4 lazmi hai — probe chalega"
+    if done:
+        return True, "gate: MP4 lazmi nahi (photo-only)"
+    quota = [j for j in jobs
+             if "WAITING_FOR_FREE_QUOTA" in str(
+                 j.get("generation_status") or "")
+             or "WAITING_FOR_FREE_QUOTA" in str(
+                 j.get("song_wait_status") or "")
+             or j.get("reason_code") == "QUOTA_WAIT"]
+    if quota:
+        return True, "quota wait, done nahi — probe skip"
+    if gate.get("verdict") in ("waiting", "pass") and \
+            not gate.get("mp4_required"):
+        return True, "gate waiting/pass, MP4 lazmi nahi"
+    waiting = [j for j in jobs
+               if str(j.get("generation_status") or "")
+               .lower().startswith("waiting")
+               or j.get("song_wait_status")]
+    if waiting:
+        return True, "job waiting hai — probe skip"
+    if event != "workflow_dispatch":
+        return True, "schedule, done nahi — probe skip"
+    return False, "dispatch par saboot nahi — probe fail"
+
+
 if __name__ == "__main__":
     import glob
     paths = sys.argv[1:] or sorted(

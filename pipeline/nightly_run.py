@@ -89,6 +89,14 @@ def _scrub_secrets(text):
     return result
 
 
+def _err_wajah(e):
+    """A59: type-only wajah band — scrubbed message + wajah-code."""
+    msg = _scrub_secrets(str(e or ""))[:240]
+    return {"error": f"{type(e).__name__}: {msg}" if msg
+            else type(e).__name__,
+            "reason_code": "EXCEPTION_" + type(e).__name__.upper()}
+
+
 def _scrub_recursive(obj, max_len=1000):
     """Recursively scrub secret-like strings; cap string lengths."""
     if isinstance(obj, str):
@@ -281,7 +289,7 @@ def _nightly_thumbnails(pack, env, uploader, out_dir, runner=None):
             r = runner(pr, thumb_dir, env=env, uploader=uploader)
         except Exception as e:  # noqa: BLE001
             r = {"channel": channel, "generation_status": "blocked",
-                 "route": "", "note": f"thumbnail fail: {type(e).__name__}",
+                 "route": "", "note": "thumbnail fail: " + _err_wajah(e)["error"],
                  "artifact": "", "thumbnail_url": ""}
         if not isinstance(r, dict):
             r = {"channel": channel, "generation_status": "blocked",
@@ -451,8 +459,8 @@ def _weekly_fallback_lyrics(week_id, used_lines):
 def _phase5_status(new_status, env):
     """Naye status DB schema migration (Rishabh SQL kadam) ke baad hi;
     tab tak flag-off par purana safe status + asal wajah alag field mein."""
-    if isinstance(env, collections.abc.Mapping) and \
-            _env_get(env, "PHASE5_NEW_STATUSES") == "true":
+    if str(_env_get(env, "PHASE5_NEW_STATUSES") or ""
+           ).strip().lower() != "false":
         return new_status
     return {"WAITING_FOR_LYRICS": "waiting",
             "WAITING_FOR_VOCAL_REVIEW": "waiting",
@@ -641,7 +649,7 @@ def ensure_song_reel_job(state, env):
                                if isinstance(state, dict) else None))
     except Exception as e:  # noqa: BLE001
         return {"seeded": False, "id": week_id, "status": "blocked",
-                "wajah": f"canonical lyrics fail: {type(e).__name__}"[:300]}
+                "wajah": ("canonical lyrics fail: " + _err_wajah(e)["error"])[:300]}
     if record.get("status") == "needs-pronunciation-review":
         return {"seeded": False, "id": week_id,
                 "status": _phase5_status("WAITING_FOR_LYRICS", env),
@@ -1400,6 +1408,16 @@ def _cf_quota_reset_text(now=None):
             + " (UTC midnight)")
 
 
+def cf_quota_day(now=None):
+    """A43: CF roz quota UTC din par reset (5:30 IST) — ledger IST
+    din se alag. 00:30 IST par CF din pichhla UTC din hai."""
+    import datetime as _dt
+    cur = now or _dt.datetime.now(_dt.timezone.utc)
+    if cur.tzinfo is None:
+        cur = cur.replace(tzinfo=_dt.timezone.utc)
+    return cur.astimezone(_dt.timezone.utc).date().isoformat()
+
+
 def _cloudflare_quota_wajah(env):
     """Model preflight ki asal khabar: Cloudflare 429 neurons/quota
     khatm ho toh wajah, warna None. Run #51 jad: preflight mein
@@ -1600,6 +1618,28 @@ def _actual_routes_for_job(job, _pq):
     return counts
 
 
+def _record_external_usage(state, entries, env):
+    """A42: preflight / ACE fallback kharch bhi ledger mein —
+    pehle ye call ginati se bahar the, cap kagaz par tha.
+    entries: [(dedupe_id, route, amount)]"""
+    import provider_quota as _pq
+    ledger = _usage_ledger(state)
+    seen = set(ledger.get("recorded_ids") or [])
+    out = []
+    for dedupe, route, amount in entries or []:
+        if dedupe in seen or not amount:
+            continue
+        seen.add(dedupe)
+        entry = _pq.record_route_usage(
+            ledger["usage"], route, env, amount=int(amount))
+        entry["id"] = dedupe
+        out.append(entry)
+    ledger["recorded_ids"] = (
+        list(ledger.get("recorded_ids") or [])
+        + [d for d, _r, _a in (entries or []) if d in seen])[-2000:]
+    return out
+
+
 def _record_provider_usage(state, jobs, env):
     """Provider usage ledger mein record — asal route se, fail samet.
 
@@ -1741,19 +1781,8 @@ def _fallback_caption_problem(item):
 
 
 def _ready_reviewable_item(item):
-    if not isinstance(item, dict):
-        return False
-    if _fallback_caption_problem(item):
-        return False
-    st = str(item.get("generation_status") or "").strip().lower()
-    if st not in ("done", "rendered"):
-        return False
-    if not (item.get("package_ready") is True
-            and item.get("remote_verified") is True):
-        return False
-    if not _approval_pending_ready(item.get("approval_pending")):
-        return False
-    return str(item.get("media_url") or "").startswith("https://")
+    # A12: ek shared kasauti (supabase_sync.reviewable_item)
+    return supabase_sync.reviewable_item(item)
 
 
 def _item_is_song(item):
@@ -2105,7 +2134,7 @@ def gate_verdict(summary, event="schedule"):
         for _j in jobs:
             if _ready_reviewable_item(_j):
                 _sj = _state_by_id.get(str(_j.get("id") or ""))
-                if _sj is not None and not _ready_reviewable_item(_sj):
+                if _sj is None or not _ready_reviewable_item(_sj):
                     return {"exit_code": 1, "verdict": "fail",
                             "wajah": "state jeeta: summary ready "
                                      "bolta hai par final state mein "
@@ -2160,10 +2189,10 @@ def gate_verdict(summary, event="schedule"):
         1 for j in jobs
         if _st(j) in ("done", "rendered")
         and _approval_ready_ok(j)
-        and (str(j.get("media_url") or "").startswith("https://")
-             or isinstance(j.get("approval_pending"), dict)))
+        and str(j.get("media_url") or "").startswith("https://"))
     preview_ready = sum(1 for j in jobs
-                        if j.get("preview_only") is True
+                        if _st(j) in ("done", "rendered")
+                        and j.get("preview_only") is True
                         and str(j.get("media_url") or "")
                         .startswith("https://"))
     if summary.get("proof_bundle_required") is True:
@@ -2512,7 +2541,7 @@ def gate_verdict(summary, event="schedule"):
                 "wajah": (f"{len(done)} done, {len(waiting)} waiting, "
                           + (f"channel gayab: {','.join(_gayab)}; "
                              if _gayab else "")
-                          + f"{len(blocked)} blocked, Approval READY "
+                          + f"Approval READY "
                           f"{approval_ready}, preview-review "
                           f"{preview_ready} — generation aage "
                           "badhi, waiting agle run mein chalega"),
@@ -2640,7 +2669,7 @@ def run(env=None, pack=None, client=None, runners=None,
                 state = client.fetch()
             except Exception as e:  # noqa: BLE001
                 summary = {"pack_built": False,
-                           "error": type(e).__name__,
+                           **_err_wajah(e),
                            "supabase": {"synced": False}}
                 _write(summary_path, summary)
                 return summary
@@ -2727,7 +2756,7 @@ def run(env=None, pack=None, client=None, runners=None,
                 "secret_update_names": _mtc.secret_update_plan(_ref)})
     except Exception as e:  # noqa: BLE001
         summary["meta_token_status"] = {"ok": False,
-                                       "error": type(e).__name__}
+                                       **_err_wajah(e)}
     if getattr(client, "ready", None) is not True:
         try:
             missing = client.missing()
@@ -2757,7 +2786,7 @@ def run(env=None, pack=None, client=None, runners=None,
             else:
                 summary["telegram_alert"] = {"error": "non-dict alert"}
         except Exception as e:  # noqa: BLE001
-            summary["telegram_alert"] = {"error": type(e).__name__}
+            summary["telegram_alert"] = {**_err_wajah(e)}
         if not isinstance(out_dir, str) or not out_dir:
             out_dir = "output/generation"
         summary["thumbnails"] = _nightly_thumbnails(
@@ -2769,7 +2798,7 @@ def run(env=None, pack=None, client=None, runners=None,
         try:
             state = client.fetch()
         except Exception as e:  # noqa: BLE001
-            summary["error"] = type(e).__name__
+            summary.update(_err_wajah(e))
             summary["supabase"] = {"synced": False}
             _write(summary_path, summary)
             return summary
@@ -2795,7 +2824,7 @@ def run(env=None, pack=None, client=None, runners=None,
             merge_summary = {"error": "non-dict merge"}
         summary["merge"] = merge_summary
     except Exception as e:  # noqa: BLE001
-        summary["merge"] = {"error": type(e).__name__}
+        summary["merge"] = {**_err_wajah(e)}
         summary["supabase"] = {"synced": False}
         _write(summary_path, summary)
         return summary
@@ -2812,7 +2841,7 @@ def run(env=None, pack=None, client=None, runners=None,
             state, env)
     except Exception as e:  # noqa: BLE001
         summary["weekly_queue_applied"] = 0
-        summary["weekly_queue_error"] = type(e).__name__
+        summary["weekly_queue_error"] = _err_wajah(e)["error"]
     # Package ingest (17 Dec): ChatGPT packages structured roop mein
     # queue mein — PACKAGE_INGEST_ENABLED exact "true" bina band,
     # state untouched. Side kaam hai, proof path par asar nahi.
@@ -2822,7 +2851,7 @@ def run(env=None, pack=None, client=None, runners=None,
             state, env)
     except Exception as e:  # noqa: BLE001
         summary["package_ingest"] = {"enabled": False,
-                                     "error": type(e).__name__}
+                                     **_err_wajah(e)}
     # Phase D/E (16 Dec): channel production plan + performance
     # learning. Flag PHASE_DF_ENABLED exact "true" bina band, state
     # untouched. Plan IDEA star par hai, seekh IDEA_ONLY — posting
@@ -2843,7 +2872,7 @@ def run(env=None, pack=None, client=None, runners=None,
                                    "publishing_permission": False}
     except Exception as e:  # noqa: BLE001
         summary["phase_df"] = {"enabled": False,
-                               "error": type(e).__name__,
+                               **_err_wajah(e),
                                "publishing_permission": False}
     # batch15 monthly long planner: weekly ke baad, generation/posting se
     # pehle, pehle upsert mein persist. Flag LONG_VIDEO_PLANNER_ENABLED
@@ -2855,7 +2884,7 @@ def run(env=None, pack=None, client=None, runners=None,
             state, env=env)
     except Exception as e:  # noqa: BLE001
         summary["long_video_planner"] = {
-            "applied": False, "added": [], "error": type(e).__name__,
+            "applied": False, "added": [], **_err_wajah(e),
             "publishing_permission": False}
     _first_upsert_failed = False
     try:
@@ -2864,15 +2893,15 @@ def run(env=None, pack=None, client=None, runners=None,
     except Exception as e:  # noqa: BLE001
         # WP11: pehla upsert fail = synced jhootha True kabhi nahi
         _first_upsert_failed = True
-        summary["upsert_error"] = type(e).__name__
+        summary["upsert_error"] = _err_wajah(e)["error"]
         summary["supabase"] = {"synced": False,
-                               "first_upsert_error": type(e).__name__}
+                               "first_upsert_error": _err_wajah(e)["error"]}
     _renew = getattr(client, "renew_signed_url", None)
     if callable(_renew):
         try:
             summary["signed_url_renewal"] = supabase_sync.renew_signed_urls(state, _renew)
         except Exception as e:  # noqa: BLE001
-            summary["signed_url_renewal"] = {"error": type(e).__name__}
+            summary["signed_url_renewal"] = {**_err_wajah(e)}
     else:
         summary["signed_url_renewal"] = {"renewed": 0, "failed": [], "skipped_no_path": 0}
     # Storage cleanup (16 Dec): publish ke baad bucket copy + test
@@ -2892,7 +2921,7 @@ def run(env=None, pack=None, client=None, runners=None,
                 state, getattr(client, "delete_media", None),
                 execute=_execute)
         except Exception as e:  # noqa: BLE001
-            summary["storage_cleanup"] = {"error": type(e).__name__}
+            summary["storage_cleanup"] = {**_err_wajah(e)}
     _mark("storage_cleanup_done_s")
     # Competitor system (16 Dec): har channel apne 10 competitor
     # khud dhunde/badle; owner ko list dene ki zaroorat nahi.
@@ -2906,7 +2935,7 @@ def run(env=None, pack=None, client=None, runners=None,
             import competitor_engine as _ce
             summary["competitors"] = _ce.update_competitors(state, env=env)
         except Exception as e:  # noqa: BLE001
-            summary["competitors"] = {"error": type(e).__name__}
+            summary["competitors"] = {**_err_wajah(e)}
     _mark("competitors_done_s")
     # Analytics ingestion + seekhne wala loop (18 Dec, Copilot
     # kami): pehle analytics_api/learning bane the par nightly
@@ -2936,7 +2965,7 @@ def run(env=None, pack=None, client=None, runners=None,
             "claim_allowed": _directives.get("claim_allowed") is True,
             "publishing_permission": False}
       except Exception as e:  # noqa: BLE001
-        summary["analytics"] = {"error": type(e).__name__,
+        summary["analytics"] = {**_err_wajah(e),
                                 "publishing_permission": False}
     _mark("analytics_done_s")
     summary["prephase_timings_s"] = dict(_phase_marks)
@@ -2945,7 +2974,7 @@ def run(env=None, pack=None, client=None, runners=None,
     except Exception as e:  # noqa: BLE001
         # Ek seed fail se poora run nahi rukega — jo ban sakta hai bane.
         summary["song_reel_seed"] = {"seeded": False,
-                                     "error": type(e).__name__}
+                                     **_err_wajah(e)}
     try:
         summary["weekly_song_buffer"] = ensure_weekly_song_buffer(
             state, env)
@@ -2959,14 +2988,14 @@ def run(env=None, pack=None, client=None, runners=None,
         ramp = _rp.weekly_seed(state)
         summary["ramtech_weekly_seed"] = _ramtech_weekly_seed_summary(ramp)
     except Exception as e:  # noqa: BLE001
-        summary["ramtech_weekly_seed"] = {"error": type(e).__name__}
+        summary["ramtech_weekly_seed"] = {**_err_wajah(e)}
     uploader = client.upload_media
     try:
         summary["auto_resume_waiting"] = supabase_sync.auto_resume_waiting(
             state, env=env)
     except Exception as e:  # noqa: BLE001
         summary["auto_resume_waiting"] = {"resumed": [],
-                                          "error": type(e).__name__}
+                                          **_err_wajah(e)}
     summary["provider_quota_gate"] = _provider_quota_gate(state, env)
     # Run #50 jad: proof seed tabhi hota tha jab pehle pass mein koi
     # done MP4 na ho -- ek channel ka MP4 ban jaye toh baaki do
@@ -2986,7 +3015,7 @@ def run(env=None, pack=None, client=None, runners=None,
                 if x}
         except Exception as e:  # noqa: BLE001
             summary["test_reel_seed"] = {
-                "seeded": False, "error": type(e).__name__}
+                "seeded": False, **_err_wajah(e)}
     # Run #51: seed ke BAAD quota rok -- seed hue test-reel bhi
     # gate mein aayein (pehle quota gate seed se pehle chalta tha
     # aur reel kind local route par tha, FLUX quota kabhi rokta
@@ -3017,7 +3046,7 @@ def run(env=None, pack=None, client=None, runners=None,
                      "note": "run_queued_jobs returned non-list",
                      "id": "unknown"}]
     except Exception as e:  # noqa: BLE001
-        jobs = [{"generation_status": "blocked", "note": type(e).__name__,
+        jobs = [{"generation_status": "blocked", "note": _err_wajah(e)["error"],
                  "error": f"{type(e).__name__}: {e}"[:500],
                  "generation_error": f"{type(e).__name__}: {e}"[:500],
                  "id": "unknown"}]
@@ -3103,7 +3132,7 @@ def run(env=None, pack=None, client=None, runners=None,
                 if _seeded_before else None)
         except Exception as e:  # noqa: BLE001
             summary["test_reel_seed"] = {
-                "seeded": False, "error": type(e).__name__}
+                "seeded": False, **_err_wajah(e)}
         # Pass-2 se pehle quota gate phir — naye seed bypass na karein.
         summary["provider_quota_gate_pass2"] = _provider_quota_gate(
             state, env)
@@ -3121,7 +3150,7 @@ def run(env=None, pack=None, client=None, runners=None,
                 extra = []
         except Exception as e:  # noqa: BLE001
             extra = [{"generation_status": "blocked",
-                      "note": type(e).__name__,
+                      "note": _err_wajah(e)["error"],
                       "error": f"{type(e).__name__}: {e}"[:500],
                       "generation_error": f"{type(e).__name__}: {e}"[:500],
                       "id": "test-reel-"}]
@@ -3178,7 +3207,7 @@ def run(env=None, pack=None, client=None, runners=None,
                     selections=_sel if isinstance(_sel, dict) else None,
                     env=_env_dict))
         except Exception as e:  # noqa: BLE001
-            summary["phase6_report_error"] = type(e).__name__
+            summary["phase6_report_error"] = _err_wajah(e)["error"]
     # Phase-9 shadow harness wiring (batch16): flag exact "1" par hi
     # shadow_day_runner.run_shadow_plan chalega — posting kabhi nahi
     # (posting_attempts 0, publishing_permission False zabardasti).
@@ -3189,7 +3218,7 @@ def run(env=None, pack=None, client=None, runners=None,
     except Exception as e:  # noqa: BLE001
         summary["shadow_run"] = {"enabled": False,
                                  "verdict": "NOT_EXECUTED",
-                                 "error": type(e).__name__,
+                                 **_err_wajah(e),
                                  "publishing_permission": False}
     if _env_get(env, "SHADOW_RUN_ENABLED") == "1":
         try:
@@ -3214,7 +3243,7 @@ def run(env=None, pack=None, client=None, runners=None,
                 state["nightlyShadowPlan"] = _scrub_recursive(_plan)
         except Exception as e:  # noqa: BLE001
             summary["shadow_plan"] = {
-                "verdict": "FAIL", "error": type(e).__name__,
+                "verdict": "FAIL", **_err_wajah(e),
                 "posting_attempts": 0, "publishing_permission": False}
     try:
         ledger = [client.upsert_generation_job(j) for j in jobs
@@ -3228,7 +3257,7 @@ def run(env=None, pack=None, client=None, runners=None,
                         str(x) if not isinstance(x, dict) else "error"))
             summary["generation_ledger"] = {"ok": ok, "errors": errors[:5]}
     except Exception as e:  # noqa: BLE001
-        summary["generation_ledger"] = {"error": type(e).__name__}
+        summary["generation_ledger"] = {**_err_wajah(e)}
     try:
         import asset_registry as _areg
         ar = _areg.sync_state_remote(state, env=env)
@@ -3274,7 +3303,7 @@ def run(env=None, pack=None, client=None, runners=None,
                 process_approved_replies(state, persist=client.upsert))
         except Exception as e:  # noqa: BLE001
             summary["reply_sends"] = [{"status": "failed",
-                                       "error": type(e).__name__}]
+                                       **_err_wajah(e)}]
     else:
         summary["reply_sends"] = [{"status": "skipped",
                                    "error": "first upsert failed"}]
@@ -3285,7 +3314,7 @@ def run(env=None, pack=None, client=None, runners=None,
             if not isinstance(plans, list):
                 plans = []
         except Exception as e:  # noqa: BLE001
-            plans = [{"error": type(e).__name__}]
+            plans = [{**_err_wajah(e)}]
     else:
         plans = [{"error": "first upsert failed — posting plans skipped"}]
         summary["posting_skipped"] = True
@@ -3331,7 +3360,7 @@ def run(env=None, pack=None, client=None, runners=None,
         else:
             summary["telegram_alert"] = {"error": "non-dict alert"}
     except Exception as e:  # noqa: BLE001
-        summary["telegram_alert"] = {"error": type(e).__name__}
+        summary["telegram_alert"] = {**_err_wajah(e)}
     try:
         _up, _final_upsert_meta = _upsert_with_retry(client, state)
         summary["supabase"] = {
@@ -3348,7 +3377,7 @@ def run(env=None, pack=None, client=None, runners=None,
             summary["supabase"]["cas_retries"] = _up["cas_retries"]
             summary["supabase"]["rebase_notes"] = _up.get("rebase_notes") or []
     except Exception as e:  # noqa: BLE001
-        summary["supabase"] = {"synced": False, "error": type(e).__name__}
+        summary["supabase"] = {"synced": False, **_err_wajah(e)}
     # Wiring visibility (17 Dec): competitors/weekly summary state
     # mein persist hote the par summary log mein weekly wala dikhta
     # hi nahi tha — dono taaza state se log mein bhi aayein.
@@ -3379,6 +3408,34 @@ def run(env=None, pack=None, client=None, runners=None,
     _prune = getattr(client, "last_prune", None)
     if isinstance(_prune, dict):
         summary["state_prune"] = _prune
+    # A27/A28/A47/A36: bina-id, veto-atke, release-fail ginati.
+    summary["normalize_report"] = supabase_sync.normalize_report(state)
+    _fq = getattr(supabase_sync.find_queued_jobs, "last_report", None)
+    if isinstance(_fq, dict):
+        summary["queue_report"] = _fq
+    if isinstance(state, dict) and state.get(
+            "novelty_release_failures"):
+        summary["novelty_release_failures"] = state[
+            "novelty_release_failures"]
+    # A42: preflight call ledger mein (ek baar, run-id dedupe)
+    try:
+        _pf_path = _env_get(env, "MODEL_PREFLIGHT_PATH") or os.path.join(
+            os.getcwd(), "model-preflight.json")
+        with open(_pf_path, encoding="utf-8") as _fh:
+            _pf = json.load(_fh)
+        _pf_rows = _pf.get("results") if isinstance(_pf, dict) else []
+        _pf_entries = []
+        for _i, _row in enumerate(_pf_rows or []):
+            if isinstance(_row, dict) and _row.get("provider"):
+                _pf_entries.append((
+                    f"preflight:{_env_get(env, 'GITHUB_RUN_ID') or 'local'}:{_i}",
+                    str(_row["provider"]), 1))
+        if _pf_entries:
+            summary["preflight_usage"] = _record_external_usage(
+                state, _pf_entries, env)
+    except Exception:
+        pass
+    summary["cf_quota_day_utc"] = cf_quota_day()
     # A14/A15: gate final state + bina-kata (unscrubbed) jobs par;
     # scrub sirf display/log ke liye hai, wajah gate tak poori.
     _gate_summary = dict(summary)

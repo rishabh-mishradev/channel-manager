@@ -133,7 +133,11 @@ class SupabaseConflictError(RuntimeError):
     waise hi chalein; andha overwrite kabhi nahi hota."""
 
 
-_MAX_RESPONSE_BYTES = 5 * 1024 * 1024   # 5 MiB cap
+_MAX_RESPONSE_BYTES = 5 * 1024 * 1024   # 5 MiB cap (likhai budget)
+# A5: padhne ka cap bada — state 5MiB paar ho toh fetch hi fail
+# hokar prune tak pahunch kabhi nahi hoti thi (deadlock).
+# 16MiB tak padho, fetch par prune, likhai 4MiB budget par.
+_MAX_FETCH_BYTES = 16 * 1024 * 1024
 _CAS_MAX_RETRIES = 3
 _MAX_FILE_BYTES = 500 * 1024 * 1024      # 500 MiB upload cap
 
@@ -403,15 +407,19 @@ def _merge_usage(base, local, fresh):
         except (TypeError, ValueError, OverflowError):
             return 0
 
+    def _calls_of(v):
+        if isinstance(v, dict):
+            return _int_calls(v.get("calls"))
+        return _int_calls(v)
     for name, info in local.items():
-        if not isinstance(info, dict):
+        if isinstance(info, bool) or not isinstance(info, (dict, int)):
             continue
-        base_info = base.get(name) if isinstance(base.get(name), dict) else {}
-        delta = _int_calls(info.get("calls")) \
-            - _int_calls(base_info.get("calls"))
+        delta = _calls_of(info) - _calls_of(base.get(name))
         cur = result.get(name) if isinstance(result.get(name), dict) else {}
-        calls = max(0, _int_calls(cur.get("calls")) + delta)
-        last = _usage_last(cur.get("last"), info.get("last"))
+        calls = max(0, _calls_of(result.get(name)) + delta)
+        last = _usage_last(cur.get("last"),
+                           info.get("last") if isinstance(info, dict)
+                           else None)
         result[name] = {**cur, "calls": calls, "last": last}
     return result
 
@@ -906,7 +914,7 @@ class _SameHostRedirectHandler(_SafeRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _limited_read(response, max_bytes=_MAX_RESPONSE_BYTES):
+def _limited_read(response, max_bytes=_MAX_FETCH_BYTES):
     chunks = []
     total = 0
     while True:
@@ -1106,7 +1114,15 @@ class SupabaseState:
         ko 'verified' maan kar purana state aage na badhe (Run #79).
         """
         self._resolve_row(force=fresh is True)
-        return copy.deepcopy(self._fetched_data)
+        data = copy.deepcopy(self._fetched_data)
+        # A5 recovery: bada state fetch par hi prune (protected safe)
+        try:
+            if _serialized_size(data) > _STATE_PRUNE_BUDGET_BYTES:
+                self.last_prune = prune_state(data)
+                self._fetched_data = copy.deepcopy(data)
+        except Exception:
+            pass
+        return data
 
     def _parse_rows(self, text):
         if not (text or "").strip():
@@ -2020,6 +2036,23 @@ def _job_id(v):
     return v if isinstance(v, str) and v else ""
 
 
+def normalize_report(state):
+    """A27: bina-id / non-dict ginati summary ke liye."""
+    out = {"bina_id": 0, "non_dict": 0}
+    if not isinstance(state, dict):
+        return out
+    for container in ("generation_jobs", "generationQueue", "posts"):
+        items = state.get(container)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                out["non_dict"] += 1
+            elif not _job_id(item.get("id")):
+                out["bina_id"] += 1
+    return out
+
+
 def normalize_generation_jobs(state):
     """Canonical naam generation_jobs (app ka db.generation_jobs wahi).
     Purana generationQueue usi mein mil jata hai, id dedupe ke saath,
@@ -2272,10 +2305,22 @@ def auto_resume_waiting(state, env=None, now=None, min_wait_hours=12):
         for job in state.get(container) or []:
             if not isinstance(job, dict):
                 continue
-            if str(job.get("generation_status") or "").upper() not in (
+            _gst = str(job.get("generation_status") or "").upper()
+            # A46: plain "waiting" park ka unpark — asal wajah
+            # song_wait_status mein hai, wahi status maano.
+            if _gst == "WAITING" and job.get("song_wait_status"):
+                _gst = str(job["song_wait_status"]).upper()
+                job["generation_status"] = _gst
+            if _gst == "WAITING_FOR_LYRICS":
+                if str(job.get("lyrics") or "").strip() or \
+                        job.get("lines"):
+                    job["generation_status"] = "queued"
+                    job["generation_lifecycle"] = "queued"
+                    job.pop("song_wait_status", None)
+                    resumed.append(_job_id(job.get("id")))
+                continue
+            if _gst not in (
                     "WAITING_FOR_FREE_GPU", "WAITING_FOR_FREE_QUOTA",
-                    # A30: media-review park permanent nahi — seema
-                    # (resume_count<3) ke saath dobara prayas ka raasta.
                     "WAITING_FOR_MEDIA_REVIEW"):
                 continue
             if _safe_counter(job.get("resume_count")) >= 3:
@@ -2613,6 +2658,18 @@ def find_queued_jobs(state):
             continue
         seen_ids.add(pid)
         out.append({"container": "posts", "item": post})
+    # A28/A47: bina-id + veto-atke ginati summary tak (chup nahi).
+    find_queued_jobs.last_report = {
+        **normalize_report(state),
+        "fix_resume_vetoed": sum(
+            1 for coll in ("generation_jobs", "posts")
+            for it in (state.get(coll) or [])
+            if isinstance(it, dict)
+            and str(it.get("generation_status") or "") in (
+                "blocked", "WAITING_FOR_VOCAL_REVIEW",
+                "WAITING_FOR_LYRIC_ALIGNMENT", "QA_FAILED")
+            and _fix_resume_vetoed(
+                it, str(it.get("generation_error") or "").lower()))}
     return out
 
 
@@ -2742,16 +2799,15 @@ def prune_state(state, max_bytes=_STATE_PRUNE_BUDGET_BYTES, now=None):
         return info
     before = _serialized_size(state)
     info["before"] = before
-    if before < 0 or before <= int(max_bytes):
+    if before < 0:
         info["after"] = before
         return info
-    info["pruned"] = True
 
     # 1) History blobs: sabse purane pehle. A6: har badhne wali
     # key cap ke andar, katauti chup-chaap nahi — trimmed ginati
     # info/summary mein jayegi (novelty yaad kata toh dikhega).
     for _key, _cap in (("mediaFingerprints", 800),
-                       ("photoPostSeenHashes", 500),
+                       ("photoPostSeenHashes", 1000),
                        ("noveltyEvents", 1000),
                        ("noveltyReservations", 500),
                        ("reservations", 500),
@@ -2761,12 +2817,21 @@ def prune_state(state, max_bytes=_STATE_PRUNE_BUDGET_BYTES, now=None):
                        ("aiQueue", 500),
                        ("assetRegistry", 1000),
                        ("sceneDiversityLedger", 500),
-                       ("usedSeedTopics", 1000),
-                       ("effectCooldownLedger", 1000)):
+                       ("usedSeedTopics", 6000),  # A57
+                       ("effectCooldownLedger", 1000),
+                       ("noveltyLedger", 1000),
+                       ("noveltyQuarantine", 200),
+                       ("postingLedger", 2000)):
         _val = state.get(_key)
         if isinstance(_val, list) and len(_val) > _cap:
             info["trimmed"][_key] = len(_val) - _cap
             state[_key] = _val[-_cap:]
+    if info["trimmed"]:
+        info["pruned"] = True
+    if before <= int(max_bytes):
+        info["after"] = _serialized_size(state)
+        return info
+    info["pruned"] = True
     # 2) Finished rows: purane pehle, protected kabhi nahi.
     protected = set()
     for coll in ("posts", "generation_jobs"):
@@ -2830,13 +2895,19 @@ def prune_state(state, max_bytes=_STATE_PRUNE_BUDGET_BYTES, now=None):
     return info
 
 
-def _approval_ready_package(item):
-    """Reviewable Approval package ki sakht pehchan (nightly gate
-    wali kasauti): package_ready + remote_verified + https media +
-    approval_pending True ya dict pending/probe/remote/package
-    teeno True. Aisi reel safai kabhi nahi chhuyegi (Rishabh
-    aadesh 22 Dec 21:54: approval_ready wali reel gayab na ho)."""
+def reviewable_item(item, require_done=True):
+    """A12: EK reviewable kasauti — gate, carry, cleanup teeno yahi.
+    package_ready + remote_verified + https media + approval (bool
+    True ya dict pending/probe/remote/package) + fallback caption.
+    require_done=False sirf cleanup protection ke liye."""
     if not isinstance(item, dict):
+        return False
+    if require_done and str(
+            item.get("generation_status") or "").strip().lower() \
+            not in ("done", "rendered"):
+        return False
+    if str(item.get("render_fallback") or "").strip() and \
+            item.get("render_fallback_captions_ok") is not True:
         return False
     _ap = item.get("approval_pending")
     _ap_ok = _ap is True or (
@@ -2845,13 +2916,16 @@ def _approval_ready_package(item):
         and _ap.get("probe_ok") is True
         and _ap.get("remote_verified") is True
         and _ap.get("package_ready") is True)
-    _media = str(item.get("media_url")
-                 or item.get("video_url") or "")
+    _media = str(item.get("media_url") or item.get("video_url")
+                 or item.get("audio_url") or "")
     return (item.get("package_ready") is True
             and item.get("remote_verified") is True
             and _ap_ok
             and _media.startswith("https://"))
 
+
+def _approval_ready_package(item):
+    return reviewable_item(item, require_done=False)
 
 def cleanup_stale_approval(state):
     """Purane khamosh/placeholder Approval card requeue karo.
@@ -2964,10 +3038,11 @@ def _package_proof(result, kind, photo_route_ok=True):
     _bytes_ok = (isinstance(result.get("media_bytes"), int)
                  and not isinstance(result.get("media_bytes"), bool)
                  and result["media_bytes"] > 0)
-    _probe_ok = True
-    if kind not in ("photo_post", "photo-post", "thumbnail", "image"):
-        _probe_ok = (isinstance(_ap, dict)
-                     and _ap.get("probe_ok") is True)
+    # A2: probe har kind par. A3: bool approval trusted roop hai —
+    # gate/carry maante hain, package kasauti bhi maane warna bool
+    # wala done carry kabhi nahi hoga.
+    _probe_ok = _ap is True or (
+        isinstance(_ap, dict) and _ap.get("probe_ok") is True)
     _approval_ok = _ap is True or (
         isinstance(_ap, dict) and _ap.get("status") == "pending")
     _so = result.get("song_outputs")
@@ -3373,6 +3448,12 @@ def apply_job_result(state, job_id, result, now=None):
                     item["photo_caption_lines"] = list(_photo_caption_lines)
             item["generation_error"] = _safe_json_string(
                 result.get("generation_error") or "", 2000)
+            # A8: structured wajah-code persist
+            _rc = result.get("reason_code")
+            if isinstance(_rc, str) and _rc.strip():
+                item["reason_code"] = _safe_json_string(_rc, 80)
+            elif status == "done":
+                item.pop("reason_code", None)
             if "thumbnail_error" in result:
                 item["thumbnail_error"] = _safe_json_string(
                     result.get("thumbnail_error") or "", 500)

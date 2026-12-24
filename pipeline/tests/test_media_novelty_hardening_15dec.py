@@ -105,7 +105,7 @@ class TestMediaNoveltyHardening(unittest.TestCase):
         # Upright fingerprint
         fp_upright = mn.fingerprint_image_pil(upright)
         # They should be very close (distance <= 10)
-        d = mn._dist(fp_rotated["hashes"], fp_upright["hashes"])
+        d = mn._dist_variant(fp_rotated["hashes"], fp_upright["hashes"])
         self.assertLessEqual(d, mn.IMAGE_DUP_DIST, f"EXIF rotated should match upright, dist={d}")
 
     def test_exif_transpose_fail_closed(self):
@@ -204,7 +204,7 @@ class TestMediaNoveltyHardening(unittest.TestCase):
 
         # distance 12 -> review (pehle cross-kind par ye ok nikal jata tha)
         fp12 = vid_fp(12, "b")
-        self.assertEqual(mn._dist(fp_img["hashes"], fp12["hashes"]), 12)
+        self.assertEqual(mn._dist_variant(fp_img["hashes"], fp12["hashes"]), 12)
         r = mn.check_media(st, fp12, "job2", "editing", "per_line")
         self.assertFalse(r.get("ok"), r)
         self.assertEqual(r.get("status"), "WAITING_FOR_MEDIA_REVIEW", r)

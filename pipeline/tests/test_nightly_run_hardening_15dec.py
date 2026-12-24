@@ -377,7 +377,7 @@ class TestEnsureSongReelJob(unittest.TestCase):
                "ACE_LYRICS": ""}
         result = nightly_run.ensure_song_reel_job(state, env)
         self.assertEqual(result["song_wait_status"], "WAITING_FOR_LYRICS")
-        self.assertEqual(result["status"], "waiting")
+        self.assertEqual(result["status"], "WAITING_FOR_LYRICS")  # A46
 
 
 class TestWeeklySongBuffer(unittest.TestCase):

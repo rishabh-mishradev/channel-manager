@@ -334,8 +334,11 @@ def record_usage(ledger: Dict[str, int], route: str, amount: int = 1) -> None:
     for key in keys_to_update:
         if key in ledger:
             value = ledger[key]
+            if isinstance(value, dict):  # rebase {calls:n} roop
+                value = value.get("calls")
             if not isinstance(value, int) or isinstance(value, bool) or value < 0:
                 raise ValueError(f"ledger value for '{key}' must be a non-negative integer")
+            ledger[key] = value
 
     for key in keys_to_update:
         current = ledger.get(key, 0)
@@ -483,6 +486,12 @@ def quota_gate(kind: Any, env: Any) -> Dict[str, Any]:
 # value = default cap (fail-open kabhi nahi).
 # ---------------------------------------------------------------------------
 
+# A43 cap source likha: ye provider ka daava nahi, apna suraksha
+# cap hai (env QUOTA_CAP_<ROUTE> se badle). CF asal pool 10,000
+# neurons/UTC-din; flux cap 25 photo usi ke andar ka hisaab hai.
+CF_NEURONS_PER_DAY = 10000
+CF_NEURON_RUN_BUDGET_TOTAL = 2400  # A42: main 1200 + ACE 1200 kul
+CAP_SOURCE = "self-imposed free-budget cap (env QUOTA_CAP_<ROUTE>)"
 DAILY_CAPS: Dict[str, int] = {
     "kaggle": 4, "hf_zerogpu": 4,
     "cloudflare_flux": 25, "agnes": 120,
@@ -540,6 +549,10 @@ def _ledger_used(ledger: Any, route: str) -> Optional[int]:
     if not isinstance(ledger, dict) or _ledger_has_variant_keys(ledger):
         return None
     value = ledger.get(route, 0)
+    # A40/A43: rebase {calls:n} format bhi wahi ginati hai —
+    # pehle gate use corrupt maan kar sab park kar deta tha.
+    if isinstance(value, dict):
+        value = value.get("calls")
     if not isinstance(value, int) or isinstance(value, bool) or value < 0:
         return None
     return value
@@ -841,7 +854,7 @@ def daily_ledger(raw: Any, today: Any) -> Dict[str, Any]:
                     _info.get("calls"), int)
                 and not isinstance(_info.get("calls"), bool)
                 and _info["calls"] >= 0):
-            _clean_usage[_route] = _info
+            _clean_usage[_route] = _info  # roop barkarar (int/dict)
         else:
             _quarantined.append(str(_route))
     _out = {"date": today_s, "usage": _clean_usage,

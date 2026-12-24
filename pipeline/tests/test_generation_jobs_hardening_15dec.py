@@ -64,7 +64,7 @@ class TestExtraOverride(unittest.TestCase):
             "generation_status": "done", "media_url": "http://evil",
             "song_wait_status": "done", "file": "/tmp/x.mp3",
             "artifact": "x.mp3", "route": "kaggle"})
-        self.assertEqual(out["generation_status"], "blocked")
+        self.assertEqual(out["generation_status"], "QA_FAILED")  # A46
         self.assertEqual(out["song_wait_status"], "QA_FAILED")
         self.assertEqual(out["media_url"], "")
         self.assertEqual(out["file"], "/tmp/x.mp3")   # asal QA raasta
@@ -72,7 +72,7 @@ class TestExtraOverride(unittest.TestCase):
 
     def test_song_wait_non_dict_extra(self):
         out = gj._song_wait("WAITING_FOR_LYRICS", "w", {}, "garbage")
-        self.assertEqual(out["generation_status"], "waiting")
+        self.assertEqual(out["generation_status"], "WAITING_FOR_LYRICS")  # A46
 
     def test_done_protected(self):
         with tempfile.NamedTemporaryFile("w", delete=False) as f:
@@ -178,7 +178,7 @@ class TestLedgerTagsPrivacy(unittest.TestCase):
 
     def test_phase5_aur_privacy_barkarar(self):
         self.assertEqual(gj._phase5_status(123, {}), 123)
-        self.assertEqual(gj._phase5_status("QA_FAILED", None), "blocked")
+        self.assertEqual(gj._phase5_status("QA_FAILED", None), "QA_FAILED")  # A46
         self.assertEqual(gj._resolve_yt_privacy(
             {"status": "APPROVED"}, True, True), "public")
         self.assertEqual(gj._resolve_yt_privacy(

@@ -189,7 +189,7 @@ class TestNoStateMutationOnBlocked(unittest.TestCase):
         state = {}
         fp = _make_fp(n_tokens=5)  # too short -> waiting
         result = an.check_and_register(state, fp, "job1", "snap", "song_long")
-        self.assertEqual(result["status"], "waiting")
+        self.assertEqual(result["status"], "WAITING_FOR_MEDIA_REVIEW")  # A46
         self.assertNotIn("mediaFingerprints", state)
 
     def test_duplicate_blocked_does_not_mutate_existing(self):
@@ -294,7 +294,7 @@ class TestIdempotencyAndCap(unittest.TestCase):
         fp2 = _make_distinct_fp(n_tokens=200, seed=999)
         r5 = an.check_and_register(state, fp2, "job1", "snap", "song_long")
         self.assertFalse(r5["ok"])
-        self.assertEqual(r5["status"], "waiting")
+        self.assertEqual(r5["status"], "WAITING_FOR_MEDIA_REVIEW")  # A46
         self.assertIn("cap", r5["wajah"])
         self.assertEqual(len(state["mediaFingerprints"]),
                          an.MAX_AUDIO_ENTRIES_PER_JOB_ROLE)
@@ -328,7 +328,7 @@ class TestIdempotencyAndCap(unittest.TestCase):
             r = an.check_and_register(state, fp_new, "newjob", "snap",
                                        "song_long")
             self.assertFalse(r["ok"])
-            self.assertEqual(r["status"], "waiting")
+            self.assertEqual(r["status"], "WAITING_FOR_MEDIA_REVIEW")  # A46
             self.assertIn("cap", r["wajah"])
             self.assertEqual(len(state["mediaFingerprints"]), small_cap)
 
@@ -532,7 +532,7 @@ class TestRegressionExistingBehaviour(unittest.TestCase):
         state = _make_state([entry])
         result = an.check_and_register(state, fp_a, "job1", "snap", "song_long")
         self.assertFalse(result["ok"])
-        self.assertEqual(result["status"], "waiting")
+        self.assertEqual(result["status"], "WAITING_FOR_MEDIA_REVIEW")  # A46
         self.assertIn("borderline", result["wajah"])
 
     def test_silence_short_waiting(self):
@@ -540,7 +540,7 @@ class TestRegressionExistingBehaviour(unittest.TestCase):
         state = _make_state()
         result = an.check_and_register(state, fp, "job1", "snap", "song_long")
         self.assertFalse(result["ok"])
-        self.assertEqual(result["status"], "waiting")
+        self.assertEqual(result["status"], "WAITING_FOR_MEDIA_REVIEW")  # A46
 
     def test_same_job_teaser_allowed(self):
         fp_long = _make_fp(n_tokens=200)

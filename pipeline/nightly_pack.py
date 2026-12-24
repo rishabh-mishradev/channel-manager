@@ -476,7 +476,11 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
 
     # --- validate today ---
     if today is None:
-        today = datetime.date.today().isoformat()
+        # A57: IST tareekh — runner UTC par 00:30 IST pichhla din
+        # maanta tha, weekly IST se takraav hota tha.
+        today = datetime.datetime.now(
+            datetime.timezone(datetime.timedelta(
+                hours=5, minutes=30))).date().isoformat()
     elif isinstance(today, datetime.date) and not isinstance(today, datetime.datetime):
         today = today.isoformat()
     elif isinstance(today, str):
@@ -490,7 +494,9 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
         raise ValueError(_GENERIC_ERR)
 
     today_date = datetime.date.fromisoformat(today)
-    if today_date > datetime.date.today():
+    if today_date > datetime.datetime.now(
+            datetime.timezone(datetime.timedelta(
+                hours=5, minutes=30))).date():
         raise ValueError(_GENERIC_ERR)
     if today_date < datetime.date(2000, 1, 1):
         raise ValueError(_GENERIC_ERR)

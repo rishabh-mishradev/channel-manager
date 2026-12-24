@@ -445,7 +445,15 @@ def near_duplicate_check(candidate_bag, state, channel, exclude_job_ids=(),
             return dict(_BLOCK_VERDICT)
         if "_fp" not in e and not any(k.endswith("_sig") for k in e):
             return dict(_BLOCK_VERDICT)
-    last60 = entries[-60:] if len(entries) > 60 else entries
+    # A34: ek window paribhasha (registry)
+    try:
+        try:
+            from novelty_registry import window_entries as _we
+        except ImportError:
+            from .novelty_registry import window_entries as _we
+        last60 = _we(ledger, channel)
+    except Exception:
+        last60 = entries[-60:] if len(entries) > 60 else entries
 
     cand_fp = candidate_bag.get("_fp", {})
     def _hashes(dim):
@@ -499,25 +507,10 @@ def near_duplicate_check(candidate_bag, state, channel, exclude_job_ids=(),
         # skip nahi (fail-closed, rok barkarar).
         try:
             try:
-                from novelty_registry import \
-                    _legacy_entry_stale as _stale_entry, \
-                    _nonready_song_for_other_job as _nonready_song, \
-                    _old_week_entry_stale as _old_week_stale, \
-                    _old_week_entry_stale as _old_week_stale
+                from novelty_registry import stale_entry_skip as _ses
             except ImportError:
-                from .novelty_registry import \
-                    _legacy_entry_stale as _stale_entry, \
-                    _nonready_song_for_other_job as _nonready_song, \
-                    _old_week_entry_stale as _old_week_stale, \
-                    _old_week_entry_stale as _old_week_stale
-            if _stale_entry(state, e):
-                continue
-            if _nonready_song(state, e, candidate_job_id):
-                continue
-            # Run #71: old-week stale/orphan script entry near-
-            # duplicate par bhi skip (gate jaisi hi kasauti).
-            if candidate_job_id and _old_week_stale(
-                    state, e, candidate_job_id):
+                from .novelty_registry import stale_entry_skip as _ses
+            if _ses(state, e, candidate_job_id):
                 continue
         except Exception:
             pass
@@ -625,6 +618,7 @@ def near_duplicate_check(candidate_bag, state, channel, exclude_job_ids=(),
 
     return {
         "verdict": verdict,
+        "reason_code": verdict,  # A39 ek wajah-code
         "allowed": allowed,
         "similarity": best_sim,
         "dimension_scores": dim_scores,
@@ -1136,6 +1130,17 @@ def commit_after_generation(state, reservation_id, lease_version, asset_sha,
     if not isinstance(state, dict):
         return {"ok": False, "status": "blocked", "phase": "commit",
                 "reason": "malformed state"}
+    # A36: TTL expiry par commit blocked, wajah saaf (6h lease)
+    for _r in state.get("noveltyReservations") or []:
+        if isinstance(_r, dict) and _r.get(
+                "reservation_id") == reservation_id and not _not_expired(
+                _r.get("expires_at"), now_iso):
+            return {"ok": False, "status": "blocked",
+                    "phase": "commit",
+                    "reason_code": "RESERVATION_EXPIRED",
+                    "reason": "reservation TTL khatm ("
+                    + str(_r.get("expires_at")) + ") — dobara "
+                    "reserve karo, purana commit band"}
     # 1) lifecycle commit
     try:
         commit_res = _get_lifecycle_commit()(state, reservation_id, lease_version,
@@ -1175,8 +1180,10 @@ def commit_after_generation(state, reservation_id, lease_version, asset_sha,
 def release_on_failure(state, reservation_id, reason, now_iso):
     try:
         return _get_lifecycle_release()(state, reservation_id, reason, now_iso)
-    except Exception:
-        return {"ok": False, "status": "blocked", "reason": "release failed"}
+    except Exception as e:
+        return {"ok": False, "status": "blocked",
+                "reason_code": "RELEASE_FAIL",
+                "reason": f"release failed: {type(e).__name__}: {e}"[:240]}
 
 
 def _safe_release(state, reservation_id, reason, now_iso):

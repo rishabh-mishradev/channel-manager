@@ -489,6 +489,13 @@ def _valid_entry(e):
 
 
 def _dist(a_hashes, b_hashes):
+    # A31: min-of-49 (7 variant x 7) alag photo ko kareeb le aata
+    # tha. Block faisla primary-primary distance par; variant-min
+    # sirf review band ke liye (_dist_variant).
+    return bin(int(a_hashes[0], 16) ^ int(b_hashes[0], 16)).count("1")
+
+
+def _dist_variant(a_hashes, b_hashes):
     return min(bin(int(a, 16) ^ int(b, 16)).count("1")
                for a in a_hashes for b in b_hashes)
 
@@ -509,36 +516,22 @@ def _shadow(env=None):
 
 
 def _stale_entry_skip(state, entry, cache, job_id=""):
-    """Run #60 RamTech: purana job kabhi done/approval/published
-    hi nahi hua (novelty_registry._legacy_entry_stale kasauti),
-    toh uski media entry naye job ko nahi rokegi — exact-sha
-    takraav par bhi nahi, warna adhoori koshish ke per-line/
-    screenshot fingerprint har nayi koshish ko hamesha ke liye
-    band kar dete the. Orphan entry (job/post copy na mile) par
-    kasauti False deti hai — rok barkarar. Import ya kasauti
-    fail ho toh bhi skip nahi (fail-closed, rok barkarar)."""
+    """A33: ek stale kasauti (novelty_registry.stale_entry_skip).
+    Orphan/import-fail = skip nahi, rok barkarar."""
     key = (str(entry.get("job_id") or ""),
            str(entry.get("post_id") or ""))
     if key in cache:
         return cache[key]
-    stale = False
     try:
         try:
-            from novelty_registry import (
-                _legacy_entry_stale, _nonready_song_for_other_job,
-                _old_week_entry_stale)
+            from novelty_registry import stale_entry_skip as _ses
         except ImportError:
-            from .novelty_registry import (
-                _legacy_entry_stale, _nonready_song_for_other_job,
-                _old_week_entry_stale)
-        stale = (_legacy_entry_stale(state, entry) is True
-                 or _nonready_song_for_other_job(state, entry, job_id)
-                 or _old_week_entry_stale(state, entry, job_id) is True)
+            from .novelty_registry import stale_entry_skip as _ses
+        stale = _ses(state, entry, job_id) is True
     except Exception:
         stale = False
     cache[key] = stale
     return stale
-
 
 def check_media(state, fp, job_id, channel, role):
     """Sirf jaanch, register nahi. Fail-closed har malformed par."""
@@ -557,9 +550,30 @@ def check_media(state, fp, job_id, channel, role):
         reg = []
     if not isinstance(reg, list):
         return _blocked("media registry kharab hai — jaanch band")
-    for e in reg:
-        if not _valid_entry(e):
-            return _blocked("media registry entry kharab hai — jaanch band")
+    # A32: ek kharab entry sab channel band nahi karegi — woh
+    # quarantine mein wajah samet, baaki jaanch chalegi. Apni
+    # (candidate job ki) kharab entry fail-closed rahegi.
+    _bad = [e for e in reg if not _valid_entry(e)]
+    if _bad:
+        if any(isinstance(e, dict) and e.get("job_id") == job_id
+               for e in _bad):
+            return _blocked("apni media registry entry kharab hai")
+        if any(isinstance(e, dict) and e.get("channel") == channel
+               for e in _bad):
+            return _blocked(
+                "apne channel ki media registry entry kharab hai")
+        quar = state.get("noveltyQuarantine")
+        if not isinstance(quar, list):
+            quar = []
+        if len(quar) + len(_bad) > 200:
+            return _blocked(
+                "quarantine bhara hai — owner_clear_quarantine "
+                "chalao, media jaanch band")
+        quar.extend({"entry": e, "wajah": "media entry malformed"}
+                    for e in _bad)
+        state["noveltyQuarantine"] = quar
+        reg = [e for e in reg if _valid_entry(e)]
+        state["mediaFingerprints"] = reg
     if fp.get("solid") and role != "thumbnail":
         # batch15 splice: brand-rang thumbnail jaan-bujh kar solid ho
         # sakta hai — uspar sirf exact-sha repeat rok (neeche), perceptual
@@ -569,6 +583,22 @@ def check_media(state, fp, job_id, channel, role):
                         status="WAITING_FOR_MEDIA_REVIEW")
     review = None
     _stale_cache = {}
+    # A34 window: perceptual aakhiri 60/channel; exact sha poori
+    # registry. A35 niyam likha: exact repeat cross-channel block;
+    # perceptual near sirf apne channel mein (snap photo ramtech
+    # ko nahi rokegi); thumbnail sirf thumbnail/final se takrayega.
+    _perc_ids = set()
+    try:
+        try:
+            from novelty_registry import window_entries as _we
+        except ImportError:
+            from .novelty_registry import window_entries as _we
+        _perc_ids = set()
+        for _ch in {e.get('channel') for e in reg
+                    if isinstance(e, dict)}:
+            _perc_ids |= {id(e) for e in _we(reg, _ch)}
+    except Exception:
+        _perc_ids = {id(e) for e in reg}
     for e in reg:
         if e.get("kind") == "audio":
             continue  # audio entry is gate ka vishay nahi (upar validate hui)
@@ -599,6 +629,11 @@ def check_media(state, fp, job_id, channel, role):
         if fp.get("sha256") and old.get("sha256") == fp["sha256"]:
             return _blocked(f"exact media repeat (pehle job {e['job_id']}, "
                             f"channel {e['channel']}, role {e['role']})")
+        if id(e) not in _perc_ids:
+            continue  # exact upar ho gaya; perceptual window bahar
+        if role == "thumbnail" and e.get("role") not in (
+                "thumbnail", "final"):
+            continue
         # solid thumbnails: same color blocks even without sha
         if fp.get("solid") and old.get("solid"):
             # both solid
@@ -621,8 +656,15 @@ def check_media(state, fp, job_id, channel, role):
                 return _blocked(
                     f"photo repeat lagti hai (distance {d}, pehle job "
                     f"{e['job_id']}, channel {e['channel']})")
+            _vd = _dist_variant(fp["hashes"], old["hashes"])
+            if _vd <= 4:
+                return _blocked(
+                    f"photo repeat lagti hai (variant distance {_vd}, "
+                    f"pehle job {e['job_id']}, channel {e['channel']})")
             if d <= IMAGE_REVIEW_DIST and review is None:
                 review = (d, e)
+            elif review is None and _vd <= IMAGE_DUP_DIST:
+                review = (_vd, e)
         elif fp["kind"] == "video" and old["kind"] == "video":
             mean = _video_mean_dist(fp["hashes"], old["hashes"])
             if mean <= VIDEO_DUP_MEAN:

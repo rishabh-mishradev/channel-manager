@@ -329,6 +329,14 @@ jobs:
           # RamTech 6 (weekly_queue._WEEKLY_TARGETS). Flag bina ye
           # sirf kagaz tha, nightly kabhi seed hi nahi karta tha.
           WEEKLY_QUEUE_ENABLED: "true"
+          # A54: har flag workflow mein saaf (band-soochi nahi,
+          # code default par andha bharosa nahi)
+          PHASE5_NEW_STATUSES: "true"
+          PACKAGE_INGEST_ENABLED: "false"
+          LONG_VIDEO_PLANNER_ENABLED: "false"
+          NIGHTLY_REPORT_ENABLED: "false"
+          SHADOW_RUN_ENABLED: "0"
+          META_TOKEN_REFRESH_ENABLED: "false"
           # Trending/research briefs bhi asal chalein (metadata;
           # publishing permission hamesha False).
           RESEARCH_LOOP_ENABLED: "1"
@@ -410,77 +418,23 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: |
           python3 - <<'PY'
-          import subprocess, sys, json
+          import subprocess, sys, json, os
           r = subprocess.run(["python3", "pipeline/media_probe.py"])
           if r.returncode == 0:
-              print("MP4 probe OK")
-              sys.exit(0)
-          # Dispatch (haath wala run) par sakht: saboot bina pass nahi,
-          # purana vyavhaar barkarar (ENSURE_REEL_JOB test-reel seed karta hai).
-          import os
-          if os.environ.get("EVENT_NAME") == "workflow_dispatch":
-              # Quota khatm wali raat: koi done/rendered job nahi aur
-              # WAITING_FOR_FREE_QUOTA hai toh MP4 ban hi nahi sakta
-              # tha — warning, jhootha fail nahi (nightly #19).
-              try:
-                  _s = json.load(open("nightly-summary.json"))
-              except Exception:
-                  _s = {}
-              _jobs = _s.get("generation_jobs") or []
-              _done = [j for j in _jobs if isinstance(j, dict)
-                       and j.get("generation_status")
-                       in ("done", "rendered")]
-              _quota = [j for j in _jobs if isinstance(j, dict)
-                        and ("WAITING_FOR_FREE_QUOTA" in str(
-                            j.get("generation_status") or "")
-                            or "WAITING_FOR_FREE_QUOTA" in str(
-                                j.get("song_wait_status") or "")
-                            or "quota" in str(
-                                j.get("error") or "").lower())]
-              if not _done and _quota:
-                  print("::warning::MP4 probe skip — quota khatm, "
-                        "koi done job nahi, gaana/video quota reset "
-                        "par banega")
-                  sys.exit(0)
-              # Waiting (vocal/alignment/photo) = intezaar, fail
-              # nahi — ek waiting job poora run laal na kare.
-              _gate = _s.get("gate") or {}
-              if _gate.get("verdict") in ("waiting", "pass") and \
-                      not _gate.get("mp4_required"):
-                  print("::warning::MP4 probe skip — gate: "
-                        + str(_gate.get("wajah") or "waiting"))
-                  sys.exit(0)
-              _waiting = [j for j in _jobs if isinstance(j, dict)
-                          and (str(j.get("generation_status") or "")
-                               .lower().startswith("waiting")
-                               or j.get("song_wait_status"))]
-              if not _done and _waiting:
-                  print("::warning::MP4 probe skip — job waiting "
-                        "hai, agla run chalega")
-                  sys.exit(0)
-              print("::error::dispatch run par MP4 probe fail — saboot nahi")
-              sys.exit(1)
-          # Schedule par tolerate sirf tab jab koi job done/rendered nahi
-          # hui (quota-blocked raat laal nahi hogi); MP4 bana tha toh
-          # probe fail asal fail hai.
+              print("MP4 probe OK"); sys.exit(0)
+          # A17: ek niyam media_probe.probe_decision, gate se mel.
+          # "quota" shabd blocked error mein skip nahi dega.
+          sys.path.insert(0, "pipeline")
+          from media_probe import probe_decision
           try:
-              s = json.load(open("nightly-summary.json"))
+              _s = json.load(open("nightly-summary.json"))
           except Exception:
-              print("::error::no nightly-summary.json — probe fail")
-              sys.exit(1)
-          jobs = s.get("generation_jobs") or []
-          done = [j for j in jobs
-                  if j.get("generation_status") in ("done", "rendered")]
-          if not done:
-              print("Koi done/rendered job nahi — schedule probe skipped")
-              sys.exit(0)
-          _gate = s.get("gate") or {}
-          if _gate and not _gate.get("mp4_required"):
-              print("MP4 saboot lazmi nahi (photo-only/waiting) — "
-                    "probe skipped: " + str(_gate.get("wajah") or ""))
-              sys.exit(0)
-          print("::error::probe failed with done generation jobs present")
-          sys.exit(1)
+              _s = None
+          _skip, _why = probe_decision(
+              _s, os.environ.get("EVENT_NAME") or "schedule")
+          print(("::warning::MP4 probe skip — " if _skip
+                 else "::error::MP4 probe fail — ") + _why)
+          sys.exit(0 if _skip else 1)
           PY
 
       - uses: actions/upload-artifact@v6
@@ -791,6 +745,26 @@ jobs:
               wajah = job.get("generation_error") or ""
               if wajah:
                   print("  wajah:", scrub(wajah), flush=True)
+              # A53: fallback nateeja state mein apply, artifact-only nahi
+              try:
+                  import supabase_sync as _ss
+                  import ace_apply as _aa
+                  _client = _ss.SupabaseState(env=dict(os.environ))
+                  _state = _client.fetch(fresh=True)
+                  _applied = _aa.apply_ace_result(
+                      _state, job,
+                      uploader=_client.upload_media
+                      if _client.ready else None)
+                  _client.upsert(_state)
+                  print("ace state apply:", scrub(_applied))
+                  if not _applied.get("ok"):
+                      raise SystemExit(1)
+              except SystemExit:
+                  raise
+              except Exception as _ae:
+                  print("::error::ACE state apply fail: "
+                        + scrub(f"{type(_ae).__name__}: {_ae}"))
+                  raise SystemExit(1)
               if job.get("generation_status") != "done":
                   print("::error::ACE gaana nahi bana — asal wajah "
                         "upar hai")

@@ -1042,6 +1042,17 @@ def _generate_job(channel, kind, week_key, date_str, slot,
 # Public API
 # ---------------------------------------------------------------------------
 
+def plan_report(state, env=None, now=None):
+    """A55: plan fail silent [] nahi — wajah ke saath report."""
+    try:
+        plan = compute_weekly_plan(state, env, now)
+        return {"plan": plan, "error": "", "reason_code": ""}
+    except Exception as e:
+        return {"plan": [],
+                "error": f"{type(e).__name__}: {e}"[:300],
+                "reason_code": "WEEKLY_PLAN_FAIL"}
+
+
 def compute_weekly_plan(state, env=None, now=None):
     """
     Compute the weekly plan list of job dicts.
@@ -1113,6 +1124,24 @@ def compute_weekly_plan(state, env=None, now=None):
                     # Aaj ka slot blocked/failed ya manual id se
                     # takraya hai: refill slot target ke baad se,
                     # par scheduled din aaj hi rahega.
+                    # A55: din mein refill <=1/bucket — har run
+                    # naya seed nahi banega.
+                    _rlog = state.get("weeklyRefillLog") \
+                        if isinstance(state, Mapping) else None
+                    _rkey = f"{date_str}:{channel}:{kind}"
+                    if isinstance(_rlog, dict) and int(
+                            _rlog.get(_rkey) or 0) >= 3:
+                        continue
+                    if isinstance(state, dict):
+                        if not isinstance(
+                                state.get("weeklyRefillLog"), dict):
+                            state["weeklyRefillLog"] = {}
+                        state["weeklyRefillLog"][_rkey] = int(
+                            state["weeklyRefillLog"].get(_rkey) or 0) + 1
+                        # purane din saaf (state phule nahi)
+                        for _k in list(state["weeklyRefillLog"]):
+                            if not _k.startswith(date_str):
+                                del state["weeklyRefillLog"][_k]
                     refill = target
                     while (f"{channel}-{kind}-{week_key}-{refill}"
                            in reserved_ids
@@ -1130,7 +1159,11 @@ def compute_weekly_plan(state, env=None, now=None):
                 plan_ids.add(candidate_id)
                 used_keys.add(_topic_key(job["topic"]))
         return plan
-    except Exception:
+    except Exception as e:
+        # A55/A59: silent [] band — wajah state summary mein
+        if isinstance(state, dict):
+            state["weeklyPlanError"] = (
+                f"{type(e).__name__}: {e}")[:300]
         return []
 
 
@@ -1162,6 +1195,16 @@ def _park_offday_seed_jobs(state, ist_now):
             # tentative park hoga aur apne hafte mein unpark hoga.
             # Malformed/anjaan hafta park nahi karega.
             _rel = week_relation(item, week_key)
+            # A56: apna hafta aa gaya aur deferred park hai toh
+            # unpark — manual job bhi (sirf seed nahi).
+            if _rel == "current" and item.get(
+                    "deferred_seed") is True and str(
+                    item.get("generation_status") or "") == "waiting":
+                item["generation_status"] = "queued"
+                item["status"] = "queued"
+                item["deferred_seed"] = False
+                item.pop("deferred_reason", None)
+                continue
             if _rel in ("old", "future"):
                 item_week = item_week_key(item)
                 _status = str(item.get("generation_status") or "")
@@ -1291,6 +1334,16 @@ def cadence_summary(state, env=None, now=None):
                        if weekday == 6 else "roz kul 3 video"),
         "week": week,
         "used_topics_ledger": len(used_topic_keys(state)),
+        # A56: purane parked alag ginati, aaj ke kaam mein nahi
+        "old_parked": sum(
+            1 for _ln in _SUFFIX_LIST_NAMES
+            for _it in (state.get(_ln) or [])
+            if isinstance(_it, Mapping)
+            and _it.get("deferred_seed") is True
+            and week_relation(_it, _iso_week_key(ist_now)) == "old"),
+        "weekly_plan_error": str(
+            state.get("weeklyPlanError") or "")
+        if isinstance(state, Mapping) else "",
     }
 
 
@@ -1371,6 +1424,9 @@ def apply_weekly_plan(state, env=None, now=None):
                 added_jobs.append(job)
         _record_used_topics(state, added_jobs, ist_now)
         return added
-    except Exception:
+    except Exception as e:
+        if isinstance(state, dict):
+            state["weeklyPlanError"] = (
+                f"{type(e).__name__}: {e}")[:300]
         return 0
 

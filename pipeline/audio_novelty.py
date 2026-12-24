@@ -149,7 +149,7 @@ def fingerprint_audio_path(path):
     if len(audio) > (MAX_DURATION_SEC + 0.5) * SAMPLE_RATE:
         return _blocked("audio duration cap se zyada")
     if len(audio) < WINDOW_SAMPLES:
-        return _blocked("audio ek window se chhota", status="waiting")
+        return _blocked("audio ek window se chhota", status="WAITING_FOR_MEDIA_REVIEW")
     pairs = [_token_pair(audio[s:s + WINDOW_SAMPLES])
              for s in range(0, len(audio) - WINDOW_SAMPLES + 1, HOP_SAMPLES)]
     tokens = [rich for _legacy, rich in pairs]
@@ -374,35 +374,21 @@ def similarity_fine(fp_a, fp_b):
 
 
 def _stale_entry_skip(state, entry, cache, job_id=""):
-    """Purani adhoori koshish ki audio entry naye job ko na roke.
-
-    Run #61: snap-song-2026-W51 ki purani (galat reel attempt) voiceover
-    entry RamTech ke voiceover ko sim=1.000 par block kar rahi thi.
-    Wahi sakht novelty_registry._legacy_entry_stale kasauti — orphan
-    ya import fail par skip nahi (fail-closed rok barkarar).
-    """
+    """A33: ek stale kasauti (novelty_registry.stale_entry_skip)."""
     key = (str(entry.get("job_id") or ""),
            str(entry.get("post_id") or ""))
     if key in cache:
         return cache[key]
-    stale = False
     try:
         try:
-            from novelty_registry import (
-                _legacy_entry_stale, _nonready_song_for_other_job,
-                _old_week_entry_stale)
+            from novelty_registry import stale_entry_skip as _ses
         except ImportError:
-            from .novelty_registry import (
-                _legacy_entry_stale, _nonready_song_for_other_job,
-                _old_week_entry_stale)
-        stale = (_legacy_entry_stale(state, entry) is True
-                 or _nonready_song_for_other_job(state, entry, job_id)
-                 or _old_week_entry_stale(state, entry, job_id) is True)
+            from .novelty_registry import stale_entry_skip as _ses
+        stale = _ses(state, entry, job_id) is True
     except Exception:
         stale = False
     cache[key] = stale
     return stale
-
 
 def check_and_register(state, fp, job_id, channel, role, env=None):
     if not isinstance(state, dict):
@@ -418,7 +404,7 @@ def check_and_register(state, fp, job_id, channel, role, env=None):
     if len(live) / len(fp["tokens"]) <= 1 - SILENCE_WAIT_FRACTION \
             or len(live) < MIN_MATCH_WINDOWS:
         return _blocked("audio zyada silent/chhota — review",
-                        status="waiting")
+                        status="WAITING_FOR_MEDIA_REVIEW")
 
     # env failure must fail closed to non-shadow (enforcement ON),
     # never crash, never enable shadow.
@@ -444,21 +430,31 @@ def check_and_register(state, fp, job_id, channel, role, env=None):
     same_job_role_count = 0
     total_audio_entries = 0
     _stale_cache = {}
-    for entry in reg:
+    _bad_audio = []
+    for entry in list(reg):
         if not isinstance(entry, dict):
-            return _blocked("registry entry malformed")
+            _bad_audio.append(entry); continue
         if entry.get("kind") != "audio":
-            continue            # photo/video entry, is gate ka kaam nahi
+            continue
+        if not _valid_fp(entry.get("fp")) or not isinstance(
+                entry.get("job_id"), str) or not _ID_RE.match(
+                entry.get("job_id")) or entry.get(
+                "channel") not in CHANNELS or entry.get(
+                "role") not in ROLES:
+            if entry.get("job_id") == job_id:
+                return _blocked("apni audio registry entry malformed")
+            _field = ("job_id" if not isinstance(
+                          entry.get("job_id"), str) or not _ID_RE.match(
+                          entry.get("job_id") or "")
+                      else "channel/role" if entry.get("channel")
+                      not in CHANNELS or entry.get("role") not in ROLES
+                      else "fp")
+            if entry.get("channel") == channel or \
+                    entry.get("channel") not in CHANNELS:
+                return _blocked(
+                    f"audio registry entry malformed ({_field})")
+            _bad_audio.append(entry); continue
         total_audio_entries += 1
-        # Malformed audio registry entries fail closed.
-        if not _valid_fp(entry.get("fp")):
-            return _blocked("audio registry entry malformed")
-        if not isinstance(entry.get("job_id"), str) \
-                or not _ID_RE.match(entry.get("job_id")):
-            return _blocked("audio registry entry job_id malformed")
-        if entry.get("channel") not in CHANNELS \
-                or entry.get("role") not in ROLES:
-            return _blocked("audio registry entry channel/role malformed")
         if entry.get("job_id") == job_id:
             if entry.get("role") == role:
                 same_job_role_count += 1
@@ -466,17 +462,43 @@ def check_and_register(state, fp, job_id, channel, role, env=None):
                 if entry.get("fp") == fp:
                     return {"ok": True, "similarity": 0.0}
 
+    if _bad_audio:
+        quar = state.get("noveltyQuarantine")
+        if not isinstance(quar, list):
+            quar = []
+        if len(quar) + len(_bad_audio) > 200:
+            return _blocked("quarantine bhara hai — "
+                            "owner_clear_quarantine chalao")
+        quar.extend({"entry": e, "wajah": "audio entry malformed"}
+                    for e in _bad_audio)
+        state["noveltyQuarantine"] = quar
+        reg = [e for e in reg
+               if all(e is not b for b in _bad_audio)]
+        state["mediaFingerprints"] = reg
     # Per-job/role cap: fail closed (waiting) instead of unbounded growth.
     if same_job_role_count >= MAX_AUDIO_ENTRIES_PER_JOB_ROLE:
         return _blocked(
             f"registry cap: {MAX_AUDIO_ENTRIES_PER_JOB_ROLE} entries per job/role",
-            status="waiting")
+            status="WAITING_FOR_MEDIA_REVIEW")
 
     # Second pass: similarity against other jobs.
     worst, worst_job = 0.0, None
+    try:
+        try:
+            from novelty_registry import window_entries as _we
+        except ImportError:
+            from .novelty_registry import window_entries as _we
+        _window_ids = set()
+        for _ch in {e.get('channel') for e in reg
+                    if isinstance(e, dict)}:
+            _window_ids |= {id(e) for e in _we(reg, _ch)}
+    except Exception:
+        _window_ids = {id(e) for e in reg}
     for entry in reg:
+        if id(entry) not in _window_ids:
+            continue
         if not isinstance(entry, dict):
-            return _blocked("registry entry malformed")
+            continue
         if entry.get("kind") != "audio":
             continue
         # Already validated in first pass; skip same-job.
@@ -529,7 +551,7 @@ def check_and_register(state, fp, job_id, channel, role, env=None):
         return _blocked(f"duplicate audio sim={worst:.3f} job={worst_job}")
     if not shadow and worst >= SIM_WAIT:
         return _blocked(f"borderline audio sim={worst:.3f} job={worst_job}",
-                        status="waiting")
+                        status="WAITING_FOR_MEDIA_REVIEW")
 
     # In shadow mode, do NOT append an entry that would have been
     # blocked/waiting under enforcement.
@@ -544,7 +566,7 @@ def check_and_register(state, fp, job_id, channel, role, env=None):
     if total_audio_entries >= MAX_AUDIO_REGISTRY_ENTRIES:
         return _blocked(
             f"registry cap: {MAX_AUDIO_REGISTRY_ENTRIES} total audio entries",
-            status="waiting")
+            status="WAITING_FOR_MEDIA_REVIEW")
 
     # Only now mutate state.
     if "mediaFingerprints" not in state:

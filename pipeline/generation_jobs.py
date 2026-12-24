@@ -152,23 +152,78 @@ def _lines(item, limit=6):
     return lines if limit is None else lines[:limit]
 
 
-def _blocked(wajah):
+# A8: wajah-class ek jagah, structured reason_code ke saath.
+# Text-marker ("quota" shabd kahin bhi) wait nahi banayega — asal
+# 429 / quota-exceeded / rate-limit sandesh hi wait hai. Galat
+# marker (caption mein quota shabd, "quota sabit nahi") blocked.
+_QUOTA_WAIT_RE = re.compile(
+    r"((http|error|status|code)\D{0,3}429\b|429\b.{0,20}(too many|quota|rate|limit)|quota\s+(khatm|exceeded|exhausted|full|over)"
+    r"|rate\s*limit|too many requests|neurons?\s+(khatm|exceeded)"
+    r"|resource[_ ]exhausted|zero\s*gpu|gpu\s+(unavailable|limit)"
+    r"|payment required|\b402\b)", re.I)
+_NEGATED_QUOTA_RE = re.compile(
+    r"(quota|429)[^.]{0,40}(nahi|not|no\b|sabit nahi)"
+    r"|(nahi|not)[^.]{0,20}(quota|429)", re.I)
+
+
+def classify_reason(text, status=""):
+    """(reason_code, is_wait) — har park/block ki ek kasauti."""
+    t = str(text or "")
+    low = t.lower()
+    st = str(status or "").upper()
+    if st == "WAITING_FOR_FREE_QUOTA" or (
+            _QUOTA_WAIT_RE.search(t)
+            and not _NEGATED_QUOTA_RE.search(t)):
+        return "QUOTA_WAIT", True
+    if st == "WAITING_FOR_FREE_GPU" or "still running" in low \
+            or "poll budget" in low:
+        return "GPU_WAIT", True
+    if st in ("WAITING_FOR_LYRICS", "WAITING_FOR_VOCAL_REVIEW",
+              "WAITING_FOR_LYRIC_ALIGNMENT",
+              "WAITING_FOR_MEDIA_REVIEW"):
+        return st, True
+    if "banned style" in low or "banned prompt" in low:
+        return "BANNED_PROMPT", False
+    if "duplicate" in low or "repeat" in low or "novelty" in low:
+        return "NOVELTY_BLOCK", False
+    if any(m in low for m in _CODE_BUG_MARKERS):
+        return "CODE_BUG", False
+    if "credential" in low or "unauthorized" in low \
+            or "401" in low or "403" in low or "key nahi" in low:
+        return "CREDENTIAL", False
+    if "upload" in low:
+        return "UPLOAD_FAIL", False
+    if st.startswith("WAITING"):
+        return st, True
+    return "BLOCKED", False
+
+
+def _blocked(wajah, reason_code=None):
+    code, _w = classify_reason(wajah)
     return {"generation_status": "blocked", "generation_error": wajah,
-            "media_url": ""}
+            "media_url": "", "reason_code": reason_code or code}
 
 
-def _waiting(status, wajah):
+def _waiting(status, wajah, reason_code=None):
     # Quota khatm = WAIT state persist hogi, blocked/done nahi;
     # agla nightly dobara uthayega, paid fallback kabhi nahi.
+    # A46: plain "waiting" persist nahi hoga — asal wajah-status.
+    if str(status).strip().lower() == "waiting":
+        status = "WAITING_FOR_MEDIA_REVIEW"
+    code, _w = classify_reason(wajah, status)
     return {"generation_status": status, "generation_error": wajah,
-            "media_url": ""}
+            "media_url": "", "reason_code": reason_code or code}
 
 
 def _phase5_status(new_status, env):
     """Naye Phase5 status schema migration (Rishabh SQL kadam) ke baad
     hi generation_status mein; tab tak purana safe status, asal naam
     song_wait_status field mein."""
-    if isinstance(env, dict) and env.get("PHASE5_NEW_STATUSES") == "true":
+    # A46: schema WAITING_FOR_* maanta hai — plain waiting sirf
+    # explicit PHASE5_NEW_STATUSES=false par (purana DB).
+    if not (isinstance(env, dict) and str(
+            env.get("PHASE5_NEW_STATUSES") or "").strip().lower()
+            == "false"):
         return new_status
     if not isinstance(new_status, str):
         return new_status
@@ -646,7 +701,13 @@ def _framewala_photo_wait(exc, job):
         return _with_snap_plan(_blocked(
             msg + " — ye code bug hai, photo quota nahi; "
                   "fix ke bina retry bekaar hai"), job)
-    if any(marker in low for marker in _FRAMEWALA_WAIT_MARKERS):
+    if classify_reason(msg)[1] or any(
+            marker in low for marker in (
+                "network band hai", "draft route",
+                "ai photo bhi nahi bani", "photo route fail",
+                "timed out", "timeout", "connection",
+                "temporarily unavailable", "service unavailable",
+                "502", "503", "504")):
         out = _waiting(
             "WAITING_FOR_FREE_QUOTA",
             msg + " — asal photo ka intezaar, nakli before/after band")
@@ -657,10 +718,8 @@ def _framewala_photo_wait(exc, job):
 
 
 def _quota_error(text):
-    t = str(text or "").lower()
-    return "quota" in t or "exceeded" in t or "zero gpu" in t \
-        or "zerogpu" in t or "402" in t \
-        or "payment required" in t
+    # A8: substring nahi, ek classifier
+    return classify_reason(text)[0] == "QUOTA_WAIT"
 
 
 def _kaggle_jobs_file(item, payload, out_dir):
@@ -1152,10 +1211,7 @@ def _run_song(item, out_dir, env):
             "Kaggle audio QA fail: "
             + str(kaggle_qa_fail.get("generation_error") or ""))
     reason_low = reason.lower()
-    quota_wait = any(mark in reason_low for mark in (
-        "quota", "rate limit", "too many requests", "http error 429",
-        "gpu unavailable", "no gpu available", "gpu limit",
-        "poll budget", "still running", "resource exhausted"))
+    quota_wait = classify_reason(reason)[1]
     quota_wait = quota_wait or kaggle_still_running
     credential_fault = any(mark in reason_low for mark in (
         "credential", "username", "kaggle_key", "unauthorized",
@@ -1164,9 +1220,7 @@ def _run_song(item, out_dir, env):
     if fallback_reason:
         message += "; HF Spaces backup: " + fallback_reason
     fallback_low = fallback_reason.lower()
-    quota_wait = quota_wait or any(mark in fallback_low for mark in (
-        "quota", "rate limit", "too many requests", "http 429",
-        "zero gpu", "zerogpu", "402", "resource exhausted"))
+    quota_wait = quota_wait or classify_reason(fallback_reason)[1]
     if quota_wait or (status == "waiting" and not credential_fault):
         out = _waiting("WAITING_FOR_FREE_GPU",
                        message + " — verified audio nahi mila; GPU/queue wait")
@@ -1210,6 +1264,9 @@ def _run_image(item, out_dir, env):
               or item.get("topic") or item.get("title") or "")
     if not str(prompt).strip():
         return _blocked("image prompt khaali hai — title/topic/prompt do")
+    # A10: har prompt-builder sanitize (banned shabd route tak nahi)
+    from real_photo_rules import sanitize_banned_style as _sbs10
+    prompt = _sbs10(str(prompt))
 
     # Sanitize id for safe filename
     raw_id = item.get('id') or ''
@@ -1370,8 +1427,7 @@ def _run_image(item, out_dir, env):
 
             except Exception as e:  # noqa: BLE001
                 _em = str(e).lower()
-                if "quota" in _em or "429" in _em or \
-                        "neuron" in _em:
+                if classify_reason(str(e))[0] == "QUOTA_WAIT":
                     errors.append(redact(f"{name}: {e}"))
                     attempts.append({"route": name,
                                      "try": _try + 1, "ok": False,
@@ -1395,7 +1451,7 @@ def _run_image(item, out_dir, env):
 
     if errors:
         _joined = " | ".join(errors)
-        if "quota" in _joined.lower() or "429" in _joined:
+        if classify_reason(_joined)[0] == "QUOTA_WAIT":
             _out = _waiting("WAITING_FOR_FREE_QUOTA",
                             "photo quota khatm: " + _joined)
         else:
@@ -1565,6 +1621,8 @@ def _run_photo_post(item, out_dir, env):
               or item.get("topic") or item.get("title") or "")
     if not isinstance(prompt, str) or not prompt.strip():
         return _blocked("photo_post image prompt khaali hai")
+    from real_photo_rules import sanitize_banned_style as _sbs10b
+    prompt = _sbs10b(prompt)
 
     # 18 Dec dusra aadesh: bigdi photo sirf rukni nahi —
     # wajah ke sudhaar ke saath regeneration, fir check, fir
@@ -2045,7 +2103,9 @@ def _run_thumbnail(item, out_dir, env):
         # par asal edit filter); RamTech par asal screenshot ya
         # labeled concept demo, AI background ka jhootha daava nahi.
         if channel in ('snap', 'editing'):
-            scene = item.get('image_prompt') or item.get('topic') or title
+            from real_photo_rules import sanitize_banned_style as _sbs10c
+            scene = _sbs10c(str(item.get('image_prompt')
+                                or item.get('topic') or title))
             try:
                 import hashlib as _hl
                 _seed = int(_hl.sha256(str(
@@ -2495,7 +2555,8 @@ def _run_reel(item, out_dir, env):
             _why = _g.get("wajah") if isinstance(_g, dict) else \
                 "ramtech P0 gate blocked"
             if isinstance(_g, dict) and _g.get("status") == "hold":
-                return _waiting("waiting", _safe_join([_why],
+                return _waiting("WAITING_FOR_MEDIA_REVIEW",
+                                _safe_join([_why],
                                 fallback="ramtech concept HOLD"))
             return _blocked(_safe_join([_why],
                             fallback="ramtech P0 gate blocked"))
@@ -3437,7 +3498,7 @@ def _upload_with_retry(uploader, fpath, object_path, bucket, env,
                 "https://"):
             return up
         _err = str(up.get("error") or "")
-        if _quota_error(_err) or "429" in _err:
+        if _quota_error(_err):
             return up
         if _try + 1 < attempts:
             try:
@@ -3912,7 +3973,7 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
                 safe_err = supabase_sync.redact(err, env)[:300]
                 # Quota khatm = WAITING (bill nahi, retry quota
                 # reset par); baaki upload fail = rendered retry.
-                if _quota_error(safe_err) or "429" in safe_err:
+                if _quota_error(safe_err):
                     result["generation_status"] = \
                         "WAITING_FOR_FREE_QUOTA"
                 else:
@@ -4582,7 +4643,8 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
              ready_blocked_wajah="", photo_proof=None,
              visual_reviews=None, preview_upload_error="",
              attempts=None, retry_count=None, thumbnail_sha256="",
-             thumbnail_path="", thumbnail_error="", audio_url=""):
+             thumbnail_path="", thumbnail_error="", audio_url="",
+             reason_code="", limit_wajah=""):
         if song_outputs is None:
             song_outputs = {}
         if lifecycle is None:
@@ -4650,6 +4712,11 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 for a in attempts
                 if isinstance(a, dict) and a.get("route")]
             if isinstance(attempts, list) else [],
+            "reason_code": reason_code or (
+                classify_reason(error, status)[0]
+                if status not in ("done", "queued") else
+                ("LIMIT" if limit_wajah else "")),
+            "limit_wajah": limit_wajah or "",
             "retry_count": retry_count
             if isinstance(retry_count, int)
             and not isinstance(retry_count, bool) else 0,
@@ -5004,7 +5071,9 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                     _why = (f"raat ki seema (kul {total_limit}, "
                             f"{ch} {_ch_lim}) — agle nightly mein chalega")
                 summary.append(_row(cid, container, kind, "queued",
-                                    _why, channel=ch))
+                                    _why, channel=ch,
+                                    reason_code="LIMIT",
+                                    limit_wajah=_why))
                 continue
 
             if ch == "ramtech":
@@ -5103,15 +5172,50 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                     # karega (waiting auto-resume nahi hota). Gate
                     # is run mein reviewable reel bina pass nahi
                     # hoga, wajah saaf rahegi.
-                    try:
-                        supabase_sync.apply_job_result(
-                            state, cid,
-                            {"generation_status": "queued",
-                             "generation_error": str(_nov_why)[:600]})
-                    except Exception:
-                        pass
-                    summary.append(_row(cid, container, kind, "queued",
-                                        str(_nov_why), channel=ch))
+                    # A37: wahi takraav har run dohraaye toh owner
+                    # loop — 2 run baad blocked + owner wajah,
+                    # teesra run quota nahi jalayega.
+                    _nb_count = item.get("novelty_block_count")
+                    _nb_count = _nb_count if isinstance(
+                        _nb_count, int) and not isinstance(
+                        _nb_count, bool) else 0
+                    _nb_sig = str(item.get("novelty_block_sig") or "")
+                    _cur_sig = str(_nov_why)[:120]
+                    _nb_count = _nb_count + 1 if _nb_sig == _cur_sig \
+                        else 1
+                    item["novelty_block_count"] = _nb_count
+                    item["novelty_block_sig"] = _cur_sig
+                    if _nb_count >= 2:
+                        _owner_why = (
+                            "owner review: novelty takraav "
+                            f"{_nb_count} run se wahi hai, khud "
+                            "dekho — " + str(_nov_why)[:400])
+                        try:
+                            supabase_sync.apply_job_result(
+                                state, cid,
+                                {"generation_status": "blocked",
+                                 "generation_error": _owner_why,
+                                 "reason_code": "OWNER_REVIEW"})
+                        except Exception:
+                            pass
+                        summary.append(_row(
+                            cid, container, kind, "blocked",
+                            _owner_why, channel=ch,
+                            reason_code="OWNER_REVIEW"))
+                    else:
+                        try:
+                            supabase_sync.apply_job_result(
+                                state, cid,
+                                {"generation_status": "queued",
+                                 "generation_error":
+                                 str(_nov_why)[:600],
+                                 "reason_code": "NOVELTY_BLOCK"})
+                        except Exception:
+                            pass
+                        summary.append(_row(
+                            cid, container, kind, "queued",
+                            str(_nov_why), channel=ch,
+                            reason_code="NOVELTY_BLOCK"))
                     _nov_blocked = True
                     break
                 if _nov_blocked:
@@ -5334,7 +5438,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                         # par READY/approval se turant hata do.
                         try:
                             _pend = dict(result)
-                            _pend["generation_status"] = "waiting"
+                            _pend["generation_status"] = "WAITING_FOR_MEDIA_REVIEW"
                             _pend["generation_error"] = _first_why
                             if (_pend.get("remote_verified") is True
                                     and isinstance(_pend.get("media_url"), str)
@@ -5352,14 +5456,22 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                         _attempt += 1
                         _attempted_regen = True
                         try:
-                            _ni_m.release_on_failure(
+                            _rel = _ni_m.release_on_failure(
                                 state, (_nov_res or {}).get(
                                     "reservation_id"),
                                 "novelty_regen_retry",
                                 _dt_m.datetime.now(
                                     _dt_m.timezone.utc).isoformat())
+                            if not (isinstance(_rel, dict)
+                                    and _rel.get("ok") is True):
+                                state["novelty_release_failures"] = \
+                                    int(state.get(
+                                        "novelty_release_failures")
+                                        or 0) + 1
                         except Exception:
-                            pass
+                            state["novelty_release_failures"] = int(
+                                state.get("novelty_release_failures")
+                                or 0) + 1
                         _reserved = None
                         while _attempt < _regen_limit:
                             if not _fresh_regen_item(
@@ -5444,7 +5556,8 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                                          or "").upper()
                         result["generation_status"] = (
                             "queued" if _attempted_regen else
-                            "waiting" if _status_up in (
+                            "WAITING_FOR_MEDIA_REVIEW"
+                            if _status_up in (
                                 "WAITING", "WAITING_FOR_MEDIA_REVIEW")
                             else "blocked")
                         if _attempted_regen:
@@ -5705,13 +5818,19 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                     "WAITING_FOR_LYRIC_ALIGNMENT"):
                 try:
                     import novelty_integration as _ni3
-                    _ni3.release_on_failure(
+                    _rel3 = _ni3.release_on_failure(
                         state, _nov_res.get("reservation_id"),
                         str(result.get("generation_status") or "failed"),
                         datetime.datetime.now(
                             datetime.timezone.utc).isoformat())
+                    if not (isinstance(_rel3, dict)
+                            and _rel3.get("ok") is True):
+                        state["novelty_release_failures"] = int(
+                            state.get("novelty_release_failures")
+                            or 0) + 1
                 except Exception:
-                    pass
+                    state["novelty_release_failures"] = int(
+                        state.get("novelty_release_failures") or 0) + 1
 
             if on_status:
                 try:
