@@ -1197,7 +1197,11 @@ def _park_offday_seed_jobs(state, ist_now):
             _rel = week_relation(item, week_key)
             # A56: apna hafta aa gaya aur deferred park hai toh
             # unpark — manual job bhi (sirf seed nahi).
-            if _rel == "current" and item.get(
+            _wd = item.get("scheduled_weekday")
+            _wd_ok = (isinstance(_wd, bool) or not isinstance(_wd, int)
+                      or not 0 <= _wd <= 6 or _wd == today_weekday
+                      or item.get("seed_placeholder") is not True)
+            if _rel == "current" and _wd_ok and item.get(
                     "deferred_seed") is True and str(
                     item.get("generation_status") or "") == "waiting":
                 item["generation_status"] = "queued"

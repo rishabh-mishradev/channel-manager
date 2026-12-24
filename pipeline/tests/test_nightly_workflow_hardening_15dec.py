@@ -98,9 +98,10 @@ class TestNightlyWorkflowHardening(unittest.TestCase):
         # (if: always) — schedule + failure dono par saboot mile.
         self.assertEqual(probe.get("if"), "always()")
         run = probe.get("run", "")
-        self.assertIn("workflow_dispatch", run)
-        self.assertIn("done", run)
-        self.assertIn("rendered", run)
+        # A17: ek niyam media_probe.probe_decision (dispatch sakht,
+        # schedule naram wahi module mein, test_media_probe mein parkha)
+        self.assertIn("probe_decision", run)
+        self.assertIn("EVENT_NAME", run)
 
     def test_secret_names_preserved(self):
         import re

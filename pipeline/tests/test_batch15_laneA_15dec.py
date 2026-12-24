@@ -114,7 +114,7 @@ with tempfile.TemporaryDirectory() as td:
                                 "snap", "per_line").get("ok"))
     sil = wav(os.path.join(td, "sil.wav"), 5, gain=0.0)
     r = an.check_and_register({}, an.fingerprint_audio_path(sil), "s9", "snap", "bgm")
-    check("audio silence waiting", r["status"] == "waiting", r)
+    check("audio silence waiting", r["status"] == "WAITING_FOR_MEDIA_REVIEW", r)
 
     # ---- generation gate helper (asset_registry se pehle wala) ----
     gst = {}

@@ -232,7 +232,7 @@ def t_template_waiting_and_remotion():
     with tempfile.TemporaryDirectory() as d:
         out = gj._run_template(
             {"id": "t1", "template": "hook_card", "title": "Hook"}, d, {})
-        assert out["generation_status"] == "waiting", out
+        assert out["generation_status"] == "WAITING_FOR_MEDIA_REVIEW", out
         assert out["qa"]["final_or_intermediate"] == "intermediate"
         # remotion disabled = wajah ke saath blocked, nakli file nahi
         out2 = gj._run_template(

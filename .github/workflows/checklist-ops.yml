@@ -32,9 +32,8 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# A52: state chhune wala kaam nightly ke saath ek hi group.
 concurrency:
-  # A52: state chhune wala kaam nightly ke saath ek hi group —
-  # alag group mein takkar (CAS) sambhav thi.
   group: nightly-channel-loop
   cancel-in-progress: false
 # C37: posting taala har workflow mein ek-roop band.

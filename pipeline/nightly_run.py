@@ -2191,7 +2191,8 @@ def gate_verdict(summary, event="schedule"):
         and _approval_ready_ok(j)
         and str(j.get("media_url") or "").startswith("https://"))
     preview_ready = sum(1 for j in jobs
-                        if _st(j) in ("done", "rendered")
+                        if (_st(j) in ("done", "rendered")
+                            or _st(j).startswith("waiting"))
                         and j.get("preview_only") is True
                         and str(j.get("media_url") or "")
                         .startswith("https://"))

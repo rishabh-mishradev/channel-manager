@@ -57,6 +57,7 @@ class TestGehriJaanch22Dec(unittest.TestCase):
                                     "remote_verified": True,
                                     "package_ready": True}}
         good = {"id": "b", "generation_status": "done",
+                "media_url": "https://example.supabase.co/b.mp4",
                 "approval_pending": {"status": "pending",
                                      "probe_ok": True,
                                      "remote_verified": True,
