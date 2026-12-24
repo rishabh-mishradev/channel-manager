@@ -2590,7 +2590,10 @@ function loadSyncBase(){
   return {rowId:s.rowId,token:s.token,data:s.data};
  }catch{ return null; } }
 function syncNow(){ if(syncPromise) return syncPromise;
- syncPromise=syncOnce().finally(()=>{ syncPromise=null; }); return syncPromise; }
+ try{ window.__syncing=true; window.__lastSyncTry=Date.now(); renderSyncPill();
+  if(window.__chotuBuddy) window.__chotuBuddy.set("laptop",0); }catch{}
+ syncPromise=syncOnce().finally(()=>{ syncPromise=null;
+  try{ window.__syncing=false; renderSyncPill(); }catch{} }); return syncPromise; }
 async function syncOnce(){
  const gen=sessionGen;
  const c=cloudCfg();
@@ -3031,6 +3034,7 @@ function goTab(name){
  if(activeBtn) activeBtn.scrollIntoView({behavior:reducedMotion()?"auto":"smooth",block:"nearest",inline:"center"});
  window.scrollTo({top:0,behavior:reducedMotion()?"auto":"smooth"});
  staggerIn(document.getElementById("tab-"+name));
+ try{ if(window.__chotuBuddy) window.__chotuBuddy.nudge(); }catch{}
 }
 document.addEventListener("click",e=>{
  const b=e.target.closest("[data-tab]");
@@ -3050,12 +3054,16 @@ document.addEventListener("keydown",e=>{
   goTab(tabs[i].dataset.tab); tabs[i].focus();
  }
 });
-function net(){ document.getElementById("netStatus").textContent=navigator.onLine?"Online":"Offline — kaam jaari"; }
+function net(){ renderSyncPill(); }
 addEventListener("online",()=>{net();syncNow();}); addEventListener("offline",net);
 
 function renderAll(){ renderDashboard(); renderChannels(); renderSchedule(); renderPipeline(); renderApproval(); renderReplies(); renderAnalysis(); renderTrends(); renderShayari(); renderAI(); renderCloud(); renderAIKeys(); enhanceUI();
  /* B13/B14: badge, queue, feature box aur slider har render ke baad taaza — purana nahi rahega */
- try{ applyFeatureFlags(); renderFeatures(); renderAIBackendState(); renderQueue(); wireSlider(); }catch{} }
+ try{ applyFeatureFlags(); renderFeatures(); renderAIBackendState(); renderQueue(); wireSlider();
+  const sl=document.getElementById("sideLock");
+  if(sl) sl.textContent=db.postingFinalOk===true
+   ?"Final OK ON · dusra taala band, posting nahi"
+   :"Posting band · 2 taale"; }catch{} }
 
 /* ============================================================
  UI v4 — animation, slider, count-up, ripple, chatbot
@@ -3209,6 +3217,7 @@ function renderQueue(){
  if(badge) badge.textContent = total || "";
  if(fab){
  fab.classList.toggle("has-alert", ready+replyP>0&&isFeatureOn("alert_badge"));
+ try{ if(window.__chotuBuddy) window.__chotuBuddy.alert(ready+replyP>0&&isFeatureOn("alert_badge")); }catch{}
  fab.title = total ? `${total} cheez dhyaan maangti hai — approval ${ready}, reply ${replyP}, queue ${pending.length}` : "Chotu Sahayak — sab saaf hai";
  }
  if(!box) return;
@@ -3238,6 +3247,10 @@ function setMood(mood){
  const panel=document.getElementById("chatPanel"), fab=document.getElementById("chatFab");
  [panel,fab].forEach(el=>{ if(el){ el.classList.toggle("is-thinking",mood==="thinking"); el.classList.toggle("is-happy",mood==="happy"); } });
  if(mood==="happy") setTimeout(()=>setMood(""),1700);
+ try{ if(window.__chotuBuddy){
+  if(mood==="thinking") window.__chotuBuddy.set("think",0);
+  else if(mood==="happy") window.__chotuBuddy.set("happy",1500);
+  else window.__chotuBuddy.release("think"); } }catch{}
 }
 function chatAdd(text, who){
  const box = document.getElementById("chatMsgs");
@@ -4349,7 +4362,28 @@ function featureIntent(raw,t){
 
 /* ---------- 2) Health self-check ---------- */
 function setSyncState(ok,msg){
- return safeSetSilent("mgmtSyncState",JSON.stringify({ok,msg,when:new Date().toISOString()}));
+ const saved=safeSetSilent("mgmtSyncState",JSON.stringify({ok,msg,when:new Date().toISOString()}));
+ try{ renderSyncPill();
+  if(window.__chotuBuddy) window.__chotuBuddy.set(ok?"clap":"sad",ok?1900:2600); }catch{}
+ return saved;
+}
+/* Sync pill: haal + wajah + samay ek jagah — button dabane ki zaroorat nahi,
+   auto-sync ka haal yahi dikhta hai. Fail par wajah saaf (fail-closed). */
+function renderSyncPill(){
+ const el=document.getElementById("netStatus"); if(!el) return;
+ const btn=document.getElementById("syncBtn");
+ if(btn&&btn.classList) btn.classList.toggle("syncing",!!window.__syncing);
+ if(typeof navigator!=="undefined"&&navigator.onLine===false){
+  el.textContent="Offline — kaam jaari"; el.className="pill sync-bad"; return; }
+ if(window.__syncing){ el.textContent="Sync ho raha hai…"; el.className="pill"; return; }
+ const st=loadSyncState();
+ if(st&&st.ok){
+  let samay=""; try{ samay=new Date(st.when).toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit"}); }catch{}
+  el.textContent="Sync ho gaya"+(samay?" · "+samay:""); el.className="pill sync-ok"; return; }
+ if(st&&!st.ok){
+  el.textContent=("Sync ruka — "+(st.msg||"wajah pata nahi")).slice(0,44);
+  el.className="pill sync-bad"; return; }
+ el.textContent="Online · auto-sync chalu"; el.className="pill";
 }
 /* Cycle118: syncState laundering band — stored ok="false"/["false"]
    truthy hokar health mein sync-fail chhupa deta tha, "x"/[]/123 par
@@ -5319,3 +5353,174 @@ document.addEventListener("click",async e=>{
   alert("App lagane ke liye:\n\n1) Chrome ke upar-right ⋮ menu dabao\n2) 'Install app' chuno (agar 'Add to Home screen' dikhe toh wahi chuno)\n3) Install dabao — Chotu wala icon home screen par aayega\n\nAgar 'Install app' na dikhe: page ek baar refresh karo, 10-20 second ruko, phir ye button dobara dabao. Purana N wala shortcut pehle delete kar do.");
 });
 
+
+/* ============================================================
+   Chotu companion (25 Dec) — neeche chalta, chhuo toh khush,
+   kheecho toh gussa, kaam par laptop. Sirf presentation:
+   data/logic se koi lena-dena nahi, galti ho toh chup-chaap band.
+   Animation CSS transform/opacity hi; JS sirf state + jagah.
+   ============================================================ */
+(function chotuCompanion(){
+ try{
+ const el=document.getElementById("chotuBuddy");
+ if(!el||!el.classList||typeof el.addEventListener!=="function") return;
+ const calm=()=>{ try{ return reducedMotion()||document.body.classList.contains("ff-no-anim"); }catch{ return true; } };
+ let state="idle", busyUntil=0, heldState="", x=null, dir=1, walking=false, alertWanted=false;
+ let lastTouch=Date.now(), drag=null, tapAt=0, walkTimer=null, idleTimer=null;
+ const STATES=["idle","walk","wave","happy","angry","laptop","sleep","think",
+  "dance","fall","clap","heart","dizzy","alert","sit","stretch","sad"];
+ function bounds(){
+  const w=el.offsetWidth||92, vw=(typeof innerWidth==="number"?innerWidth:1024);
+  const left=vw>=1024?264:vw>760?100:8;
+  return {min:left,max:Math.max(left,vw-w-118)}; /* FAB ki jagah chhodo */
+ }
+ function place(nx,animate,ms){
+  const b=bounds(); x=Math.max(b.min,Math.min(b.max,nx));
+  el.style.transition=animate&&!calm()?("transform "+ms+"ms linear"):"none";
+  el.style.transform="translateX("+Math.round(x)+"px)";
+ }
+ function setState(next,ms){
+  if(!STATES.includes(next)) return;
+  state=next;
+  STATES.forEach(st=>el.classList.toggle("st-"+st,st===next));
+  if(ms>0){ busyUntil=Date.now()+ms;
+   setTimeout(()=>{ if(state===next&&Date.now()>=busyUntil-30) resume(); },ms+40); }
+ }
+ function resume(){
+  if(heldState){ setState(heldState,0); return; }
+  if(calm()){ setState("idle",0); return; }
+  if(alertWanted){ walking=false; place(x===null?bounds().min+40:x,false,0);
+   setState("alert",0); return; }
+  startWalk();
+ }
+ function startWalk(){
+  if(calm()||drag||heldState||document.hidden){ setState("idle",0); return; }
+  const b=bounds(); if(x===null) x=b.min+40;
+  if(b.max-b.min<70){ setState("idle",0); place(b.min,false,0); return; }
+  const target=dir>0?b.max:b.min;
+  const dist=Math.abs(target-x);
+  if(dist<24){ dir*=-1; return startWalk(); }
+  el.classList.toggle("face-left",dir<0);
+  setState("walk",0); walking=true;
+  place(target,true,Math.round(dist/0.045)); /* ~45px/s, shaant chaal */
+ }
+ el.addEventListener("transitionend",e=>{
+  if(!walking||(e&&e.propertyName&&e.propertyName!=="transform")) return;
+  walking=false; dir*=-1;
+  if(alertWanted&&!heldState){ setState("alert",0); return; }
+  const rest=["sit","wave","think","idle"][Math.floor(Math.random()*4)];
+  setState(rest,0);
+  walkTimer=setTimeout(()=>{ if(!drag&&!heldState) startWalk(); },2600+Math.random()*3400);
+ });
+ /* Bahar se state: sync=laptop/clap/sad, chat=think/happy */
+ window.__chotuBuddy={
+  set(next,ms){
+   lastTouch=Date.now();
+   if(next==="laptop"||next==="think"){ heldState=next; walking=false;
+    place(x===null?bounds().min+40:x,false,0); setState(next,0); return; }
+   heldState="";
+   if(calm()){ setState("idle",0); return; }
+   walking=false; place(x===null?bounds().min+40:x,false,0);
+   setState(next,ms||1800);
+   if(next==="happy") setTimeout(()=>{ if(state==="happy") setState("heart",1500); },650);
+  },
+  release(which){ if(heldState===which){ heldState=""; resume(); } },
+  alert(on){ alertWanted=!!on;
+   if(calm()||heldState||drag||Date.now()<busyUntil) return;
+   if(on&&state!=="alert"){ walking=false;
+    place(x===null?bounds().min+40:x,false,0); setState("alert",0); }
+   else if(!on&&state==="alert") resume(); },
+  nudge(){ /* tab badla: chhota wave, busy/held ho toh chhodo */
+   if(calm()||heldState||drag||Date.now()<busyUntil||state==="walk") return;
+   setState("wave",2200); }
+ };
+ /* Chhuna / kheenchna */
+ el.addEventListener("pointerdown",e=>{
+  lastTouch=Date.now();
+  drag={sx:e.clientX,sy:e.clientY,x0:x===null?bounds().min:x,moved:0,
+   vx:0,lastX:e.clientX,lastT:Date.now(),angry:false};
+  walking=false; el.classList.add("dragging");
+  try{ el.setPointerCapture(e.pointerId); }catch{}
+  place(drag.x0,false,0);
+ });
+ el.addEventListener("pointermove",e=>{
+  if(!drag) return;
+  const dx=e.clientX-drag.sx, dy=e.clientY-drag.sy;
+  drag.moved=Math.max(drag.moved,Math.hypot(dx,dy));
+  const now=Date.now();
+  if(now>drag.lastT) drag.vx=(e.clientX-drag.lastX)/(now-drag.lastT);
+  drag.lastX=e.clientX; drag.lastT=now;
+  if(drag.moved>14){
+   place(drag.x0+dx,false,0);
+   el.style.transform+=" translateY("+Math.max(-46,Math.min(6,dy))+"px)";
+   if(!drag.angry&&drag.moved>42){ drag.angry=true; setState("angry",0); }
+  }
+ });
+ function endDrag(e){
+  if(!drag) return;
+  const d=drag; drag=null; el.classList.remove("dragging");
+  lastTouch=Date.now(); place(x===null?bounds().min:x,false,0);
+  if(heldState){ setState(heldState,0); return; }
+  if(d.moved<=14){ /* tap: khush+dil; do tap: nachna */
+   const now=Date.now();
+   if(now-tapAt<380){ tapAt=0; setState("dance",3600); }
+   else{ tapAt=now; setState("happy",1400);
+    setTimeout(()=>{ if(state==="happy") setState("heart",1500); },620); }
+   return; }
+  if(Math.abs(d.vx)>0.85){ setState("fall",1550);
+   setTimeout(()=>{ if(state==="fall") setState("dizzy",1500); },1520); }
+  else if(d.angry) setState("angry",1500);
+  else setState("wave",2000);
+ }
+ el.addEventListener("pointerup",endDrag);
+ el.addEventListener("pointercancel",endDrag);
+ el.addEventListener("keydown",e=>{
+  if(e.key==="Enter"){ lastTouch=Date.now(); setState("happy",1400);
+   setTimeout(()=>{ if(state==="happy") setState("heart",1500); },620); }
+  if(e.key===" "){ e.preventDefault(); lastTouch=Date.now(); setState("dance",3600); }
+ });
+ /* Neend: 50s koi chhuna/kaam nahi toh so jao; jaagne par angdai */
+ function idleWatch(){
+  idleTimer=setTimeout(idleWatch,8000);
+  if(idleTimer&&idleTimer.unref) idleTimer.unref();
+  if(calm()||drag||heldState||document.hidden) return;
+  if(Date.now()-lastTouch>50000&&state!=="sleep"){ walking=false;
+   place(x===null?bounds().min:x,false,0); setState("sleep",0); }
+  else if(state==="sleep"&&Date.now()-lastTouch<=50000) setState("stretch",1600);
+ }
+ idleWatch();
+ document.addEventListener("visibilitychange",()=>{
+  if(document.hidden){ walking=false; place(x===null?bounds().min:x,false,0); }
+  else if(!heldState&&!drag&&Date.now()>=busyUntil) resume();
+ });
+ if(typeof addEventListener==="function") addEventListener("resize",()=>{
+  walking=false; place(x===null?bounds().min:x,false,0);
+  if(!heldState&&!drag) resume();
+ });
+ /* Shuruaat: wave karke chalna shuru */
+ place(bounds().min+40,false,0);
+ if(calm()) setState("idle",0);
+ else{ setState("wave",2300);
+  setTimeout(()=>{ if(state==="wave") startWalk(); },2350); }
+ }catch{ /* companion sajawat hai — app kabhi isse na ruke */ }
+})();
+
+/* Auto-sync ghadi (25 Dec): load/visibility/online par pehle se hota tha;
+   ab khuli screen par har 5 minute khud — button/scan ka jhanjhat khatm.
+   Fail-closed: band screen, offline ya login na ho toh kuch nahi bhejta;
+   wajah pill mein dikhti hai. Single-flight syncNow pehle se hai. */
+(function autoSyncClock(){
+ try{
+  const tick=()=>{
+   const t=setTimeout(tick,60000); if(t&&t.unref) t.unref();
+   try{
+    if(document.hidden) return;
+    if(typeof navigator!=="undefined"&&navigator.onLine===false) return;
+    const a=authCfg(); if(!a||!a.access_token) return;
+    if(Date.now()-(window.__lastSyncTry||0)<5*60000) return;
+    syncNow();
+   }catch{}
+  };
+  const t0=setTimeout(tick,60000); if(t0&&t0.unref) t0.unref();
+ }catch{}
+})();

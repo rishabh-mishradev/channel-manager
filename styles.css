@@ -731,3 +731,276 @@ body.ff-no-anim{scroll-behavior:auto}
 .visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;
   clip:rect(0 0 0 0);white-space:nowrap}
 label.btn.file:focus-within{outline:3px solid var(--accent);outline-offset:2px}
+
+/* ============================================================
+   DESIGN v8 (25 Dec) — left sidebar panel + Chotu companion
+   Desktop: poora panel baayein, beech mein content.
+   Tablet: icon rail. Phone: bottom nav (purana, saaf).
+   DOM/ARIA wahi — sirf presentation badli hai.
+   ============================================================ */
+:root{--side-w:248px;--rail-w:86px}
+.sync-btn{display:inline-flex;align-items:center;gap:7px}
+.sync-btn .ic-svg{width:16px;height:16px}
+.sync-btn.syncing .ic-svg{animation:syncSpin .9s linear infinite}
+@keyframes syncSpin{to{transform:rotate(360deg)}}
+#netStatus.sync-ok{color:var(--green);border-color:#cfe6d8;background:#f2faf5}
+#netStatus.sync-bad{color:var(--red);border-color:#f3d2d2;background:#fdf3f3}
+.side-foot{display:none}
+
+/* ---------- Desktop sidebar ---------- */
+@media(min-width:1024px){
+  .topbar{position:fixed;left:0;top:0;z-index:65;width:var(--side-w);margin:0;
+    flex-direction:column;align-items:stretch;gap:14px;
+    padding:22px 18px 14px;border:0;border-right:1px solid #eee0d2;border-radius:0;
+    background:rgba(255,253,250,.94);box-shadow:none}
+  .brand{gap:11px}
+  .top-actions{justify-content:flex-start;flex-wrap:wrap}
+  .top-actions .btn{min-height:40px;padding:8px 13px;font-size:13px}
+  .pill{font-size:12px;padding:6px 10px}
+  .tabs{position:fixed;left:0;top:158px;bottom:0;z-index:64;width:var(--side-w);
+    flex-direction:column;flex-wrap:nowrap;justify-content:flex-start;gap:3px;
+    overflow-y:auto;overflow-x:hidden;padding:6px 14px 196px;margin:0;max-width:none;
+    background:rgba(255,253,250,.94);border-right:1px solid #eee0d2;scrollbar-width:none}
+  .tabs::-webkit-scrollbar{display:none}
+  .tabs button{width:100%;justify-content:flex-start;gap:11px;padding:10px 12px;
+    border-radius:14px;font-size:14.5px;min-height:46px;position:relative}
+  .tabs button .ic-svg{width:20px;height:20px;padding:0}
+  .tabs button .badge{margin-left:auto}
+  .tabs button.active{box-shadow:0 8px 20px rgba(194,51,79,.28)}
+  /* group label — button ke upar chhota heading (DOM nahi badla) */
+  #tab-btn-dashboard,#tab-btn-pipeline,#tab-btn-analysis,#tab-btn-settings{margin-top:26px}
+  #tab-btn-dashboard{margin-top:8px}
+  #tab-btn-dashboard::before,#tab-btn-pipeline::before,
+  #tab-btn-analysis::before,#tab-btn-settings::before{
+    content:"";position:absolute;left:12px;top:-19px;font-size:10.5px;font-weight:800;
+    letter-spacing:.14em;text-transform:uppercase;color:var(--faint)}
+  #tab-btn-dashboard::before{content:"Mukhya";top:-2px;display:none}
+  #tab-btn-pipeline::before{content:"Kaam"}
+  #tab-btn-analysis::before{content:"Samajh"}
+  #tab-btn-settings::before{content:"System"}
+  .side-foot{display:block;position:fixed;left:0;bottom:0;z-index:66;width:var(--side-w);
+    padding:14px 18px 18px;background:linear-gradient(180deg,rgba(255,253,250,0),#fffdfa 26%);
+    border-right:1px solid #eee0d2}
+  .side-channels{display:flex;flex-direction:column;gap:2px;margin-bottom:10px}
+  .side-channels button{display:flex;align-items:center;gap:10px;border:0;background:transparent;
+    cursor:pointer;padding:7px 10px;border-radius:11px;font-size:13.5px;font-weight:650;
+    color:var(--muted);text-align:left;transition:background .2s,color .2s}
+  .side-channels button:hover{background:var(--surface-2);color:var(--text)}
+  .side-channels .dot{width:9px;height:9px;border-radius:50%;flex-shrink:0}
+  .side-lock{margin:0;padding:9px 11px;border-radius:11px;background:#fdf3e0;color:#7a3b06;
+    font-size:12.5px;font-weight:700;text-align:center}
+  main{margin-left:var(--side-w);margin-right:auto;max-width:1040px;
+    padding:26px 34px calc(90px + env(safe-area-inset-bottom))}
+  footer{margin-left:var(--side-w)}
+  #toast{left:calc(50% + 124px)}
+  .chat-panel{right:22px}
+  .chat-fab{right:22px}
+}
+/* ---------- Tablet icon rail ---------- */
+@media(min-width:761px) and (max-width:1023px){
+  .topbar{position:fixed;left:0;top:0;z-index:65;width:var(--rail-w);margin:0;
+    flex-direction:column;align-items:center;gap:10px;padding:16px 8px 10px;
+    border:0;border-right:1px solid #eee0d2;border-radius:0;
+    background:rgba(255,253,250,.94);box-shadow:none}
+  .brand{flex-direction:column;gap:6px;text-align:center}
+  .brand h1,.brand .sub{display:none}
+  .top-actions{flex-direction:column;gap:7px}
+  .top-actions .btn{min-height:42px;padding:8px 10px;font-size:12px}
+  .sync-btn span,#installBtn{display:none}
+  .pill{font-size:10.5px;padding:5px 7px;white-space:normal;text-align:center;line-height:1.3}
+  .tabs{position:fixed;left:0;top:196px;bottom:0;z-index:64;width:var(--rail-w);
+    flex-direction:column;flex-wrap:nowrap;justify-content:flex-start;gap:3px;
+    overflow-y:auto;overflow-x:hidden;padding:6px 10px 20px;margin:0;max-width:none;
+    background:rgba(255,253,250,.94);border-right:1px solid #eee0d2;scrollbar-width:none}
+  .tabs::-webkit-scrollbar{display:none}
+  .tabs button{flex-direction:column;gap:3px;padding:9px 2px;border-radius:14px;
+    font-size:10.5px;min-height:54px;position:relative}
+  .tabs button .ic-svg{width:21px;height:21px}
+  .tabs button .badge{position:absolute;top:3px;right:5px;margin:0}
+  main{margin-left:var(--rail-w);margin-right:auto;max-width:920px;
+    padding:22px 26px calc(90px + env(safe-area-inset-bottom))}
+  footer{margin-left:var(--rail-w)}
+  #toast{left:calc(50% + 43px)}
+}
+/* ---------- Phone polish ---------- */
+@media(max-width:760px){
+  .sync-btn span{display:none}
+  .sync-btn{padding:8px 11px}
+}
+
+/* ============================================================
+   Chotu companion — poora shareer, haath-pair hilte hain.
+   Sirf transform/opacity animation (lag-free).
+   ============================================================ */
+.chotu-buddy{position:fixed;left:0;bottom:16px;z-index:75;width:92px;height:102px;
+  cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none;
+  transform:translateX(280px);will-change:transform}
+.chotu-buddy:focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:18px}
+.chotu-buddy.dragging{cursor:grabbing}
+.buddy-flip{width:100%;height:100%;transition:transform .25s var(--ease)}
+.chotu-buddy.face-left .buddy-flip{transform:scaleX(-1)}
+.chotu-buddy svg{width:100%;height:100%;display:block;overflow:visible;pointer-events:none}
+.b-shadow{fill:rgba(96,52,28,.16)}
+.b-face{fill:#ffe3b3;stroke:#b45309;stroke-width:2.5}
+.b-ear{fill:#ffd08a;stroke:#b45309;stroke-width:2.5}
+.b-tuft{fill:#92400e}
+.b-ant-stem{stroke:#92400e;stroke-width:3;stroke-linecap:round}
+.b-ant-ball{fill:#e0526e;stroke:#be123c;stroke-width:2}
+.b-blush{fill:#e0526e;opacity:.5}
+.b-eye ellipse{fill:#1f2937}.b-spark{fill:#fff}
+.b-eye{transform-box:fill-box;transform-origin:center;animation:chotuBlink 4.2s infinite}
+.b-eye-closed{fill:none;stroke:#92400e;stroke-width:3;stroke-linecap:round;opacity:0}
+.b-brow{stroke:#92400e;stroke-width:3.5;stroke-linecap:round;opacity:0}
+.b-mouth-smile{fill:none;stroke:#92400e;stroke-width:3.5;stroke-linecap:round}
+.b-mouth-o{fill:#92400e;opacity:0}
+.b-mouth-frown{fill:none;stroke:#92400e;stroke-width:3.5;stroke-linecap:round;opacity:0}
+.b-sweat{fill:#7cc4e8;opacity:0}
+.b-body{fill:#c15f3c;stroke:#92400e;stroke-width:2.5}
+.b-stripe{fill:#e8930c;opacity:.85}
+.b-arm path{fill:none;stroke:#c15f3c;stroke-width:9;stroke-linecap:round}
+.b-arm circle{fill:#ffe3b3;stroke:#b45309;stroke-width:2}
+.b-arm{transform-box:fill-box}
+.b-arm-l{transform-origin:88% 8%}.b-arm-r{transform-origin:12% 8%}
+.b-leg rect{fill:#3f5a6b}.b-leg ellipse{fill:#2b3f4c}
+.b-leg{transform-box:fill-box;transform-origin:50% 4%}
+.b-body-all{transform-box:fill-box;transform-origin:50% 92%}
+.b-laptop{opacity:0;transform:translateY(8px);transition:opacity .3s,transform .3s var(--ease)}
+.b-table{fill:#a97c50}.b-screen{fill:#3f5a6b}.b-screen-in{fill:#dff2fb}
+.b-code{stroke:#17679e;stroke-width:2.4;stroke-linecap:round}
+.b-keys{fill:#2b3f4c}
+.b-hearts path{fill:#e0526e;opacity:0;transform-box:fill-box;transform-origin:center}
+.b-zzz{font-size:15px;font-weight:800;fill:#17679e;opacity:0;font-family:inherit}
+.b-think circle{fill:#fff;stroke:#d8c9b8;stroke-width:1.5;opacity:0}
+.b-exclaim{font-size:24px;font-weight:900;fill:var(--red);opacity:0;font-family:inherit}
+.b-notes text{font-size:17px;fill:var(--accent);opacity:0;font-family:inherit}
+.b-stars path{fill:#e8930c;opacity:0;transform-box:fill-box;transform-origin:center}
+
+/* 1 idle bounce + 2 blink (eye upar) */
+.chotu-buddy.st-idle .b-body-all{animation:buddyIdle 2.6s ease-in-out infinite}
+@keyframes buddyIdle{0%,100%{transform:translateY(0)}50%{transform:translateY(-3.5px)}}
+.chotu-buddy.st-idle .b-arm-l{animation:armSway 2.6s ease-in-out infinite}
+.chotu-buddy.st-idle .b-arm-r{animation:armSway 2.6s ease-in-out -.9s infinite}
+@keyframes armSway{0%,100%{transform:rotate(4deg)}50%{transform:rotate(-5deg)}}
+/* 3 walk cycle — pair + haath ulta-sidha, shareer uchhal */
+.chotu-buddy.st-walk .b-leg-l{animation:legSwing .52s ease-in-out infinite}
+.chotu-buddy.st-walk .b-leg-r{animation:legSwing .52s ease-in-out -.26s infinite}
+.chotu-buddy.st-walk .b-arm-l{animation:armSwing .52s ease-in-out -.26s infinite}
+.chotu-buddy.st-walk .b-arm-r{animation:armSwing .52s ease-in-out infinite}
+.chotu-buddy.st-walk .b-body-all{animation:walkBob .26s ease-in-out infinite}
+@keyframes legSwing{0%,100%{transform:rotate(21deg)}50%{transform:rotate(-21deg)}}
+@keyframes armSwing{0%,100%{transform:rotate(17deg)}50%{transform:rotate(-17deg)}}
+@keyframes walkBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-2.6px)}}
+/* 4 wave — haath upar hila */
+.chotu-buddy.st-wave .b-arm-r{animation:armWave .42s ease-in-out 5}
+.chotu-buddy.st-wave .b-body-all{animation:buddyIdle 1s ease-in-out 2}
+@keyframes armWave{0%,100%{transform:rotate(-128deg)}50%{transform:rotate(-162deg)}}
+/* 5 khush — kood + haath upar */
+.chotu-buddy.st-happy .b-body-all{animation:happyJump .46s var(--spring) 3}
+.chotu-buddy.st-happy .b-arm-l{animation:armUpL .46s ease-in-out 3}
+.chotu-buddy.st-happy .b-arm-r{animation:armUpR .46s ease-in-out 3}
+@keyframes happyJump{0%,100%{transform:translateY(0) scale(1,1)}35%{transform:translateY(-13px) scale(.96,1.05)}65%{transform:translateY(0) scale(1.06,.92)}}
+@keyframes armUpL{0%,100%{transform:rotate(0)}50%{transform:rotate(138deg)}}
+@keyframes armUpR{0%,100%{transform:rotate(0)}50%{transform:rotate(-138deg)}}
+/* 6 dil — hearts udte hain */
+.chotu-buddy.st-heart .b-hearts path{animation:heartFloat 1.5s ease-out forwards}
+.chotu-buddy.st-heart .b-hearts path:nth-child(2){animation-delay:.18s}
+.chotu-buddy.st-heart .b-hearts path:nth-child(3){animation-delay:.36s}
+@keyframes heartFloat{0%{opacity:0;transform:translateY(8px) scale(.5)}30%{opacity:1}100%{opacity:0;transform:translateY(-22px) scale(1.12)}}
+/* 7 gussa — brows, frown, kaanpna, paseena */
+.chotu-buddy.st-angry .b-brow{opacity:1}
+.chotu-buddy.st-angry .b-mouth-smile{opacity:0}
+.chotu-buddy.st-angry .b-mouth-frown{opacity:1}
+.chotu-buddy.st-angry .b-sweat{opacity:1;animation:sweatDrop .7s ease-in infinite}
+.chotu-buddy.st-angry .b-body-all{animation:angryShake .11s linear infinite}
+.chotu-buddy.st-angry .b-arm-l{animation:armSwing .22s ease-in-out infinite}
+.chotu-buddy.st-angry .b-arm-r{animation:armSwing .22s ease-in-out -.11s infinite}
+@keyframes angryShake{0%,100%{transform:translateX(0) rotate(-1.6deg)}50%{transform:translateX(2px) rotate(1.6deg)}}
+@keyframes sweatDrop{0%{transform:translateY(0);opacity:0}30%{opacity:1}100%{transform:translateY(9px);opacity:0}}
+/* 8 laptop typing — table+laptop aaye, haath type karein */
+.chotu-buddy.st-laptop .b-laptop{opacity:1;transform:none}
+.chotu-buddy.st-laptop .b-arm-l{animation:typeL .3s ease-in-out infinite}
+.chotu-buddy.st-laptop .b-arm-r{animation:typeR .3s ease-in-out -.15s infinite}
+.chotu-buddy.st-laptop .b-head{animation:headNod 1.6s ease-in-out infinite}
+.chotu-buddy.st-laptop .b-leg{display:none}
+@keyframes typeL{0%,100%{transform:rotate(-38deg)}50%{transform:rotate(-52deg)}}
+@keyframes typeR{0%,100%{transform:rotate(52deg)}50%{transform:rotate(38deg)}}
+@keyframes headNod{0%,100%{transform:translateY(0)}50%{transform:translateY(1.8px)}}
+.b-head{transform-box:fill-box;transform-origin:50% 88%}
+/* 9 so raha — aankhein band, Zzz, dheere saans */
+.chotu-buddy.st-sleep .b-eye{opacity:0;animation:none}
+.chotu-buddy.st-sleep .b-eye-closed{opacity:1}
+.chotu-buddy.st-sleep .b-mouth-smile{opacity:0}
+.chotu-buddy.st-sleep .b-mouth-o{opacity:1}
+.chotu-buddy.st-sleep .b-zzz{animation:zzzFloat 2.2s ease-in-out infinite}
+.chotu-buddy.st-sleep .b-body-all{animation:sleepBreathe 3s ease-in-out infinite}
+@keyframes zzzFloat{0%{opacity:0;transform:translateY(5px)}40%{opacity:1}100%{opacity:0;transform:translateY(-11px)}}
+@keyframes sleepBreathe{0%,100%{transform:scale(1,1)}50%{transform:scale(1.025,.975)}}
+/* 10 soch raha — think dots, sir tedha */
+.chotu-buddy.st-think .b-think circle{animation:thinkPop 1.3s ease-in-out infinite}
+.chotu-buddy.st-think .b-think circle:nth-child(2){animation-delay:.22s}
+.chotu-buddy.st-think .b-think circle:nth-child(3){animation-delay:.44s}
+.chotu-buddy.st-think .b-head{animation:headTilt 1.8s ease-in-out infinite}
+.chotu-buddy.st-think .b-mouth-smile{opacity:0}
+.chotu-buddy.st-think .b-mouth-o{opacity:1}
+@keyframes thinkPop{0%,100%{opacity:.15}50%{opacity:1}}
+@keyframes headTilt{0%,100%{transform:rotate(-4deg)}50%{transform:rotate(4deg)}}
+/* 11 nachna — ghumav + notes */
+.chotu-buddy.st-dance .b-body-all{animation:danceMove .5s ease-in-out 7}
+.chotu-buddy.st-dance .b-arm-l{animation:armUpL .5s ease-in-out 7}
+.chotu-buddy.st-dance .b-arm-r{animation:armWave .5s ease-in-out 7}
+.chotu-buddy.st-dance .b-leg-l{animation:legSwing .5s ease-in-out 7}
+.chotu-buddy.st-dance .b-leg-r{animation:legSwing .5s ease-in-out -.25s 7}
+.chotu-buddy.st-dance .b-notes text{animation:noteFloat 1.1s ease-out infinite}
+.chotu-buddy.st-dance .b-notes text:nth-child(2){animation-delay:.4s}
+@keyframes danceMove{0%,100%{transform:translateY(0) rotate(-6deg)}50%{transform:translateY(-9px) rotate(6deg)}}
+@keyframes noteFloat{0%{opacity:0;transform:translateY(6px)}35%{opacity:1}100%{opacity:0;transform:translateY(-16px)}}
+/* 12 girna-uthna */
+.chotu-buddy.st-fall .b-body-all{animation:fallGet 1.5s var(--ease) forwards}
+.chotu-buddy.st-fall .b-stars path{animation:starSpin 1.5s ease-out forwards}
+@keyframes fallGet{0%{transform:rotate(0)}22%{transform:rotate(-76deg) translateY(4px)}42%{transform:rotate(-82deg)}68%{transform:rotate(9deg)}84%{transform:rotate(-4deg)}100%{transform:rotate(0)}}
+@keyframes starSpin{0%{opacity:0;transform:rotate(0) scale(.5)}35%{opacity:1}100%{opacity:0;transform:rotate(160deg) scale(1.1)}}
+/* 13 chakkar (dizzy) */
+.chotu-buddy.st-dizzy .b-head{animation:dizzyHead .55s ease-in-out 4}
+.chotu-buddy.st-dizzy .b-stars path{animation:starSpin 1.4s ease-out forwards}
+@keyframes dizzyHead{0%,100%{transform:rotate(-9deg)}50%{transform:rotate(9deg)}}
+/* 14 taali */
+.chotu-buddy.st-clap .b-arm-l{animation:clapL .3s ease-in-out 6}
+.chotu-buddy.st-clap .b-arm-r{animation:clapR .3s ease-in-out 6}
+.chotu-buddy.st-clap .b-body-all{animation:happyJump .6s var(--spring) 3}
+@keyframes clapL{0%,100%{transform:rotate(24deg)}50%{transform:rotate(74deg)}}
+@keyframes clapR{0%,100%{transform:rotate(-74deg)}50%{transform:rotate(-24deg)}}
+/* 15 alert — approval baaki, uchhal + ! */
+.chotu-buddy.st-alert .b-body-all{animation:alertHop .62s var(--spring) infinite}
+.chotu-buddy.st-alert .b-exclaim{opacity:1;animation:exclaimPop .62s ease-in-out infinite}
+.chotu-buddy.st-alert .b-arm-r{animation:armWave .42s ease-in-out infinite}
+@keyframes alertHop{0%,100%{transform:translateY(0)}45%{transform:translateY(-11px)}}
+@keyframes exclaimPop{0%,100%{transform:scale(1)}50%{transform:scale(1.25)}}
+/* 16 baithna (sit) */
+.chotu-buddy.st-sit .b-body-all{transform:translateY(9px)}
+.chotu-buddy.st-sit .b-leg-l{transform:rotate(64deg)}
+.chotu-buddy.st-sit .b-leg-r{transform:rotate(-64deg)}
+.chotu-buddy.st-sit .b-eye{animation:chotuBlink 3s infinite}
+/* 17 angdai (stretch, neend ke baad) */
+.chotu-buddy.st-stretch .b-body-all{animation:stretchBody 1.5s ease-in-out forwards}
+.chotu-buddy.st-stretch .b-arm-l{animation:armUpL 1.5s ease-in-out forwards}
+.chotu-buddy.st-stretch .b-arm-r{animation:armUpR 1.5s ease-in-out forwards}
+@keyframes stretchBody{0%{transform:scale(1,1)}45%{transform:scale(.94,1.09) translateY(-4px)}100%{transform:scale(1,1)}}
+/* 18 udaas (sync fail) */
+.chotu-buddy.st-sad .b-mouth-smile{opacity:0}
+.chotu-buddy.st-sad .b-mouth-frown{opacity:1}
+.chotu-buddy.st-sad .b-head{transform:rotate(5deg) translateY(3px)}
+.chotu-buddy.st-sad .b-body-all{animation:sleepBreathe 2.4s ease-in-out infinite}
+
+@media(max-width:1023px){
+  .chotu-buddy{width:72px;height:80px;bottom:14px;transform:translateX(110px)}
+}
+@media(max-width:760px){
+  .chotu-buddy{width:62px;height:69px;bottom:calc(92px + env(safe-area-inset-bottom));
+    transform:translateX(10px)}
+}
+/* motion band: companion shaant kone mein */
+@media(prefers-reduced-motion:reduce){
+  .chotu-buddy,.chotu-buddy *{animation:none!important;transition:none!important}
+}
+body.ff-no-anim .chotu-buddy,body.ff-no-anim .chotu-buddy *{
+  animation:none!important;transition:none!important}

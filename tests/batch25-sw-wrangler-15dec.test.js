@@ -26,7 +26,7 @@ function loadSw(opts = {}) {
                  addAll: async files => { state.precached = files;
                    if (opts.addAllFails) throw new Error("404 icon"); } }; },
       keys: async () => { if (opts.keysFails) throw new Error("keys fail");
-        return ["mgmt-v19", "mgmt-v20", "anya"]; },
+        return ["mgmt-v19", "mgmt-v21", "anya"]; },
       delete: async k => { state.deleted.push(k); return true; },
       match: async k => (opts.matchImpl ? opts.matchImpl(k) : undefined),
     },
@@ -143,7 +143,7 @@ const tick = () => new Promise(r => setImmediate(r));
 
   await t("sw static: v20, deploy copy same, reject hisse code mein nahi", () => {
     const sw = read("sw.js"), code = stripComments(sw);
-    assert(code.includes('const CACHE="mgmt-v20";'));
+    assert(code.includes('const CACHE="mgmt-v21";'));
     assert.strictEqual(read("deploy/sw.js"), sw, "deploy/sw.js root se alag");
     /* Draft REJECT pin: dead update-message, version.json auto-detect,
        sab-par no-store. Wajah sw.js ke upar wale comment mein hai. */

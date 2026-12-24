@@ -129,7 +129,7 @@ t("CSP step-1: index inline zero, boot.js precache, mirrors identical", () => {
   assert.ok(!/\son[a-z]+\s*=\s*"/i.test(index), "inline handler");
   assert.ok(!/\sstyle\s*=\s*"/i.test(index), "style attr");
   assert.ok(index.includes('<script src="boot.js"></script>'), "boot.js tag");
-  assert.ok(sw.includes('const CACHE="mgmt-v20";'), "sw v20");
+  assert.ok(sw.includes('const CACHE="mgmt-v21";'), "sw v20");
   assert.ok(sw.includes('"boot.js"'), "boot precache");
   for (const f of ["index.html", "sw.js", "boot.js", "_headers"])
     assert.ok(fs.readFileSync(path.join(ROOT, f))
