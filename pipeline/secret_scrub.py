@@ -235,6 +235,14 @@ def scrub_string_patterns(text):
 
 
 def _pack(obj, sensitive, depth=0):
+    # Antim jaanch (25 Dec, Mercury): sensitive gayab/None ho toh
+    # chup-chaap [] bana kar bina scrub aage badhna fail-open tha.
+    # Ab saaf fail-closed: list lazmi hai (khaali list chalegi —
+    # pattern scrub phir bhi chalta hai).
+    if not isinstance(sensitive, (list, tuple, set)):
+        raise ValueError(
+            "nightly_pack scrub: sensitive list lazmi hai (fail-closed)")
+    sensitive = [s for s in sensitive if isinstance(s, str) and s]
     if depth > 12:
         return "[redacted]"
     if obj is None:
@@ -301,7 +309,7 @@ _PROFILES = {
     "media": lambda v, kw: _media(v),
     "remotion": lambda v, kw: _remotion(v),
     "nightly_pack": lambda v, kw: _pack(
-        v, kw.get("sensitive") or [], kw.get("depth", 0)),
+        v, kw.get("sensitive"), kw.get("depth", 0)),
     "whisper": lambda v, kw: (
         v.replace(kw["secret"], "[REDACTED]")
         if kw.get("secret") and isinstance(kw["secret"], str) else v),

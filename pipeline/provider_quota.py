@@ -875,8 +875,12 @@ def daily_ledger(raw: Any, today: Any) -> Dict[str, Any]:
 
 
 # B16: ek key ki saari ginati ek jagah — Groq text+whisper (aur
-# aage vision) ek hi in-process counter baant-te hain, alag-alag
-# cap se kul kharch cap se upar nahi jayega.
+# aage vision) ek hi in-process counter baant-te hain.
+# Sach (antim jaanch 25 Dec, Mercury): ye counter SIRF is process
+# ka hai — alag process (nightly/ACE step) ka apna counter hoga,
+# isliye ye cross-process kul-cap ki guarantee NAHI deta. Kul
+# din-cap ka asal sach upar wala ledger/budget hai; ye sirf ek
+# process ke andar do raaston ko ek cap baantne deta hai.
 import time as _time_shared
 _SHARED_CALLS = {}
 

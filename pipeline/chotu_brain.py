@@ -140,15 +140,26 @@ def validate_action(action, channel, user, state):
 import os as _os
 
 
-def _load_rules():
-    path = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)),
-                         "..", "worker", "chotu_rules.js")
+def _load_rules(path=None):
+    # Antim jaanch (25 Dec, Mercury): sakht string-marker par
+    # formatting badalte hi ValueError se import crash hota tha.
+    # Ab whitespace-tolerant marker + saaf RuntimeError — phir bhi
+    # fail-closed (niyam na mile toh module load nahi hoga).
+    if path is None:
+        path = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)),
+                             "..", "worker", "chotu_rules.js")
     with open(path, encoding="utf-8") as f:
         text = f.read()
-    start = text.index("export const CHOTU_RULES = ") + \
-        len("export const CHOTU_RULES = ")
-    end = text.index(";\n// CHOTU_RULES_JSON_END")
-    return json.loads(text[start:end])
+    start_m = re.search(r"export\s+const\s+CHOTU_RULES\s*=\s*", text)
+    end_m = re.search(r";\s*//\s*CHOTU_RULES_JSON_END", text)
+    if start_m is None or end_m is None or end_m.start() <= start_m.end():
+        raise RuntimeError(
+            "chotu_rules.js markers gayab/kharab — fail-closed")
+    try:
+        return json.loads(text[start_m.end():end_m.start()])
+    except ValueError as exc:
+        raise RuntimeError(
+            f"chotu_rules.js JSON kharab — fail-closed: {exc}") from exc
 
 
 RULES = _load_rules()

@@ -677,5 +677,45 @@ class DryRunC36(unittest.TestCase):
         self.assertIs(r["dry_run"], True)
 
 
+class Antim25DecMercury(unittest.TestCase):
+    """25 Dec antim jaanch (Mercury) ke 2 asal fix ke saboot."""
+
+    def test_nightly_scrub_sensitive_none_fail_closed(self):
+        import secret_scrub
+        with self.assertRaises(ValueError):
+            secret_scrub.scrub({"a": "x"}, None, profile="nightly_pack")
+        with self.assertRaises(ValueError):
+            secret_scrub.scrub({"a": "x"}, profile="nightly_pack")
+        # khaali list chalegi, pattern scrub phir bhi lagega
+        out = secret_scrub.scrub(
+            {"a": "token=supersecretvalue"}, [], profile="nightly_pack")
+        self.assertNotIn("supersecretvalue", json.dumps(out))
+        # asal secret list se kat-ta hai
+        out = secret_scrub.scrub(
+            {"a": "mera-raz-12345 yahan"}, ["mera-raz-12345"],
+            profile="nightly_pack")
+        self.assertNotIn("mera-raz-12345", json.dumps(out))
+
+    def test_chotu_rules_marker_whitespace_tolerant(self):
+        import chotu_brain as cb
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, "chotu_rules.js")
+            with open(p, "w", encoding="utf-8") as f:
+                f.write('export const CHOTU_RULES =\n  {"caps": {"x": 1}}'
+                        ' ;\n// CHOTU_RULES_JSON_END\n')
+            self.assertEqual(cb._load_rules(p), {"caps": {"x": 1}})
+            with open(p, "w", encoding="utf-8") as f:
+                f.write("export const KUCH_AUR = {};\n")
+            with self.assertRaises(RuntimeError):
+                cb._load_rules(p)
+            with open(p, "w", encoding="utf-8") as f:
+                f.write("export const CHOTU_RULES = {kharab json}"
+                        ";\n// CHOTU_RULES_JSON_END\n")
+            with self.assertRaises(RuntimeError):
+                cb._load_rules(p)
+        # asal file ab bhi load hoti hai, channels ek-soochi
+        self.assertEqual(cb.RULES["channels"], list(cb.VALID_CHANNELS))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
