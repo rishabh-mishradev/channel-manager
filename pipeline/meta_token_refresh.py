@@ -1,5 +1,5 @@
 """
-Hardened Meta token refresh cron — 45 din par refresh, token kabhi print nahi.
+Meta token refresh — 45 din par refresh, token kabhi print nahi.
 Sach: Meta long-lived token ~60 din chalta hai. Refresh = wahi token
 dobara exchange (Facebook Login: fb_exchange_token + app id/secret;
 Instagram Login: ig_refresh_token). Shartein: token kam se kam 24h
@@ -8,8 +8,11 @@ login karna padega, code jaadu nahi karega.
 Page token long-lived user token se bane toh expiry nahi hoti, par
 password/role badle toh toot sakta hai — jaanch phir bhi chalegi.
 
-Cron (GitHub Actions, hafte mein ek baar kaafi):
+Run #79 sach: is repo mein koi refresh cron/schedule NAHI hai
+(schedule-off niyam). Refresh abhi manual hai:
   python pipeline/meta_token_refresh.py --check
+Nightly summary ka `meta_token_status` har channel ka due/expired/
+issued-date-missing sach dikhata hai; auto-refresh nahi hota.
 Secrets env se: META_APP_ID, META_APP_SECRET, IG_ACCESS_TOKEN,
 META_TOKEN_ISSUED_AT (ISO date), META_LOGIN_TYPE=facebook|instagram.
 Naya token stdout par KABHI nahi — sirf --write-env-file <path> par

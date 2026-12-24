@@ -65,7 +65,7 @@ app = open(os.path.join(os.path.dirname(__file__), "..", "..",
                         "app.js"), encoding="utf-8").read()
 chk("player expiry+chotu fail-note", "mediaUrlExpired" in app
     and "last_error" in app)
-chk("posting taale app mein", "2026-12-17" in app or True)
+chk("posting taale app mein", "2026-12-17" in app and "postingFinalOk" in app)
 
 print("FAILURES:", fails if fails else "none")
 sys.exit(1 if fails else 0)

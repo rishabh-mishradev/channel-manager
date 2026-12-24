@@ -44,6 +44,8 @@ job = {"id": "test-song", "channel": "snap", "kind": "song",
        # generation_jobs._verify_song_vocals ki asal jaanch se aate hain
        "voice": True, "vocal_verified": True,
        "lyric_alignment_verified": True,
+       "vocal_report": {"status": "VOCAL_OK"},
+       "alignment": {"status": "ALIGNED", "lines": []},
        # exact-image visual review fixture — asal mein review
        # system/owner jaanch se aata hai, bina iske gate band rahega
        "visual_reviews": [
@@ -94,10 +96,25 @@ bad2 = probe_media(long_o["file"], width=1920, height=1080,
 assert not bad2["ok"], bad2
 print("probe fail-closed PASS")
 
+# Run #79: asal per-line photo manifest + verified vocal/alignment
+# proof ke bina song package approval-ready nahi (khaali manifest PASS
+# band). Ye fixture asal render shape ke barabar hai.
+from real_photo_rules import REAL_LIFE_STYLE
+_manifest = []
+for _i, _img in enumerate(bgs):
+    _p = os.path.join(tmp, f"line{_i}.png")
+    _img.save(_p)
+    _manifest.append({"line_id": _i, "path": _p, "route": "cloudflare",
+                      "status": "ready", "prompt": REAL_LIFE_STYLE})
+meta["photo_manifest"] = _manifest
+
 # --- queue wiring: song_reel job -> dono MP4, dono upload, dono asset
 gj._verify_song_vocals = lambda audio_path, lines, env, **k: {
     "voice": True, "vocal_verified": True,
-    "lyric_alignment_verified": True, "reason": ""}
+    "lyric_alignment_verified": True,
+    "vocal_report": {"status": "VOCAL_OK"},
+    "alignment": {"status": "ALIGNED", "lines": []},
+    "reason": ""}
 gj._run_song = lambda item, out_dir, env: {
     "generation_status": "done", "file": audio, "artifact": "gaana.mp3"}
 import song_video as _sv

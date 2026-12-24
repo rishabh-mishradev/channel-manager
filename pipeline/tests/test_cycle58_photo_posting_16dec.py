@@ -19,8 +19,10 @@ r=P.ig_post_photo("ramtech","https://example.com/a.jpg","College kahani",opener=
 chk("gate band dry_run", r.get("dry_run") is True, r)
 chk("container image_url+caption, REELS nahi", r.get("container_payload")=={"image_url":"https://example.com/a.jpg","caption":"College kahani"}, r)
 chk("opener zero call", calls==[], calls)
-# dispatcher photo_post gate band
-r=P.post_approved_item({"kind":"photo_post","channel":"snap","media_url":"https://example.com/b.jpg","title":"Sirf title"},opener=fake)
+# dispatcher photo_post gate band (Run #79: per-post approval bhi lazmi)
+unapproved=P.post_approved_item({"kind":"photo_post","channel":"snap","media_url":"https://example.com/b.jpg","title":"Sirf title"},opener=fake)
+chk("dispatcher bina approval reject", "not_approved" in unapproved.get("error",""), unapproved)
+r=P.post_approved_item({"kind":"photo_post","channel":"snap","media_url":"https://example.com/b.jpg","title":"Sirf title","approved":True},opener=fake)
 chk("dispatcher photo dry_run caption=title fallback", r.get("dry_run") is True and r["container_payload"]["caption"]=="Sirf title", r)
 chk("dispatcher opener zero", calls==[], calls)
 # malformed / not routed / unknown

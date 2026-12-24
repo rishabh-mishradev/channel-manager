@@ -152,11 +152,20 @@ def t_snap_photo_wait():
                 raise AssertionError("draft cached chal gaya")
             except rf.SnapPhotoUnavailable as e:
                 assert e.missing == [1, 2], e.missing
+                # Run #79: draft route reject quota nahi hai — blocked
+                # saaf wajah ke saath; WAITING sirf asal quota par.
+                assert e.quota_like is False, e.reasons
                 wait = gj._snap_wait_response(
                     e, {"snap_plan": {"combo_key": "abc"}})
-                assert wait["generation_status"] == \
-                    "WAITING_FOR_FREE_QUOTA"
+                assert wait["generation_status"] == "blocked", wait
+                assert "quota sabit nahi" in wait["generation_error"], wait
                 assert wait["snap_plan"] == {"combo_key": "abc"}
+                q = rf.SnapPhotoUnavailable(
+                    "shayari", [1], ["line1: quota 429"], quota_like=True)
+                wq = gj._snap_wait_response(
+                    q, {"snap_plan": {"combo_key": "abc"}})
+                assert wq["generation_status"] == "WAITING_FOR_FREE_QUOTA", wq
+                assert wq["snap_plan"] == {"combo_key": "abc"}
         finally:
             if old is None:
                 os.environ.pop("REEL_FACTORY_NO_NET", None)

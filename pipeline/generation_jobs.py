@@ -228,10 +228,43 @@ def _snap_wait_response(e, job):
                "fallback band")
     if reasons:
         wajah += ": " + "; ".join(str(r) for r in reasons)[:400]
+    # Run #79: har missing photo ko WAITING_FOR_FREE_QUOTA kehna band.
+    # Sirf asal quota/429/route-limit sandesh wait hai; banned-prompt,
+    # dup, config ya code error blocked hai saaf wajah ke saath.
+    _quota_like = bool(getattr(e, "quota_like", False))
+    if not _quota_like:
+        out = _blocked(
+            "snap per-line asal photo nahi mili (line "
+            + ", ".join(str(x) for x in missing)
+            + ") — quota sabit nahi, blocked: " + wajah[:500])
+        out["missing_photo_lines"] = list(missing)
+        out["quota_like"] = False
+        return _with_snap_plan(out, job)
     out = _waiting("WAITING_FOR_FREE_QUOTA", wajah)
     out["missing_photo_lines"] = list(missing)
-    out["quota_like"] = bool(getattr(e, "quota_like", False))
+    out["quota_like"] = True
     return _with_snap_plan(out, job)
+
+
+def _song_verify_inputs(voc):
+    """Song gate ko sirf verified vocal/alignment do (Run #79).
+
+    Pehle `_voc.get("alignment") or {"status": "ALIGNED"}` aur
+    `vocal_report or {"status": "VOCAL_OK"}` jhoote default the —
+    adhoora _voc bhi pass dikhta tha. Ab caller ka koi bhi
+    default ALIGNED/VOCAL_OK nahi; verified na ho toh saaf problem.
+    """
+    voc = voc if isinstance(voc, dict) else {}
+    al = voc.get("alignment")
+    vr = voc.get("vocal_report")
+    problems = []
+    if (voc.get("vocal_verified") is not True
+            or not isinstance(vr, dict) or vr.get("status") != "VOCAL_OK"):
+        problems.append("vocal verified nahi (VOCAL_OK + vocal_verified True chahiye)")
+    if (voc.get("lyric_alignment_verified") is not True
+            or not isinstance(al, dict) or al.get("status") != "ALIGNED"):
+        problems.append("lyric alignment verified nahi (ALIGNED + lyric_alignment_verified True chahiye)")
+    return al, vr, problems
 
 
 def _verify_song_vocals(audio_path, lines, env, audio_report=None):
@@ -322,31 +355,12 @@ def _verify_song_vocals(audio_path, lines, env, audio_report=None):
                         tr, _words, _score, best_env = (
                             alt_result, alt_words, alt_score, alt_env)
 
-            # Prompt sirf tab jab bina-prompt audio se kam-se-kam 60%
-            # ordered words milte hon. Prompt akela proof nahi, aur
-            # weak/galat gaane ko expected lyrics se push nahi karega.
-            if isinstance(_score, (int, float)) and \
-                    0.60 <= _score < 0.85 and \
-                    _transcription_requests < _transcription_request_limit:
-                prompted_env = dict(best_env)
-                prompted_env["WHISPER_PROMPT"] = " ".join(
-                    str(x) for x in lines)[:800]
-                prompted_result = _request_transcription(path, prompted_env)
-                prompted_words = prompted_result.get("words") \
-                    if isinstance(prompted_result, dict) else None
-                if isinstance(prompted_words, list):
-                    try:
-                        prompted_score = _lm(
-                            list(lines), prompted_words).get("score")
-                    except Exception:
-                        prompted_score = None
-                    captured["lyric_score_prompted"] = prompted_score
-                    if isinstance(prompted_score, (int, float)) and \
-                            prompted_score > _score:
-                        tr, _words, _score = (
-                            prompted_result, prompted_words, prompted_score)
-                        captured["whisper_language"] = \
-                            best_env.get("WHISPER_LANGUAGE")
+            # Run #79 jad: WHISPER_PROMPT expected lyrics bhej kar ASR se
+            # wahi shabd wapas bulwata tha — prompted transcript gate pass
+            # kara sakta hai, isliye gate ka score KABHI prompted nahi hoga.
+            # Gate sirf bina-prompt transcription (ya alternate language
+            # bina-prompt) par khada hai. Prompted score sirf jaanch ke liye
+            # nahi banaya jata — answer push karna hi band.
             if isinstance(_words, list):
                 captured["transcript_words"] = len(_words)
                 captured["transcript_snippet"] = " ".join(
@@ -381,8 +395,7 @@ def _verify_song_vocals(audio_path, lines, env, audio_report=None):
         _scores = "/".join(
             f"{k}={captured[k]:.2f}" for k in
             ("lyric_score_unprompted",
-             "lyric_score_alternate_language",
-             "lyric_score_prompted")
+             "lyric_score_alternate_language")
             if isinstance(captured.get(k), (int, float)))
         if _snip:
             reasons = (f"transcript[{captured.get('whisper_language')},"
@@ -2692,11 +2705,13 @@ def _run_reel(item, out_dir, env):
             job.get("photo_manifest") or []
         _pkg_reasons = []
         _photo_report = None
+        _al_in, _vr_in, _verify_probs = _song_verify_inputs(_voc)
+        _pkg_reasons.extend(_verify_probs)
         if not _photo_manifest:
-            # Injected bgs raasta (test/internal): asal snap render mein
-            # backgrounds() manifest hamesha deta hai
-            _photo_report = {"status": "PASS", "problems": [],
-                             "note": "photo manifest absent, bgs injected"}
+            # Run #79: khaali manifest par PASS jhooth tha — per-line
+            # photo proof ke bina song package approval-ready nahi.
+            _pkg_reasons.append(
+                "photo manifest khaali — per-line photo proof nahi, PASS nahi")
         if _photo_manifest:
             try:
                 from song_photo_gate import validate_song_photos
@@ -2717,10 +2732,9 @@ def _run_reel(item, out_dir, env):
             _deriv = verify_song_derivatives(
                 meta, audio_path=audio_path,
                 song_master_id=str(item.get("id") or job_id),
-                alignment=_voc.get("alignment") or {"status": "ALIGNED"},
+                alignment=_al_in,
                 photo_report=_photo_report,
-                vocal_report=_voc.get("vocal_report") or
-                {"status": "VOCAL_OK"})
+                vocal_report=_vr_in)
             if not (isinstance(_deriv, dict)
                     and _deriv.get("status") == "READY_FOR_OWNER_REVIEW"):
                 _pkg_reasons.append(

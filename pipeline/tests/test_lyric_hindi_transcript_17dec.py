@@ -100,8 +100,9 @@ try:
     check(f"language retry is bounded and prompt-free: {calls}",
           calls == [("en", False), ("hi", False)])
 
-    # Moderate Hinglish score also gets the Hindi route. If that is the
-    # best transcript, the sole prompted pass stays in Hindi, within 3 calls.
+    # Run #79: moderate score gets the Hindi route, but a prompted pass
+    # (WHISPER_PROMPT expected lyrics) gate ko pass nahi kara sakta — ASR se
+    # wahi shabd wapas bulwana proof nahi hai. Gate bina-prompt par khadi hai.
     calls.clear()
     expected_roman = " ".join(" ".join(LINES).replace(",", "").split())
     def fake_moderate(path, env=None, opener=None):
@@ -119,12 +120,12 @@ try:
     whisper_captions.transcribe_words = fake_moderate
     moderate_recovered = generation_jobs._verify_song_vocals(
         audio, LINES, {}, audio_report=report)
-    check("moderate score uses Hindi then selected-language prompt",
-          moderate_recovered["status"] == "VOCAL_OK"
-          and calls == [("en", False), ("hi", False), ("hi", True)])
+    check("moderate score: Hindi route, prompted pass band",
+          moderate_recovered["status"] == "WAITING_FOR_VOCAL_REVIEW"
+          and calls == [("en", False), ("hi", False)])
 
     # A transient retry shares the same total request budget: one initial,
-    # one retry, one language fallback, and no fourth prompt request.
+    # one retry, one language fallback, and no prompt request.
     calls.clear()
     def fake_transient(path, env=None, opener=None):
         lang = (env or {}).get("WHISPER_LANGUAGE")

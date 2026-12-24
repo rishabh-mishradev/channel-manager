@@ -625,26 +625,19 @@ def publish_decision(post, destination, state, env, now=None):
         if rights.strip().lower() == "red":
             return {"allowed": False, "wajah": "rights red", "dry_run": dry_run}
 
-    # Kill switch (lazy import)
+    # Run #79: ek canonical posting taala (posting_lock) — kill switch,
+    # POSTING_ENABLED, postingFinalOk. Teen jagah teen niyam khatm.
     try:
-        from guardrails import kill_switch_on
-        _ks_on, _ks_wajah = kill_switch_on(env=env if isinstance(env, Mapping) else None)
+        import posting_lock
+        _lock_ok, _lock_why = posting_lock.config_lock(
+            state=state,
+            env=env if isinstance(env, Mapping) else None)
     except Exception:
-        return {"allowed": False, "wajah": "kill switch jaanch fail (fail-closed)", "dry_run": dry_run}
-    if _ks_on:
-        return {"allowed": False, "wajah": "kill switch on", "dry_run": dry_run}
-
-    # POSTING_ENABLED: must be exact string "true" (case-insensitive), no trimming.
-    penv = env.get("POSTING_ENABLED") if isinstance(env, Mapping) else None
-    if penv is None:
-        penv = os.environ.get("POSTING_ENABLED", "false")
-    if not isinstance(penv, str) or penv.lower() != "true":
-        return {"allowed": False, "wajah": "POSTING_ENABLED not true", "dry_run": dry_run}
-
-    # state.postingFinalOk strict True
-    st_state = state.get("postingFinalOk") if isinstance(state, dict) else None
-    if st_state is not True:
-        return {"allowed": False, "wajah": "postingFinalOk not True", "dry_run": dry_run}
+        return {"allowed": False,
+                "wajah": "posting lock jaanch fail (fail-closed)",
+                "dry_run": dry_run}
+    if not _lock_ok:
+        return {"allowed": False, "wajah": _lock_why, "dry_run": dry_run}
 
     # posting_gate (lazy import)
     try:

@@ -256,8 +256,7 @@ with tempfile.TemporaryDirectory() as td:
           sa.archive_file(p2, env={"ARCHIVE_ENABLED": True})["master_status"]
           == "route-only")
     check("storage route_for type hardening",
-          sa.route_for("x.mp4", size_bytes="big")[0] in ("video_final", "assets", "unknown")
-          or True)
+          sa.route_for("x.mp4", size_bytes="big")[0] == "video_final")
     rp = sa.retention_plan(mf, now=now)
     check("storage retention plan delete nahi",
           rp["deletes_anything"] is False and rp["total"] == 1, rp)

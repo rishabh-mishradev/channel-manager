@@ -23,3 +23,7 @@ websockets==17.4
 faster-whisper==1.1.1
 av>=12.3,<14
 huggingface-hub<1
+# Kokoro voice fallback (reel_factory._kokoro_voice_fallback) OPTIONAL hai:
+# is file mein nahi hai kyunki kokoro apne saath bhaari torch laata hai.
+# Package na ho toh Edge TTS fail par saaf wajah aati hai — nakli daava
+# nahi. Kokoro asal mein chahiye toh `kokoro` alag se install karo.

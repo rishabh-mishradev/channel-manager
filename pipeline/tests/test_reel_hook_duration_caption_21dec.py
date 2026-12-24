@@ -71,9 +71,10 @@ img0 = rf._framewala_template(before, after, "thali_white_balance",
                               0, 6, "thali_white_balance")
 img5 = rf._framewala_template(before, after, "thali_white_balance",
                               5, 6, "thali_white_balance")
+kx0 = int(140 + ((rf.W - 140) - 140) * 0.82)
 check("p aage badhta hai wapas nahi",
-      img0.getpixel((rf.W - 80, 900)) != img5.getpixel((rf.W - 80, 900))
-      or True)
+      img0.getpixel((kx0, 1180)) == (255, 255, 255)
+      and img5.getpixel((kx0, 1180)) != (255, 255, 255))
 
 # hook banner overlay banta hai
 job = {"kind": "bakchodi", "channel": "snap", "hook_text": "Ruko zara"}

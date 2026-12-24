@@ -2041,6 +2041,24 @@ def post_approved_item(item, opener=None, today=None, state=None):
     kind = item.get("kind")
     if not isinstance(kind, str) or not kind:
         return {"error": "malformed_item: kind missing"}
+    if kind not in ("photo_post", "reel", "video"):
+        return {"error": f"unknown_kind: '{kind}'"}
+    if kind in ("reel", "video"):
+        return {"error": f"not_routed: kind '{kind}' abhi dispatcher mein nahi"}
+    # Run #79: poster ke andar hi kill-switch aur per-post approval.
+    # Taala aadha nahi khulta: bina approved item post nahi hoga.
+    try:
+        import posting_lock
+        _ks_on, _ks_why = posting_lock.kill_switch()
+        if _ks_on:
+            return {"dry_run": True, "status": "blocked",
+                    "error": (_ks_why or "kill switch on"),
+                    "note": (_ks_why or "kill switch on")}
+        if not posting_lock.per_post_approved(item):
+            return {"error": "not_approved: per-post approved True ya "
+                             "status APPROVED chahiye", "dry_run": True}
+    except Exception:
+        return {"error": "posting lock jaanch fail (fail-closed)"}
     if kind == "photo_post":
         channel = item.get("channel")
         if channel not in CHANNELS:
@@ -2053,8 +2071,6 @@ def post_approved_item(item, opener=None, today=None, state=None):
             return {"error": "malformed_item: caption string chahiye"}
         return ig_post_photo(channel, media_url, caption,
                              opener=opener, today=today, state=state)
-    if kind in ("reel", "video"):
-        return {"error": f"not_routed: kind '{kind}' abhi dispatcher mein nahi"}
     return {"error": f"unknown_kind: '{kind}'"}
 
 if __name__ == "__main__":

@@ -76,7 +76,7 @@ assert status["available_recipe_effect_ids"] == []
 # sab band -> sabse purana, relaxed saaf bataya
 pick = reg.pick_effect(state, seed="x")
 assert pick["cooldown_relaxed"] is True and pick["cooldown_ok"] is False
-assert pick["effect_id"] == recipe_ids[49 % len(recipe_ids)] or True
+assert pick["effect_id"] in recipe_ids
 # 51vi entry ke baad sabse purani bahar — window sirf pichhli 50
 state2 = {}
 reg.record_effect_use(state2, "beat_pop", at=1)

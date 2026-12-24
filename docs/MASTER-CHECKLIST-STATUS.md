@@ -12,7 +12,7 @@ Mark: ✅ ho gaya (code/test) | 🟡 aadha/baaki Muse ka | 🔑 Rishabh ka kaam 
 #08 3 YT OAuth tokens — 🔑 har channel login Rishabh ka
 #09 YT phone verify — 🔑 Rishabh check kare teeno channel
 #10 3 IG Professional + FB Page link — 🔑 Rishabh ka
-#11 Meta app + IG token + refresh cron — ✅ refresh cron code ho gaya (meta_token_refresh.py, 45-din logic, token print kabhi nahi); 🔑 Meta app banana, token, GitHub Secrets mein dalna Rishabh ka
+#11 Meta app + IG token + refresh — ✅ refresh code hai (meta_token_refresh.py, 45-din logic, token print kabhi nahi), par repo mein cron/schedule NAHI hai (Run #79 sach): nightly summary ka meta_token_status due/expired/missing-issued-date dikhata hai, refresh manual chalao; 🔑 Meta app banana, token, GitHub Secrets mein dalna Rishabh ka
 #12 Brand Bible JSON — ✅ ho gaya (pipeline/brand_bible.json + brand_bible.py, 3 channel; dynamic_prompt_engine yahi padhta hai)
 #13 LLM router Groq→Gemini — ✅ code laga, keys GitHub Secrets mein 🔑
 #14 Image router Cloudflare→Zhipu→Pollinations — ✅ code laga, Cloudflare token 🔑

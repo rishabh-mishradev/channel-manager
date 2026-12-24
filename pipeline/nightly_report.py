@@ -145,42 +145,21 @@ def _as_dict_selections(selections: Any) -> Dict[str, Any]:
 
 
 def _compute_posting_lock(state: Any, env: Mapping, now_ist: datetime) -> tuple:
-    """Compute posting lock status and reasons."""
-    reasons = []
+    """Compute posting lock status and reasons — ek canonical sach.
 
-    # POSTING_ENABLED must be exactly "true"
-    enabled = env.get("POSTING_ENABLED")
-    if enabled != "true":
-        reasons.append("POSTING_ENABLED != 'true'")
-
-    # state.postingFinalOk must be strictly True
-    final_ok = False
-    if isinstance(state, dict):
-        final_ok = state.get("postingFinalOk") is True
-    if not final_ok:
-        reasons.append("postingFinalOk not strictly True")
-
-    # Date floor
-    floor = POSTING_FLOOR
-    not_before = env.get("POSTING_NOT_BEFORE")
-    if not_before is not None:
-        if not isinstance(not_before, str) or not not_before.strip():
-            reasons.append("POSTING_NOT_BEFORE malformed")
-        else:
-            try:
-                parsed = datetime.fromisoformat(not_before.strip())
-                if parsed.tzinfo is None:
-                    parsed = parsed.replace(tzinfo=IST_TZ)
-                if parsed > floor:
-                    floor = parsed
-            except ValueError:
-                reasons.append("POSTING_NOT_BEFORE malformed")
-
-    if now_ist < floor:
-        reasons.append(f"before posting floor {floor.isoformat()}")
-
-    locked = len(reasons) > 0
-    return locked, reasons
+    Run #79: posting_lock module se hi, teen jagah teen niyam khatm.
+    """
+    try:
+        import posting_lock
+        reasons = posting_lock.lock_reasons(
+            state=state if isinstance(state, dict) else {},
+            env=env if isinstance(env, Mapping) else {},
+            now_ist=now_ist)
+    except Exception:
+        return True, ["posting lock jaanch fail (fail-closed)"]
+    if not isinstance(reasons, list):
+        reasons = ["posting lock reasons malformed"]
+    return len(reasons) > 0, reasons
 
 
 def _add_channel_count(channel_counts: Dict[str, Dict[str, int]], channel: str, status: str,

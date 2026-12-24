@@ -1016,10 +1016,14 @@ class SupabaseState:
                 f"app_state padhna fail: bad JSON", self.env))
         return rows if isinstance(rows, list) else []
 
-    def _resolve_row(self):
+    def _resolve_row(self, force=False):
         """Sahi row pakki karo (ek hi baar network). Env row ho toh wahi
         padho; warna service role se saari rows list karke pick_state_row.
-        Padhha data cache mein rehta hai taaki fetch dobara na mare."""
+        Padhha data cache mein rehta hai taaki fetch dobara na mare.
+        force=True cache ignore karke asal row dobara padhta hai (Run #79)."""
+        if force:
+            self._fetched_data = None
+            self._fetched_updated_at = None
         if self._fetched_data is not None:
             return
         if self.row_source == "env":
@@ -1044,9 +1048,13 @@ class SupabaseState:
         self._fetched_updated_at = (
             picked.get("updated_at") if picked else None)
 
-    def fetch(self):
-        """State dict laao. Row na ho toh {} (pehli baar)."""
-        self._resolve_row()
+    def fetch(self, fresh=False):
+        """State dict laao. Row na ho toh {} (pehli baar).
+
+        fresh=True: cache ignore karke asal row dobara padho — cache
+        ko 'verified' maan kar purana state aage na badhe (Run #79).
+        """
+        self._resolve_row(force=fresh is True)
         return copy.deepcopy(self._fetched_data)
 
     def _parse_rows(self, text):
@@ -1086,6 +1094,9 @@ class SupabaseState:
         if not isinstance(state, dict):
             raise RuntimeError("state must be a dict")
         self._resolve_row()
+        # Run #79: state 5 MiB response cap se pehle prune — warna ek din
+        # fetch hi fail aur run shuru hi nahi hoga. Protected rows safe.
+        self.last_prune = prune_state(state)
         notes = []
         retries = 0
         while True:
@@ -2608,6 +2619,96 @@ def photo_caption_lines_sha256(lines):
     return hashlib.sha256(encoded).hexdigest()
 
 
+_STATE_PRUNE_BUDGET_BYTES = 4 * 1024 * 1024
+
+
+def _serialized_size(value):
+    try:
+        return len(json.dumps(value, ensure_ascii=False,
+                              separators=(",", ":")).encode("utf-8"))
+    except Exception:
+        return -1
+
+
+def prune_state(state, max_bytes=_STATE_PRUNE_BUDGET_BYTES, now=None):
+    """State ko 5 MiB response cap se neeche rakho (Run #79).
+
+    Sirf tab chalta hai jab serialized size max_bytes se zyada ho.
+    Pehle badi history lists trim hoti hain. Phir sabse purane
+    finished rows hataye jate hain. Protected rows (approval-ready
+    package, queued/running, READY/APPROVED/published) kabhi nahi
+    hatte. Returns {pruned, before, after, dropped, over_cap}.
+    """
+    info = {"pruned": False, "before": 0, "after": 0,
+            "dropped": [], "over_cap": False}
+    if not isinstance(state, dict):
+        return info
+    before = _serialized_size(state)
+    info["before"] = before
+    if before < 0 or before <= int(max_bytes):
+        info["after"] = before
+        return info
+    info["pruned"] = True
+
+    # 1) History blobs: sabse purane pehle.
+    for _key, _cap in (("mediaFingerprints", 800),
+                       ("photoPostSeenHashes", 500)):
+        _val = state.get(_key)
+        if isinstance(_val, list) and len(_val) > _cap:
+            state[_key] = _val[-_cap:]
+    # 2) Finished rows: purane pehle, protected kabhi nahi.
+    protected = set()
+    for coll in ("posts", "generation_jobs"):
+        for item in state.get(coll) or []:
+            if not isinstance(item, dict):
+                continue
+            if _approval_ready_package(item) or item.get("preview_only") is True:
+                for k in ("id", "post_id"):
+                    if item.get(k):
+                        protected.add(str(item[k]))
+    _drop_candidates = []
+    for coll in ("posts", "generation_jobs"):
+        items = state.get(coll)
+        if not isinstance(items, list):
+            continue
+        for idx, item in enumerate(items):
+            if not isinstance(item, dict):
+                continue
+            ids = {str(item.get(k) or "") for k in ("id", "post_id")} - {""}
+            if ids & protected:
+                continue
+            st = str(item.get("generation_status") or "").strip().lower()
+            status = str(item.get("status") or "").strip().upper()
+            if st in ("queued", "running") or status in (
+                    "READY", "APPROVED", "PUBLISHED", "POSTED"):
+                continue
+            if st not in ("done", "blocked", "qa_failed", "rendered", "") \
+                    and not st.startswith("waiting"):
+                continue
+            ts = _usage_last(item.get("finished_at"), item.get("generated_at"),
+                             item.get("updated_at"), item.get("created_at"))
+            _drop_candidates.append((ts or "", coll, idx, str(item.get("id") or "")))
+    _drop_candidates.sort(key=lambda x: x[0])
+    _dropped_ids = {}
+    for _ts, coll, idx, iid in _drop_candidates:
+        if _serialized_size(state) <= int(max_bytes):
+            break
+        _dropped_ids.setdefault(coll, set()).add(idx)
+        info["dropped"].append(iid)
+    for coll, idxs in _dropped_ids.items():
+        items = state.get(coll)
+        if isinstance(items, list):
+            state[coll] = [it for i, it in enumerate(items) if i not in idxs]
+    after = _serialized_size(state)
+    info["after"] = after
+    if after > _MAX_RESPONSE_BYTES:
+        info["over_cap"] = True
+        raise RuntimeError(
+            "app_state 5 MiB cap se bada hai prune ke baad bhi "
+            f"({after} bytes) — likhai roki, data kaat kar nahi bheja")
+    return info
+
+
 def _approval_ready_package(item):
     """Reviewable Approval package ki sakht pehchan (nightly gate
     wali kasauti): package_ready + remote_verified + https media +
@@ -3175,6 +3276,13 @@ def apply_job_result(state, job_id, result, now=None):
                              and not (isinstance(_ap, dict)
                                       and _ap.get("status")
                                       != "pending"))
+                # Run #79 jad: package_ready pehle sirf song branch mein
+                # likha jata tha. Non-song ready reel par kabhi True nahi
+                # hota tha, isliye carry-forward aur cleanup protection use
+                # ready hi nahi maante the. Ab ek canonical jagah: proof
+                # pass = True, warna explicit False (purana True stale na rahe).
+                if status == "done":
+                    item["package_ready"] = bool(_proof_ok)
                 if status == "done" and not _proof_ok:
                     _rw = []
                     if result.get("remote_verified") is not True:

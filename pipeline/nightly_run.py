@@ -1816,6 +1816,7 @@ def _carry_forward_ready_song(jobs, state, now=None):
     if not isinstance(jobs, list) or not isinstance(state, dict):
         return jobs
     if any(isinstance(j, dict) and _item_is_song(j)
+           and _channel_of(j) == "snap"
            and _ready_reviewable_item(j) for j in jobs):
         return jobs
     existing_ids = {str(j.get("id") or "") for j in jobs
@@ -1827,6 +1828,10 @@ def _carry_forward_ready_song(jobs, state, now=None):
         for item in items:
             if not _item_is_song(item) or not _ready_reviewable_item(item):
                 continue
+            # Run #79: song-carry channel-andha tha — doosre channel ka
+            # song-jaisa item Snap song slot bhar sakta tha. Song sirf snap.
+            if _channel_of(item) != "snap":
+                continue
             if not _item_is_fresh_for_carry(item, now=now):
                 continue
             if str(item.get("id") or "") in existing_ids:
@@ -1836,7 +1841,7 @@ def _carry_forward_ready_song(jobs, state, now=None):
             row["kind"] = "song"
             row["generation_kind"] = "song_reel"
             row["reel_kind"] = "song"
-            row["channel"] = item.get("channel") or "snap"
+            row["channel"] = "snap"
             return list(jobs) + [row]
     return jobs
 
@@ -2558,6 +2563,21 @@ def run(env=None, pack=None, client=None, runners=None,
                "thumbnails": [],
                "supabase": {"synced": False}, "generation_jobs": [],
                "posting_plans": []}
+    # Run #79: Meta token ki asal umar/refresh sach summary mein — koi
+    # cron nahi hai, isliye due/expired/missing yahan saaf dikhe.
+    try:
+        import meta_token_channels as _mtc
+        _mts = _mtc.channel_status(env)
+        summary["meta_token_status"] = _scrub_recursive({
+            "ok": _mts.get("ok") is True,
+            "channels": {str(ch): {k: row.get(k) for k in (
+                "token_present", "due", "expired", "ok", "error",
+                "action")}
+                for ch, row in (_mts.get("channels") or {}).items()
+                if isinstance(row, dict)}})
+    except Exception as e:  # noqa: BLE001
+        summary["meta_token_status"] = {"ok": False,
+                                       "error": type(e).__name__}
     if getattr(client, "ready", None) is not True:
         try:
             missing = client.missing()
@@ -2874,8 +2894,9 @@ def run(env=None, pack=None, client=None, runners=None,
     try:
         if isinstance(state, dict):
             jobs = _carry_forward_ready_items(jobs, state)
-    except Exception:
-        pass
+    except Exception as e:  # noqa: BLE001
+        summary["carry_forward_error"] = (_scrub_secrets(
+            f"{type(e).__name__}: {e}")[:300])
     summary["generation_jobs"] = _scrub_recursive(jobs)
     summary["provider_usage"] = _record_provider_usage(
         state, jobs, env)
@@ -2965,8 +2986,9 @@ def run(env=None, pack=None, client=None, runners=None,
         try:
             if isinstance(state, dict):
                 jobs = _carry_forward_ready_items(jobs, state)
-        except Exception:
-            pass
+        except Exception as e:  # noqa: BLE001
+            summary["carry_forward_error_pass2"] = (_scrub_secrets(
+                f"{type(e).__name__}: {e}")[:300])
         summary["generation_jobs"] = _scrub_recursive(jobs)
         summary["provider_usage"] = _record_provider_usage(
             state, jobs, env)

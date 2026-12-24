@@ -292,63 +292,23 @@ def effect_registry_snapshot(state=None):
 
 
 def posting_allowed(today=None, env=None, state=None):
-    """Final OK requires state.postingFinalOk is True (strict bool) AND
-    env POSTING_ENABLED exactly 'true' (case/space tolerant). Hard
-    floor: MANIFEST posting.not_before (2026-12-17); env POSTING_NOT_BEFORE
-    can only push later, never earlier. Garbage today/env/state fails
-    closed (returns False, scrubbed wajah). Never raises.
+    """Ek canonical posting taala (posting_lock) — Run #79.
+
+    Kill switch, POSTING_ENABLED exactly 'true' (case-insensitive, no
+    trim), state.postingFinalOk strict True, date floor (manifest
+    2026-12-17; env sirf aage badha sakti hai). Fail-closed, never raises.
     """
     if env is None:
         env = os.environ
-    if not isinstance(env, Mapping):
-        return False, "env malformed — posting band"
     if state is None:
         state = {}
-    if not isinstance(state, dict):
-        return False, "state malformed — posting band"
-    # Audit B2 19 Dec: do taale AND -- app Final OK aur workflow
-    # POSTING_ENABLED dono lazmi, approval_core jaisa hi sach.
-    app_ok = state.get("postingFinalOk") is True
-    envval = env.get("POSTING_ENABLED", "false")
-    env_ok = (isinstance(envval, str)
-              and envval.strip().lower() == "true")
-    if not (app_ok and env_ok):
-        return False, ("posting band: app Final OK "
-                       f"{'ON' if app_ok else 'OFF'}, workflow "
-                       f"POSTING_ENABLED {'true' if env_ok else 'false'}"
-                       " -- dono lazmi hain")
-    # Hard floor from manifest (never tampered by env)
     try:
-        floor = datetime.date.fromisoformat(str(MANIFEST["posting"]["not_before"]))
+        import posting_lock
+        allowed, why = posting_lock.evaluate(today=today, state=state,
+                                             env=env)
     except Exception:
-        floor = datetime.date(2026, 12, 17)
-    if "POSTING_NOT_BEFORE" in env:
-        raw = env.get("POSTING_NOT_BEFORE") or ""
-        if isinstance(raw, bool):
-            return False, "POSTING_NOT_BEFORE galat — suraksha ke liye band"
-        if not isinstance(raw, str) or not str(raw).strip():
-            return False, "POSTING_NOT_BEFORE khaali — suraksha ke liye band"
-        s = raw
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
-            return False, "POSTING_NOT_BEFORE galat — suraksha ke liye band"
-        if len(s) > 30:
-            return False, "POSTING_NOT_BEFORE galat — suraksha ke liye band"
-        try:
-            parsed = datetime.date.fromisoformat(s)
-        except ValueError:
-            return False, "POSTING_NOT_BEFORE galat — suraksha ke liye band"
-        # Env tareekh sirf aage badha sakti hai; peeche wali tareekh
-        # floor ko nahi gira sakti (max), taala waisa hi band rahega.
-        gate = max(floor, parsed)
-    else:
-        gate = floor
-    try:
-        td = ist_today(today)
-    except Exception:
-        return False, "today galat — suraksha ke liye band"
-    if td < gate:
-        return False, f"16 Dec tak band hai; {gate} se pehle post nahi"
-    return True, "posting chalu (final OK mil gaya)"
+        return False, "posting lock jaanch fail (fail-closed)"
+    return bool(allowed is True), str(why)
 
 
 # --- SHA approval fingerprint (exact file/caption/destination) ---

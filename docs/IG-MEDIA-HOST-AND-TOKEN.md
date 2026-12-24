@@ -26,10 +26,13 @@ fbcdn link. URL jaanch `validate_public_url()` se: https, direct
 Flow: container banao → `status_code` FINISHED ka intezaar (URL tab
 tak zinda rahe) → `media_publish`. Container 24 ghante mein expire.
 
-## #11 Token refresh cron
+## #11 Token refresh (manual — koi cron nahi)
 Long-lived token ~60 din. Code 45 din par refresh karta hai (15 din
 buffer), 24h se chhota token refresh nahi hota, expire ho gaya toh
-Rishabh ko dobara login karna padega.
+Rishabh ko dobara login karna padega. Run #79 sach: repo mein koi
+refresh cron/schedule nahi hai (schedule-off niyam). Nightly summary
+ka `meta_token_status` har channel ka due/expired/missing-issued-date
+sach dikhata hai; refresh manual chalao.
 
 Secrets (GitHub Secrets / env, code mein kabhi nahi):
 `META_APP_ID`, `META_APP_SECRET`, `IG_ACCESS_TOKEN`, `IG_USER_ID`,

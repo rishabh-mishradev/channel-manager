@@ -198,6 +198,29 @@ class TestSongRenderRetry(unittest.TestCase):
                      "-i", "sine=frequency=330:duration=3", audio],
                     check=True, capture_output=True, timeout=60)
 
+            # Run #79: khaali photo manifest PASS nahi — asal portrait
+            # photos ka manifest banao (do alag patterns, unique sha).
+            from PIL import Image as _SI
+            import real_photo_rules as _rpr
+            _photos = []
+            for _li in range(2):
+                _p = os.path.join(td, f"line{_li}.jpg")
+                _im = _SI.new("RGB", (600, 900), (200, 180, 150))
+                _px = _im.load()
+                if _li == 1:
+                    for _y in range(0, 900, 30):
+                        for _x in range(0, 600, 30):
+                            if ((_x // 30) + (_y // 30)) % 2 == 0:
+                                for _yy in range(_y, min(_y + 30, 900)):
+                                    for _xx in range(_x, min(_x + 30, 600)):
+                                        _px[_xx, _yy] = (20, 30, 40)
+                _im.save(_p, format="JPEG", quality=90)
+                _photos.append(_p)
+            _manifest = [
+                {"line_id": _i, "path": _p, "route": "cloudflare",
+                 "status": "ready", "prompt": _rpr.REAL_LIFE_STYLE}
+                for _i, _p in enumerate(_photos)]
+
             def fake_render(*args, **kwargs):
                 # job ka snapshot: doosri koshish par wajah-sudhaar
                 # ke nishan (_force_regen_photo/seed salt) parkho
@@ -207,6 +230,7 @@ class TestSongRenderRetry(unittest.TestCase):
                             "quality": {"reasons": ["transient ffprobe fail"]}}
                 return {
                     "status": "preview-ready",
+                    "photo_manifest": _manifest,
                     "outputs": {
                         "teaser": {"file": teaser, "artifact": "teaser.mp4",
                                    "probe": {"ok": True},

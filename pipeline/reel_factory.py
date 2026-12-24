@@ -429,8 +429,12 @@ def line_prompt(kind, idx, line=None, diversity=None):
     if line is not None:
         if not isinstance(line, str) or not line.strip() or len(line) > 500:
             raise ValueError("line must be non-empty text up to 500 characters")
+        # Run #79: lyric line jyon-ki-tyon photo prompt mein jaati thi —
+        # banned shabd (cartoon/painting/sketch...) lyric mein ho toh teen
+        # attempt crash. Ab line bhi sanitize hoti hai, gate sakht rehta hai.
+        _safe_line = sanitize_banned_style(line.strip())
         visual_context = (
-            f". Scene meaning: {line.strip()}. "
+            f". Scene meaning: {_safe_line}. "
             "Never write any words into the photo")
     _div_suffix = ""
     if isinstance(diversity, dict) and diversity.get("prompt_suffix"):
