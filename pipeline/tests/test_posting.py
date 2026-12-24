@@ -40,11 +40,28 @@ def main():
     allowed, _ = posting.posting_gate(today=datetime.date(2026, 12, 17), state={"postingFinalOk": True})
     check("16 ke baad final OK par gate khul sakta hai", allowed)
 
-    # gate khula + secret nahi = saaf error, nakli post nahi
-    r = posting.ig_post_reel("editing", "https://x/v.mp4", "cap", opener=boom, today=datetime.date(2026,12,17), state={"postingFinalOk": True})
-    check("ig token nahi = error", "error" in r)
-    r = posting.yt_upload("snap", "t", "d", [], opener=boom, today=datetime.date(2026,12,17), state={"postingFinalOk": True})
-    check("yt secret nahi = error", "error" in r)
+    # C31: gate khula par per-post approval item nahi / approved
+    # nahi = poster ke andar hi blocked, network zero (boom).
+    r = posting.ig_post_reel("snap", "https://x/v.mp4", "cap", opener=boom, today=datetime.date(2026,12,17), state={"postingFinalOk": True})
+    check("ig item nahi = blocked", r.get("status") == "blocked"
+          and "not_approved" in r.get("error", ""))
+    r = posting.yt_upload("snap", "t", "d", [], opener=boom, today=datetime.date(2026,12,17), state={"postingFinalOk": True},
+                          item={"status": "READY"})
+    check("yt item approved nahi = blocked",
+          r.get("status") == "blocked"
+          and "not_approved" in r.get("error", ""))
+    _approved = {"status": "APPROVED"}
+
+    # gate khula + approved item + secret nahi = saaf error,
+    # nakli post nahi (yt ko asal video_path bhi lazmi, C35)
+    import tempfile as _tf0
+    _fd0, _vid0 = _tf0.mkstemp(suffix=".mp4")
+    os.write(_fd0, b"x" * 20000); os.close(_fd0)
+    r = posting.ig_post_reel("editing", "https://x/v.mp4", "cap", opener=boom, today=datetime.date(2026,12,17), state={"postingFinalOk": True}, item=_approved)
+    check("ig token nahi = error", "IG_TOKEN_EDITING" in r.get("error", ""))
+    r = posting.yt_upload("snap", "t", "d", [], opener=boom, today=datetime.date(2026,12,17), state={"postingFinalOk": True},
+                          video_path=_vid0, item=_approved)
+    check("yt secret nahi = error", "YT_REFRESH_SNAP" in r.get("error", ""))
 
     # gate khula + nakli opener = asal raasta (network ki jagah stub)
     os.environ.update({"IG_TOKEN_SNAP": "x", "YT_REFRESH_SNAP": "x",
@@ -61,14 +78,24 @@ def main():
                     "rows": [["v1", 10]]}
         if "/insights" in url: return {"data": [{"name": "views", "values": [{"value": 5}]}]}
         return {"session": "ok"}
-    r = posting.ig_post_reel("snap", "https://x/v.mp4", "cap", opener=stub, today=datetime.date(2026,12,17), state={"postingFinalOk": True})
+    r = posting.ig_post_reel("snap", "https://x/v.mp4", "cap", opener=stub, today=datetime.date(2026,12,17), state={"postingFinalOk": True}, item=_approved)
     check("ig asal raasta container+publish", r["media_id"] == "media1" and not r["dry_run"])
     def stub_transport(method, url, headers, body):
         calls.append((method, url, headers))
-        return 200, {"location": "https://upload.example/session"}, b""
+        if method == "POST":
+            return 200, {"location": "https://upload.example/session"}, b""
+        # PUT chunk: poora upload, video id wala jawab
+        return 201, {}, b'{"id": "vid1"}'
     r = posting.yt_upload("snap", "t", "d", ["tag"], opener=stub,
-                          transport=stub_transport, today=datetime.date(2026,12,17), state={"postingFinalOk": True})
-    check("yt asal raasta session", not r["dry_run"] and "upload_session" in r)
+                          transport=stub_transport, today=datetime.date(2026,12,17), state={"postingFinalOk": True},
+                          video_path=_vid0, item=_approved)
+    # C35: session URI credential hai, bahar kabhi nahi; asal
+    # saboot video_id hai.
+    check("yt asal raasta video_id, session bahar nahi",
+          not r["dry_run"] and r.get("video_id") == "vid1"
+          and "upload_session" not in r
+          and "upload.example" not in str(r))
+    os.unlink(_vid0)
     r = posting.yt_analytics("snap", "2026-12-01", "2026-12-14", opener=stub)
     check("yt analytics rows", r["rows"] == [{"video": "v1", "views": 10}])
     r = posting.ig_insights("snap", media_id="12345", opener=stub)

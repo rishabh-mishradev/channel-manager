@@ -478,7 +478,13 @@ def _verify_song_vocals(audio_path, lines, env, audio_report=None):
         vocal = dict(vocal); vocal["audio_sha256"] = _h.hexdigest()
         _audio_sha13 = _h.hexdigest()
     except Exception:
-        _audio_sha13 = ""
+        # Stamp na lage toh verified bolna jhooth hoga — derivative
+        # gate baad mein bandha-nahi bolkar QA_FAILED karega.
+        # Yahi fail-closed, asal wajah ke saath.
+        return {**fail, "status": "QA_FAILED",
+                "vocal_report": vocal,
+                "reason": "audio sha256 stamp fail — report bandha "
+                          "nahi, verified nahi mana jayega"}
     words = captured.get("words")
     duration = None
     if isinstance(audio_report, dict):

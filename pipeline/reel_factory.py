@@ -441,10 +441,15 @@ def line_prompt(kind, idx, line=None, diversity=None):
         visual_context = (
             f". Scene meaning: {_safe_line}. "
             "Never write any words into the photo")
-    # B2: ek suffix (location+wardrobe) har line ke fixed scene se
-    # takrata tha ("river steps" + "hostel corridor"). Per-line
-    # sirf composition/light ka sanyog badlo, location/wardrobe
-    # scene ka hi rahega; har line alag bhi hogi.
+    # B2 + run78 jad: diversity setting prompt mein asal mein
+    # aani chahiye, warna ledger signature reserve hota hai par
+    # photo wahi fixed scene ki banti hai. Fixed scene ka
+    # location/wardrobe suffix se takrata tha ("river steps" +
+    # "hostel corridor"), isliye diversity ho toh fixed scene
+    # ki jagah sirf subject+pose (bina jagah/outfit) rakho aur
+    # ek hi Scene setting (location/wardrobe/prop) authority
+    # bane; composition/light picks se shuru hokar per-line
+    # ghumein, taaki har line alag bhi ho.
     _div_suffix = ""
     if isinstance(diversity, dict) and isinstance(
             diversity.get("picks"), dict):
@@ -459,11 +464,55 @@ def line_prompt(kind, idx, line=None, diversity=None):
                    "overcast soft light")
         _base = str(diversity.get("seed_salt") or "")
         _off = sum(_base.encode()) if _base else 0
-        _div_suffix = (
-            f". Line framing: {_comps[(idx + _off) % len(_comps)]}, "
-            f"{_lights[(idx * 2 + _off) % len(_lights)]}; "
-            "keep the scene location and clothing exactly as "
-            "described above, do not add another place or outfit")
+        _comp0 = (_comps.index(_picks["composition"])
+                  if _picks.get("composition") in _comps else _off)
+        _light0 = (_lights.index(_picks["light"])
+                   if _picks.get("light") in _lights else _off)
+        _framing = (
+            f"Line framing: {_comps[(idx + _comp0) % len(_comps)]}, "
+            f"{_lights[(idx * 2 + _light0) % len(_lights)]}")
+        _setting = [_picks.get(k) for k in
+                    ("location", "wardrobe", "prop")]
+        if all(isinstance(v, str) and v.strip() for v in _setting):
+            _subjects = {
+                "song": "ordinary young Indian man",
+                "shayari": "ordinary young Indian man",
+                "bakchodi": "ordinary Indian college student",
+                "snap": "ordinary Indian college student",
+            }
+            _poses = {
+                "song": ("writing in a notebook, absorbed in thought",
+                         "holding a paper envelope, hopeful expression",
+                         "looking away thoughtfully, humming to himself",
+                         "walking slowly, lost in thought"),
+                "shayari": ("sitting alone, sad face looking away, "
+                            "hands out of frame",
+                            "sitting alone, head in his hands",
+                            "standing alone, looking at the ground, "
+                            "thoughtful expression",
+                            "hand on his chest, wet eyes, looking away"),
+                "bakchodi": ("tired funny expression, slumped shoulders",
+                             "pleading funny expression, palms joined",
+                             "asleep with his head resting on folded arms",
+                             "laughing, hands out of frame"),
+            }
+            _poses["snap"] = _poses["bakchodi"]
+            scene = (f"{_subjects[kind]} "
+                     f"{_poses[kind][idx % len(_poses[kind])]}")
+            # variation ka composition/light framing se takrayega;
+            # diversity raaste par sirf camera rakho.
+            variation = _cam[(cycle // len(_comp)) % len(_cam)]
+            _div_suffix = (
+                f". Scene setting: {_setting[0].strip()}, wearing "
+                f"{_setting[1].strip()}, {_setting[2].strip()}. "
+                f"{_framing}; keep the scene location and clothing "
+                "exactly as in the Scene setting, do not add "
+                "another place or outfit")
+        else:
+            _div_suffix = (
+                f". {_framing}; keep the scene location and "
+                "clothing exactly as described above, do not add "
+                "another place or outfit")
     elif isinstance(diversity, dict) and diversity.get("prompt_suffix"):
         _div_suffix = ". " + str(diversity["prompt_suffix"])
     return _ensure_real_photo_prompt(

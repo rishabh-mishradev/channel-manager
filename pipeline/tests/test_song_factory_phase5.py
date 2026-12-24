@@ -374,8 +374,10 @@ def _patched_extract_audio(zip_bytes, out_dir, job_id=None):
 class TestExtractAudio(NetworkGuardedCase):
     def setUp(self):
         super().setUp()
-        self._tmp = f"/tmp/song_factory_test_{(os.getpid() if hasattr(os, 'getpid') else 0)}_{id(self)}"
-        os.makedirs(self._tmp, exist_ok=True)
+        # /tmp hardcode nahi: TMPDIR ka samman karo (/tmp full
+        # hone par asal extract jaanch ENOSPC par girti thi).
+        import tempfile
+        self._tmp = tempfile.mkdtemp(prefix="song_factory_test_")
 
     def tearDown(self):
         import shutil

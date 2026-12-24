@@ -512,10 +512,27 @@ def inspect_song_audio(
 
     # Run79b: ffprobe pehle — channel/stream na mile toh PCM decode
     # par samay/quota barbaad na ho, wajah turant saaf.
+    # Reason-class saaf rakho: channel pata hi nahi (ffprobe/tool
+    # fail) = BLOCKED; channel pata hai par 1/2 nahi (6/0 jaisa
+    # asal audio ka dosh) = QA_FAILED, taaki regen ka faisla
+    # tool-wait se na takraye. Dono fail-closed, ok False.
     _early_channels = _ffprobe_channels(path, ffprobe)
-    if _early_channels is None or _early_channels not in (1, 2):
-        report["problems"] = ["channel count unknown/unsupported (ffprobe)"]
-        report["status"] = "BLOCKED"
+    if (not isinstance(_early_channels, int)
+            or isinstance(_early_channels, bool)
+            or _early_channels not in (1, 2)):
+        report["bytes"] = os.path.getsize(path)
+        report["audio_sha256"] = _sha256_file(path)
+        if isinstance(_early_channels, int) and not isinstance(
+                _early_channels, bool):
+            report["channels"] = _early_channels
+            report["problems"] = [
+                "channel count unsupported (ffprobe): "
+                f"{_early_channels}"]
+            report["status"] = "QA_FAILED"
+        else:
+            report["problems"] = [
+                "channel count unknown (ffprobe)"]
+            report["status"] = "BLOCKED"
         return report
 
     # --- Probe ---

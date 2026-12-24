@@ -313,13 +313,17 @@ class TestDerivativeVerify(_NoNetworkMixin, unittest.TestCase):
                     "teaser": {"file": teaser_p, "sha256": hashlib.sha256(open(teaser_p, "rb").read()).hexdigest()},
                 },
             }
+            # C13: report isi audio ke sha se bandha ho — bina
+            # bandhan doosre gaane ki report pass ho jati thi.
             r = derivative_verify.verify_song_derivatives(
                 render,
                 audio_path=audio_p,
                 song_master_id="m1",
-                alignment={"status": "ALIGNED"},
+                alignment={"status": "ALIGNED",
+                           "audio_sha256": audio_sha},
                 photo_report={"status": "PASS"},
-                vocal_report={"status": "VOCAL_OK"},
+                vocal_report={"status": "VOCAL_OK",
+                              "audio_sha256": audio_sha},
             )
             self.assertEqual(r["status"], "READY_FOR_OWNER_REVIEW")
             self.assertFalse(r["publishing_permission"])
@@ -352,7 +356,8 @@ class TestDerivativeVerify(_NoNetworkMixin, unittest.TestCase):
                 render,
                 audio_path=audio_p,
                 song_master_id="m1",
-                alignment={"status": "ALIGNED"},
+                alignment={"status": "ALIGNED",
+                           "audio_sha256": audio_sha},
                 photo_report={"status": "PASS"},
             )
             self.assertEqual(r["status"], "HOLD")
@@ -384,9 +389,11 @@ class TestDerivativeVerify(_NoNetworkMixin, unittest.TestCase):
                 render,
                 audio_path=audio_p,
                 song_master_id="m1",
-                alignment={"status": "ALIGNED"},
+                alignment={"status": "ALIGNED",
+                           "audio_sha256": audio_sha},
                 photo_report={"status": "PASS"},
-                vocal_report={"status": "VOCAL_OK"},
+                vocal_report={"status": "VOCAL_OK",
+                              "audio_sha256": audio_sha},
             )
             self.assertEqual(r["status"], "HOLD")
             self.assertTrue(any("sha256" in p for p in r["problems"]))

@@ -122,9 +122,22 @@ class TestSongAudioQualityHardening(unittest.TestCase):
         self.assertTrue(any("loudness" in w for w in r["warnings"]))
 
     def test_channels_unknown_or_unsupported(self):
-        for ch in (None, 6, 0):
+        # Reason-class: pata nahi (ffprobe fail) = BLOCKED;
+        # pata hai par 1/2 nahi (audio ka dosh) = QA_FAILED.
+        # Dono fail-closed, sha/bytes saboot saath.
+        self.channels = None
+        r = self.run_qa()
+        self.assertEqual(r["status"], "BLOCKED")
+        self.assertFalse(r["ok"])
+        self.assertIsNone(r["channels"])
+        self.assertTrue(r["audio_sha256"])
+        for ch in (6, 0):
             self.channels = ch
-            self.assertEqual(self.run_qa()["status"], "QA_FAILED", ch)
+            r = self.run_qa()
+            self.assertEqual(r["status"], "QA_FAILED", ch)
+            self.assertFalse(r["ok"], ch)
+            self.assertEqual(r["channels"], ch)
+            self.assertTrue(r["audio_sha256"], ch)
 
     def test_leading_trailing_silence_pass_middle_fails(self):
         zero5 = array.array("h", [0] * 16000 * 5)

@@ -39,13 +39,19 @@ for i in range(2):
     bgs.append(img)
 
 lines = ["Abhi shok ke liye likhta hu", "Kabhi jarurat ban jayegi"]
+import hashlib as _hl_fixture
+with open(audio, "rb") as _fh:
+    _audio_sha = _hl_fixture.sha256(_fh.read()).hexdigest()
 job = {"id": "test-song", "channel": "snap", "kind": "song",
        # jaanch fixture — asal pipeline mein ye flags
        # generation_jobs._verify_song_vocals ki asal jaanch se aate hain
+       # (C13: report isi audio ke sha256 se bandha hota hai)
        "voice": True, "vocal_verified": True,
        "lyric_alignment_verified": True,
-       "vocal_report": {"status": "VOCAL_OK"},
-       "alignment": {"status": "ALIGNED", "lines": []},
+       "vocal_report": {"status": "VOCAL_OK",
+                        "audio_sha256": _audio_sha},
+       "alignment": {"status": "ALIGNED", "lines": [],
+                     "audio_sha256": _audio_sha},
        # exact-image visual review fixture — asal mein review
        # system/owner jaanch se aata hai, bina iske gate band rahega
        "visual_reviews": [
@@ -109,12 +115,26 @@ for _i, _img in enumerate(bgs):
 meta["photo_manifest"] = _manifest
 
 # --- queue wiring: song_reel job -> dono MP4, dono upload, dono asset
-gj._verify_song_vocals = lambda audio_path, lines, env, **k: {
-    "voice": True, "vocal_verified": True,
-    "lyric_alignment_verified": True,
-    "vocal_report": {"status": "VOCAL_OK"},
-    "alignment": {"status": "ALIGNED", "lines": []},
-    "reason": ""}
+# C13: asal _verify_song_vocals report par isi audio ka sha256
+# stamp karta hai; fixture bhi waisa hi bandha report dega,
+# warna derivative gate sahi rokega (bandha nahi).
+import hashlib as _hashlib
+
+
+def _bound_vocals(audio_path, lines, env, **k):
+    with open(audio_path, "rb") as _fh:
+        _sha = _hashlib.sha256(_fh.read()).hexdigest()
+    return {
+        "voice": True, "vocal_verified": True,
+        "lyric_alignment_verified": True,
+        "vocal_report": {"status": "VOCAL_OK",
+                         "audio_sha256": _sha},
+        "alignment": {"status": "ALIGNED", "lines": [],
+                      "audio_sha256": _sha},
+        "reason": ""}
+
+
+gj._verify_song_vocals = _bound_vocals
 gj._run_song = lambda item, out_dir, env: {
     "generation_status": "done", "file": audio, "artifact": "gaana.mp3"}
 import song_video as _sv

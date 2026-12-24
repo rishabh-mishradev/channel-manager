@@ -14,6 +14,14 @@ import remotion_render as rr
 class _RenderMocksMixin:
     """Helper to set up mocks for a successful render()."""
 
+    def _out_path(self):
+        # /tmp hardcode nahi: render temp file out_mp4 ke hi
+        # folder mein banata hai, /tmp full ho toh asal env
+        # jaanch ENOSPC par girti thi. TMPDIR ka samman karo.
+        tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmpdir.cleanup)
+        return os.path.join(os.path.realpath(tmpdir.name), "out.mp4")
+
     def _setup_render_mocks(self):
         # Mock status() so the render path reaches the subprocess mock
         mock_status_patcher = patch.object(rr, "status")
@@ -67,7 +75,7 @@ class TestEnvSecretFiltering(_RenderMocksMixin, unittest.TestCase):
             "HOME": "/home/user",
         }
         mock_run = self._setup_render_mocks()
-        result = rr.render("HookCard", {"title": "Test"}, "/tmp/out.mp4", env=env)
+        result = rr.render("HookCard", {"title": "Test"}, self._out_path(), env=env)
         self.assertFalse(result["dry_run"])
         args, kwargs = mock_run.call_args
         proc_env = kwargs["env"]
@@ -92,7 +100,7 @@ class TestEnvSecretFiltering(_RenderMocksMixin, unittest.TestCase):
             "NODE_ENV": "production",
         }
         mock_run = self._setup_render_mocks()
-        result = rr.render("HookCard", {"title": "Test"}, "/tmp/out.mp4", env=env)
+        result = rr.render("HookCard", {"title": "Test"}, self._out_path(), env=env)
         self.assertFalse(result["dry_run"])
         args, kwargs = mock_run.call_args
         proc_env = kwargs["env"]
@@ -110,7 +118,7 @@ class TestEnvSecretFiltering(_RenderMocksMixin, unittest.TestCase):
         }
         with patch.dict(rr.os.environ, {"CUSTOM_VAR": "environ_value", "OTHER": "x"}):
             mock_run = self._setup_render_mocks()
-            rr.render("HookCard", {"title": "Test"}, "/tmp/out.mp4", env=env)
+            rr.render("HookCard", {"title": "Test"}, self._out_path(), env=env)
             args, kwargs = mock_run.call_args
             proc_env = kwargs["env"]
             self.assertEqual(proc_env["CUSTOM_VAR"], "custom_value")
