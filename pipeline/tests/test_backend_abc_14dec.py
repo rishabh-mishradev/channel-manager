@@ -181,7 +181,7 @@ class TestAceSongJob(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             r = gj._run_song({"id": "s1", "title": "naya gaana"}, td,
                              dict(self.ENV))
-        self.assertEqual(r["generation_status"], "waiting")
+        self.assertEqual(r["generation_status"], "WAITING_FOR_LYRICS")  # plain waiting band 24Dec
         self.assertEqual(r["song_wait_status"], "WAITING_FOR_LYRICS")
         self.assertIn("lyrics", r["generation_error"])
         self.assertEqual(self.calls, [])      # quota bilkul nahi jala

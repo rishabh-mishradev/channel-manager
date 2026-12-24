@@ -176,20 +176,11 @@ def main():
        and isinstance(r.get("snap_plan"), dict)
        and r["snap_plan"].get("combo_key"))
 
-    # legacy guard 21 script par, make_reel par nahi
-    pipe = os.path.join(os.path.dirname(__file__), "..")
+    # dead katauti 24Dec: make_* file hi nahi, legacy soochi khaali
     import legacy_guard
-    for name in legacy_guard.LEGACY_SCRIPTS:
-        src = open(os.path.join(pipe, name), encoding="utf-8").read()
-        ok(f"guard {name}", "require_legacy_optin" in src)
-    src = open(os.path.join(pipe, "make_reel.py"), encoding="utf-8").read()
-    ok("make_reel guard hai (15 Dec storage niyam)", "require_legacy_optin" in src)
-    for name in ("make_snapbakchod_sample.py",
-                 "make_snapbakchod_comedy_sample.py",
-                 "make_snapbakchod_v2.py", "make_snapbakchod_v3.py"):
-        src = open(os.path.join(pipe, name), encoding="utf-8").read()
-        ok(f"safe_fetch {name}", "safe_fetch" in src
-           and "urlopen" not in src.split("def fetch")[1].split("def ")[0])
+    ok("legacy soochi khaali", legacy_guard.LEGACY_SCRIPTS == ())
+    ok("make_reel file gayab", not os.path.exists(
+        os.path.join(os.path.dirname(__file__), "..", "make_reel.py")))
 
     print(f"test_apply_batch7_15dec PASS {len(PASS)}/{len(PASS)}")
 

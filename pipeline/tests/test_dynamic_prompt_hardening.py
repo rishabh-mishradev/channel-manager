@@ -384,7 +384,7 @@ class TestLLM(unittest.TestCase):
             calls.append(("openai", url))
             return "groq script"
 
-        def fake_gemini(prompt):
+        def fake_gemini(prompt, model_override=None):
             calls.append(("gemini",))
             raise RuntimeError("gemini fail")
 
@@ -420,7 +420,7 @@ class TestLLM(unittest.TestCase):
             raise RuntimeError("fail")
 
         _gem_calls = {"n": 0}
-        def fake_gemini(prompt):
+        def fake_gemini(prompt, model_override=None):
             calls.append(("gemini",))
             _gem_calls["n"] += 1
             if _gem_calls["n"] == 1:

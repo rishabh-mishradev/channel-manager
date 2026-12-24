@@ -49,8 +49,8 @@ class TestLegacyGuard(unittest.TestCase):
     # ---------- LEGACY_SCRIPTS ----------
 
     def test_legacy_scripts_length_and_make_reel_excluded(self):
-        self.assertEqual(len(legacy_guard.LEGACY_SCRIPTS), 22)
-        self.assertIn("make_reel.py", legacy_guard.LEGACY_SCRIPTS)  # 15 Dec storage niyam
+        self.assertEqual(len(legacy_guard.LEGACY_SCRIPTS), 0)  # dead katauti 24Dec
+        self.assertNotIn("make_reel.py", legacy_guard.LEGACY_SCRIPTS)
 
     # ---------- require_legacy_optin ----------
 
@@ -63,9 +63,11 @@ class TestLegacyGuard(unittest.TestCase):
             legacy_guard.require_legacy_optin("make_v4.py", env={})
 
     def test_require_legacy_optin_correct_no_error(self):
-        legacy_guard.require_legacy_optin(
-            "make_v4.py", env={"CM_ALLOW_LEGACY_MAKE": "1"}
-        )
+        # dead katauti 24Dec: koi legacy script bacha nahi, sab reject
+        with self.assertRaises(RuntimeError):
+            legacy_guard.require_legacy_optin(
+                "make_v4.py", env={"CM_ALLOW_LEGACY_MAKE": "1"}
+            )
 
     # ---------- safe_fetch URL/host/path validation ----------
 

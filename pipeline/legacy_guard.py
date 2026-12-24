@@ -4,30 +4,7 @@ import collections.abc
 import urllib.parse
 import urllib.request
 
-LEGACY_SCRIPTS = (
-    "make_batch_week1_snap.py",
-    "make_editing_reel_week1.py",
-    "make_lyrics_v8.py",
-    "make_reel.py",
-    "make_ramtech_week1.py",
-    "make_shayari_v5.py",
-    "make_shayari_v7.py",
-    "make_shayari_v8.py",
-    "make_snapbakchod_comedy_sample.py",
-    "make_snapbakchod_sample.py",
-    "make_snapbakchod_v2.py",
-    "make_snapbakchod_v3.py",
-    "make_tirchi_reel.py",
-    "make_tirchi_v5.py",
-    "make_v4.py",
-    "make_v6.py",
-    "make_voice_song_v10.py",
-    "make_voice_song_v11.py",
-    "make_voice_song_v12.py",
-    "make_voice_song_v9.py",
-    "make_voice_song_v9_dusra.py",
-    "polish_voice_song_v9.py",
-)
+LEGACY_SCRIPTS = ()  # dead make_* katauti 24Dec, koi legacy script bacha nahi
 
 MAX_BYTES = 25 * 1024 * 1024
 ALLOWED_HOSTS = frozenset({"translate.google.com", "images.pexels.com"})

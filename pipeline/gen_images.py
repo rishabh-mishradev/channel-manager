@@ -953,6 +953,12 @@ def generate(prompt, out_path, seed=42, prefer_route=None):
         if fn is not _KNOWN_ROUTE_FNS[name]:
             errors.append(f"{name}: route function tampered")
             continue
+        # B12: draft/mare route (pollinations/ovh) default band —
+        # sirf REEL_FACTORY_DRAFT_ROUTES=1 par hi call honge.
+        if name not in PHOTO_QUALITY_ROUTES and os.environ.get(
+                "REEL_FACTORY_DRAFT_ROUTES") != "1":
+            errors.append(f"{name}: draft route band (default)")
+            continue
 
         if name in _dead_routes:
             _now = time.time()

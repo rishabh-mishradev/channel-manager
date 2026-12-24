@@ -391,11 +391,12 @@ class ChotuQueueSync(unittest.TestCase):
 
 class StorageGuard(unittest.TestCase):
     def test_make_reel_guarded(self):
-        self.assertIn("make_reel.py", legacy_guard.LEGACY_SCRIPTS)
+        self.assertNotIn("make_reel.py", legacy_guard.LEGACY_SCRIPTS)  # dead katauti 24Dec
         with self.assertRaises(RuntimeError):
             legacy_guard.require_legacy_optin("make_reel.py", env={})
-        legacy_guard.require_legacy_optin(
-            "make_reel.py", env={"CM_ALLOW_LEGACY_MAKE": "1"})
+        with self.assertRaises(RuntimeError):
+            legacy_guard.require_legacy_optin(
+                "make_reel.py", env={"CM_ALLOW_LEGACY_MAKE": "1"})
 
 
 if __name__ == "__main__":
