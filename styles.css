@@ -1004,3 +1004,578 @@ label.btn.file:focus-within{outline:3px solid var(--accent);outline-offset:2px}
 }
 body.ff-no-anim .chotu-buddy,body.ff-no-anim .chotu-buddy *{
   animation:none!important;transition:none!important}
+
+/* ============================================================
+   DESIGN v9 (25 Dec raat) — modern professional, Freebuff-level
+   saaf look. Palette Mercury review se parkhi hui (warm base,
+   3 channel rang, clay accent; dark = garam bhoora, neela nahi).
+   Gradient sirf brand jagah: logo, hero patti, progress, ring.
+   Button flat solid. Sidebar active = soft tint + baayein patti.
+   ============================================================ */
+:root{
+  --bg:#faf6f1; --surface:#ffffff; --surface-2:#f1ebe3;
+  --text:#2b2622; --muted:#6f675e; --faint:#6f675e; --line:#e6ded3;
+  --accent:#a84a28; --accent-hover:#8f3d20; --accent-soft:#f5e3db;
+  --snap:#c2334f; --ramtech:#17679e; --editing:#8f5c06;
+  --snap-soft:#f9e6ea; --ramtech-soft:#e3edf5; --editing-soft:#f5ecd9;
+  --green:#166e47; --yellow:#8a5a10; --red:#b92e2e;
+  --shadow:0 1px 2px rgba(43,38,34,.05),0 8px 24px rgba(43,38,34,.05);
+  --shadow-soft:0 2px 6px rgba(96,52,28,.05),0 14px 34px rgba(96,52,28,.08);
+  --shadow-lift:0 4px 10px rgba(96,52,28,.07),0 20px 44px rgba(96,52,28,.13);
+  --shadow-lg:0 16px 48px rgba(43,38,34,.16);
+  --glass:rgba(255,253,250,.92);
+  --input-bg:#fffdfb;
+}
+html[data-theme="dark"]{
+  --bg:#1a1713; --surface:#242019; --surface-2:#2f2a22;
+  --text:#ece7df; --muted:#a89f93; --faint:#a89f93; --line:#3b342b;
+  --accent:#d97a52; --accent-hover:#e58d68; --accent-soft:#3a2a22;
+  --snap:#e05a74; --ramtech:#3d8fc4; --editing:#c99a3f;
+  --snap-soft:#3a2228; --ramtech-soft:#1e2c38; --editing-soft:#332b1a;
+  --green:#4cc38a; --yellow:#e0b45c; --red:#f08a8a;
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.28);
+  --shadow-soft:0 2px 6px rgba(0,0,0,.3),0 14px 34px rgba(0,0,0,.32);
+  --shadow-lift:0 4px 10px rgba(0,0,0,.34),0 20px 44px rgba(0,0,0,.4);
+  --shadow-lg:0 16px 48px rgba(0,0,0,.5);
+  --glass:rgba(36,32,25,.94);
+  --input-bg:#2a251e;
+  color-scheme:dark;
+}
+html[data-theme="dark"] body::before{
+  background:
+    radial-gradient(38vmax 30vmax at 8% -4%,rgba(224,90,116,.10),transparent 65%),
+    radial-gradient(36vmax 28vmax at 102% 6%,rgba(61,143,196,.10),transparent 65%),
+    radial-gradient(34vmax 30vmax at 88% 108%,rgba(201,154,63,.10),transparent 65%),
+    var(--bg)}
+html[data-theme="dark"] body::after{opacity:.25}
+html[data-theme="dark"] .topbar,html[data-theme="dark"] .tabs,
+html[data-theme="dark"] .side-foot{background:var(--glass);border-color:var(--line)}
+html[data-theme="dark"] .side-foot{background:linear-gradient(180deg,transparent,var(--bg) 26%)}
+html[data-theme="dark"] .pill{background:var(--surface);border-color:var(--line)}
+html[data-theme="dark"] #netStatus.sync-ok{background:#1d2f26;border-color:#2c4a3a}
+html[data-theme="dark"] #netStatus.sync-bad{background:#352222;border-color:#54302e}
+html[data-theme="dark"] .tabs button:hover{background:var(--surface-2);border-color:var(--line)}
+html[data-theme="dark"] .badge{box-shadow:0 0 0 2px var(--surface)}
+html[data-theme="dark"] .hero{background:
+  radial-gradient(340px 200px at 96% -10%,rgba(224,90,116,.12),transparent 65%),
+  radial-gradient(300px 190px at -4% 112%,rgba(61,143,196,.10),transparent 65%),
+  linear-gradient(180deg,var(--surface),#282219);border-color:var(--line)}
+html[data-theme="dark"] .stat:nth-child(4n+1){background:var(--snap-soft)}
+html[data-theme="dark"] .stat:nth-child(4n+2){background:var(--ramtech-soft)}
+html[data-theme="dark"] .stat:nth-child(4n+3){background:var(--editing-soft)}
+html[data-theme="dark"] .stat:nth-child(4n+4){background:var(--accent-soft)}
+html[data-theme="dark"] .today{background:linear-gradient(120deg,#33261a,#33222a 60%,#1e2c38);border-color:var(--line)}
+html[data-theme="dark"] .card,html[data-theme="dark"] .item{border-color:var(--line)}
+html[data-theme="dark"] .ch-snap{background:linear-gradient(180deg,#2c1e24,var(--surface))}
+html[data-theme="dark"] .ch-ramtech{background:linear-gradient(180deg,#1d2833,var(--surface))}
+html[data-theme="dark"] .ch-editing{background:linear-gradient(180deg,#2c2517,var(--surface))}
+html[data-theme="dark"] .stage-col{background:rgba(36,32,25,.75);border-color:var(--line)}
+html[data-theme="dark"] .stage-empty,html[data-theme="dark"] .queue-empty,
+html[data-theme="dark"] .card.meta{background:var(--surface);border-color:var(--line)}
+html[data-theme="dark"] .btn.ghost{background:var(--surface);border-color:var(--line)}
+html[data-theme="dark"] .btn.ghost:hover{background:var(--surface-2);border-color:var(--muted)}
+html[data-theme="dark"] .btn.danger{background:#3a2222}
+html[data-theme="dark"] .btn.danger:hover{background:#472a2a}
+html[data-theme="dark"] .form input,html[data-theme="dark"] .form select,
+html[data-theme="dark"] .form textarea,html[data-theme="dark"] .row input,
+html[data-theme="dark"] .chat-form input{background:var(--input-bg);border-color:var(--line)}
+html[data-theme="dark"] .form input:focus,html[data-theme="dark"] .form select:focus,
+html[data-theme="dark"] .form textarea:focus,html[data-theme="dark"] .row input:focus,
+html[data-theme="dark"] .chat-form input:focus{background:var(--surface)}
+html[data-theme="dark"] .human-upload{background:linear-gradient(180deg,#2c2517,var(--surface));border-color:var(--line)}
+html[data-theme="dark"] .human-upload input[type="file"]{background:var(--input-bg)}
+html[data-theme="dark"] .chat-fab{background:linear-gradient(180deg,var(--surface),#33261a);border-color:var(--line)}
+html[data-theme="dark"] .chat-panel{border-color:var(--line)}
+html[data-theme="dark"] .chat-head{background:linear-gradient(120deg,#33261a,#33222a 60%,#1e2c38)}
+html[data-theme="dark"] .chat-avatar{background:var(--surface-2)}
+html[data-theme="dark"] .msg.bot{border-color:var(--line)}
+html[data-theme="dark"] .chat-chips button{background:var(--surface);border-color:var(--line)}
+html[data-theme="dark"] .chat-chips button:hover{background:var(--surface-2)}
+html[data-theme="dark"] .more-card{background:linear-gradient(180deg,var(--surface),#282219)}
+html[data-theme="dark"] .more-grid button{border-color:var(--line)}
+html[data-theme="dark"] .more-close{background:var(--surface-2)}
+html[data-theme="dark"] .bottom-nav{background:rgba(36,32,25,.92);border-color:var(--line)}
+html[data-theme="dark"] .bottom-nav button.active{background:linear-gradient(160deg,#33222a,#33261a)}
+html[data-theme="dark"] .side-lock{background:#332b1a;color:#e0b45c}
+html[data-theme="dark"] .tag.green{background:#1d2f26}
+html[data-theme="dark"] .tag.yellow{background:#332b1a}
+html[data-theme="dark"] .tag.red{background:#352222}
+html[data-theme="dark"] .tag.human-tag{background:#33261a;color:#e8b07a;border-color:#54382a}
+html[data-theme="dark"] .queue-item .q-status{background:#332b1a}
+html[data-theme="dark"] .queue-item .q-status.done{background:#1d2f26}
+html[data-theme="dark"] .progress{background:var(--surface-2)}
+html[data-theme="dark"] .skel{background:var(--surface-2)}
+html[data-theme="dark"] .skel::after{background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.08) 50%,transparent 70%)}
+html[data-theme="dark"] tbody tr:hover td{background:var(--surface-2)}
+html[data-theme="dark"] .media-empty{border-color:var(--line)}
+html[data-theme="dark"] .arrow{background:var(--surface);border-color:var(--line)}
+html[data-theme="dark"] .hero-chip{background:var(--surface);border-color:var(--line)}
+html[data-theme="dark"] .hero-chip:hover{background:var(--surface-2)}
+html[data-theme="dark"] ::selection{background:#54382a;color:var(--text)}
+
+/* --- Buttons: flat solid, saaf state --- */
+.btn{background:var(--accent);color:#fff;box-shadow:0 6px 16px rgba(168,74,40,.26);
+  border-radius:13px;letter-spacing:.01em}
+.btn:hover{background:var(--accent-hover);filter:none;transform:translateY(-1px);
+  box-shadow:0 10px 22px rgba(168,74,40,.3)}
+.btn:active{transform:scale(.97);box-shadow:0 3px 10px rgba(168,74,40,.26)}
+.btn:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.btn.ghost{box-shadow:0 1px 3px rgba(96,52,28,.06)}
+.btn.danger{box-shadow:none}
+.btn.loading{pointer-events:none;opacity:.75}
+.btn.loading::after{content:"";display:inline-block;width:15px;height:15px;margin-left:9px;
+  vertical-align:-2px;border-radius:50%;border:2.5px solid rgba(255,255,255,.35);
+  border-top-color:#fff;animation:syncSpin .7s linear infinite}
+.btn.ghost.loading::after{border-color:var(--line);border-top-color:var(--accent)}
+.icon-btn{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:9px 12px}
+.icon-btn .ic-svg{width:18px;height:18px}
+.kbd{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;font-weight:700;
+  padding:2px 6px;border-radius:6px;border:1px solid var(--line);border-bottom-width:2px;
+  background:var(--surface-2);color:var(--muted);line-height:1.4}
+#themeBtn .ic-sun{display:none}
+html[data-theme="dark"] #themeBtn .ic-sun{display:block}
+html[data-theme="dark"] #themeBtn .ic-moon{display:none}
+@media(max-width:760px){#paletteBtn .kbd{display:none}}
+
+/* --- Sidebar modern: soft active + baayein patti + kbd hint --- */
+@media(min-width:1024px){
+  .tabs button.active{background:var(--accent-soft);color:var(--accent);
+    border-color:transparent;box-shadow:none}
+  .tabs button.active::after{content:"";position:absolute;left:-14px;top:20%;bottom:20%;
+    width:4px;border-radius:99px;background:var(--grad-brand)}
+  .tabs button .kbd{margin-left:auto;opacity:0;transition:opacity .2s}
+  .tabs button:hover .kbd,.tabs button.active .kbd{opacity:1}
+  .tabs button .badge{margin-left:auto}
+  .tabs button .badge+.kbd{margin-left:6px}
+  .side-channels button{gap:11px;padding:8px 10px}
+  .side-keys{margin:10px 2px 0;font-size:11.5px;color:var(--muted);text-align:center}
+}
+.side-keys{display:none}
+@media(min-width:1024px){.side-keys{display:block}}
+.ch-logo{width:26px;height:26px;border-radius:8px;flex-shrink:0;
+  box-shadow:0 3px 8px rgba(43,38,34,.18)}
+.ch-logo.big{width:44px;height:44px;border-radius:13px}
+body.focus-mode .tabs,body.focus-mode .side-foot{display:none!important}
+@media(min-width:1024px){
+  body.focus-mode main,body.focus-mode footer{margin-left:auto}
+  body.focus-mode .topbar{width:auto;left:14px;top:14px;border:1px solid var(--line);
+    border-radius:20px;padding:12px 16px;flex-direction:row;align-items:center}
+  body.focus-mode .top-actions{flex-wrap:nowrap}
+}
+
+/* --- Section header icon chip + channel art --- */
+.tab>h2{display:flex;align-items:center;gap:12px;padding-left:0}
+.tab>h2::before{display:none}
+.sec-ic{display:grid;place-items:center;width:42px;height:42px;border-radius:13px;flex-shrink:0;
+  background:var(--accent-soft);color:var(--accent)}
+.sec-ic svg{width:23px;height:23px}
+#tab-approval .sec-ic{background:var(--snap-soft);color:var(--snap)}
+#tab-channels .sec-ic,#tab-trends .sec-ic{background:var(--ramtech-soft);color:var(--ramtech)}
+#tab-schedule .sec-ic,#tab-shayari .sec-ic{background:var(--editing-soft);color:var(--editing)}
+.tab>.hint{padding-left:54px}
+@media(max-width:760px){.tab>.hint{padding-left:0}}
+.ch-head{display:flex;align-items:center;gap:13px;margin-bottom:6px}
+.ch-head h2{padding-left:0;margin:0}
+.ch-head h2::before{display:none}
+.ch-art{margin-left:auto;width:74px;height:52px;flex-shrink:0;opacity:.95}
+.ch-mini .ch-logo{width:40px;height:40px;border-radius:12px;margin-bottom:10px}
+.hero-chip .ch-logo{width:22px;height:22px;border-radius:7px}
+.spark{width:100%;height:34px;margin-top:10px;display:block}
+.spark polyline{fill:none;stroke:var(--acc,var(--accent));stroke-width:2.4;
+  stroke-linecap:round;stroke-linejoin:round}
+.spark .spark-fill{fill:var(--acc,var(--accent));opacity:.12;stroke:none}
+.spark circle{fill:var(--acc,var(--accent))}
+
+/* --- Hero din-ring --- */
+.hero{padding-right:150px}
+.hero-ring{position:absolute;right:26px;top:50%;transform:translateY(-50%);
+  width:104px;height:104px;text-align:center}
+.hero-ring svg{width:104px;height:104px;transform:rotate(-90deg)}
+.hero-ring .ring-bg{fill:none;stroke:var(--surface-2);stroke-width:10}
+.hero-ring .ring-fg{fill:none;stroke:url(#ringGrad);stroke-width:10;stroke-linecap:round;
+  transition:stroke-dashoffset 1s var(--ease)}
+.hero-ring .ring-num{position:absolute;inset:0;display:grid;place-content:center;
+  font-size:24px;font-weight:800;font-variant-numeric:tabular-nums}
+.hero-ring .ring-lbl{display:block;font-size:10.5px;font-weight:700;color:var(--muted);
+  letter-spacing:.06em;text-transform:uppercase}
+@media(max-width:760px){
+  .hero{padding-right:22px}
+  .hero-ring{position:static;transform:none;margin:18px auto 2px}
+}
+.stat .stat-ic{display:grid;place-items:center;width:34px;height:34px;border-radius:11px;
+  background:rgba(255,255,255,.65);margin-bottom:10px}
+html[data-theme="dark"] .stat .stat-ic{background:rgba(0,0,0,.22)}
+.stat .stat-ic svg{width:19px;height:19px}
+
+/* --- Empty state illustration + approval frame --- */
+.empty-art{display:block;width:92px;height:72px;margin:2px auto 12px}
+.stage-empty .empty-art{width:64px;height:50px;margin-bottom:8px}
+.stage-empty::before,.queue-empty::before,.card.meta::before{display:none}
+.appr-head{display:flex;align-items:center;gap:12px;margin-bottom:4px}
+.appr-head h3{margin:0}
+.appr-head .ch-logo{width:34px;height:34px;border-radius:10px}
+.item{border-left:4px solid var(--acc,var(--line))}
+.media-preview{position:relative;border-radius:16px;padding:6px;
+  background:linear-gradient(140deg,var(--snap-soft),var(--ramtech-soft) 55%,var(--editing-soft))}
+.media-preview video,.media-preview img{border-radius:12px}
+.media-empty{display:flex;align-items:center;gap:12px}
+.media-empty .empty-art{width:52px;height:42px;margin:0;flex-shrink:0}
+
+/* --- Toast icon + scroll progress + offline banner --- */
+#toast{display:flex;align-items:center;gap:10px;text-align:left}
+#toast::before{content:"";width:22px;height:22px;flex-shrink:0;border-radius:50%;
+  background:var(--green);
+  -webkit-mask:radial-gradient(circle at 50% 50%,#000 62%,transparent 63%);
+          mask:radial-gradient(circle at 50% 50%,#000 62%,transparent 63%)}
+#toast[data-kind="bad"]::before{background:var(--red)}
+#toast[data-kind="info"]::before{background:var(--editing-vivid)}
+.scroll-progress{position:fixed;left:0;top:0;height:3px;width:0;z-index:95;
+  background:var(--grad-channels);border-radius:0 99px 99px 0;pointer-events:none}
+.offline-banner{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:92;
+  display:flex;align-items:center;gap:11px;padding:10px 18px 10px 12px;border-radius:999px;
+  background:var(--glass);border:1px solid var(--line);box-shadow:var(--shadow-lg);
+  font-size:13.5px;font-weight:650;color:var(--text);max-width:92vw;
+  animation:sheetUp .35s var(--spring)}
+.offline-banner[hidden]{display:none}
+.offline-banner svg{width:34px;height:34px;flex-shrink:0}
+
+/* --- Command palette --- */
+.palette{position:fixed;inset:0;z-index:96;background:rgba(26,23,19,.45);
+  backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+  display:flex;align-items:flex-start;justify-content:center;padding:12vh 16px 16px}
+.palette[hidden]{display:none}
+.palette-card{width:min(560px,100%);background:var(--surface);border:1px solid var(--line);
+  border-radius:22px;box-shadow:var(--shadow-lg);overflow:hidden;
+  animation:paletteIn .28s var(--spring)}
+@keyframes paletteIn{from{opacity:0;transform:translateY(-14px) scale(.98)}to{opacity:1;transform:none}}
+.palette-card input{width:100%;border:0;outline:none;padding:19px 22px;font-size:17px;
+  font-family:inherit;background:var(--surface);color:var(--text);
+  border-bottom:1px solid var(--line)}
+.palette-list{max-height:46vh;overflow-y:auto;padding:8px}
+.palette-item{display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:0;
+  background:transparent;color:var(--text);padding:12px 14px;border-radius:14px;
+  font-size:15px;font-weight:600;cursor:pointer;font-family:inherit}
+.palette-item .sec-ic{width:36px;height:36px;border-radius:11px}
+.palette-item .sec-ic svg{width:20px;height:20px}
+.palette-item small{display:block;color:var(--muted);font-weight:550;font-size:12.5px}
+.palette-item .kbd{margin-left:auto}
+.palette-item.sel{background:var(--accent-soft)}
+.palette-empty{padding:26px;text-align:center;color:var(--muted);font-size:14px}
+.palette-hint{margin:0;padding:11px 18px;border-top:1px solid var(--line);
+  color:var(--muted);font-size:12px}
+
+/* --- Confetti (approve par, 24 tukde, transform hi) --- */
+.confetti{position:fixed;inset:0;z-index:94;pointer-events:none;overflow:hidden}
+.confetti i{position:absolute;width:9px;height:13px;border-radius:3px;opacity:0;
+  animation:confettiFall 1.5s ease-in forwards}
+@keyframes confettiFall{
+  0%{opacity:1;transform:translate(0,0) rotate(0)}
+  100%{opacity:0;transform:translate(var(--dx,0),46vh) rotate(var(--rot,540deg))}}
+
+/* ============================================================
+   Chotu v2 — 30 animation. Sirf transform/opacity.
+   Naye: spin, fly, bounce, climb, hang, phone, chai, camera,
+   rain, namaste, exercise, sitswing, sneeze, curious, nod,
+   hiccup, think-q. Props: scarf, cap, phone, chai, camera,
+   umbrella, ladder, weights.
+   ============================================================ */
+.buddy-lift{width:100%;height:100%;will-change:transform}
+.b-scarf,.b-cap,.b-phone,.b-chai,.b-camera,.b-umbrella,.b-rain,
+.b-ladder,.b-weights{opacity:0;transition:opacity .3s}
+.b-scarf path{fill:#c2334f;stroke:#8f2138;stroke-width:2}
+.b-scarf .b-scarf-tail{fill:#e0526e}
+.chotu-buddy.wear-scarf .b-scarf{opacity:1}
+.chotu-buddy.wear-scarf .b-scarf-tail{transform-box:fill-box;transform-origin:50% 0;
+  animation:scarfSway 1.6s ease-in-out infinite}
+@keyframes scarfSway{0%,100%{transform:rotate(-5deg)}50%{transform:rotate(7deg)}}
+.chotu-buddy.wear-tiranga .b-scarf path{fill:#e8930c;stroke:#b96e06}
+.chotu-buddy.wear-tiranga .b-scarf .b-scarf-tail{fill:#166e47}
+.b-cap path{fill:#17679e;stroke:#0f4a73;stroke-width:2}
+.b-cap rect{fill:#0f4a73}.b-cap circle{fill:#e0526e;stroke:#be123c;stroke-width:1.6}
+.chotu-buddy.wear-cap .b-cap{opacity:1}
+.chotu-buddy.wear-santa .b-cap{opacity:1}
+.chotu-buddy.wear-santa .b-cap path{fill:#c2334f;stroke:#8f2138}
+.chotu-buddy.wear-santa .b-cap rect{fill:#fff7f0}
+.chotu-buddy.wear-santa .b-cap circle{fill:#fff7f0;stroke:#e6ded3}
+/* gaal zyada chamke khushi/dil par; antenna hamesha jeevant */
+.b-blush{transition:opacity .3s}
+.chotu-buddy.st-happy .b-blush,.chotu-buddy.st-heart .b-blush,
+.chotu-buddy.st-namaste .b-blush{opacity:.85}
+.b-ant-ball{transform-box:fill-box;transform-origin:center;
+  animation:antBob 2.2s ease-in-out infinite}
+@keyframes antBob{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-2px) scale(1.12)}}
+.b-eye{transition:transform .12s linear}
+.b-qmark{font-size:26px;font-weight:900;fill:var(--accent);opacity:0;font-family:inherit;
+  transform-box:fill-box;transform-origin:center}
+
+/* 19 spin — sir ghumna (pakad ke ghumaya) */
+.chotu-buddy.st-spin .b-head{animation:headSpin .55s linear 2}
+.chotu-buddy.st-spin .b-stars path{animation:starSpin 1.1s ease-out forwards}
+.chotu-buddy.st-spin .b-eye{opacity:0;animation:none}
+.chotu-buddy.st-spin .b-eye-closed{opacity:1}
+.chotu-buddy.st-spin .b-mouth-smile{opacity:0}
+.chotu-buddy.st-spin .b-mouth-o{opacity:1}
+@keyframes headSpin{from{transform:rotate(0)}to{transform:rotate(360deg)}}
+/* 20 fly — phenka gaya, haath-pair phadphadaye */
+.chotu-buddy.st-fly .b-arm-l{animation:flailL .18s ease-in-out infinite}
+.chotu-buddy.st-fly .b-arm-r{animation:flailR .18s ease-in-out infinite}
+.chotu-buddy.st-fly .b-leg-l{animation:legSwing .2s ease-in-out infinite}
+.chotu-buddy.st-fly .b-leg-r{animation:legSwing .2s ease-in-out -.1s infinite}
+.chotu-buddy.st-fly .b-mouth-smile{opacity:0}
+.chotu-buddy.st-fly .b-mouth-o{opacity:1}
+.chotu-buddy.st-fly .b-sweat{opacity:1;animation:sweatDrop .6s ease-in infinite}
+@keyframes flailL{0%,100%{transform:rotate(60deg)}50%{transform:rotate(160deg)}}
+@keyframes flailR{0%,100%{transform:rotate(-160deg)}50%{transform:rotate(-60deg)}}
+/* 21 bounce — deewar/farsh se takra kar uchhal (squash) */
+.chotu-buddy.st-bounce .b-body-all{animation:squash .45s var(--spring) 2}
+@keyframes squash{0%,100%{transform:scale(1,1)}35%{transform:scale(1.18,.78)}70%{transform:scale(.92,1.1)}}
+/* 22 climb — seedhi chadhna */
+.b-ladder path{fill:none;stroke:#a97c50;stroke-width:4;stroke-linecap:round}
+.chotu-buddy.st-climb .b-ladder{opacity:1}
+.chotu-buddy.st-climb .b-arm-l{animation:climbArm .5s ease-in-out infinite}
+.chotu-buddy.st-climb .b-arm-r{animation:climbArm .5s ease-in-out -.25s infinite}
+.chotu-buddy.st-climb .b-leg-l{animation:legSwing .5s ease-in-out infinite}
+.chotu-buddy.st-climb .b-leg-r{animation:legSwing .5s ease-in-out -.25s infinite}
+.chotu-buddy.st-climb .b-body-all{animation:climbBob .5s ease-in-out infinite}
+@keyframes climbArm{0%,100%{transform:rotate(120deg)}50%{transform:rotate(165deg)}}
+@keyframes climbBob{0%,100%{transform:translateY(0) rotate(-3deg)}50%{transform:translateY(-4px) rotate(3deg)}}
+/* 23 hang — upar se latakna, pair jhoolein */
+.chotu-buddy.st-hang .b-arm-l{transform:rotate(168deg)}
+.chotu-buddy.st-hang .b-arm-r{transform:rotate(-168deg)}
+.chotu-buddy.st-hang .b-body-all{animation:hangSway 1.4s ease-in-out infinite;
+  transform-origin:50% 0}
+.chotu-buddy.st-hang .b-leg-l{animation:legSwing .7s ease-in-out infinite}
+.chotu-buddy.st-hang .b-leg-r{animation:legSwing .7s ease-in-out -.35s infinite}
+@keyframes hangSway{0%,100%{transform:rotate(-7deg)}50%{transform:rotate(7deg)}}
+/* 24 phone — phone dekhna, angutha chale */
+.b-phone rect{fill:#2b3f4c}
+.b-phone .b-phone-in{fill:#dff2fb}
+.b-phone circle{fill:#9fd4f5}
+.b-phone-line{stroke:#17679e;stroke-width:2.4;stroke-linecap:round}
+.chotu-buddy.st-phone .b-phone{opacity:1}
+.chotu-buddy.st-phone .b-head{transform:rotate(4deg) translateY(3px)}
+.chotu-buddy.st-phone .b-arm-l{transform:rotate(-46deg)}
+.chotu-buddy.st-phone .b-arm-r{animation:thumbTap .45s ease-in-out infinite}
+.chotu-buddy.st-phone .b-body-all{animation:sleepBreathe 2.6s ease-in-out infinite}
+@keyframes thumbTap{0%,100%{transform:rotate(40deg)}50%{transform:rotate(56deg)}}
+/* 25 chai — chai peena, bhaap ude */
+.b-chai path{fill:#fff7f0;stroke:#b45309;stroke-width:2.4}
+.b-chai ellipse{fill:#a85a2a}
+.b-chai .b-steam{fill:none;stroke:#b9c9d4;stroke-width:2.6;stroke-linecap:round;
+  animation:steamUp 1.6s ease-in-out infinite}
+@keyframes steamUp{0%{opacity:0;transform:translateY(3px)}45%{opacity:1}100%{opacity:0;transform:translateY(-5px)}}
+.chotu-buddy.st-chai .b-chai{opacity:1}
+.chotu-buddy.st-chai .b-arm-r{animation:chaiSip 2.4s ease-in-out infinite}
+.chotu-buddy.st-chai .b-head{animation:chaiHead 2.4s ease-in-out infinite}
+.chotu-buddy.st-chai .b-eye{animation:chotuBlink 2.4s infinite}
+@keyframes chaiSip{0%,100%{transform:rotate(-24deg)}45%,65%{transform:rotate(-58deg)}}
+@keyframes chaiHead{0%,100%{transform:rotate(0)}45%,65%{transform:rotate(-7deg) translateY(1px)}}
+/* 26 camera — photo pose + flash */
+.b-camera rect{fill:#2b3f4c}
+.b-camera circle{fill:#dff2fb;stroke:#17679e;stroke-width:2.4}
+.b-camera .b-lens{fill:#17679e;stroke:none}
+.b-camera .b-flash-dot{fill:#ffe9a8;stroke:none}
+.b-camera .b-flash{fill:#ffd23e;opacity:0;transform-box:fill-box;transform-origin:center}
+.chotu-buddy.st-camera .b-camera{opacity:1}
+.chotu-buddy.st-camera .b-arm-l{transform:rotate(-52deg)}
+.chotu-buddy.st-camera .b-arm-r{transform:rotate(52deg)}
+.chotu-buddy.st-camera .b-body-all{animation:poseBob 1.2s var(--spring) 2}
+.chotu-buddy.st-camera .b-flash{animation:flashPop 1.2s ease-out 2}
+.chotu-buddy.st-camera .b-blush{opacity:.85}
+@keyframes poseBob{0%,100%{transform:translateY(0) rotate(0)}40%{transform:translateY(-6px) rotate(-3deg)}}
+@keyframes flashPop{0%,55%{opacity:0;transform:scale(.4) rotate(0)}65%{opacity:1;transform:scale(1.25) rotate(24deg)}100%{opacity:0;transform:scale(.7) rotate(48deg)}}
+/* 27 rain — barish + chhata */
+.b-umbrella path{fill:#17679e;stroke:#0f4a73;stroke-width:2}
+.b-umbrella .b-umb-stick{fill:none;stroke:#92400e;stroke-width:3.4;stroke-linecap:round}
+.b-rain path{stroke:#7cc4e8;stroke-width:3;stroke-linecap:round;
+  animation:rainFall .55s linear infinite}
+.b-rain path:nth-child(2n){animation-delay:.18s}
+.b-rain path:nth-child(3n){animation-delay:.34s}
+@keyframes rainFall{0%{opacity:0;transform:translateY(-8px)}30%{opacity:1}100%{opacity:0;transform:translateY(14px)}}
+.chotu-buddy.st-rain .b-umbrella,.chotu-buddy.st-rain .b-rain{opacity:1}
+.chotu-buddy.st-rain .b-arm-r{transform:rotate(-38deg)}
+.chotu-buddy.st-rain .b-body-all{animation:buddyIdle 1.8s ease-in-out infinite}
+.chotu-buddy.st-rain .b-leg-l{animation:legSwing .8s ease-in-out infinite}
+.chotu-buddy.st-rain .b-leg-r{animation:legSwing .8s ease-in-out -.4s infinite}
+/* 28 namaste — salaam, sir jhuke */
+.chotu-buddy.st-namaste .b-arm-l{animation:namasteL 2.2s ease-in-out forwards}
+.chotu-buddy.st-namaste .b-arm-r{animation:namasteR 2.2s ease-in-out forwards}
+.chotu-buddy.st-namaste .b-head{animation:namasteHead 2.2s ease-in-out forwards}
+.chotu-buddy.st-namaste .b-eye{opacity:0;animation:none}
+.chotu-buddy.st-namaste .b-eye-closed{opacity:1}
+@keyframes namasteL{0%,100%{transform:rotate(0)}25%,75%{transform:rotate(-64deg)}}
+@keyframes namasteR{0%,100%{transform:rotate(0)}25%,75%{transform:rotate(64deg)}}
+@keyframes namasteHead{0%,100%{transform:rotate(0)}25%,75%{transform:rotate(0) translateY(6px)}}
+/* 29 exercise — jumping jack + weights */
+.b-weights rect{fill:#3f5a6b}
+.chotu-buddy.st-exercise .b-weights{opacity:1}
+.chotu-buddy.st-exercise .b-body-all{animation:jackJump .55s ease-in-out 8}
+.chotu-buddy.st-exercise .b-arm-l{animation:jackL .55s ease-in-out 8}
+.chotu-buddy.st-exercise .b-arm-r{animation:jackR .55s ease-in-out 8}
+.chotu-buddy.st-exercise .b-leg-l{animation:jackLegL .55s ease-in-out 8}
+.chotu-buddy.st-exercise .b-leg-r{animation:jackLegR .55s ease-in-out 8}
+.chotu-buddy.st-exercise .b-sweat{opacity:1;animation:sweatDrop .8s ease-in infinite}
+@keyframes jackJump{0%,100%{transform:translateY(0) scale(1,1)}45%{transform:translateY(-12px) scale(.97,1.04)}}
+@keyframes jackL{0%,100%{transform:rotate(-14deg)}45%{transform:rotate(152deg)}}
+@keyframes jackR{0%,100%{transform:rotate(14deg)}45%{transform:rotate(-152deg)}}
+@keyframes jackLegL{0%,100%{transform:rotate(0)}45%{transform:rotate(26deg)}}
+@keyframes jackLegR{0%,100%{transform:rotate(0)}45%{transform:rotate(-26deg)}}
+/* 30 sitswing — baith kar pair hilaye */
+.chotu-buddy.st-sitswing .b-body-all{transform:translateY(9px)}
+.chotu-buddy.st-sitswing .b-leg-l{animation:sitSwing .7s ease-in-out infinite}
+.chotu-buddy.st-sitswing .b-leg-r{animation:sitSwing .7s ease-in-out -.35s infinite}
+.chotu-buddy.st-sitswing .b-head{animation:headTilt 2.2s ease-in-out infinite}
+@keyframes sitSwing{0%,100%{transform:rotate(38deg)}50%{transform:rotate(72deg)}}
+/* 31 sneeze — chheenk (Mercury idea) */
+.chotu-buddy.st-sneeze .b-head{animation:sneezeHead 1.2s ease-in-out forwards}
+.chotu-buddy.st-sneeze .b-body-all{animation:sneezeBody 1.2s ease-in-out forwards}
+.chotu-buddy.st-sneeze .b-eye{opacity:0;animation:none}
+.chotu-buddy.st-sneeze .b-eye-closed{opacity:1}
+@keyframes sneezeHead{0%{transform:rotate(0)}35%{transform:rotate(-13deg) translateY(-3px)}48%{transform:rotate(11deg) translateY(4px)}62%{transform:rotate(-4deg)}100%{transform:rotate(0)}}
+@keyframes sneezeBody{0%,100%{transform:scale(1,1)}35%{transform:scale(.97,1.05)}48%{transform:scale(1.05,.93)}}
+/* 32 curious — idhar-udhar dekhe (Mercury idea) */
+.chotu-buddy.st-curious .b-head{animation:curiousHead 2.4s ease-in-out forwards}
+.chotu-buddy.st-curious .b-arm-r{transform:rotate(-30deg)}
+@keyframes curiousHead{0%,100%{transform:rotate(0)}22%{transform:rotate(-13deg)}55%{transform:rotate(13deg)}80%{transform:rotate(-5deg)}}
+/* 33 nod — haan mein sir (Mercury idea) */
+.chotu-buddy.st-nod .b-head{animation:nodHead .85s ease-in-out 2}
+@keyframes nodHead{0%,100%{transform:rotate(0)}40%{transform:rotate(0) translateY(5px)}}
+/* 34 hiccup — hichki (Mercury idea) */
+.chotu-buddy.st-hiccup .b-body-all{animation:hiccupBody .5s ease-in-out 3}
+.chotu-buddy.st-hiccup .b-mouth-smile{opacity:0}
+.chotu-buddy.st-hiccup .b-mouth-o{opacity:1}
+@keyframes hiccupBody{0%,100%{transform:translateY(0) scale(1,1)}35%{transform:translateY(-6px) scale(.96,1.07)}}
+/* 35 think-q — soch bubble mein sawal */
+.chotu-buddy.st-thinkq .b-qmark{opacity:1;animation:qPop 1.4s ease-in-out infinite}
+.chotu-buddy.st-thinkq .b-head{animation:headTilt 1.8s ease-in-out infinite}
+.chotu-buddy.st-thinkq .b-arm-r{transform:rotate(-96deg)}
+@keyframes qPop{0%,100%{transform:translateY(0) rotate(-6deg) scale(1)}50%{transform:translateY(-5px) rotate(6deg) scale(1.14)}}
+/* sit pair bhi hilaye (purana sit jeevant) */
+.chotu-buddy.st-sit .b-leg-l{animation:sitSwing 1.1s ease-in-out infinite}
+.chotu-buddy.st-sit .b-leg-r{animation:sitSwing 1.1s ease-in-out -.55s infinite}
+
+/* --- Buddy bubble --- */
+.buddy-bubble{position:absolute;left:50%;bottom:calc(100% + 10px);width:218px;
+  transform:translateX(-38%);background:var(--surface);color:var(--text);
+  border:1px solid var(--line);border-radius:18px;border-bottom-left-radius:6px;
+  box-shadow:var(--shadow-lg);padding:13px 15px 11px;z-index:5;cursor:default;
+  animation:bubbleIn .38s var(--spring)}
+@keyframes bubbleIn{from{opacity:0;transform:translateX(-38%) translateY(10px) scale(.92)}
+  to{opacity:1;transform:translateX(-38%) translateY(0) scale(1)}}
+.buddy-bubble[hidden]{display:none}
+.buddy-bubble p{margin:0 0 10px;font-size:13.5px;font-weight:600;line-height:1.5}
+.buddy-bubble-btns{display:flex;gap:8px;align-items:center}
+.buddy-bubble-btns button{border:0;cursor:pointer;font-family:inherit;font-weight:700;
+  border-radius:999px;min-height:38px;padding:8px 16px;font-size:13px;
+  transition:transform .18s var(--spring),background .2s}
+#buddyBubbleGo{background:var(--accent);color:#fff}
+#buddyBubbleGo:hover{background:var(--accent-hover);transform:translateY(-1px)}
+#buddyBubbleGo:active{transform:scale(.95)}
+#buddyBubbleClose{background:var(--surface-2);color:var(--muted);padding:8px 12px;margin-left:auto}
+#buddyBubbleClose:hover{color:var(--text)}
+.chat-fab.drop-glow{box-shadow:0 0 0 6px var(--accent-soft),0 0 0 9px var(--accent),
+  var(--shadow-lg);transform:scale(1.14)}
+
+/* --- Chotu menu (long-press / right-click) --- */
+.chotu-menu{position:fixed;z-index:93;background:var(--surface);border:1px solid var(--line);
+  border-radius:18px;box-shadow:var(--shadow-lg);padding:8px;width:196px;
+  animation:bubbleIn2 .3s var(--spring)}
+@keyframes bubbleIn2{from{opacity:0;transform:translateY(10px) scale(.94)}to{opacity:1;transform:none}}
+.chotu-menu[hidden]{display:none}
+.chotu-menu button{display:flex;align-items:center;gap:10px;width:100%;border:0;cursor:pointer;
+  background:transparent;color:var(--text);font-family:inherit;font-size:14px;font-weight:650;
+  padding:11px 12px;border-radius:12px;text-align:left;min-height:44px}
+.chotu-menu button:hover{background:var(--accent-soft)}
+.chotu-menu button .dot{width:9px;height:9px;border-radius:50%;flex-shrink:0}
+
+/* skeleton richer */
+.skel{padding:20px}
+.skel::before{content:"";display:block;height:14px;border-radius:7px;width:55%;
+  background:var(--line);box-shadow:0 26px 0 var(--line),0 52px 0 var(--line);opacity:.7}
+@media(prefers-reduced-motion:reduce){
+  .confetti i,.offline-banner,.palette-card,.buddy-bubble,.chotu-menu{animation:none!important}
+}
+
+/* --- Status bar upar --- */
+.status-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;
+  max-width:1120px;margin:10px auto 0;padding:0 20px}
+.sb-item{display:inline-flex;align-items:center;gap:7px;padding:7px 13px;border-radius:999px;
+  background:var(--surface);border:1px solid var(--line);font-size:12.5px;font-weight:650;
+  color:var(--muted);box-shadow:0 1px 3px rgba(96,52,28,.05)}
+.sb-dot{width:8px;height:8px;border-radius:50%;background:var(--editing-vivid);flex-shrink:0}
+.sb-item.ok .sb-dot{background:var(--green)}
+.sb-item.bad .sb-dot{background:var(--red)}
+.sb-item.lock{background:var(--editing-soft);color:var(--editing);border-color:transparent}
+.sb-go{cursor:pointer;font-family:inherit;transition:transform .18s var(--spring),background .2s,color .2s}
+.sb-go:hover{background:var(--accent-soft);color:var(--accent);transform:translateY(-1px)}
+.sb-go:active{transform:scale(.96)}
+@media(min-width:1024px){
+  .status-bar{margin-left:var(--side-w);margin-right:auto;max-width:1040px;padding:22px 34px 0}
+  body.focus-mode .status-bar{margin-left:auto}
+}
+@media(min-width:761px) and (max-width:1023px){
+  .status-bar{margin-left:var(--rail-w);margin-right:auto;max-width:920px;padding:20px 26px 0}
+}
+@media(max-width:760px){.status-bar{padding:8px 16px 0}}
+
+/* --- Calendar --- */
+.cal-legend{display:flex;gap:14px;flex-wrap:wrap;margin:0 0 16px 54px;
+  font-size:12.5px;font-weight:650;color:var(--muted)}
+.cal-legend span{display:inline-flex;align-items:center;gap:6px}
+@media(max-width:760px){.cal-legend{margin-left:0}}
+.cal-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0;display:inline-block}
+.cal-dot.st-plan{background:var(--ramtech-vivid)}
+.cal-dot.st-making{background:var(--editing-vivid);animation:calPulse 1.1s ease-in-out infinite}
+.cal-dot.st-approval{background:var(--snap-vivid);animation:calPulse 1.1s ease-in-out infinite}
+.cal-dot.st-created{background:#7c5cd6}
+.cal-dot.st-posted{background:var(--green)}
+.cal-dot.st-nodata{background:var(--muted);opacity:.55}
+@keyframes calPulse{0%,100%{transform:scale(1);box-shadow:0 0 0 0 rgba(224,82,110,.35)}
+  50%{transform:scale(1.25);box-shadow:0 0 0 5px rgba(224,82,110,0)}}
+.cal-today{border-color:#eee0d2}
+html[data-theme="dark"] .cal-today{border-color:var(--line)}
+.cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:10px}
+@media(max-width:1023px){.cal-grid{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:520px){.cal-grid{grid-template-columns:1fr}}
+.cal-day{background:var(--surface);border:1px solid var(--line);border-radius:18px;
+  padding:14px 12px;box-shadow:var(--shadow);min-height:120px;
+  transition:transform .22s var(--spring),box-shadow .22s}
+.cal-day:hover{transform:translateY(-3px);box-shadow:var(--shadow-lift)}
+.cal-day.today{border:2px solid var(--accent);background:linear-gradient(180deg,var(--accent-soft),var(--surface) 55%)}
+.cal-day-head{display:flex;align-items:center;gap:7px;margin-bottom:11px;
+  font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.cal-day-head b{font-size:19px;color:var(--text);letter-spacing:0}
+.cal-aaj{margin-left:auto;background:var(--grad-brand);color:#fff;font-size:10.5px;
+  padding:3px 9px;border-radius:999px;letter-spacing:.06em}
+.cal-slot{display:flex;align-items:center;gap:8px;padding:8px 9px;border-radius:12px;
+  background:var(--surface-2);margin-bottom:7px;border-left:3.5px solid var(--acc,var(--line))}
+.cal-slot.ch-snap{--acc:var(--snap-vivid)}
+.cal-slot.ch-ramtech{--acc:var(--ramtech-vivid)}
+.cal-slot.ch-editing{--acc:var(--editing-vivid)}
+.cal-today .cal-slot{padding:11px 13px}
+.cal-slot .ch-logo{width:24px;height:24px;border-radius:7px}
+.cal-slot-main{flex:1;min-width:0;font-size:12.5px;line-height:1.35}
+.cal-slot-main b{font-weight:750}
+.cal-slot-main small{display:block;color:var(--muted);font-size:11.5px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cal-chip{flex-shrink:0;font-size:10.5px;font-weight:800;padding:4px 8px;border-radius:999px;
+  letter-spacing:.02em;text-align:center}
+.cal-chip.st-plan{background:var(--ramtech-soft);color:var(--ramtech)}
+.cal-chip.st-making{background:var(--editing-soft);color:var(--editing)}
+.cal-chip.st-approval{background:var(--snap-soft);color:var(--snap)}
+.cal-chip.st-created{background:#ece5fb;color:#5b3ea8}
+html[data-theme="dark"] .cal-chip.st-created{background:#2c2545;color:#b9a5f2}
+.cal-chip.st-posted{background:#e7f4ec;color:var(--green)}
+html[data-theme="dark"] .cal-chip.st-posted{background:#1d2f26}
+.cal-chip.st-nodata{background:var(--surface-2);color:var(--muted)}
+.cal-day .cal-chip{display:none}
+.cal-day .cal-slot-main small{white-space:normal}
+@media(min-width:1400px){.cal-day .cal-chip{display:block}}
+.cal-empty{color:var(--muted);font-size:13px;text-align:center;padding:20px 6px;
+  border:1.5px dashed var(--line);border-radius:12px}
+/* aankh-tracking: blink ke saath nazar bhi ghume */
+@keyframes buddyBlink{0%,92%,100%{transform:translate(var(--look-x,0),var(--look-y,0)) scaleY(1)}
+  95%{transform:translate(var(--look-x,0),var(--look-y,0)) scaleY(.08)}}
+.chotu-buddy .b-eye{animation:buddyBlink 4.2s infinite}
+.chotu-buddy.st-sleep .b-eye,.chotu-buddy.st-spin .b-eye,
+.chotu-buddy.st-namaste .b-eye,.chotu-buddy.st-sneeze .b-eye{animation:none}

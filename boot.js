@@ -1,3 +1,15 @@
+/* Theme (25 Dec v2): paint se pehle tay — jhalak nahi.
+   User ki pasand (mgmtTheme) sabse upar; warna system dark,
+   warna raat 19-06 dark. Galti par light hi rahega. */
+try{
+ var _th=null; try{ _th=localStorage.getItem('mgmtTheme'); }catch(e){}
+ if(_th!=='dark'&&_th!=='light'){
+  var _sysDark=false; try{ _sysDark=!!(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches); }catch(e){}
+  var _hr=new Date().getHours();
+  _th=(_sysDark||_hr>=19||_hr<6)?'dark':'light';
+ }
+ document.documentElement.setAttribute('data-theme',_th);
+}catch(e){}
 /* boot.js — head mein load, strict-CSP safe bootstrap (inline script ki jagah).
    beforeinstallprompt jaldi pakadne ke liye defer NAHI (Batch24 jaanch):
    chhoti file hai, aur app.js installBtn ka asal malik hai — button hamesha

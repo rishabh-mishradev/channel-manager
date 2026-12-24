@@ -744,7 +744,7 @@ function mediaPlayerHTML(p){ const hp=humanPreviewUrl(p);
  if(m.generic&&/\.(jpe?g|png|webp|gif)(\?|#|$)/i.test(m.generic)) return `<div class="media-preview"><img class="media-thumb" data-player-post="${esc(p.id||"")}" src="${esc(m.generic)}" alt="Photo preview"><div class="meta"><a href="${esc(m.generic)}" target="_blank" rel="noopener">Photo kholo / download</a></div></div>`+(p.asset_sha256?`<div class="meta">SHA: ${esc(p.asset_sha256)}</div>`:"");
  if(m.generic) return `<div class="media-preview"><a href="${esc(m.generic)}" target="_blank" rel="noopener">Media kholo (preview nahi ban paya)</a></div>`;
  if(isHumanPost(p)) return `<div class="media-empty">Apni video ka preview is session mein nahi hai — wahi .mp4/.mov file phir chuno, preview yahi chalega. Bina dekhe approve band hai.</div>`;
- return `<div class="media-empty">Media abhi nahi aaya — video/audio/thumbnail backend se aane par yahi dikhega. Bina dekhe approve karna hai toh warning par haan karna hoga.</div>`; }
+ return `<div class="media-empty">${emptyArt("media")}<span>Media abhi nahi aaya — aate hi yahi dikhega.</span></div>`; }
 
 /* ---------- Format guard: HAR pipeline push isi ek darwaze se ---------- */
 /* "painting BAN hai / no painting / bina cartoon" jaisi manahi wali baat
@@ -964,7 +964,57 @@ catch { /* SEV-4: kharab data seed se dabane se pehle quarantine — purani
 localStorage.removeItem("mgmtAIKeys"); /* purani browser AI key saaf — ab sirf GitHub Secrets */
 const save = () => { db.updatedAt=new Date().toISOString(); try{ localStorage.setItem("mgmtAppV1",JSON.stringify(db)); }catch{ toast("Storage bhara hai — Settings se backup export karke purana data saaf karo"); } };
 
-function toast(msg){ const t=document.getElementById("toast"); t.textContent=msg; t.classList.add("show"); setTimeout(()=>t.classList.remove("show"),3200); }
+function toast(msg){ const t=document.getElementById("toast"); if(!t)return; t.textContent=msg;
+ t.dataset.kind=/fail|band hai|nahi hoga|error|roka|expire|galat|kharab/i.test(String(msg))?"bad":
+  /ho gaya|approved|copy ho|save|chalu ho/i.test(String(msg))?"ok":"info";
+ t.classList.add("show"); clearTimeout(t._hideT); t._hideT=setTimeout(()=>t.classList.remove("show"),3200); }
+/* ---------- v2 art helpers: har cheez ke saath chhoti image (SVG) ---------- */
+const CH_LOGO={
+ snap:'<svg class="ch-logo snap" viewBox="0 0 40 40" aria-hidden="true"><rect x="2" y="2" width="36" height="36" rx="11" fill="#c2334f"/><circle cx="15" cy="17" r="2.4" fill="#fff"/><circle cx="25" cy="17" r="2.4" fill="#fff"/><path d="M13 24q7 6 14 0" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><path d="M20 4l-4-2.4v4.8zM20 4l4-2.4v4.8z" fill="#f08aa0"/></svg>',
+ ramtech:'<svg class="ch-logo ramtech" viewBox="0 0 40 40" aria-hidden="true"><rect x="2" y="2" width="36" height="36" rx="11" fill="#17679e"/><path d="M13 14l7 6-7 6" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 27h7" stroke="#9fd4f5" stroke-width="3" stroke-linecap="round"/></svg>',
+ editing:'<svg class="ch-logo editing" viewBox="0 0 40 40" aria-hidden="true"><rect x="2" y="2" width="36" height="36" rx="11" fill="#8f5c06"/><path d="M11 16V11h5M24 11h5v5M29 24v5h-5M16 29h-5v-5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><circle cx="20" cy="20" r="4" fill="none" stroke="#ffe1a8" stroke-width="2.6"/></svg>'};
+const CH_ART={
+ snap:'<svg class="ch-art" viewBox="0 0 96 64" aria-hidden="true"><circle cx="30" cy="30" r="21" fill="#f9e6ea"/><circle cx="23" cy="27" r="3" fill="#c2334f"/><circle cx="37" cy="27" r="3" fill="#c2334f"/><path d="M20 37q10 9 20 0" fill="none" stroke="#c2334f" stroke-width="3.4" stroke-linecap="round"/><path d="M62 14l2.4 6 6 2.4-6 2.4L62 31l-2.4-6.2-6-2.4 6-2.4z" fill="#e8930c"/><path d="M76 38c-3-4.6-10.6-1.6-9.2 3.8.8 4.6 6 6.8 9.2 9.8 3.2-3 8.4-5.2 9.2-9.8C86.6 36.4 79 33.4 76 38z" fill="#e0526e"/></svg>',
+ ramtech:'<svg class="ch-art" viewBox="0 0 96 64" aria-hidden="true"><rect x="10" y="10" width="52" height="40" rx="8" fill="#1e2c38"/><path d="M20 22l9 8-9 8" fill="none" stroke="#7cc4e8" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M34 40h14" stroke="#e8930c" stroke-width="3.6" stroke-linecap="round"/><circle cx="78" cy="20" r="4" fill="#17679e"/><circle cx="86" cy="38" r="4" fill="#e0526e"/><circle cx="72" cy="50" r="4" fill="#e8930c"/><path d="M78 24l6 10M82 40l-6 7M74 47l-12-8" stroke="#b9c9d4" stroke-width="2.2"/></svg>',
+ editing:'<svg class="ch-art" viewBox="0 0 96 64" aria-hidden="true"><rect x="8" y="12" width="38" height="40" rx="7" fill="#f5ecd9"/><circle cx="27" cy="26" r="6" fill="#e8930c"/><path d="M12 48l11-13 8 8 6-6 5 11z" fill="#8f5c06"/><rect x="50" y="12" width="38" height="40" rx="7" fill="#8f5c06"/><circle cx="69" cy="26" r="6" fill="#ffe1a8"/><path d="M54 48l11-13 8 8 6-6 5 11z" fill="#fff7f0"/><path d="M44 30h8M49 26l4 4-4 4" fill="none" stroke="#c2334f" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>'};
+const channelLogo=k=>CH_LOGO[k]||CH_LOGO.snap;
+const channelArt=k=>CH_ART[k]||CH_ART.snap;
+function emptyArt(kind){
+ const face='<circle cx="46" cy="34" r="17" fill="#ffe3b3" stroke="#b45309" stroke-width="2.4"/><ellipse cx="40" cy="32" rx="2.6" ry="3.6" fill="#1f2937"/><ellipse cx="52" cy="32" rx="2.6" ry="3.6" fill="#1f2937"/><ellipse cx="35" cy="39" rx="4" ry="2.6" fill="#e0526e" opacity=".55"/><ellipse cx="57" cy="39" rx="4" ry="2.6" fill="#e0526e" opacity=".55"/><path d="M41 41q5 4 10 0" fill="none" stroke="#92400e" stroke-width="2.4" stroke-linecap="round"/>';
+ const art={
+  approval:'<rect x="14" y="12" width="30" height="42" rx="6" fill="#f9e6ea"/><path d="M22 30l5 5 9-10" fill="none" stroke="#c2334f" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>',
+  schedule:'<rect x="10" y="14" width="34" height="36" rx="7" fill="#f5ecd9"/><path d="M10 26h34M20 10v8M34 10v8" stroke="#8f5c06" stroke-width="3" stroke-linecap="round"/><path d="M66 16a9 9 0 1 0 6 15 11 11 0 0 1-6-15z" fill="#e8930c"/>',
+  pipeline:'<path d="M12 14h32l-12 15v13l-8 5V29z" fill="#e3edf5" stroke="#17679e" stroke-width="2.6" stroke-linejoin="round"/><path d="M70 52q0-12 9-16-1 11-9 16zM70 52q0-10-8-13 0 9 8 13z" fill="#4cc38a"/>',
+  reply:'<path d="M10 16h36v24H24L12 50V40h-2z" fill="#e3edf5" stroke="#17679e" stroke-width="2.6" stroke-linejoin="round"/><path d="M19 26h18M19 33h12" stroke="#17679e" stroke-width="3" stroke-linecap="round"/>',
+  analysis:'<path d="M14 54V34M28 54V22M42 54V40" stroke="#c2334f" stroke-width="7" stroke-linecap="round"/><path d="M10 30l16-10 12 7 16-14" fill="none" stroke="#e8930c" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>',
+  media:'<rect x="10" y="14" width="40" height="34" rx="8" fill="#2b3f4c"/><path d="M26 24l14 7-14 7z" fill="#fff"/>',
+  generic:'<circle cx="28" cy="34" r="19" fill="#f5e3db"/><path d="M28 22l3 7.4 8 .8-6 5.4 1.8 7.8L28 39.2 21.2 43.4 23 35.6l-6-5.4 8-.8z" fill="#e8930c"/>'};
+ return '<svg class="empty-art" viewBox="0 0 92 64" aria-hidden="true">'+(art[kind]||art.generic)+face+'</svg>';}
+/* Sparkline: channel ke asal post views ka trend (data na ho toh seedhi rekha, jhooth nahi) */
+function sparkline(k){
+ const vals=db.posts.filter(p=>p.channel===k).slice(-12).map(p=>Number(p.views)||0);
+ const pts=vals.length>=2?vals:[0,0];
+ const max=Math.max(...pts,1), W=120, H=34;
+ const xy=pts.map((v,i)=>[Math.round(i*(W-8)/(pts.length-1))+4,Math.round(H-4-(v/max)*(H-10))]);
+ const line=xy.map(p=>p.join(",")).join(" ");
+ return '<svg class="spark" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none" aria-hidden="true">'+
+  '<polygon class="spark-fill" points="4,'+H+' '+line+' '+(W-4)+','+H+'"/>'+
+  '<polyline points="'+line+'"/><circle cx="'+xy[xy.length-1][0]+'" cy="'+xy[xy.length-1][1]+'" r="3.2"/></svg>';}
+/* Confetti: approve jaise asal pal par, 24 tukde, reduced-motion par band */
+function celebrate(){
+ try{
+  if(reducedMotion()||document.body.classList.contains("ff-no-anim"))return;
+  const box=document.getElementById("confetti"); if(!box)return;
+  const rang=["#e0526e","#1f8fd1","#e8930c","#4cc38a","#c15f3c"];
+  for(let i=0;i<24;i++){ const s=document.createElement("i");
+   s.style.left=(18+Math.random()*64)+"vw"; s.style.top="-20px";
+   s.style.background=rang[i%rang.length];
+   s.style.setProperty("--dx",Math.round((Math.random()-.5)*260)+"px");
+   s.style.setProperty("--rot",Math.round(360+Math.random()*540)+"deg");
+   s.style.animationDelay=(Math.random()*.25)+"s";
+   box.appendChild(s); setTimeout(()=>s.remove(),2100); }
+ }catch{} }
+
 function rightsTag(r){
  return r==="green" ? `<span class="tag green">Rights saaf</span>`
  : r==="yellow" ? `<span class="tag yellow">Rights jaanch baaki</span>`
@@ -988,6 +1038,21 @@ function renderDashboard(){
  const analysisDue = db.posts.filter(p=>p.status==="POSTED").length;
  document.getElementById("todayLine").innerHTML =
  `<b>Aaj:</b> ${dueToday} post · ${ready} approval · ${replyPending} reply · ${analysisDue} analysis baaki`;
+ try{ document.title=(ready>0?"("+ready+") ":"")+"Channel Manager"; }catch{}
+ /* Samay ke hisaab se salaam + din-ring (asal ginati se) */
+ const hr=new Date().getHours();
+ const salaam=hr<5?"Shubh raatri":hr<12?"Suprabhat":hr<17?"Namaste":hr<21?"Shubh sandhya":"Shubh raatri";
+ const ht=document.getElementById("heroTitle"); if(ht) ht.textContent=salaam+", Rishabh";
+ const hs=document.getElementById("heroSub");
+ if(hs) hs.textContent=new Date().toLocaleDateString("hi-IN",{weekday:"long",day:"numeric",month:"long"})+" · "+(ready>0?ready+" approval tumhara intezaar kar raha hai":"aaj ka kaam saaf hai");
+ const ring=document.getElementById("heroRing");
+ if(ring){ const kul=dueToday+ready+replyPending+analysisDue;
+  const done=db.posts.filter(p=>p.scheduleDate===today()&&["POSTED","ANALYSED","IMPROVE"].includes(p.status)).length;
+  const pct=kul+done>0?Math.round(done/(kul+done)*100):100;
+  const C=2*Math.PI*44;
+  ring.innerHTML='<svg viewBox="0 0 104 104"><defs><linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e0526e"/><stop offset=".55" stop-color="#1f8fd1"/><stop offset="1" stop-color="#e8930c"/></linearGradient></defs>'+
+   '<circle class="ring-bg" cx="52" cy="52" r="44"/><circle class="ring-fg" cx="52" cy="52" r="44" stroke-dasharray="'+C.toFixed(1)+'" stroke-dashoffset="'+(C*(1-pct/100)).toFixed(1)+'"/></svg>'+
+   '<div class="ring-num"><span>'+pct+'%</span><span class="ring-lbl">aaj ka safar</span></div>'; }
  document.getElementById("approvalCount").textContent = ready || "";
  document.getElementById("replyCount").textContent = replyPending || "";
  const navA=document.getElementById("approvalCountNav"); if(navA) navA.textContent=ready||"";
@@ -995,17 +1060,22 @@ function renderDashboard(){
  /* Hero summary — kholte hi samajh aaye */
  const heroStats=document.getElementById("heroStats");
  if(heroStats){
- const stat=(n,lbl,go,tab)=>`<button type="button" class="stat" data-goto="${tab}"><span class="num" data-count="${n}">${n}</span><span class="lbl">${lbl}</span><span class="go">${go}</span></button>`;
+ const statIc={
+  schedule:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
+  approval:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg>',
+  replies:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></svg>',
+  analysis:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>'};
+ const stat=(n,lbl,go,tab)=>`<button type="button" class="stat" data-goto="${tab}"><span class="stat-ic">${statIc[tab]||""}</span><span class="num" data-count="${n}">${n}</span><span class="lbl">${lbl}</span><span class="go">${go} →</span></button>`;
  heroStats.innerHTML =
- stat(dueToday,"Aaj ke post schedule par","Schedule dekho","schedule")+
- stat(ready,"Approval ke liye ready","Approval kholo","approval")+
+ stat(dueToday,"Aaj ke post","Calendar dekho","schedule")+
+ stat(ready,"Approval ready","Approval kholo","approval")+
  stat(replyPending,"Reply baaki","Reply kholo","replies")+
  stat(analysisDue,"Analysis baaki","Analysis kholo","analysis");
  }
  const heroCh=document.getElementById("heroChannels");
  if(heroCh) heroCh.innerHTML = Object.entries(CHANNELS).map(([k,c])=>{
  const inPipe=db.posts.filter(p=>p.channel===k && !["POSTED","ANALYSED","IMPROVE"].includes(p.status)).length;
- return `<button type="button" class="hero-chip" data-goto="channels"><span class="dot ${k}"></span>${c.name} • pipeline mein ${inPipe}${db.paused[k]?" • ruka":""}</button>`;
+ return `<button type="button" class="hero-chip" data-goto="channels">${channelLogo(k)}${c.name} · ${inPipe} pipeline mein${db.paused[k]?" · ruka":""}</button>`;
  }).join("");
  document.getElementById("channelCards").innerHTML = Object.entries(CHANNELS).map(([k,c])=>{
  const posted = db.posts.filter(p=>p.channel===k && ["POSTED","ANALYSED","IMPROVE"].includes(p.status)).length;
@@ -1014,27 +1084,27 @@ function renderDashboard(){
  const pct = Math.min(100, Math.round(posted/c.target*100));
  const next = db.posts.filter(p=>p.channel===k && p.scheduleDate && !["POSTED","ANALYSED","IMPROVE"].includes(p.status))
  .sort((a,b)=>(a.scheduleDate+a.scheduleTime).localeCompare(b.scheduleDate+b.scheduleTime))[0];
- return `<div class="card ch-card ch-${k}" data-goto="channels" role="button" tabindex="0" aria-label="${c.name} ka poora haal dekho"><h2>${c.name}</h2>
- <div class="meta"> ${c.yt} • ${c.insta}</div>
+ return `<div class="card ch-card ch-${k}" data-goto="channels" role="button" tabindex="0" aria-label="${c.name} ka poora haal dekho"><div class="ch-head">${channelLogo(k).replace('class="ch-logo','class="ch-logo big')}<h2>${c.name}</h2>${channelArt(k)}</div>
+ <div class="meta">${c.yt} · ${c.insta}</div>
  <div class="ch-nums">
  <div><b><span data-count="${posted}">${posted}</span>/${c.target}</b><span>Posted / lakshya</span></div>
  <div><b data-count="${inPipe}">${inPipe}</b><span>Pipeline mein</span></div>
  <div><b data-count="${views}">${views.toLocaleString("en-IN")}</b><span>Kul views</span></div>
  </div>
  <div class="progress" data-pct="${pct}"><i></i></div>
- <div class="meta">${db.paused[k]?"Channel ruka hua hai":next?"Agla: <b>"+esc(next.title)+"</b> • "+esc(next.scheduleDate)+" "+esc(next.scheduleTime||""):"Agla post schedule khaali hai"}</div></div>`;
+ <div class="meta">${db.paused[k]?"Channel ruka hua hai":next?"Agla: <b>"+esc(next.title)+"</b> · "+esc(next.scheduleDate):"Agla post tay nahi"}</div>${sparkline(k)}</div>`;
  }).join("");
  syncProgressBars();
  const due = db.posts.filter(p=>p.scheduleDate && p.scheduleDate<=plusDays(1) && !["POSTED","ANALYSED","IMPROVE"].includes(p.status))
  .sort((a,b)=>(a.scheduleDate+a.scheduleTime).localeCompare(b.scheduleDate+b.scheduleTime));
  document.getElementById("duePosts").innerHTML = due.length
  ? due.map(p=>`<div class="meta">• ${postLine(p)}</div>`).join("")
- : `<div class="meta">Aaj/kal kuch schedule nahi hai. Pipeline mein tareekh daalo.</div>`;
+ : `<div class="meta">${emptyArt("schedule")}Aaj/kal kuch schedule nahi.</div>`;
  const flops = db.posts.filter(p=>p.flops>=3);
  const winners = db.posts.filter(p=>p.status==="ANALYSED" && p.views>=1000);
  document.getElementById("loopBox").innerHTML =
- `<div class="meta">Niyam: post analysis galti sudhaar agli post. Jo format 3 baar flop, band. Jo chala, usi par 3 naye angle. Ek samay par ek hi cheez badlo.<br>` +
- `Band karne layak format: <b>${flops.length}</b> • Winner post: <b>${winners.length}</b></div>`;
+ `<div class="meta">3 baar flop = format band. Winner par 3 naye angle.<br>` +
+ `Band layak: <b>${flops.length}</b> · Winner: <b>${winners.length}</b></div>`;
 }
 
 /* ---------- Channels (alag-alag) ---------- */
@@ -1046,10 +1116,11 @@ function renderChannels(){
  .sort((a,b)=>(a.scheduleDate+a.scheduleTime).localeCompare(b.scheduleDate+b.scheduleTime))[0];
  const views = mine.reduce((s,p)=>s+(p.views||0),0);
  const replies = db.replies.filter(r=>r.channel===k && r.status==="PENDING").length;
- return `<div class="card"><h2>${c.name}</h2>
- <div class="meta">YouTube: ${c.yt} — ${c.ytCadence}<br>Instagram: ${c.insta} — ${c.instaCadence}<br>
- Content: ${c.content}<br>Format niyam: ${FORMAT_RULES[k].rule}<br>Long video: ${c.longCadence} • Topic: ${LONG_PLAN.topics[k].join(" • ")}<br>Hafte ka lakshya: ${c.target} post • Kul views: ${views.toLocaleString("en-IN")} • Reply baaki: ${replies}<br>
- ${byStage}<br>Agla post: ${db.paused[k]?"Channel ruka hua hai":next?postLine(next):"schedule khaali hai"}</div>
+ return `<div class="card ch-card ch-${k}"><div class="ch-head">${channelLogo(k).replace('class="ch-logo','class="ch-logo big')}<h2>${c.name}</h2>${channelArt(k)}</div>
+ <div class="meta"><b>YouTube</b> ${c.yt} — ${c.ytCadence}<br><b>Instagram</b> ${c.insta} — ${c.instaCadence}<br>
+ ${c.content}<br><b>Niyam:</b> ${FORMAT_RULES[k].rule}<br>
+ Lakshya hafte mein ${c.target} · Views ${views.toLocaleString("en-IN")} · Reply baaki ${replies}<br>
+ ${byStage}<br>Agla: ${db.paused[k]?"channel ruka hai":next?postLine(next):"tay nahi"}</div>${sparkline(k)}
  <div class="actions"><button class="btn ghost small" type="button" data-action="togglePause" data-id="${esc(k)}">${db.paused[k]?"Channel phir chalu karo":"Channel roko"}</button></div></div>`;
  }).join("");
 }
@@ -1057,15 +1128,106 @@ function renderChannels(){
 window.togglePause=k=>{ if(!CHANNELS[k])return; db.paused[k]=!db.paused[k]; save(); renderAll();
  toast(db.paused[k]?CHANNELS[k].name+" ruk gaya — schedule par post nahi jayega":CHANNELS[k].name+" phir chalu ho gaya"); };
 
-/* ---------- Schedule ---------- */
+/* ---------- Calendar (25 Dec v2) ----------
+   Cadence asal code se: pipeline/weekly_queue.py _CADENCE_DAYS
+   (weekday 0=Somvaar). Snap shayari Som/Budh/Shukra, comedy
+   Mangal/Guru/Ravi, song Shanivaar (+IG short), photo_post
+   Mangal/Shukra; RamTech+FrameWala reel Som-Shani (6-6),
+   photo_post RamTech Som/Guru, FrameWala Budh/Shani (2-2).
+   Haal asal posts/jobs se; na mile toh saaf "data nahi". */
+const CADENCE_SLOTS=[
+ {channel:"snap",kind:"shayari",label:"Shayari short",days:[0,2,4]},
+ {channel:"snap",kind:"comedy",label:"Comedy short",days:[1,3,6]},
+ {channel:"snap",kind:"song_master",label:"Gaana long + IG short",days:[5]},
+ {channel:"snap",kind:"photo_post",label:"Photo post",days:[1,4]},
+ {channel:"ramtech",kind:"reels",label:"Reel",days:[0,1,2,3,4,5]},
+ {channel:"ramtech",kind:"photo_post",label:"Photo post",days:[0,3]},
+ {channel:"editing",kind:"reels",label:"Reel",days:[0,1,2,3,4,5]},
+ {channel:"editing",kind:"photo_post",label:"Photo post",days:[2,5]}];
+const CAL_DAY_HI=["Somvaar","Mangalvaar","Budhvaar","Guruvaar","Shukravaar","Shanivaar","Ravivaar"];
+function calSlotState(post,job,dinISO,aajISO){
+ /* Ek slot ka asal haal. post/job na mile: aane wala din=plan,
+    aaj=banega, beet gaya=data nahi (jhootha "ban gaya" kabhi nahi). */
+ if(post){
+  if(post.posted_url||post.posted_at||["POSTED","ANALYSED","IMPROVE"].includes(post.status))
+   return {state:"posted",label:"Posted"};
+  if(post.status==="APPROVED") return {state:"created",label:"Created · not uploaded"};
+  if(post.status==="READY") return {state:"approval",label:"Approval baaki"};
+  if(post.status==="MAKING") return {state:"making",label:"Ban raha hai"};
+  return {state:"plan",label:dinISO===aajISO?"Aaj banega":"Banega"};
+ }
+ if(job){
+  const st=String(job.generation_status||job.status||"").toLowerCase();
+  if(["done","rendered","generated","uploaded"].includes(st))
+   return {state:"created",label:"Created · not uploaded"};
+  if(["queued","running","waiting"].includes(st)||st.startsWith("waiting"))
+   return {state:"making",label:"Ban raha hai"};
+  if(["failed","blocked","error"].includes(st))
+   return {state:"nodata",label:"Ruka hai — data jaancho"};
+ }
+ if(dinISO>aajISO) return {state:"plan",label:"Banega"};
+ if(dinISO===aajISO) return {state:"plan",label:"Aaj banega"};
+ return {state:"nodata",label:"Data nahi"};
+}
+function calendarWeek(aajISO,posts,jobs){
+ /* Somvaar se Ravivaar, aaj wala hafta. Pure — test isi ko parkhta hai. */
+ const base=new Date(aajISO+"T00:00:00");
+ const wd=(base.getDay()+6)%7; /* Somvaar=0 */
+ const som=new Date(base); som.setDate(base.getDate()-wd);
+ const usedPost=new Set(), usedJob=new Set();
+ const din=[];
+ for(let i=0;i<7;i++){
+  const d=new Date(som); d.setDate(som.getDate()+i);
+  const iso=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+  const slots=CADENCE_SLOTS.filter(s=>s.days.includes(i)).map(s=>{
+   const post=(posts||[]).find(p=>p&&!usedPost.has(p.id)&&p.channel===s.channel&&p.scheduleDate===iso);
+   if(post)usedPost.add(post.id);
+   const job=!post?(jobs||[]).find(j=>j&&!usedJob.has(j.id)&&j.channel===s.channel&&
+     String(j.requested_at||j.scheduleDate||"").slice(0,10)===iso):null;
+   if(job)usedJob.add(job.id);
+   const haal=calSlotState(post,job,iso,aajISO);
+   return {channel:s.channel,kind:s.kind,label:s.label,state:haal.state,
+     stateLabel:haal.label,title:post?String(post.title||""):""};
+  });
+  din.push({iso,day:CAL_DAY_HI[i],date:d.getDate(),isToday:iso===aajISO,slots});
+ }
+ return din;
+}
 function renderSchedule(){
- const days = Array.from({length:7},(_,i)=>plusDays(i));
- document.getElementById("scheduleList").innerHTML = days.map(d=>{
- const items = db.posts.filter(p=>p.scheduleDate===d).sort((a,b)=>(a.scheduleTime||"").localeCompare(b.scheduleTime||""));
- return `<div class="card"><h3>${d===today()?"Aaj":d}</h3>` +
- (items.length ? items.map(p=>`<div class="meta">• ${esc(p.scheduleTime||"")} ${postLine(p)}</div>`).join("")
- : `<div class="meta">Kuch schedule nahi — har Instagram par daily reel ka lakshya yaad rakho.</div>`) + `</div>`;
- }).join("");
+ const hafta=calendarWeek(today(),db.posts,Array.isArray(db.generation_jobs)?db.generation_jobs:[]);
+ const aaj=hafta.find(d=>d.isToday);
+ const aajStrip=aaj?`<div class="card cal-today"><div class="ch-head"><span class="sec-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></span><h2>Aaj — ${aaj.day}</h2></div>`+
+  aaj.slots.map(s=>`<div class="cal-slot ch-${s.channel}"><span class="cal-dot st-${s.state}"></span>${channelLogo(s.channel)}<span class="cal-slot-main"><b>${CHANNELS[s.channel].name}</b> · ${s.label}${s.title?`<small>${esc(s.title)}</small>`:""}</span><span class="cal-chip st-${s.state}">${s.stateLabel}</span></div>`).join("")+
+  `</div>`:"";
+ document.getElementById("scheduleList").innerHTML=aajStrip+
+  `<div class="cal-grid">`+hafta.map(d=>
+   `<div class="cal-day${d.isToday?" today":""}"><div class="cal-day-head"><span>${d.day.slice(0,3)}</span><b>${d.date}</b>${d.isToday?'<span class="cal-aaj">Aaj</span>':""}</div>`+
+   (d.slots.length?d.slots.map(s=>
+     `<div class="cal-slot ch-${s.channel}" title="${esc(CHANNELS[s.channel].name)} · ${esc(s.label)}${s.title?" · "+esc(s.title):""}"><span class="cal-dot st-${s.state}"></span><span class="cal-slot-main"><b>${CHANNELS[s.channel].name}</b><small>${s.label}</small></span><span class="cal-chip st-${s.state}">${s.stateLabel}</span></div>`).join("")
+    :`<div class="cal-empty">Chhutti</div>`)+
+   `</div>`).join("")+`</div>`;
+}
+/* Status bar upar: sync haal, quota ginati, posting taala, aaj ka kaam.
+   Quota ki asal limit app ke paas nahi — sirf asal call ginati,
+   data na ho toh "data nahi" (nakli bar kabhi nahi). */
+function renderStatusBar(){
+ const bar=document.getElementById("statusBar"); if(!bar)return;
+ const ready=db.posts.filter(p=>(p.status==="READY"&&hasMedia(p))||isPreviewReview(p)).length+previewJobs().length;
+ const replyPending=db.replies.filter(r=>r.status==="PENDING").length;
+ const dueToday=db.posts.filter(p=>!db.paused[p.channel]&&p.scheduleDate===today()&&!["POSTED","ANALYSED","IMPROVE"].includes(p.status)).length;
+ const usage=db.usage&&typeof db.usage==="object"?db.usage:null;
+ const calls=usage?Object.values(usage).reduce((s,u)=>s+(Number(u&&u.calls)||0),0):null;
+ const st=loadSyncState();
+ const syncTxt=typeof navigator!=="undefined"&&navigator.onLine===false?"Offline":
+  window.__syncing?"Sync ho raha hai":st?(st.ok?"Sync ho gaya":"Sync ruka"):"Sync haal data nahi";
+ const syncCls=st&&st.ok&&navigator.onLine!==false?"ok":(st&&!st.ok)||navigator.onLine===false?"bad":"";
+ bar.innerHTML=
+  `<span class="sb-item ${syncCls}"><i class="sb-dot"></i>${syncTxt}</span>`+
+  `<span class="sb-item">Quota: ${calls===null?"data nahi":calls+" call"}</span>`+
+  `<span class="sb-item lock">${db.postingFinalOk===true?"Final OK ON · posting band":"Posting band · 2 taale"}</span>`+
+  `<button type="button" class="sb-item sb-go" data-goto="approval">Approval ${ready}</button>`+
+  `<button type="button" class="sb-item sb-go" data-goto="replies">Reply ${replyPending}</button>`+
+  `<button type="button" class="sb-item sb-go" data-goto="schedule">Aaj ${dueToday} post</button>`;
 }
 
 /* ---------- Pipeline ---------- */
@@ -1294,11 +1456,11 @@ function noveltyDashboardCard(state=db){
  return `<div class="card"><h3>Novelty — repeat jaanch</h3>${rows}${uAny?`<div class="meta"><span class="tag red">Unknown channel data: coverage ${u.last60_coverage}, exact ${u.exact_blocked}, near ${u.near_held}</span></div>`:""}</div>`;
 }
 function renderPipeline(){
- document.getElementById("pipelineBoard").innerHTML = backendStatusCard() + pronunciationCard() + noveltyDashboardCard() + `<div class="slider-head"><div><h2>Stage slider</h2><p class="hint">Idea se Sudhaar tak — side mein swipe/scroll karo, har stage apna column hai.</p></div></div><div class="kanban" id="kanbanBoard">` + STAGES.map(st=>{
+ document.getElementById("pipelineBoard").innerHTML = backendStatusCard() + pronunciationCard() + noveltyDashboardCard() + `<div class="slider-head"><div><h2>Stage slider</h2><p class="hint">Idea se Sudhaar tak.</p></div></div><div class="kanban" id="kanbanBoard">` + STAGES.map(st=>{
  const items = db.posts.filter(p=>p.status===st);
  return `<div class="stage-col"><h3>${STAGE_HI[st]} <span class="count">${items.length}</span></h3>` +
  (items.length ? items.map(p=>`
- <div class="item"><h3>${esc(p.title)}</h3>
+ <div class="item ch-${p.channel}"><div class="appr-head">${channelLogo(p.channel)}<h3>${esc(p.title)}</h3></div>
  <div class="meta">${metaHead(p)}<br>
  Script: ${esc(p.script||"—")}<br>Views: ${p.views||0} • Flop: ${p.flops||0}/3${p.generation_status?`<br>Generation: ${esc(genLifecycle(p,p)||p.generation_status)} (${esc(p.generation_status)})${p.requested_at?" • manga: "+esc(String(p.requested_at).slice(0,16).replace("T"," ")):""}${p.generation_error?" — "+esc(p.generation_error):""}${p.media_url?` — <a href="${esc(safeMediaUrl(p.media_url))}" target="_blank" rel="noopener">media kholo</a>`:""}${p.generation_status==="queued"?" (nightly/backend job uthayega)":""}`:""}${p.approved_at?`<br>Approved: ${esc(String(p.approved_at).slice(0,16).replace("T"," "))} — posting backend karega`:""}${p.posted_url?`<br>Posted: <a href="${esc(p.posted_url)}" target="_blank" rel="noopener">${esc(p.posted_url)}</a>${p.posted_at?" • "+esc(String(p.posted_at).slice(0,16).replace("T"," ")):""}`:""}</div>
  ${humanMetaHTML(p)}${isHumanPost(p)?mediaPlayerHTML(p):""}
@@ -1312,7 +1474,7 @@ function renderPipeline(){
  <button class="btn ghost small" type="button" data-action="generateForPost" data-id="${esc(p.id)}" data-arg="photo_post">Photo Post banao</button>
  <button class="btn ghost small" type="button" data-action="copyPostPack" data-id="${esc(p.id)}">Title+Desc+Caption copy</button>
  <button class="btn danger small" type="button" data-action="delPost" data-id="${esc(p.id)}" aria-label="Delete karo">Delete</button>
- </div></div>`).join("") : `<div class="stage-empty">Is stage mein abhi kuch nahi</div>`) + `</div>`;
+ </div></div>`).join("") : `<div class="stage-empty">${emptyArt("pipeline")}Khaali hai</div>`) + `</div>`;
  }).join("") + `</div>`;
 }
 window.stepPost=(id,d)=>{ const p=db.posts.find(x=>x.id===id); if(!p)return; const i=STAGES.indexOf(p.status)+d;
@@ -1471,7 +1633,8 @@ window.approveDestination=(id,platform)=>{ const p=db.posts.find(x=>x.id===id); 
  p.approval_records[p.channel+":"+platform]={approved:true,fingerprint:fp,
   player_checked:playerCheckedFor(p,fp),
   approved_at:new Date().toISOString(),rejected_at:""};
- refreshApprovalStatus(p); save(); renderAll(); _syncAfterOwnerAction();
+ refreshApprovalStatus(p); save(); renderAll(); _syncAfterOwnerAction(); celebrate();
+ if(window.__chotuBuddy) window.__chotuBuddy.set("clap",1900);
  toast(platform+" approved — post abhi nahi hua, posting backend karega"); };
 window.rejectDestination=(id,platform)=>{ const p=db.posts.find(x=>x.id===id); if(!p)return;
  if(!postDestinations(p).includes(platform)){toast("Destination galat hai");return;}
@@ -1495,7 +1658,7 @@ function previewJobCardsHTML(){ return previewJobs().map(j=>`<div class="item"><
 function renderApproval(){
  const list = db.posts.filter(p=>p.status==="READY"||isPreviewReview(p));
  document.getElementById("approvalList").innerHTML = (list.length||previewJobs().length) ? list.map(p=>`
- <div class="item"><h3>${esc(p.title)}</h3>
+ <div class="item ch-${p.channel}"><div class="appr-head">${channelLogo(p.channel)}<h3>${esc(p.title)}</h3></div>
  <div class="meta">${metaHead(p)}<br>
  Script: ${esc(p.script||"—")}<br>Description: ${esc(p.description||"—")}<br>Caption: ${esc(p.caption||"—")}<br>Tags: ${esc(Array.isArray(p.tags)?p.tags.join(", "):(p.tags||"—"))}<br>${p.thumbnail_error?`Thumbnail error: ${esc(p.thumbnail_error)}<br>`:""}Music: ${esc(p.musicSource||"—")}${p.generation_status?`<br>Generation: <b>${esc(genLifecycle(p,p)||p.generation_status)}</b>${p.generation_error?" — "+esc(p.generation_error):""}`:""}</div>
  ${isPreviewReview(p)?`<div class="meta text-red">Preview review — gaana/video jaanch baaki hai (${esc(p.song_wait_status||p.generation_status||"waiting")}), approve band hai. Sun/dekh kar wajah samjho, agla run sudhaarega.</div>`:""}
@@ -1505,14 +1668,15 @@ function renderApproval(){
  ${photoLyricsHTML(p)}
  ${songPackageHTML(p)}
  <div class="mt-8">${rightsTag(p.rights)}</div>
- <div class="meta">Approve matlab sirf haan (approved) — post yahan se nahi hoga, posting backend karega. POSTED tabhi dikhega jab backend posted_url/posted_at dega.</div>
+ <div class="meta">Approve = sirf haan — posting backend karega, post yahan se nahi hoga.</div>
  ${p.rights==="red"?`<div class="meta text-red">Ye post nahi hogi — pehle music/media badlo.</div>`:""}
  ${destinationRowsHTML(p)}
  <div class="actions">
+ <button class="btn ghost small" type="button" data-action="copyPostPack" data-id="${esc(p.id)}">Caption copy</button>
  <button class="btn ghost small" type="button" data-action="movePost" data-id="${esc(p.id)}" data-arg="SCRIPT">Badlo</button>
  <button class="btn danger small" type="button" data-action="movePost" data-id="${esc(p.id)}" data-arg="IDEA">Roko</button>
  </div></div>`).join("")+previewJobCardsHTML()
- : `<div class="card meta">Approval ke liye kuch nahi hai. Pipeline mein content READY karo, yahan aa jayega.</div>`;
+ : `<div class="card meta">${emptyArt("approval")}Sab clear — approval ke liye kuch nahi hai.</div>`;
 }
 /* Approve = sirf haan. Status APPROVED (approval_status:'approved') + approved_at;
    asal posting backend karega, POSTED sirf backend ke posted_url/posted_at par. */
@@ -1678,7 +1842,8 @@ function markApproved(p){ if(p&&p.preview_only===true)return false; const fp=app
  p.approved_at=new Date().toISOString(); p.posting_status="pending_backend"; return true; }
 window.approvePost=id=>{ const p=db.posts.find(x=>x.id===id); if(!p)return; if(p.rights==="red"){toast("Rights red hai, post band hai");return;}
  if(!markApproved(p)){toast("Approval band — media ka exact SHA nahi hai. Pehle media aane do, bina dekhe approve nahi hoga.");return;}
- save(); renderAll();
+ save(); renderAll(); celebrate();
+ if(window.__chotuBuddy) window.__chotuBuddy.set("clap",1900);
  toast("Approved ho gaya ("+p.approved_at.slice(0,16).replace("T"," ")+") — post abhi nahi hua, posting backend karega. POSTED backend confirmation par hi hoga"); };
 window.movePost=(id,st)=>{ const p=db.posts.find(x=>x.id===id); if(!p||!STAGES.includes(st))return;
  if(st==="APPROVED"&&p.rights==="red"){toast("Rights red — approve nahi hoga");return;}
@@ -1712,7 +1877,7 @@ function renderReplies(){
   :`<button class="btn small" type="button" data-action="approveReply" data-id="${esc(r.id)}">Approve — bhejo</button>`}
  <button class="btn danger small" type="button" data-action="doneReply" data-id="${esc(r.id)}">Ho gaya</button>
  </div></div>`).join("")
- : `<div class="card meta">Reply queue khaali hai </div>`;
+ : `<div class="card meta">${emptyArt("reply")}Reply queue khaali hai.</div>`;
 }
 window.copyReply=async id=>{ const r=db.replies.find(x=>x.id===id); if(!r)return;
  if(!r.draft){toast("Pehle draft likho");return;}
@@ -1872,7 +2037,7 @@ function renderAnalysis(){
  <button class="btn ghost small" type="button" data-action="markFlop" data-id="${esc(p.id)}">Flop</button>
  <button class="btn ghost small" type="button" data-action="markWinner" data-id="${esc(p.id)}">Winner — 3 naye angle</button>
  </div></div>`).join("")
- : `<div class="card meta">Abhi koi posted content nahi hai. Post hote hi analysis yahan aayega.</div>`);
+ : `<div class="card meta">${emptyArt("analysis")}Abhi koi posted content nahi hai.</div>`);
 }
 /* Asal CSV parser — quoted comma, "" escaped quote, CRLF, BOM, quoted newline.
    YouTube Studio export aise hi aata hai; seedha split(",") title tod deta tha. */
@@ -3057,7 +3222,7 @@ document.addEventListener("keydown",e=>{
 function net(){ renderSyncPill(); }
 addEventListener("online",()=>{net();syncNow();}); addEventListener("offline",net);
 
-function renderAll(){ renderDashboard(); renderChannels(); renderSchedule(); renderPipeline(); renderApproval(); renderReplies(); renderAnalysis(); renderTrends(); renderShayari(); renderAI(); renderCloud(); renderAIKeys(); enhanceUI();
+function renderAll(){ renderDashboard(); renderChannels(); renderSchedule(); renderPipeline(); renderApproval(); renderReplies(); renderAnalysis(); renderTrends(); renderShayari(); renderAI(); renderCloud(); renderAIKeys(); try{renderStatusBar();}catch{} enhanceUI();
  /* B13/B14: badge, queue, feature box aur slider har render ke baad taaza — purana nahi rahega */
  try{ applyFeatureFlags(); renderFeatures(); renderAIBackendState(); renderQueue(); wireSlider();
   const sl=document.getElementById("sideLock");
@@ -4370,6 +4535,7 @@ function setSyncState(ok,msg){
 /* Sync pill: haal + wajah + samay ek jagah — button dabane ki zaroorat nahi,
    auto-sync ka haal yahi dikhta hai. Fail par wajah saaf (fail-closed). */
 function renderSyncPill(){
+ try{ renderStatusBar(); }catch{}
  const el=document.getElementById("netStatus"); if(!el) return;
  const btn=document.getElementById("syncBtn");
  if(btn&&btn.classList) btn.classList.toggle("syncing",!!window.__syncing);
@@ -5354,25 +5520,55 @@ document.addEventListener("click",async e=>{
 });
 
 
+/* Bubble lines — asal ginati se, jhooth nahi. Pure function:
+   stats jo hai wahi bolega; zero par woh line hi nahi banegi. */
+function chotuUpdateLines(s){
+ const lines=[];
+ if(s.ready>0) lines.push({text:"Approval mein "+s.ready+" ready "+(s.ready===1?"hai":"hain")+" — dekho ge?",tab:"approval",label:"Approval kholo"});
+ if(s.reply>0) lines.push({text:s.reply+" reply baaki "+(s.reply===1?"hai":"hain")+", draft taiyaar kar doon?",tab:"replies",label:"Reply kholo"});
+ if(s.due>0) lines.push({text:"Aaj "+s.due+" post schedule par "+(s.due===1?"hai":"hain")+". Calendar dekho ge?",tab:"schedule",label:"Calendar kholo"});
+ if(s.offline) lines.push({text:"Net gaya hai — kaam jaari rakho, sync baad mein ho jayega.",tab:"",label:"Theek hai"});
+ else if(s.syncOk) lines.push({text:"Sync ho gaya hai, sab taaza hai.",tab:"",label:"Badhaai ho"});
+ else if(s.syncBad) lines.push({text:"Sync ruka hai — wajah upar pill mein likhi hai.",tab:"settings",label:"Settings kholo"});
+ (s.paused||[]).forEach(n=>lines.push({text:n+" ruka hua hai. Phir chalu karna hai?",tab:"channels",label:"Channels kholo"}));
+ if(s.ready===0&&s.reply===0&&s.due===0&&!s.offline)
+  lines.push({text:"Sab saaf hai. Aaj ka sabse zaroori kaam poochho ge?",tab:"chat",label:"Chotu se poochho"});
+ return lines;
+}
+
 /* ============================================================
-   Chotu companion (25 Dec) — neeche chalta, chhuo toh khush,
-   kheecho toh gussa, kaam par laptop. Sirf presentation:
+   Chotu companion v2 (25 Dec) — asal wajood: chalta, khelta,
+   phenko toh udta, ghumao toh chakkar, khaali kabhi nahi baithta,
+   asal data se update bubble deta hai. Sirf presentation:
    data/logic se koi lena-dena nahi, galti ho toh chup-chaap band.
-   Animation CSS transform/opacity hi; JS sirf state + jagah.
+   Animation transform/opacity hi; physics rAF, rukte hi band.
    ============================================================ */
 (function chotuCompanion(){
  try{
  const el=document.getElementById("chotuBuddy");
  if(!el||!el.classList||typeof el.addEventListener!=="function") return;
+ const lift=el.querySelector(".buddy-lift");
+ const bubble=document.getElementById("buddyBubble");
+ const bubbleText=document.getElementById("buddyBubbleText");
+ const bubbleGo=document.getElementById("buddyBubbleGo");
+ const bubbleClose=document.getElementById("buddyBubbleClose");
+ const menu=document.getElementById("chotuMenu");
  const calm=()=>{ try{ return reducedMotion()||document.body.classList.contains("ff-no-anim"); }catch{ return true; } };
- let state="idle", busyUntil=0, heldState="", x=null, dir=1, walking=false, alertWanted=false;
- let lastTouch=Date.now(), drag=null, tapAt=0, walkTimer=null, idleTimer=null;
- const STATES=["idle","walk","wave","happy","angry","laptop","sleep","think",
-  "dance","fall","clap","heart","dizzy","alert","sit","stretch","sad"];
+ const STATES=["idle","walk","wave","happy","angry","laptop","sleep","think","dance","fall",
+  "clap","heart","dizzy","alert","sit","stretch","sad","spin","fly","bounce","climb","hang",
+  "phone","chai","camera","rain","namaste","exercise","sitswing","sneeze","curious","nod",
+  "hiccup","thinkq"];
+ let state="idle", busyUntil=0, heldState="", x=null, y=0, rot=0, dir=1, walking=false;
+ let alertWanted=false, lastTouch=Date.now(), drag=null, tapAt=0, walkTimer=null;
+ let phys=null, bubbleTimer=null, bubbleHideT=null, lastBubbleAt=0, lastBubbleText="";
+ let nearCooldown=0, activityTimer=null, lastActivity="";
  function bounds(){
   const w=el.offsetWidth||92, vw=(typeof innerWidth==="number"?innerWidth:1024);
   const left=vw>=1024?264:vw>760?100:8;
-  return {min:left,max:Math.max(left,vw-w-118)}; /* FAB ki jagah chhodo */
+  return {min:left,max:Math.max(left,vw-w-118)};
+ }
+ function applyLift(){
+  if(lift) lift.style.transform="translateY("+Math.round(y)+"px) rotate("+Math.round(rot)+"deg)";
  }
  function place(nx,animate,ms){
   const b=bounds(); x=Math.max(b.min,Math.min(b.max,nx));
@@ -5386,60 +5582,230 @@ document.addEventListener("click",async e=>{
   if(ms>0){ busyUntil=Date.now()+ms;
    setTimeout(()=>{ if(state===next&&Date.now()>=busyUntil-30) resume(); },ms+40); }
  }
+ function outfit(){
+  /* Samay/mausam/tyohaar ke hisaab se poshaak */
+  const now=new Date(), m=now.getMonth(), d=now.getDate(), hr=now.getHours();
+  el.classList.toggle("wear-santa",m===11&&d>=23&&d<=26);
+  el.classList.toggle("wear-tiranga",(m===7&&d===15)||(m===0&&d===26));
+  el.classList.toggle("wear-scarf",!el.classList.contains("wear-tiranga")&&
+   (m===10||m===11||m===0||m===1)&&(hr<11||hr>=17));
+  el.classList.toggle("wear-cap",!el.classList.contains("wear-santa")&&
+   m>=3&&m<=5&&hr>=10&&hr<17);
+ }
  function resume(){
   if(heldState){ setState(heldState,0); return; }
   if(calm()){ setState("idle",0); return; }
   if(alertWanted){ walking=false; place(x===null?bounds().min+40:x,false,0);
    setState("alert",0); return; }
-  startWalk();
+  nextActivity();
  }
- function startWalk(){
-  if(calm()||drag||heldState||document.hidden){ setState("idle",0); return; }
-  const b=bounds(); if(x===null) x=b.min+40;
-  if(b.max-b.min<70){ setState("idle",0); place(b.min,false,0); return; }
-  const target=dir>0?b.max:b.min;
+ function walkTo(target,done){
+  const b=bounds(); if(x===null)x=b.min+40;
+  target=Math.max(b.min,Math.min(b.max,target));
   const dist=Math.abs(target-x);
-  if(dist<24){ dir*=-1; return startWalk(); }
+  if(dist<26){ if(done)done(); return; }
+  dir=target>x?1:-1;
   el.classList.toggle("face-left",dir<0);
   setState("walk",0); walking=true;
-  place(target,true,Math.round(dist/0.045)); /* ~45px/s, shaant chaal */
+  place(target,true,Math.round(dist/0.052)); /* ~52px/s jeevant chaal */
+  el._walkDone=done||null;
  }
  el.addEventListener("transitionend",e=>{
   if(!walking||(e&&e.propertyName&&e.propertyName!=="transform")) return;
-  walking=false; dir*=-1;
+  walking=false;
+  const done=el._walkDone; el._walkDone=null;
+  if(done&&!drag&&!heldState){ done(); return; }
   if(alertWanted&&!heldState){ setState("alert",0); return; }
-  const rest=["sit","wave","think","idle"][Math.floor(Math.random()*4)];
-  setState(rest,0);
-  walkTimer=setTimeout(()=>{ if(!drag&&!heldState) startWalk(); },2600+Math.random()*3400);
+  restThen();
  });
+ function restThen(){
+  const rest=["sit","sitswing","curious","idle","phone"][Math.floor(Math.random()*5)];
+  setState(rest,0);
+  clearTimeout(walkTimer);
+  walkTimer=setTimeout(()=>{ if(!drag&&!heldState&&!phys) nextActivity(); },
+   3200+Math.random()*3600);
+ }
+ /* Khaali kabhi nahi: samay ke hisaab se activity ghumti rahe */
+ function pickActivity(){
+  const hr=new Date().getHours(), m=new Date().getMonth();
+  let pool;
+  if(hr>=23||hr<6) pool=["sleep","sitswing","phone","chai"];
+  else if(hr<11) pool=["namaste","chai","exercise","walk","curious","camera"];
+  else if(hr<17) pool=["phone","exercise","curious","camera","sneeze","hiccup","climb","walk","thinkq"];
+  else pool=["chai","sitswing","dance","camera","phone","curious","hang","walk"];
+  if(m>=6&&m<=8) pool.push("rain","rain");
+  pool=pool.filter(p=>p!==lastActivity);
+  return pool[Math.floor(Math.random()*pool.length)];
+ }
+ function nextActivity(){
+  if(calm()||drag||heldState||phys||document.hidden){ setState("idle",0); return; }
+  if(alertWanted){ setState("alert",0); return; }
+  outfit();
+  const act=pickActivity(); lastActivity=act;
+  const b=bounds();
+  if(act==="walk"){
+   walkTo(b.min+Math.random()*Math.max(60,b.max-b.min),restThen); return; }
+  if(act==="climb"){
+   walkTo(b.max-30,()=>{ setState("climb",0); tweenY(-66,1500,()=>{
+     setState("wave",1600); tweenY(0,1300,()=>setState("bounce",700)); }); });
+   return; }
+  if(act==="hang"){
+   const up=-Math.max(140,(typeof innerHeight==="number"?innerHeight:700)-230);
+   tweenY(up,900,()=>{ setState("hang",2800);
+    setTimeout(()=>{ if(state==="hang") startPhysics(0,60); },2850); });
+   setState("fly",0); return; }
+  if(act==="sleep"){ setState("sleep",0);
+   clearTimeout(activityTimer);
+   activityTimer=setTimeout(()=>{ if(state==="sleep"&&!heldState) setState("stretch",1600); },
+    26000); return; }
+  const dur={namaste:2400,chai:5200,exercise:4600,camera:2600,phone:5600,
+   sneeze:1400,hiccup:1700,curious:2600,thinkq:3200,rain:5600,sitswing:5200,dance:3600}[act]||3000;
+  setState(act,dur);
+  if(act==="thinkq") setTimeout(()=>{ if(state==="thinkq") maybeBubble(true); },700);
+ }
+ function tweenY(target,ms,done){
+  const y0=y, t0=performance.now();
+  const step=t=>{ const p=Math.min(1,(t-t0)/ms);
+   y=y0+(target-y0)*(p<.5?2*p*p:1-Math.pow(-2*p+2,2)/2); applyLift();
+   if(p<1&&!drag) requestAnimationFrame(step); else if(done)done(); };
+  requestAnimationFrame(step);
+ }
+ /* Phenkna physics: gravity 980px/s2, deewar damping .7, farsh .5
+    (Mercury ke number parkhe hue). Rukte hi rAF band — lag nahi. */
+ function startPhysics(vx,vy){
+  if(calm()){ y=0; rot=0; applyLift(); setState("idle",0); return; }
+  phys={vx:vx||0,vy:vy||0,last:performance.now(),hits:0};
+  setState("fly",0);
+  const step=t=>{
+   if(!phys) return;
+   const dt=Math.min(40,t-phys.last)/1000; phys.last=t;
+   phys.vy+=980*dt; phys.vx*=0.995;
+   x+=phys.vx*dt; y+=phys.vy*dt;
+   rot+=phys.vx*dt*0.55;
+   const b=bounds();
+   if(x<b.min){ x=b.min; phys.vx=Math.abs(phys.vx)*0.7; phys.hits++; squash(); }
+   if(x>b.max){ x=b.max; phys.vx=-Math.abs(phys.vx)*0.7; phys.hits++; squash(); }
+   if(y>=0){ y=0;
+    if(Math.abs(phys.vy)>240){ phys.vy=-Math.abs(phys.vy)*0.5; phys.vx*=0.8; phys.hits++; squash(); }
+    else { land(); return; } }
+   place(x,false,0); applyLift();
+   requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+  function squash(){ if(state==="fly"){ setState("bounce",420);
+   setTimeout(()=>{ if(phys) setState("fly",0); },430); } }
+  function land(){
+   const hard=phys.hits>=2||Math.abs(phys.vx)>320;
+   phys=null; y=0; rot=0; applyLift(); place(x,false,0);
+   if(hard){ setState("fall",1550);
+    setTimeout(()=>{ if(state==="fall") setState("dizzy",1500); },1520); }
+   else setState("bounce",800);
+  }
+ }
+ /* Update bubble: asal data, 50s cooldown, likhte samay chup */
+ function bubbleStats(){
+  const ready=db.posts.filter(p=>(p.status==="READY"&&hasMedia(p))||isPreviewReview(p)).length+previewJobs().length;
+  const st=loadSyncState();
+  return {ready,
+   reply:db.replies.filter(r=>r.status==="PENDING").length,
+   due:db.posts.filter(p=>!db.paused[p.channel]&&p.scheduleDate===today()&&!["POSTED","ANALYSED","IMPROVE"].includes(p.status)).length,
+   offline:typeof navigator!=="undefined"&&navigator.onLine===false,
+   syncOk:!!(st&&st.ok), syncBad:!!(st&&!st.ok),
+   paused:Object.keys(CHANNELS).filter(k=>db.paused[k]).map(k=>CHANNELS[k].name)};
+ }
+ function showBubble(line){
+  if(!bubble||!bubbleText)return;
+  bubbleText.textContent=line.text;
+  if(bubbleGo){ bubbleGo.textContent=line.label||"Dekho";
+   bubbleGo.dataset.tab=line.tab||""; }
+  bubble.hidden=false; lastBubbleAt=Date.now(); lastBubbleText=line.text;
+  clearTimeout(bubbleHideT);
+  bubbleHideT=setTimeout(()=>{ bubble.hidden=true; },12000);
+ }
+ function maybeBubble(force){
+  try{
+   if(!bubble||drag||heldState||document.hidden) return;
+   const ae=document.activeElement;
+   if(ae&&/INPUT|TEXTAREA|SELECT/.test(ae.tagName||"")) return;
+   const panel=document.getElementById("chatPanel");
+   if(panel&&panel.classList.contains("open")) return;
+   if(!force&&Date.now()-lastBubbleAt<50000) return;
+   const lines=chotuUpdateLines(bubbleStats())
+    .filter(l=>l.text!==lastBubbleText);
+   if(!lines.length) return;
+   showBubble(lines[Math.floor(Math.random()*lines.length)]);
+  }catch{}
+ }
+ if(bubbleGo) bubbleGo.addEventListener("click",e=>{
+  e.stopPropagation();
+  const tab=bubbleGo.dataset.tab;
+  if(bubble)bubble.hidden=true;
+  if(tab==="chat"){ const fab=document.getElementById("chatFab"); if(fab)fab.click(); }
+  else if(tab) goTab(tab);
+ });
+ if(bubbleClose) bubbleClose.addEventListener("click",e=>{
+  e.stopPropagation(); if(bubble)bubble.hidden=true; lastBubbleAt=Date.now(); });
+ if(bubble) bubble.addEventListener("pointerdown",e=>e.stopPropagation());
  /* Bahar se state: sync=laptop/clap/sad, chat=think/happy */
  window.__chotuBuddy={
   set(next,ms){
    lastTouch=Date.now();
-   if(next==="laptop"||next==="think"){ heldState=next; walking=false;
-    place(x===null?bounds().min+40:x,false,0); setState(next,0); return; }
+   if(next==="laptop"||next==="think"){ heldState=next; walking=false; phys=null;
+    y=0; rot=0; applyLift(); place(x===null?bounds().min+40:x,false,0); setState(next,0); return; }
    heldState="";
    if(calm()){ setState("idle",0); return; }
-   walking=false; place(x===null?bounds().min+40:x,false,0);
+   walking=false; phys=null; y=0; rot=0; applyLift();
+   place(x===null?bounds().min+40:x,false,0);
    setState(next,ms||1800);
    if(next==="happy") setTimeout(()=>{ if(state==="happy") setState("heart",1500); },650);
   },
   release(which){ if(heldState===which){ heldState=""; resume(); } },
   alert(on){ alertWanted=!!on;
-   if(calm()||heldState||drag||Date.now()<busyUntil) return;
+   if(calm()||heldState||drag||phys||Date.now()<busyUntil) return;
    if(on&&state!=="alert"){ walking=false;
     place(x===null?bounds().min+40:x,false,0); setState("alert",0); }
    else if(!on&&state==="alert") resume(); },
-  nudge(){ /* tab badla: chhota wave, busy/held ho toh chhodo */
-   if(calm()||heldState||drag||Date.now()<busyUntil||state==="walk") return;
-   setState("wave",2200); }
+  nudge(){ if(calm()||heldState||drag||phys||Date.now()<busyUntil||state==="walk") return;
+   setState("wave",2200); },
+  say(text,tab,label){ showBubble({text:text,tab:tab||"",label:label||"Dekho"}); },
+  play(next){ if(STATES.includes(next)&&!calm()) setState(next,3200); }
  };
- /* Chhuna / kheenchna */
+ /* Chhota menu: long-press / right-click */
+ const MENU=[["Nachao","dance","#e0526e"],["Chai piyo","chai","#e8930c"],
+  ["Exercise","exercise","#4cc38a"],["Photo pose","camera","#1f8fd1"],
+  ["Namaste","namaste","#c15f3c"],["Phone dekho","phone","#17679e"],
+  ["Seedhi chadho","climb","#a97c50"],["So jao","sleep","#7c5cd6"]];
+ function openMenu(){
+  if(!menu)return;
+  menu.innerHTML=MENU.map(m=>
+   '<button type="button" role="menuitem" data-play="'+m[1]+'"><svg class="dot" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="5" fill="'+m[2]+'"/></svg>'+m[0]+"</button>").join("");
+  const r=el.getBoundingClientRect();
+  menu.hidden=false;
+  menu.style.left=Math.max(8,Math.min(innerWidth-210,r.left))+"px";
+  menu.style.top=Math.max(8,r.top-menu.offsetHeight-12)+"px";
+  menu.querySelectorAll("[data-play]").forEach(b=>b.addEventListener("click",()=>{
+   menu.hidden=true; lastTouch=Date.now();
+   const act=b.dataset.play;
+   if(act==="climb"){ setState("climb",0); tweenY(-66,1500,()=>{
+     setState("wave",1600); tweenY(0,1300,()=>setState("bounce",700)); }); }
+   else if(act==="sleep") setState("sleep",0);
+   else setState(act,act==="dance"?3600:4200);
+  }));
+ }
+ document.addEventListener("pointerdown",e=>{
+  if(menu&&!menu.hidden&&!menu.contains(e.target)&&e.target!==el) menu.hidden=true;
+ });
+ el.addEventListener("contextmenu",e=>{ e.preventDefault(); openMenu(); });
+ /* Pakadna / ghumana / phenkna */
  el.addEventListener("pointerdown",e=>{
-  lastTouch=Date.now();
-  drag={sx:e.clientX,sy:e.clientY,x0:x===null?bounds().min:x,moved:0,
-   vx:0,lastX:e.clientX,lastT:Date.now(),angry:false};
-  walking=false; el.classList.add("dragging");
+  lastTouch=Date.now(); phys=null; walking=false;
+  const r=el.getBoundingClientRect();
+  drag={sx:e.clientX,sy:e.clientY,x0:x===null?bounds().min:x,y0:y,moved:0,
+   vx:0,vy:0,lastX:e.clientX,lastY:e.clientY,lastT:Date.now(),angry:false,
+   cx:r.left+r.width/2,cy:r.top+r.height/2,
+   lastAng:Math.atan2(e.clientY-(r.top+r.height/2),e.clientX-(r.left+r.width/2)),
+   spinAcc:0,longT:setTimeout(()=>{ if(drag&&drag.moved<=10) openMenu(); },560)};
+  el.classList.add("dragging");
   try{ el.setPointerCapture(e.pointerId); }catch{}
   place(drag.x0,false,0);
  });
@@ -5447,30 +5813,57 @@ document.addEventListener("click",async e=>{
   if(!drag) return;
   const dx=e.clientX-drag.sx, dy=e.clientY-drag.sy;
   drag.moved=Math.max(drag.moved,Math.hypot(dx,dy));
+  if(drag.moved>10) clearTimeout(drag.longT);
   const now=Date.now();
-  if(now>drag.lastT) drag.vx=(e.clientX-drag.lastX)/(now-drag.lastT);
-  drag.lastX=e.clientX; drag.lastT=now;
+  if(now>drag.lastT){ drag.vx=(e.clientX-drag.lastX)/(now-drag.lastT)*1000;
+   drag.vy=(e.clientY-drag.lastY)/(now-drag.lastT)*1000; }
+  drag.lastX=e.clientX; drag.lastY=e.clientY; drag.lastT=now;
+  /* gol ghumana naapo: kendra ke chaaron or kon jodo */
+  const ang=Math.atan2(e.clientY-drag.cy,e.clientX-drag.cx);
+  let da=ang-drag.lastAng;
+  if(da>Math.PI)da-=2*Math.PI; if(da<-Math.PI)da+=2*Math.PI;
+  drag.spinAcc+=da; drag.lastAng=ang;
   if(drag.moved>14){
    place(drag.x0+dx,false,0);
-   el.style.transform+=" translateY("+Math.max(-46,Math.min(6,dy))+"px)";
-   if(!drag.angry&&drag.moved>42){ drag.angry=true; setState("angry",0); }
+   y=Math.max(-(innerHeight*0.62),Math.min(0,drag.y0+dy));
+   rot=Math.max(-24,Math.min(24,dx*0.06));
+   applyLift();
+   if(!drag.angry&&drag.moved>46){ drag.angry=true; setState("angry",0); }
+   const fab=document.getElementById("chatFab");
+   if(fab){ const fr=fab.getBoundingClientRect();
+    fab.classList.toggle("drop-glow",
+     e.clientX>fr.left-14&&e.clientX<fr.right+14&&e.clientY>fr.top-14&&e.clientY<fr.bottom+14); }
   }
  });
  function endDrag(e){
   if(!drag) return;
-  const d=drag; drag=null; el.classList.remove("dragging");
-  lastTouch=Date.now(); place(x===null?bounds().min:x,false,0);
-  if(heldState){ setState(heldState,0); return; }
+  const d=drag; drag=null; clearTimeout(d.longT);
+  el.classList.remove("dragging"); lastTouch=Date.now();
+  const fab=document.getElementById("chatFab");
+  const onFab=fab&&fab.classList.contains("drop-glow");
+  if(fab)fab.classList.remove("drop-glow");
+  if(heldState){ y=0; rot=0; applyLift(); setState(heldState,0); return; }
+  if(onFab&&d.moved>14){ /* FAB par chhoda: chat khule, dil */
+   y=0; rot=0; applyLift(); setState("heart",1600); fab.click(); return; }
   if(d.moved<=14){ /* tap: khush+dil; do tap: nachna */
+   y=0; rot=0; applyLift();
    const now=Date.now();
    if(now-tapAt<380){ tapAt=0; setState("dance",3600); }
    else{ tapAt=now; setState("happy",1400);
     setTimeout(()=>{ if(state==="happy") setState("heart",1500); },620); }
    return; }
-  if(Math.abs(d.vx)>0.85){ setState("fall",1550);
-   setTimeout(()=>{ if(state==="fall") setState("dizzy",1500); },1520); }
-  else if(d.angry) setState("angry",1500);
-  else setState("wave",2000);
+  if(Math.abs(d.spinAcc)>4.4){ /* ghumaya: sir ghume, chakkar, gire */
+   y=0; rot=0; applyLift(); setState("spin",1150);
+   setTimeout(()=>{ if(state==="spin") setState("dizzy",1400); },1170);
+   setTimeout(()=>{ if(state==="dizzy") setState("fall",1550); },2600);
+   setTimeout(()=>{ showBubble({text:"Arre! Chakkar aa gaya…",tab:"",label:"Sorry Chotu"}); },1500);
+   return; }
+  const speed=Math.hypot(d.vx,d.vy);
+  if(speed>260||y<-70){ /* phenka ya uncha chhoda: physics */
+   rot=0; startPhysics(Math.max(-900,Math.min(900,d.vx)),
+    Math.max(-950,Math.min(500,d.vy))); return; }
+  y=0; rot=0; applyLift();
+  if(d.angry) setState("angry",1500); else setState("wave",2000);
  }
  el.addEventListener("pointerup",endDrag);
  el.addEventListener("pointercancel",endDrag);
@@ -5479,31 +5872,56 @@ document.addEventListener("click",async e=>{
    setTimeout(()=>{ if(state==="happy") setState("heart",1500); },620); }
   if(e.key===" "){ e.preventDefault(); lastTouch=Date.now(); setState("dance",3600); }
  });
- /* Neend: 50s koi chhuna/kaam nahi toh so jao; jaagne par angdai */
+ /* Aankhein cursor ko dekhein; paas aaye toh khush */
+ let lookQueued=false;
+ document.addEventListener("pointermove",e=>{
+  if(calm()||lookQueued) return;
+  lookQueued=true;
+  requestAnimationFrame(()=>{ lookQueued=false;
+   try{
+    const r=el.getBoundingClientRect();
+    const cx=r.left+r.width/2, cy=r.top+r.height/3;
+    const dx=e.clientX-cx, dy=e.clientY-cy;
+    const dist=Math.hypot(dx,dy)||1;
+    el.style.setProperty("--look-x",(dx/dist*3.2).toFixed(1)+"px");
+    el.style.setProperty("--look-y",(dy/dist*2.2).toFixed(1)+"px");
+    if(dist<140&&!drag&&!heldState&&!phys&&Date.now()>nearCooldown&&
+       Date.now()>=busyUntil&&state!=="walk"){
+     nearCooldown=Date.now()+26000; setState("happy",1300); }
+   }catch{} });
+ },{passive:true});
+ /* Neend sirf raat ko; din mein jeevan chalta rahe */
  function idleWatch(){
-  idleTimer=setTimeout(idleWatch,8000);
-  if(idleTimer&&idleTimer.unref) idleTimer.unref();
-  if(calm()||drag||heldState||document.hidden) return;
-  if(Date.now()-lastTouch>50000&&state!=="sleep"){ walking=false;
-   place(x===null?bounds().min:x,false,0); setState("sleep",0); }
-  else if(state==="sleep"&&Date.now()-lastTouch<=50000) setState("stretch",1600);
+  const t=setTimeout(idleWatch,9000); if(t&&t.unref)t.unref();
+  if(calm()||drag||heldState||phys||document.hidden) return;
+  const hr=new Date().getHours();
+  if((hr>=23||hr<6)&&Date.now()-lastTouch>60000&&state!=="sleep"){
+   walking=false; place(x===null?bounds().min:x,false,0); setState("sleep",0); }
+  else if(state==="sleep"&&Date.now()-lastTouch<=60000) setState("stretch",1600);
+  else if(!walking&&Date.now()>=busyUntil&&state==="idle") nextActivity();
  }
  idleWatch();
+ bubbleTimer=setInterval(()=>maybeBubble(false),30000);
+ if(bubbleTimer&&bubbleTimer.unref)bubbleTimer.unref();
+ setTimeout(()=>maybeBubble(true),18000);
  document.addEventListener("visibilitychange",()=>{
-  if(document.hidden){ walking=false; place(x===null?bounds().min:x,false,0); }
-  else if(!heldState&&!drag&&Date.now()>=busyUntil) resume();
- });
+  if(document.hidden){ walking=false; phys=null; y=0; rot=0; applyLift();
+   place(x===null?bounds().min:x,false,0); }
+  else if(!heldState&&!drag&&Date.now()>=busyUntil) resume(); });
  if(typeof addEventListener==="function") addEventListener("resize",()=>{
-  walking=false; place(x===null?bounds().min:x,false,0);
-  if(!heldState&&!drag) resume();
- });
- /* Shuruaat: wave karke chalna shuru */
- place(bounds().min+40,false,0);
+  walking=false; phys=null; y=0; rot=0; applyLift();
+  place(x===null?bounds().min:x,false,0);
+  if(!heldState&&!drag) resume(); });
+ /* Shuruaat: samay ke hisaab se salaam, phir jeevan */
+ outfit();
+ place(bounds().min+40,false,0); applyLift();
  if(calm()) setState("idle",0);
- else{ setState("wave",2300);
-  setTimeout(()=>{ if(state==="wave") startWalk(); },2350); }
+ else{ const hr=new Date().getHours();
+  setState(hr>=5&&hr<11?"namaste":"wave",2400);
+  setTimeout(()=>{ if(state==="wave"||state==="namaste") nextActivity(); },2450); }
  }catch{ /* companion sajawat hai — app kabhi isse na ruke */ }
 })();
+
 
 /* Auto-sync ghadi (25 Dec): load/visibility/online par pehle se hota tha;
    ab khuli screen par har 5 minute khud — button/scan ka jhanjhat khatm.
@@ -5523,4 +5941,131 @@ document.addEventListener("click",async e=>{
   };
   const t0=setTimeout(tick,60000); if(t0&&t0.unref) t0.unref();
  }catch{}
+})();
+
+/* ============================================================
+   UI v2 (25 Dec) — theme, command palette, shortcut, offline
+   banner, scroll progress. Sirf presentation; data logic wahi.
+   ============================================================ */
+(function uiV2(){
+ try{
+ const SECTIONS=[["dashboard","Aaj","din ka haal"],["channels","Channels","teenon channel"],
+  ["schedule","Calendar","hafta cadence"],["pipeline","Pipeline","stage board"],
+  ["approval","Approval","media dekho, haan/na"],["replies","Reply","draft jawab"],
+  ["analysis","Analysis","number aur sudhaar"],["trends","Trend","kya chal raha hai"],
+  ["shayari","Shayari","bank"],["generate","Generate","SEO pack"],
+  ["ai","AI","routing aur quota"],["settings","Settings","sync aur backup"]];
+ /* Sidebar mein shortcut hint (1-9) */
+ SECTIONS.slice(0,9).forEach((s,i)=>{
+  const b=document.querySelector('.tabs button[data-tab="'+s[0]+'"]');
+  if(b&&!b.querySelector(".kbd")){ const k=document.createElement("kbd");
+   k.className="kbd"; k.textContent=String(i+1); k.setAttribute("aria-hidden","true");
+   b.appendChild(k); } });
+ /* Theme toggle */
+ const themeBtn=document.getElementById("themeBtn");
+ function paintTheme(){
+  const dark=document.documentElement.getAttribute("data-theme")==="dark";
+  if(themeBtn)themeBtn.setAttribute("aria-pressed",dark?"true":"false");
+ }
+ paintTheme();
+ if(themeBtn)themeBtn.addEventListener("click",()=>{
+  const dark=document.documentElement.getAttribute("data-theme")==="dark";
+  const next=dark?"light":"dark";
+  document.documentElement.setAttribute("data-theme",next);
+  try{ localStorage.setItem("mgmtTheme",next); }catch{}
+  paintTheme();
+  toast(next==="dark"?"Dark mode chalu":"Light mode chalu");
+  if(window.__chotuBuddy)window.__chotuBuddy.set(next==="dark"?"sleep":"stretch",1600);
+ });
+ /* Command palette */
+ const palette=document.getElementById("palette");
+ const pInput=document.getElementById("paletteInput");
+ const pList=document.getElementById("paletteList");
+ const ACTIONS=[
+  {label:"Sync abhi karo",sub:"cloud se taaza data",run:()=>{try{syncNow();}catch{}}},
+  {label:"Dark / light badlo",sub:"theme",run:()=>{if(themeBtn)themeBtn.click();}},
+  {label:"Focus mode",sub:"sidebar sikudo (F)",run:()=>toggleFocus()},
+  {label:"Chotu se baat karo",sub:"chat kholo",run:()=>{const f=document.getElementById("chatFab");if(f)f.click();}},
+  {label:"Chotu ko nachao",sub:"masti",run:()=>{if(window.__chotuBuddy)window.__chotuBuddy.play("dance");}},
+  {label:"Chotu chai piye",sub:"masti",run:()=>{if(window.__chotuBuddy)window.__chotuBuddy.play("chai");}}];
+ let pItems=[], pSel=0;
+ function paletteItems(q){
+  q=(q||"").trim().toLowerCase();
+  const secs=SECTIONS.map((s,i)=>({label:s[1],sub:s[2],kbd:i<9?String(i+1):"",
+    run:()=>goTab(s[0])}));
+  return secs.concat(ACTIONS).filter(it=>!q||
+   (it.label+" "+it.sub).toLowerCase().includes(q));
+ }
+ function renderPalette(){
+  pItems=paletteItems(pInput?pInput.value:"");
+  pSel=Math.max(0,Math.min(pSel,pItems.length-1));
+  if(!pList)return;
+  pList.innerHTML=pItems.length?pItems.map((it,i)=>
+   '<button type="button" role="option" aria-selected="'+(i===pSel)+'" class="palette-item'+
+   (i===pSel?" sel":"")+'" data-pi="'+i+'"><span><b>'+esc(it.label)+"</b><small>"+
+   esc(it.sub)+"</small></span>"+(it.kbd?'<kbd class="kbd">'+it.kbd+"</kbd>":"")+"</button>").join("")
+   :'<div class="palette-empty">'+emptyArt("generic")+"Kuch nahi mila.</div>";
+  pList.querySelectorAll("[data-pi]").forEach(b=>b.addEventListener("click",()=>{
+   const it=pItems[Number(b.dataset.pi)]; closePalette(); if(it)it.run(); }));
+ }
+ function openPalette(){
+  if(!palette)return;
+  palette.hidden=false; pSel=0;
+  if(pInput){ pInput.value=""; }
+  renderPalette();
+  if(pInput)pInput.focus();
+ }
+ function closePalette(){ if(palette)palette.hidden=true; }
+ const paletteBtn=document.getElementById("paletteBtn");
+ if(paletteBtn)paletteBtn.addEventListener("click",openPalette);
+ if(palette)palette.addEventListener("click",e=>{ if(e.target===palette)closePalette(); });
+ if(pInput){
+  pInput.addEventListener("input",()=>{ pSel=0; renderPalette(); });
+  pInput.addEventListener("keydown",e=>{
+   if(e.key==="ArrowDown"){ e.preventDefault(); pSel=Math.min(pItems.length-1,pSel+1); renderPalette(); }
+   else if(e.key==="ArrowUp"){ e.preventDefault(); pSel=Math.max(0,pSel-1); renderPalette(); }
+   else if(e.key==="Enter"){ e.preventDefault(); const it=pItems[pSel];
+    closePalette(); if(it)it.run(); }
+   else if(e.key==="Escape"){ closePalette(); }
+  });
+ }
+ /* Focus mode */
+ function toggleFocus(){
+  const on=document.body.classList.toggle("focus-mode");
+  toast(on?"Focus mode — F dabao, sidebar wapas":"Sidebar wapas aa gaya");
+ }
+ /* Keyboard shortcut: 1-9 section, / ya Ctrl+K palette, F focus, ? madad */
+ document.addEventListener("keydown",e=>{
+  const ae=document.activeElement;
+  const typing=ae&&/INPUT|TEXTAREA|SELECT/.test(ae.tagName||"")||(ae&&ae.isContentEditable);
+  if((e.ctrlKey||e.metaKey)&&String(e.key).toLowerCase()==="k"){
+   e.preventDefault(); openPalette(); return; }
+  if(typing||e.ctrlKey||e.metaKey||e.altKey) return;
+  if(palette&&!palette.hidden) return;
+  if(e.key==="/"){ e.preventDefault(); openPalette(); }
+  else if(/^[1-9]$/.test(e.key)){ goTab(SECTIONS[Number(e.key)-1][0]); }
+  else if(e.key==="f"||e.key==="F"){ toggleFocus(); }
+  else if(e.key==="?"){ toast("Shortcut: 1–9 section · / khojo · F focus · Ctrl+K palette"); }
+ });
+ /* Offline banner cute Chotu ke saath */
+ const banner=document.getElementById("offlineBanner");
+ function paintNet(){
+  if(banner)banner.hidden=!(typeof navigator!=="undefined"&&navigator.onLine===false);
+ }
+ paintNet();
+ addEventListener("offline",()=>{ paintNet();
+  if(window.__chotuBuddy)window.__chotuBuddy.set("rain",4200); });
+ addEventListener("online",()=>{ paintNet();
+  if(window.__chotuBuddy)window.__chotuBuddy.set("happy",1500); });
+ /* Scroll progress patti */
+ const prog=document.getElementById("scrollProgress");
+ let progQueued=false;
+ addEventListener("scroll",()=>{
+  if(!prog||progQueued)return; progQueued=true;
+  requestAnimationFrame(()=>{ progQueued=false;
+   const h=document.documentElement;
+   const max=h.scrollHeight-h.clientHeight;
+   prog.style.width=(max>0?Math.min(100,h.scrollTop/max*100):0)+"%"; });
+ },{passive:true});
+ }catch{ /* sajawat hai — app kabhi isse na ruke */ }
 })();

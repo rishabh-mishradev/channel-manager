@@ -277,7 +277,7 @@ check("6 migrate: backend media/generation/posted field udte nahi", () => {
 /* 3 — sw.js cache suraksha (static + asal simulation) */
 check("3 sw.js: same-origin + r.ok + basic hi cache, version badha", async () => {
   const sw = fs.readFileSync(path.join(__dirname, "..", "sw.js"), "utf8");
-  assert.ok(sw.includes('const CACHE="mgmt-v21"'));
+  assert.ok(sw.includes('const CACHE="mgmt-v22"'));
   assert.ok(sw.includes("url.origin!==self.location.origin"));
   assert.ok(sw.includes("r.ok") && sw.includes('r.type==="basic"'));
   assert.ok(sw.includes('e.request.method!=="GET"'));

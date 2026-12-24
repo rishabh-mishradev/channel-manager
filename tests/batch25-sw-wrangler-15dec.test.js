@@ -59,10 +59,10 @@ const tick = () => new Promise(r => setImmediate(r));
     assert(s.logs.error.some(x => x.includes("precache fail")), s.logs.error.join());
   });
 
-  await t("sw activate: purani cache saaf, v20 bachi, claim", async () => {
+  await t("sw activate: purani cache saaf, v22 bachi, claim", async () => {
     const s = loadSw(), e = s.evt({});
     s.handlers.activate(e); await e.w;
-    assert.deepStrictEqual(s.state.deleted.sort(), ["anya", "mgmt-v19"]);
+    assert.deepStrictEqual(s.state.deleted.sort(), ["anya", "mgmt-v19", "mgmt-v21"]);
     assert(s.state.claimed);
   });
 
@@ -143,7 +143,7 @@ const tick = () => new Promise(r => setImmediate(r));
 
   await t("sw static: v20, deploy copy same, reject hisse code mein nahi", () => {
     const sw = read("sw.js"), code = stripComments(sw);
-    assert(code.includes('const CACHE="mgmt-v21";'));
+    assert(code.includes('const CACHE="mgmt-v22";'));
     assert.strictEqual(read("deploy/sw.js"), sw, "deploy/sw.js root se alag");
     /* Draft REJECT pin: dead update-message, version.json auto-detect,
        sab-par no-store. Wajah sw.js ke upar wale comment mein hai. */

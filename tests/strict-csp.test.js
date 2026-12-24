@@ -39,8 +39,8 @@ t("app: onclick/onerror/style attr/eval zero", () => {
   assert.strictEqual((app.match(/data-media-error="/g) || []).length, 4,
     "media error delegation 4 jagah");
 });
-t("sw mgmt-v21 + boot precache", () => {
-  assert(sw.includes('const CACHE="mgmt-v21";'));
+t("sw mgmt-v22 + boot precache", () => {
+  assert(sw.includes('const CACHE="mgmt-v22";'));
   assert(sw.includes('"boot.js"'));
 });
 t("mirrors byte-identical", () => {
@@ -53,7 +53,7 @@ t("ACTION_HANDLERS keys == data-action dono taraf (26)", () => {
   assert(block, "map missing");
   const keys = [...block[1].matchAll(/^  (\w+):/gm)].map(m => m[1]);
   const used = [...new Set([...app.matchAll(/data-action="([^"]+)"/g)].map(m => m[1]))];
-  assert.strictEqual((app.match(/data-action="/g) || []).length, 31, "31 button");
+  assert.strictEqual((app.match(/data-action="/g) || []).length, 32, "32 button"); /* 25Dec v2: Approval mein Caption copy (copyPostPack) joda */
   assert.strictEqual(keys.length, 26, "keys " + keys.length);
   assert.deepStrictEqual([...keys].sort(), [...used].sort());
   assert(app.includes("Object.prototype.hasOwnProperty.call(ACTION_HANDLERS, action)"),
