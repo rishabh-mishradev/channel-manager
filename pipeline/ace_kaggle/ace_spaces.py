@@ -44,6 +44,9 @@ def space_data(name, payload):
     lang = payload.get("vocal_language", "hi")
     dur, bpm = int(payload.get("duration", 60)), int(payload.get("bpm", 84))
     thinking = bool(payload.get("thinking", True))
+    seed = payload.get("seed", -1)
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        seed = -1
     if name == "openvoicelabs":
         # prompt, lyrics, audio_duration, vocal_language, instrumental,
         # thinking, audio_format
@@ -54,11 +57,11 @@ def space_data(name, payload):
         # thinking, lm_temperature, lm_cfg_scale, lm_top_p
         # model 'turbo' (2B) — xl-turbo zyada GPU-quota khata hai
         return [style, lyrics, False, dur, bpm, "", "4", lang, "turbo",
-                8, 3.0, -1, thinking, 0.85, 2.0, 0.9]
+                8, 3.0, seed, thinking, 0.85, 2.0, 0.9]
     if name == "yfc-demo":
         # caption, lyrics, instrumental, duration, batch_size, seed,
         # thinking, bpm, keyscale, timesignature (batch_size string hai)
-        return [style, lyrics, False, dur, "1", -1, thinking, bpm,
+        return [style, lyrics, False, dur, "1", seed, thinking, bpm,
                 None, "4"]
     raise ValueError(f"anjaan Space: {name}")
 
@@ -178,6 +181,36 @@ def _is_audio(data):
             or data[:4] == b"OggS" or data[:4] == b"fLaC")
 
 
+_DOWNLOAD_HOSTS = ("hf.space", "huggingface.co")
+_DOWNLOAD_MAX_BYTES = 100 * 1024 * 1024
+
+
+def _download_audio(url, token, opener=None):
+    """C18: sirf HF host se download, token sirf wahi jayega,
+    size cap stream mein — bahar host par token kabhi nahi."""
+    import urllib.parse
+    parsed = urllib.parse.urlparse(str(url or ""))
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not any(
+            host == h or host.endswith("." + h)
+            for h in _DOWNLOAD_HOSTS):
+        raise RuntimeError(
+            f"download host allowlist mein nahi: {host or '?'}")
+    req = urllib.request.Request(url, headers=_headers(token))
+    open_fn = opener or urllib.request.urlopen
+    with open_fn(req, timeout=180) as r:
+        chunks, total = [], 0
+        while True:
+            chunk = r.read(1 << 20)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > _DOWNLOAD_MAX_BYTES:
+                raise RuntimeError("download size cap paar")
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def submit_with_fallback(payload, out_dir, order=None, env=None):
     """Kram se Spaces try karo; pehla audio-ready jeeta. Har fail ki wajah
     job file mein. ACE_ENABLED=true + (HF_TOKEN ya ACE_ANONYMOUS=true)
@@ -227,9 +260,7 @@ def submit_with_fallback(payload, out_dir, order=None, env=None):
                     (audio.get("orig_name") or audio.get("path")
                      or "x.mp3").split("?")[0])[1] or ".mp3"
                 dest = os.path.join(out_dir, f"ace-song-{name}{ext}")
-                req = urllib.request.Request(url, headers=_headers(token))
-                with urllib.request.urlopen(req, timeout=180) as r:
-                    data = r.read()
+                data = _download_audio(url, token)
                 if not _is_audio(data):
                     raise RuntimeError(
                         f"download asal audio nahi ({len(data)} bytes)")

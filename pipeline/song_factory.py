@@ -14,6 +14,8 @@ import re
 from datetime import datetime, date, time, timedelta, timezone
 
 __all__ = [
+    "ACE_MAX_LINE_LEN", "ACE_MAX_WORD_LEN", "SONG_MAX_DURATION_SEC",
+    "deterministic_seed", "sung_lines",
     "IST",
     "SONG_PROVIDER_ORDER",
     "WORD_PRONUNCIATION",
@@ -41,11 +43,93 @@ UTC = timezone.utc
 # Word-level pronunciation map (keys are the documented Roman spellings).
 # Values are Devanagari renderings for Hindi vocalisation.
 WORD_PRONUNCIATION = {
-    "shok": "शौक",
-    "jarurat": "ज़रूरत",
-    "lafzon": "लफ़्ज़ों",
-    "bayaan": "बयान",
-    "mohabbat": "मोहब्बत",
+    "shok": "शौक", "jarurat": "ज़रूरत", "lafzon": "लफ़्ज़ों",
+    "bayaan": "बयान", "mohabbat": "मोहब्बत",
+    # C1 (24 Dec): aam Hindi Roman shabd — har nayi lyric WAITING par
+    # atki thi kyunki map sirf 5 shabd ka tha. Sirf wahi shabd jinka
+    # Devanagari roop pakka hai; anjaan shabd ab bhi owner-review
+    # (app pronunciation_approved) se hi aage badhega, guess nahi.
+    "aaj": "आज", "kal": "कल", "abhi": "अभी", "kabhi": "कभी",
+    "yeh": "यह", "ye": "ये", "woh": "वह", "wo": "वो", "hai": "है",
+    "hain": "हैं", "tha": "था", "thi": "थी", "hoga": "होगा",
+    "hogi": "होगी", "nahi": "नहीं", "nahin": "नहीं", "bhi": "भी",
+    "aur": "और", "par": "पर", "mein": "में", "se": "से", "ko": "को",
+    "ka": "का", "ki": "की", "ke": "के", "mera": "मेरा", "meri": "मेरी",
+    "tere": "तेरे", "teri": "तेरी", "tera": "तेरा", "tum": "तुम",
+    "tu": "तू", "main": "मैं", "hum": "हम", "dil": "दिल",
+    "pyar": "प्यार", "pyaar": "प्यार", "ishq": "इश्क़", "dard": "दर्द",
+    "khushi": "ख़ुशी", "gham": "ग़म", "aansu": "आँसू", "ankhen": "आँखें",
+    "aankhen": "आँखें", "raat": "रात", "din": "दिन", "subah": "सुबह",
+    "shaam": "शाम", "zindagi": "ज़िंदगी", "muskurahat": "मुस्कुराहट",
+    "yaad": "याद", "yaadein": "यादें", "baat": "बात", "baatein": "बातें",
+    "sath": "साथ", "saath": "साथ", "bina": "बिना", "liye": "लिए",
+    "likhta": "लिखता", "likhti": "लिखती", "karta": "करता",
+    "karti": "करती", "hoon": "हूँ", "hu": "हूँ", "jayegi": "जाएगी",
+    "jayega": "जाएगा", "aayegi": "आएगी", "aayega": "आएगा",
+    "ban": "बन", "gaya": "गया", "gayi": "गई", "raha": "रहा",
+    "rahi": "रही", "rahe": "रहे", "chala": "चला", "chali": "चली",
+    "aaya": "आया", "aayi": "आई", "dekha": "देखा", "suna": "सुना",
+    "kaha": "कहा", "mohabbaton": "मोहब्बतों", "duniya": "दुनिया",
+    "log": "लोग", "kuch": "कुछ", "sab": "सब", "har": "हर",
+    "ek": "एक", "do": "दो", "phir": "फिर", "jab": "जब", "tab": "तब",
+    "kyun": "क्यों", "kaise": "कैसे", "kahan": "कहाँ", "wahin": "वहीं",
+    "yahin": "यहीं", "door": "दूर", "paas": "पास", "akela": "अकेला",
+    "akeli": "अकेली", "tanhai": "तन्हाई", "safar": "सफ़र",
+    "manzil": "मंज़िल", "raasta": "रास्ता", "rasta": "रास्ता",
+    "khwab": "ख़्वाब", "sapna": "सपना", "sapne": "सपने",
+    "umeed": "उम्मीद", "waqt": "वक़्त", "lamha": "लम्हा",
+    "lamhe": "लम्हे", "pal": "पल", "saansein": "साँसें",
+    "dhadkan": "धड़कन", "awaaz": "आवाज़", "awaz": "आवाज़",
+    "geet": "गीत", "gaana": "गाना", "kahani": "कहानी",
+    "kissa": "क़िस्सा", "sach": "सच", "jhooth": "झूठ",
+    "waada": "वादा", "wada": "वादा", "kasam": "क़सम",
+    "dua": "दुआ", "khuda": "ख़ुदा", "bhagwan": "भगवान",
+    "maa": "माँ", "papa": "पापा", "bhai": "भाई", "ghar": "घर",
+    "gaon": "गाँव", "sheher": "शहर", "mitti": "मिट्टी",
+    "baarish": "बारिश", "hawa": "हवा", "chaand": "चाँद",
+    "chand": "चाँद", "taare": "तारे", "suraj": "सूरज",
+    "roshni": "रोशनी", "andhera": "अँधेरा", "ujala": "उजाला",
+    "muskaan": "मुस्कान", "hansi": "हँसी", "rona": "रोना",
+    "toota": "टूटा", "tooti": "टूटी", "bikhra": "बिखरा",
+    "sambhala": "सँभाला", "chhoda": "छोड़ा", "chhuta": "छूटा",
+    "mila": "मिला", "mili": "मिली", "khoya": "खोया",
+    "paaya": "पाया", "chaha": "चाहा", "chahat": "चाहत",
+    "tamanna": "तमन्ना", "arzoo": "आरज़ू", "intezaar": "इंतज़ार",
+    "intazaar": "इंतज़ार", "judai": "जुदाई", "milna": "मिलना",
+    "bichhad": "बिछड़", "laut": "लौट", "aana": "आना",
+    "jaana": "जाना", "rehna": "रहना", "jeena": "जीना",
+    "marna": "मरना", "saans": "साँस", "zinda": "ज़िंदा",
+    "bekarar": "बेक़रार", "bechain": "बेचैन", "sukoon": "सुकून",
+    "chain": "चैन", "neend": "नींद", "khamoshi": "ख़ामोशी",
+    "sannata": "सन्नाटा", "shor": "शोर", "galiyon": "गलियों",
+    "galiyan": "गलियाँ", "deewar": "दीवार", "darwaza": "दरवाज़ा",
+    "khidki": "खिड़की", "aangan": "आँगन", "chhat": "छत",
+    "seedhi": "सीढ़ी", "kadam": "क़दम", "nishaan": "निशान",
+    "tasveer": "तस्वीर", "khat": "ख़त", "paigham": "पैग़ाम",
+    "khabar": "ख़बर", "sawaal": "सवाल", "sawal": "सवाल",
+    "jawaab": "जवाब", "jawab": "जवाब", "wajah": "वजह",
+    "bahaana": "बहाना", "bahana": "बहाना", "galti": "ग़लती",
+    "maafi": "माफ़ी", "saza": "सज़ा", "naseeb": "नसीब",
+    "kismat": "क़िस्मत", "muqaddar": "मुक़द्दर", "hunar": "हुनर",
+    "mehnat": "मेहनत", "pasina": "पसीना", "roti": "रोटी",
+    "bhookh": "भूख", "pyaas": "प्यास", "thakan": "थकान",
+    "majboori": "मजबूरी", "gareebi": "ग़रीबी", "ameeri": "अमीरी",
+    "paisa": "पैसा", "daulat": "दौलत", "shoharat": "शोहरत",
+    "izzat": "इज़्ज़त", "naam": "नाम", "pehchan": "पहचान",
+    "chehra": "चेहरा", "aaina": "आईना", "parchaai": "परछाई",
+    "saaya": "साया", "aks": "अक्स", "rang": "रंग",
+    "khushboo": "ख़ुशबू", "mehak": "महक", "phool": "फूल",
+    "kaante": "काँटे", "gulab": "गुलाब", "bahar": "बहार",
+    "bahaar": "बहार", "patjhad": "पतझड़", "mausam": "मौसम",
+    "sardi": "सर्दी", "garmi": "गर्मी", "dhoop": "धूप",
+    "chhaon": "छाँव", "nadi": "नदी", "kinara": "किनारा",
+    "lehar": "लहर", "samandar": "समंदर", "sahil": "साहिल",
+    "kashti": "कश्ती", "naav": "नाव", "musaafir": "मुसाफ़िर",
+    "musafir": "मुसाफ़िर", "raahi": "राही", "manzilon": "मंज़िलों",
+    "thikana": "ठिकाना", "bhatka": "भटका", "bhatke": "भटके",
+    "gumshuda": "गुमशुदा", "talaash": "तलाश", "talash": "तलाश",
+    "dhoondha": "ढूँढा", "dhundha": "ढूँढा", "dhundta": "ढूँढता",
+    "dhoondhta": "ढूँढता",
 }
 
 # Full-line pronunciation map. The production deployment should populate this
@@ -70,6 +154,11 @@ _DEVA_RE = re.compile(r"[\u0900-\u097F]")
 
 # Hard caps (generous but bounded). No silent truncation.
 MAX_LINES = 500
+# C3/C26 (24 Dec): ek hi cap/seema har jagah — reel_factory bhi yahi
+# padhta hai, do copy ke alag cap par crash khatm.
+ACE_MAX_LINE_LEN = 500
+ACE_MAX_WORD_LEN = 50
+SONG_MAX_DURATION_SEC = 300
 MAX_LINE_LEN = 2000
 MAX_TOTAL_CHARS = 50000
 MAX_TITLE_LEN = 200
@@ -149,6 +238,23 @@ def _line_pronunciation(line: str, approved=None):
         else:
             parts.append(chunk)  # digits / punctuation / whitespace
     return parts, review, unknown
+
+
+def deterministic_seed(*parts) -> int:
+    """C15: seed job/lyrics/style se pakka — wahi job do baar wahi
+    seed, -1 random record-bina kabhi nahi. 0..2^31-1."""
+    h = hashlib.sha256()
+    for part in parts:
+        h.update(str(part or "").encode("utf-8"))
+        h.update(b"\x00")
+    return int(h.hexdigest()[:8], 16) % 2147483648
+
+
+def sung_lines(lines, chorus_repeat=False):
+    """C11: chorus repeat mein doosri baar bhi caption/photo chahiye —
+    expected sung lines wahi kram mein do baar."""
+    out = [str(x) for x in (lines or []) if str(x).strip()]
+    return out + out if chorus_repeat is True else out
 
 
 def canonical_lyrics_record(
@@ -1072,7 +1178,7 @@ _STRUCTURE_PRIORITY = ("mukhda", "chorus", "antara", "chorus_repeat",
 def song_structure_plan(target_duration_seconds, bpm=84, variant="full"):
     """Explicit target par section/bars ka plan; koi default duration nahi.
 
-    target_duration_seconds: int 10..600 (ace_payload_contract wali hi
+    target_duration_seconds: int 10..300 (C26 ek seema, ace wali hi
     range; bool reject). bpm: int 40..240. variant: "full" ya "teaser".
     Return dict mein ace_duration_seconds wahi explicit target hai jo
     caller ne diya — helper payload nahi banata/badalta, aur estimated
@@ -1083,9 +1189,9 @@ def song_structure_plan(target_duration_seconds, bpm=84, variant="full"):
         raise ValueError(
             "target_duration_seconds must be an int (reject bool); "
             "explicit target do, default duration nahi hai")
-    if not (10 <= target_duration_seconds <= 600):
+    if not (10 <= target_duration_seconds <= SONG_MAX_DURATION_SEC):
         raise ValueError(
-            "target_duration_seconds must be within 10..600 seconds")
+            "target_duration_seconds must be within 10..300 seconds")
     if isinstance(bpm, bool) or not isinstance(bpm, int):
         raise ValueError("bpm must be an int (reject bool)")
     if not (40 <= bpm <= 240):

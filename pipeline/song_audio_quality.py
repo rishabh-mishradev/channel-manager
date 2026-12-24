@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 # Calibration constants.  These are deliberately provisional; they need to be
 # checked against a library of known-good mastered songs before production.
 _MIN_DURATION_DEFAULT = 5.0
-_MAX_DURATION_DEFAULT = 900.0
+_MAX_DURATION_DEFAULT = 300.0  # C26 ek seema (song_factory.SONG_MAX_DURATION_SEC)
 _MAX_DURATION_ABSOLUTE = 3600.0  # hard cap for max_duration
 
 _PCM_RATE = 16000
@@ -510,6 +510,14 @@ def inspect_song_audio(
     report["problems"] = []
     warnings: List[str] = []
 
+    # Run79b: ffprobe pehle — channel/stream na mile toh PCM decode
+    # par samay/quota barbaad na ho, wajah turant saaf.
+    _early_channels = _ffprobe_channels(path, ffprobe)
+    if _early_channels is None or _early_channels not in (1, 2):
+        report["problems"] = ["channel count unknown/unsupported (ffprobe)"]
+        report["status"] = "BLOCKED"
+        return report
+
     # --- Probe ---
     probe = _load_probe()
     if probe is None:
@@ -558,7 +566,7 @@ def inspect_song_audio(
     facts_failed = (not valid_facts) or bool(probe_problems) or (probed.get("ok") is not True)
 
     # Always try to get channels (needed for both paths)
-    channels = _ffprobe_channels(path, ffprobe)
+    channels = _early_channels
     if channels is None or channels not in (1, 2):
         report["problems"].append("channel count unknown/unsupported")
         channels = None  # sanitize to None

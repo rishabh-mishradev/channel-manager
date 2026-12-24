@@ -47,7 +47,7 @@
 # queued song job poll ke beech step kill, output download hi nahi.
 # Fix: lyrics dispatch input se (main step seed+queue chalata hai),
 # ACE_ENABLED=true, Kaggle secret ACE step mein bhi, poll/HF/fallback
-# budget env se bandha (2400+420+3x180=3360s=56m <= step), aur ACE
+# budget env se bandha (2100+420+3x180=3060s=51m <= step), aur ACE
 # step ab saboot gate hai — song job ki asal wajah scrub karke print
 # karta hai (secret value kabhi nahi), dobara generation sirf tab jab
 # main step ne song try hi nahi kiya aur lyrics diye gaye hon.
@@ -72,22 +72,27 @@ permissions:
 concurrency:
   group: nightly-channel-loop
   cancel-in-progress: false
+# C37: posting taala har workflow mein ek-roop band.
+env:
+  POSTING_ENABLED: "false"
 jobs:
   trends-and-prompts:
     runs-on: ubuntu-latest
     # Cap hai, kharcha asal runtime ka: deps 8 + main 75 + probe 5 +
     # ACE gate 65 + artifacts ~2 = 155, isliye 160. Schedule par ACE
     # gate skip hai; lamba run sirf song-queued raat hoga.
-    timeout-minutes: 200
+    # A50: step timeout yog 216 > job 200 tha — aakhiri step
+    # bina wajah kat sakta tha. Yog <= job seema ab pakki.
+    timeout-minutes: 220
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
 
-      - name: Guard — dispatch main ya generation-proof QA branch se
-        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/fix/generation-proof-16dec-main'
+      - name: Guard — dispatch sirf main se
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
         run: |
-          echo "::error::workflow_dispatch sirf main ya fix/generation-proof-16dec-main se chalta hai (current: ${{ github.ref }})"
+          echo "::error::workflow_dispatch sirf main se chalta hai (current: ${{ github.ref }})"
           exit 1
 
       - uses: actions/setup-python@v6
@@ -278,7 +283,7 @@ jobs:
         # 4th trial C4: always() preflight/deps fail par bhi main
         # chalata tha — bina ffmpeg/Pillow, quota barbaad. Ab
         # pehle step fail toh main nahi chalega.
-        # Song budget: Kaggle poll max 2400s + configured HF Spaces
+        # Song budget: Kaggle poll max 2100s + configured HF Spaces
         # backup (per-space cap) + audio QA/Whisper/render.
         # (default 2700s) beech mein kill ho jaata tha, MP3 download
         # hi nahi hota tha.
@@ -308,7 +313,7 @@ jobs:
           ACE_FALLBACK_TIMEOUT: "180"
           WHISPER_LOCAL_MODEL: "tiny"
           WHISPER_CACHE_DIR: ${{ github.workspace }}/.cache/whisper
-          KAGGLE_POLL_MAX_SECONDS: "2400"
+          KAGGLE_POLL_MAX_SECONDS: "2100"  # C20 notebook 2250s ke andar
           # Har nightly prompt ka thumbnail: Snap FLUX bg + Pillow
           # text, RamTech/FrameWala brand-rang (AI bg wahan BAN).
           THUMBNAIL_NIGHTLY: "true"
@@ -514,8 +519,8 @@ jobs:
         # Sirf haath se Run workflow par — roz schedule par wahi
         # gaana dobara bana kar quota jalana band (14 Dec sudhaar).
         if: always() && github.event_name == 'workflow_dispatch'
-        # Fallback generation worst: Kaggle 2400 + HF 420 +
-        # fallback 3x180 = 3360s = 56m, QA mila kar 65m.
+        # Fallback generation worst: Kaggle 2100 + HF 420 +
+        # fallback 3x180 = 3060s = 51m, QA mila kar 65m.
         timeout-minutes: 65
         env:
           ACE_ENABLED: "true"
@@ -528,7 +533,7 @@ jobs:
           # budget leke aata tha -- kul 9000 jal sakta tha.
           PHOTO_RUN_NEURON_BUDGET: "1200"
           ACE_FALLBACK_TIMEOUT: "180"
-          KAGGLE_POLL_MAX_SECONDS: "2400"
+          KAGGLE_POLL_MAX_SECONDS: "2100"  # C20 notebook 2250s ke andar
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}

@@ -29,8 +29,8 @@ _MIN_LAG = int(_PCM_RATE / _MAX_F0)
 _MAX_LAG = int(_PCM_RATE / _MIN_F0)
 _VOICING_CORR = 0.62
 _RMS_GATE_DBFS = -40.0
-_ANALYZE_MAX_SEC = 90.0
-_ANALYZE_MAX_FRAMES = 7000
+_ANALYZE_MAX_SEC = 300.0  # C9/C26: poora gaana (300s seema), sirf pehle 90s nahi
+_ANALYZE_MAX_FRAMES = 8000
 _SUSTAIN_MIN_SEC = 0.25
 _SUSTAIN_THRESHOLD_FRAMES = int(_SUSTAIN_MIN_SEC * _PCM_RATE / _HOP_N)
 _MEDIAN_CONFIDENCE_LOW = 0.40
@@ -454,12 +454,29 @@ def _lyric_match(expected_lines: List[str], words: List[Dict[str, Any]]) -> Dict
     # timestamped alignment gate; do not let separate DP tie-breaks disagree.
     from song_lyric_alignment import _dp_assign
     matched_expected_indices = set()
-    for expected_index, consumed_expected, _, _ in _dp_assign(
-            expected_words, observed_words):
+    _assignments = _dp_assign(expected_words, observed_words)
+    for expected_index, consumed_expected, _, _ in _assignments:
         matched_expected_indices.update(
             range(expected_index, expected_index + consumed_expected))
 
     matched_total = len(matched_expected_indices)
+    # C6: extra (bina-bulaye) shabd muft the — galat extra line
+    # bhi pass ho jati thi. Faisla: score purana (matched/expected,
+    # threshold sach barkarar), par ajnabee extra shabd alag gate
+    # hai — extra_ratio > 0.4 par vocal pass nahi. Humming filler
+    # (la/na/ho...) aur expected shabdkosh ke shabd (kram ulta ho
+    # toh bhi) extra nahi; chorus repeat expected mein dugna aata
+    # hai (C11) isliye pass rehta hai.
+    _consumed_observed = set()
+    for _ei, _ce, _oj, _co in _assignments:
+        _consumed_observed.update(range(_oj, _oj + _co))
+    _expected_set = set(expected_words)
+    _filler = {"la", "na", "ho", "oh", "aa", "hmm", "hey", "o", "a"}
+    extra_words = sum(
+        1 for _j, _w in enumerate(observed_words)
+        if _j not in _consumed_observed
+        and _w not in _expected_set and _w not in _filler)
+    extra_ratio = extra_words / max(1, len(expected_words))
     score = matched_total / len(expected_words)
 
     missing_lines = []
@@ -481,6 +498,9 @@ def _lyric_match(expected_lines: List[str], words: List[Dict[str, Any]]) -> Dict
     return {
         "score": score,
         "matched_words": matched_total,
+        "extra_words": extra_words,
+        "extra_ratio": round(extra_ratio, 4),
+        "extra_gate_pass": extra_ratio <= 0.4,
         "expected_words": len(expected_words),
         "missing_lines": missing_lines,
         "line_matches": line_matches,
@@ -710,6 +730,7 @@ def validate_song_vocals(
         isinstance(_lyric_score, (int, float))
         and not isinstance(_lyric_score, bool)
         and _lyric_score >= _LYRIC_MATCH_PASS
+        and (lyric_result or {}).get("extra_gate_pass") is not False
         and voiced_ratio > 0.1 and not pure_tone
         and confidence >= 0.45)
     if lyric_evidence_strong and confidence < _MEDIAN_CONFIDENCE_HIGH:
@@ -738,6 +759,14 @@ def validate_song_vocals(
         status = "WAITING_FOR_VOCAL_REVIEW"
     elif lyric_result is not None and lyric_result.get("missing_lines"):
         status = "WAITING_FOR_VOCAL_REVIEW"
+    elif lyric_result is not None and \
+            lyric_result.get("extra_gate_pass") is False:
+        # C6: sahi linein + galat extra line = pass nahi.
+        status = "WAITING_FOR_VOCAL_REVIEW"
+        reasons.append(
+            "extra ajnabee shabd zyada hain "
+            f"({lyric_result.get('extra_words')} extra, "
+            f"ratio {lyric_result.get('extra_ratio')})")
     elif expected_lines is None and allow_unverified_lyrics is not True:
         status = "WAITING_FOR_VOCAL_REVIEW"
         reasons.append("lyric match not verified on first master basis")

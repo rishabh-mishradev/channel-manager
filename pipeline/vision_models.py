@@ -67,8 +67,10 @@ def _env_model(env, name, default):
 
 def gemini_review_models(env=None):
     """(primary, lite) — chain ke dono Gemini route ke model."""
-    return (_env_model(env, "GEMINI_MODEL",
-                       GEMINI_REVIEW_MODEL_DEFAULT),
+    # B32: vision model alag env, text GEMINI_MODEL se takkar nahi.
+    return (_env_model(env, "GEMINI_VISION_MODEL", None)
+            or _env_model(env, "GEMINI_MODEL",
+                          GEMINI_REVIEW_MODEL_DEFAULT),
             _env_model(env, "GEMINI_LITE_MODEL",
                        GEMINI_LITE_REVIEW_MODEL_DEFAULT))
 

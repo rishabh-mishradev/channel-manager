@@ -8,7 +8,9 @@ def test_malformed_date_blocked():
 def test_ramtech_double_ledger_band():
     st={"noveltyLedger":[]}
     assert nr.record(st,"ramtech",job_id="j1",script="demo x")["ok"]
-    assert nr.record(st,"ramtech",job_id="j1",script="demo y").get("duplicate")
+    # A38: same id alag script blocked; wahi script duplicate.
+    assert not nr.record(st,"ramtech",job_id="j1",script="demo y").get("ok")
+    assert nr.record(st,"ramtech",job_id="j1",script="demo x").get("duplicate")
     assert len(st["noveltyLedger"])==1
 def test_resume_free_check():
     st={"generation_jobs":[{"id":"j1","generation_kind":"song","generation_status":"WAITING_FOR_FREE_GPU"}]}

@@ -21,7 +21,7 @@ kyunki vLLM/flash-attn Kaggle par install mein phansta hai aur T4
 Koi secret nahi chahiye: model public hai, HF token bina download hota
 hai. Token kabhi is file/jobs mein mat likho.
 """
-import argparse, glob, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, types
+import argparse, glob, hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, types
 
 # HF Xet download Kaggle par atak jata hai (~1.6 MB/s); band karne par
 # aam HTTP download ~11 MB/s chalta hai. Ye kisi bhi HF import se
@@ -538,7 +538,15 @@ def generate(jobs, out_dir, repo_dir, audio_format="wav"):
     # har fail par wajah manifest mein milegi.
     manifest = {"route": "kaggle/colab ACE-Step-1.5 local GPU",
                 "model": "acestep-v15-turbo", "status": "running",
-                "jobs": [{"id": j["id"], "status": "running"}
+                "model_cache": "unknown",
+                "jobs": [{"id": j["id"], "status": "running",
+                          "seed": j.get("seed"),
+                          "lyrics_sha256": hashlib.sha256(
+                              str(j.get("lyrics") or "")
+                              .encode("utf-8")).hexdigest(),
+                          "style": j.get("style"),
+                          "bpm": j.get("bpm"),
+                          "duration": j.get("duration")}
                          for j in jobs]}
     try:
         _write_manifest(out_dir, manifest)
@@ -569,6 +577,8 @@ def _generate_inner(jobs, out_dir, repo_dir, audio_format, manifest):
     _log("repo/deps jaanch shuru")
     ensure_repo(repo_dir)
     cache_used = prepare_model_cache(repo_dir)
+    # C21: cache hit/miss manifest/summary mein sach dikhe.
+    manifest["model_cache"] = "hit" if cache_used else "miss-download"
     _log("repo/deps taiyaar, model load shuru "
          + ("(cached)" if cache_used else "(HF_HUB_DISABLE_XET=1)"))
     sys.path.insert(0, repo_dir)
@@ -626,26 +636,56 @@ def _generate_inner(jobs, out_dir, repo_dir, audio_format, manifest):
                 inference_steps=8, seed=seed)
             cfg = GenerationConfig(batch_size=1, audio_format=audio_format,
                                    use_random_seed=(seed < 0))
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",
+                                str(job["id"])):
+                raise RuntimeError(f"job id surakshit nahi: {job['id']!r}")
             save_dir = os.path.join(out_dir, job["id"])
+            # C19: pehle se padi stale file success nahi banegi —
+            # sirf is generation mein bani/taaza file ginegi.
+            _before = {}
+            for _root, _d, _names in os.walk(save_dir):
+                for _n in _names:
+                    _p = os.path.join(_root, _n)
+                    try:
+                        _st = os.stat(_p)
+                        _before[_p] = (_st.st_size, _st.st_mtime_ns)
+                    except OSError:
+                        pass
             result = generate_music(dit, llm, params, cfg, save_dir=save_dir)
             files = []
             for root, _d, names in os.walk(save_dir):
                 for n in names:
                     if n.lower().endswith((".wav", ".mp3", ".flac")):
                         p = os.path.join(root, n)
-                        # Manifest mein out_dir se relative path —
-                        # absolute Kaggle path zip member se kabhi
-                        # match nahi karta tha (16 Dec raat jad).
+                        try:
+                            _st = os.stat(p)
+                        except OSError:
+                            continue
+                        if _before.get(p) == (_st.st_size,
+                                              _st.st_mtime_ns):
+                            continue  # stale, is run ki nahi
                         rel = os.path.relpath(p, out_dir)
+                        _h = hashlib.sha256()
+                        with open(p, "rb") as _fh:
+                            for _chunk in iter(
+                                    lambda: _fh.read(1 << 20), b""):
+                                _h.update(_chunk)
                         files.append({
                             "file": rel.replace(os.sep, "/"),
-                            "bytes": os.path.getsize(p)})
+                            "bytes": os.path.getsize(p),
+                            "sha256": _h.hexdigest()})
             if not getattr(result, "success", bool(files)) or not files:
                 raise RuntimeError(
                     f"generate_music success={getattr(result, 'success', '?')} "
                     f"files={len(files)} error="
                     f"{getattr(result, 'error', '')!r:.300}")
             entry.update(status="audio-ready", files=files,
+                         seed=seed,
+                         lyrics_sha256=hashlib.sha256(
+                             str(job["lyrics"]).encode("utf-8")
+                         ).hexdigest(),
+                         style=job["style"], bpm=int(job["bpm"]),
+                         duration=int(job["duration"]),
                          seconds=round(time.time() - t0, 1))
         except Exception as e:
             entry.update(error=f"{type(e).__name__}: {e}"[:800],

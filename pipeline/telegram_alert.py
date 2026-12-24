@@ -202,6 +202,27 @@ def _retry_after(value, sleep):
     return retry
 
 
+# C38: bahar-send ki ek soochi — docs/OUTBOUND-SENDS.md isi se
+# milti hai, summary/docs jhooth nahi bolenge. Posting taale se
+# bahar wale send yahan saaf dikhte hain, chhupe nahi.
+OUTBOUND_SENDS = (
+    {"name": "telegram_alert", "module": "telegram_alert.send_alert",
+     "gate": "TELEGRAM_ALERTS_ENABLED=true + token/chat",
+     "posting_lock": False},
+    {"name": "telegram_archive",
+     "module": "storage_archive.telegram_archive",
+     "gate": "TELEGRAM_BOT_TOKEN + TG_ARCHIVE_CHAT_ID secret",
+     "posting_lock": False},
+    {"name": "posting", "module": "posting.post_approved_item",
+     "gate": "POSTING_ENABLED + Final OK + per-post APPROVED",
+     "posting_lock": True},
+    {"name": "comment_dm_reply",
+     "module": "comment_dm_engine.send_reply",
+     "gate": "posting taala + APPROVED reply + kill-switch",
+     "posting_lock": True},
+)
+
+
 def alert_gate(env=None):
     env = _env(env)
     enabled = _env_get(env, "TELEGRAM_ALERTS_ENABLED", "false")

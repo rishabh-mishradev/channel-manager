@@ -463,7 +463,7 @@ def _reply_ledger(state):
     return led
 
 
-def send_reply(reply, state=None, opener=None, today=None, persist=None):
+def send_reply(reply, state=None, opener=None, today=None, persist=None, env=None):
     """Approval + ledger dedupe + posting taale. Bina APPROVED bhejna nahi;
     ledger mein sent/attempting ho toh dobara nahi (duplicate rok).
 
@@ -551,6 +551,17 @@ def send_reply(reply, state=None, opener=None, today=None, persist=None):
         return {"status": "blocked", "error": "rate limit: 60s interval",
                 "dedup_key": dedup}
 
+    # C33: comment/DM reply par bhi kill-switch — APPROVED ho
+    # tab bhi kill on = blocked, bhejna band.
+    try:
+        import posting_lock as _pl33
+        _ks_on, _ks_why = _pl33.kill_switch(env=env)
+    except Exception:
+        _ks_on, _ks_why = True, "kill switch jaanch fail (fail-closed)"
+    if _ks_on:
+        return {"status": "blocked",
+                "error": _ks_why or "kill switch on",
+                "dedup_key": dedup}
     _pb = posting._pending_block(channel, "youtube" if platform == "youtube" else "instagram")
     if _pb:
         return {"status": "blocked", "error": _scrub(_pb.get("error", ""))[:300],
@@ -578,7 +589,7 @@ def send_reply(reply, state=None, opener=None, today=None, persist=None):
     try:
         rid = ""
         if platform == "youtube":
-            tok = posting.yt_access_token(channel, opener=opener)
+            tok = posting._yt_access_token(channel, opener=opener)
             if isinstance(tok, dict) and tok.get("error"):
                 raise RuntimeError(str(tok["error"])[:300])
             if not isinstance(tok, dict) or not isinstance(tok.get("access_token"), str):

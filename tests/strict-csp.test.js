@@ -48,13 +48,13 @@ t("mirrors byte-identical", () => {
     assert(fs.readFileSync(path.join(ROOT, f))
       .equals(fs.readFileSync(path.join(DEPLOY, f))), f);
 });
-t("ACTION_HANDLERS keys == data-action dono taraf (25)", () => {
+t("ACTION_HANDLERS keys == data-action dono taraf (26)", () => {
   const block = app.match(/ACTION_HANDLERS = Object\.assign\(Object\.create\(null\), \{([\s\S]*?)\n\}\);/);
   assert(block, "map missing");
   const keys = [...block[1].matchAll(/^  (\w+):/gm)].map(m => m[1]);
   const used = [...new Set([...app.matchAll(/data-action="([^"]+)"/g)].map(m => m[1]))];
-  assert.strictEqual((app.match(/data-action="/g) || []).length, 30, "30 button");
-  assert.strictEqual(keys.length, 25, "keys " + keys.length);
+  assert.strictEqual((app.match(/data-action="/g) || []).length, 31, "31 button");
+  assert.strictEqual(keys.length, 26, "keys " + keys.length);
   assert.deepStrictEqual([...keys].sort(), [...used].sort());
   assert(app.includes("Object.prototype.hasOwnProperty.call(ACTION_HANDLERS, action)"),
     "prototype-safe jaanch");

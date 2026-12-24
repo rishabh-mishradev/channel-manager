@@ -2,7 +2,7 @@
 """Free image generation router — no card, no paisa.
 
 Hardened version. Preserves public interface:
-cloudflare/ovh/pollinations/generate/scene_prompt/
+cloudflare/agnes/generate/scene_prompt/
 PHOTO_QUALITY_ROUTES/ROUTES/PHOTO_STYLE.
 """
 import base64
@@ -23,6 +23,7 @@ import ipaddress
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from real_photo_rules import (
     REAL_LIFE_STYLE,
+    sanitize_banned_style,
     ensure_real_photo_prompt,
     validate_real_photo_image,
     validate_real_photo_prompt,
@@ -41,7 +42,6 @@ DEAD_ROUTE_TTL = 300
 ASPECT_RATIO_TOLERANCE = 0.25
 MIN_RELATIVE_DIM = 0.25
 
-_last_pollinations = 0.0
 _dead_routes = {}  # route name -> timestamp when marked dead
 _dead_route_ttls = {}  # route name -> TTL seconds (quota = lamba)
 _opener = None
@@ -58,6 +58,7 @@ _PHOTO_DAY_CALLS = []
 NEURONS_PER_TILE = 26.05
 _RUN_NEURONS_USED = [0.0]
 _CF_PROMPT_CACHE = {}
+_CF_CACHE_MAX = 64
 
 
 def neuron_estimate(w, h):
@@ -600,7 +601,9 @@ def cloudflare(prompt, w=576, h=1024, seed=42):
     _cache_key = (prompt, w, h, seed)
     if _cache_key in _CF_PROMPT_CACHE:
         _last_cf_model = CF_PHOTO_MODEL
+        cloudflare._last_cache_hit = True
         return _CF_PROMPT_CACHE[_cache_key]
+    cloudflare._last_cache_hit = False
     # Final jaanch: credential jaanch cap ginati se PEHLE —
     # key hi na ho toh neuron/photo cap jhootha jalta tha.
     acc = (os.environ.get("CLOUDFLARE_ACCOUNT_ID") or os.environ.get("CF_ACCOUNT_ID") or "").strip()
@@ -647,6 +650,8 @@ def cloudflare(prompt, w=576, h=1024, seed=42):
         _check_real_photo_image(img, prompt)
         _last_cf_model = CF_PHOTO_MODEL
         _CF_PROMPT_CACHE[_cache_key] = img
+        while len(_CF_PROMPT_CACHE) > _CF_CACHE_MAX:
+            _CF_PROMPT_CACHE.pop(next(iter(_CF_PROMPT_CACHE)))
         return img
     except Exception as primary_exc:
         _primary_detail = _cf_err_detail(primary_exc)
@@ -730,6 +735,13 @@ def agnes(prompt, w=736, h=1312, seed=42):
             "mein dalo (owner step)")
     # Agnes 2.5: 9:16 = 736x1312 @1K (research 19 Dec).
     size = ("736x1312" if h > w else "1312x736" if w > h else "1024x1024")  # 4th trial: square par portrait reject hota tha
+    # B8: Agnes API seed nahi leta — seed ko prompt variation salt
+    # bana kar bhejo, sidecar sach bole (seed_mode=prompt-salt).
+    _seed_salt = f"variation {seed}"
+    if _seed_salt not in prompt:
+        prompt = prompt.rstrip(" ,") + f", {_seed_salt}"
+    agnes._seed_mode = "prompt-salt"
+    agnes._seed_salt = _seed_salt
     _used_model = AGNES_PHOTO_MODEL
     _agnes_cap_check()
     try:
@@ -744,6 +756,11 @@ def agnes(prompt, w=736, h=1312, seed=42):
         # 19 Dec doosri jaanch: 429/401/403 par doosri call bhi
         # wahi degi -- throttle+samay barbaad, quota aur jalega.
         _msg = str(_e25)
+        # B9: timeout par dusri call = dohra kharch, pehli shayad
+        # server par ban bhi gayi ho — fallback band, wajah saaf.
+        if isinstance(_e25, TimeoutError) or "timed out" in _msg.lower() \
+                or "timeout" in _msg.lower():
+            raise
         if any(c in _msg for c in ("429", "401", "403")):
             raise
         # 2.5/size na chale toh 2.1 pakka size par ek koshish.
@@ -802,75 +819,6 @@ def agnes(prompt, w=736, h=1312, seed=42):
 
 agnes._provenance_model = AGNES_PHOTO_MODEL
 
-
-def ovh(prompt, w=1024, h=1536, seed=42):
-    """ovh ignores w/h/seed; always requests 1024x1536."""
-    prompt = _validate_common(prompt, w, h, seed)
-    data = _post(
-        "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/images/generations",
-        {"model": "stable-diffusion-xl-base-v10", "prompt": prompt,
-         "n": 1, "size": "1024x1536"},
-    )
-    obj = _parse_json_object(data)
-    try:
-        item = obj["data"][0]
-    except (KeyError, IndexError, TypeError) as exc:
-        raise ValueError("ovh: unexpected JSON shape") from exc
-    if not isinstance(item, dict):
-        raise ValueError("ovh: data item must be object")
-    if item.get("b64_json"):
-        img = _b64_strict(item["b64_json"])
-        _check_image(img)
-        _check_geometry(img, 1024, 1536)
-        _check_real_photo_image(img, prompt)
-        return img
-    url = item.get("url")
-    if not isinstance(url, str):
-        raise ValueError("ovh: no b64_json or url")
-    _verify_url(url)
-    img = _urlopen(url, timeout=120, max_bytes=MAX_IMAGE_BYTES)
-    _check_image(img)
-    _check_geometry(img, 1024, 1536)
-    _check_real_photo_image(img, prompt)
-    return img
-
-
-def pollinations(prompt, w=768, h=1344, seed=42):
-    global _last_pollinations
-    prompt = _validate_common(prompt, w, h, seed)
-    quote = urllib.parse.quote(prompt, safe="")
-    url = (
-        "https://image.pollinations.ai/prompt/" + quote
-        + f"?width={w}&height={h}&seed={seed}&model=flux"
-    )
-    for attempt in range(2):
-        wait = DEFAULT_THROTTLE - (time.time() - _last_pollinations)
-        if wait > 0:
-            time.sleep(wait)
-        try:
-            data = _urlopen(
-                url,
-                data=None,
-                headers={"User-Agent": "Mozilla/5.0"},
-                timeout=180,
-                max_bytes=MAX_IMAGE_BYTES,
-            )
-            _check_image(data)
-            _check_geometry(data, w, h)
-            _check_real_photo_image(data, prompt)
-            _last_pollinations = time.time()
-            return data
-        except urllib.error.HTTPError as exc:
-            _last_pollinations = time.time()
-            if exc.code == 402 and attempt == 0:
-                retry = exc.headers.get("Retry-After") if exc.headers else None
-                secs = _retry_seconds(retry)
-                time.sleep(min(secs, float(MAX_RETRY)))
-                _last_pollinations = 0.0
-                continue
-            raise
-        except Exception:
-            raise
 
 
 def _is_permanent(exc):
@@ -943,15 +891,11 @@ def _route_provenance_model(name, fn):
 _KNOWN_ROUTE_FNS = {
     "cloudflare": cloudflare,
     "agnes": agnes,
-    "pollinations": pollinations,
-    "ovh-sdxl": ovh,
 }
 
 _ROUTE_DEFAULTS = {
     "cloudflare": (576, 1024),
     "agnes": (736, 1312),
-    "pollinations": (768, 1344),
-    "ovh-sdxl": (1024, 1536),
 }
 
 
@@ -975,8 +919,11 @@ def generate(prompt, out_path, seed=42, prefer_route=None):
     _check_safe_path(out_path + ".route")
     _check_safe_path(out_path + ".json")
 
-    prompt = _subject_lock_prompt(prompt)
+    # B5: ek sanitize jagah — generate() har prompt-builder ka
+    # aakhiri darwaza hai; direct route fn gate ab bhi reject karega.
+    prompt = _subject_lock_prompt(sanitize_banned_style(prompt))
     _reject_control(prompt)
+    generate._last_cache_hit = False
 
     errors = []
     backups = {}
@@ -1005,12 +952,6 @@ def generate(prompt, out_path, seed=42, prefer_route=None):
             continue
         if fn is not _KNOWN_ROUTE_FNS[name]:
             errors.append(f"{name}: route function tampered")
-            continue
-
-        if name in ("pollinations", "ovh-sdxl") and \
-                os.environ.get("REEL_FACTORY_DRAFT_ROUTES") != "1":
-            errors.append(f"{name}: draft route band "
-                          "(REEL_FACTORY_DRAFT_ROUTES=1 bina nahi)")
             continue
 
         if name in _dead_routes:
@@ -1048,8 +989,12 @@ def generate(prompt, out_path, seed=42, prefer_route=None):
             except ValueError:
                 if name != "agnes":
                     raise
-                # Agnes 2.1 fallback size 768x1024 bhi sahi hai.
-                _check_geometry(data, 768, 1024)
+                # Agnes 2.1 fallback size 768x1024 ya square
+                # 1024x1024 bhi sahi hai (B9 square mel).
+                try:
+                    _check_geometry(data, 768, 1024)
+                except ValueError:
+                    _check_geometry(data, 1024, 1024)
             # Route ke andar bhi gate hai; yahan dobara isliye ki
             # koi route function gate bhool jaye to bhi flat
             # cartoon/solid save na ho, agla route try ho.
@@ -1084,6 +1029,11 @@ def generate(prompt, out_path, seed=42, prefer_route=None):
                 "prompt_sha256": _hl.sha256(
                     prompt.encode("utf-8")).hexdigest(),
                 "seed": seed,
+                "seed_mode": ("prompt-salt" if name == "agnes"
+                              else "api-seed"),
+                "cache_hit": bool(
+                    getattr(cloudflare, "_last_cache_hit", False)
+                    if name == "cloudflare" else False),
                 "image_gate": image_gate,
                 "created_at": _dt.now(_tz.utc).isoformat(
                     timespec="seconds"),
@@ -1104,7 +1054,11 @@ def generate(prompt, out_path, seed=42, prefer_route=None):
                 # nahi aata -- dead TTL lamba, warna lambe run mein
                 # har 5 minute wahi 429 dobara jalta tha.
                 _msg = str(exc).lower()
-                if "neuron" in _msg or "quota" in _msg:
+                # B11: permanent 401/403/404 lamba dead (300s par
+                # har line wahi mari key dobara jalti thi).
+                if any(c in _msg for c in ("401", "403", "404")):
+                    _dead_route_ttls[name] = 6 * 3600
+                elif "neuron" in _msg or "quota" in _msg:
                     _dead_route_ttls[name] = 6 * 3600
                 elif name == "agnes" and "429" in _msg:
                     # Agnes 429 per-minute raftaar hai, roz quota
@@ -1131,14 +1085,14 @@ def generate(prompt, out_path, seed=42, prefer_route=None):
             time.sleep(66)
             _dead_routes.pop("agnes", None)
             _dead_route_ttls.pop("agnes", None)
-            return generate(prompt, out_path, seed=seed)
+            return generate(prompt, out_path, seed=seed,
+                            prefer_route=prefer_route)
         finally:
             generate._agnes_retrying = False
     raise RuntimeError("all routes failed: " + " | ".join(errors))
 
 
-ROUTES = [("cloudflare", cloudflare), ("agnes", agnes),
-          ("pollinations", pollinations), ("ovh-sdxl", ovh)]
+ROUTES = [("cloudflare", cloudflare), ("agnes", agnes)]
 
 PHOTO_STYLE = REAL_LIFE_STYLE
 
@@ -1149,7 +1103,7 @@ def scene_prompt(line_scene):
     if not line_scene.strip():
         raise ValueError("scene_prompt must not be blank")
     _reject_control(line_scene)
-    return _subject_lock_prompt(line_scene)
+    return _subject_lock_prompt(sanitize_banned_style(line_scene))
 
 
 if __name__ == "__main__":

@@ -61,7 +61,11 @@ def key_health(env=None):
         else:
             haalat = "ok"
         out.append({"name": name, "lazmi": lazmi, "route": route,
-                    "haalat": haalat})
+                    "haalat": haalat,
+                    # B32: maujoodgi live saboot nahi hai.
+                    "verified": False,
+                    "sach": "present-unverified"
+                    if haalat == "ok" else haalat})
     return out
 
 

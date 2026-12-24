@@ -39,7 +39,7 @@ FIELDS_FOR_FINGERPRINT = [
     "thumbnail_url","thumbnail_sha256","audio_sha256","format",
     # Cycle79 (16 Dec): kind fingerprint mein — photo_post->reel
     # badlav approval stale karega (channel_manifest/app.js twin).
-    "generation_kind","kind",
+    "generation_kind","reel_kind","kind",
     # Cycle80 (16 Dec): privacy teeno fallback field fingerprint
     # mein — private->public badlav approval stale karega.
     "youtube_privacy","privacy","visibility",
@@ -590,7 +590,8 @@ def schedule_ist(post, now=None):
 # 5. publish_decision
 # ---------------------------------------------------------------------------
 def publish_decision(post, destination, state, env, now=None):
-    """All gates combined. Always dry_run=True in this draft.
+    """All gates combined. C36: dry_run sach bolta hai — sab
+    gate khule + APPROVED tabhi dry_run=False, warna True.
 
     Returns dict with allowed, wajah, dry_run, extra.
     """
@@ -668,7 +669,7 @@ def publish_decision(post, destination, state, env, now=None):
     if not _dup.get("allowed", False):
         return {"allowed": False, "wajah": "duplicate: " + str(_dup.get("wajah", "")), "dry_run": dry_run}
 
-    return {"allowed": True, "wajah": "ok", "dry_run": dry_run}
+    return {"allowed": True, "wajah": "ok", "dry_run": False}
 
 
 # ---------------------------------------------------------------------------

@@ -86,22 +86,56 @@ _POOLS["shayari"] = _POOLS["snap"]
 _POOLS["bakchodi"] = _POOLS["snap"]
 
 
+def _norm_sig(sig):
+    """Channel prefix hata kar sanyog — cross-channel takkar (B3).
+    Purani signature 'snap|loc|...' aur nayi 'loc|...' ek kasauti."""
+    parts = str(sig or "").split("|")
+    if len(parts) >= 6 and parts[0] in (
+            "snap", "editing", "ramtech", "song", "shayari",
+            "bakchodi"):
+        parts = parts[1:]
+    return "|".join(parts)
+
+
 def _history_signatures(state):
     """Saare channel ke pichhle scene signature — cross-channel
-    takkar bhi generation se pehle rukegi."""
+    takkar bhi generation se pehle rukegi. Posts/jobs se sirf
+    aakhiri 500 signature padho (state size/yaad seema, B3)."""
     sigs = set()
     if not isinstance(state, dict):
         return sigs
-    for entry in state.get("sceneDiversityLedger") or []:
+    for entry in (state.get("sceneDiversityLedger") or [])[-500:]:
         if isinstance(entry, dict) and entry.get("signature"):
-            sigs.add(str(entry["signature"]))
+            sigs.add(_norm_sig(entry["signature"]))
         elif isinstance(entry, str):
-            sigs.add(entry)
+            sigs.add(_norm_sig(entry))
     for coll in ("posts", "generation_jobs"):
-        for item in state.get(coll) or []:
+        items = state.get(coll) or []
+        for item in items[-500:] if isinstance(items, list) else []:
             if isinstance(item, dict) and item.get("scene_signature"):
-                sigs.add(str(item["scene_signature"]))
+                sigs.add(_norm_sig(item["scene_signature"]))
     return sigs
+
+
+def _existing_for_job(state, job_id, pools):
+    """B1: wahi job dobara prepare/resume ho toh wahi sanyog —
+    naya suffix pass photo ko dobara nahi banwayega, ledger
+    entry bhi ek hi rahegi."""
+    if not isinstance(state, dict) or not str(job_id or ""):
+        return None
+    for entry in reversed(state.get("sceneDiversityLedger") or []):
+        if not isinstance(entry, dict):
+            continue
+        if str(entry.get("job_id") or "") != str(job_id):
+            continue
+        sig = str(entry.get("signature") or "")
+        parts = _norm_sig(sig).split("|")
+        dims = list(pools.items())
+        if len(parts) < len(dims):
+            return None
+        picks = {name: parts[i] for i, (name, _v) in enumerate(dims)}
+        return sig, picks
+    return None
 
 
 def pick_scene_diversity(state, channel, kind, job_id, topic="",
@@ -123,6 +157,19 @@ def pick_scene_diversity(state, channel, kind, job_id, topic="",
     start = int(hashlib.sha256(
         f"{job_id}|{topic}|{attempt}".encode()).hexdigest()[:10],
         16) % total
+    existing = _existing_for_job(state, job_id, pools)
+    if existing is not None:
+        signature, picks = existing
+        suffix = (f"Scene setting: {picks['location']}, "
+                  f"{picks['composition']}, {picks['light']}, "
+                  f"{picks['wardrobe']}, {picks['prop']}. "
+                  "This exact setting is chosen fresh for this job; "
+                  "do not reuse a previous scene composition.")
+        return {"signature": signature, "picks": picks,
+                "prompt_suffix": suffix,
+                "seed_salt": hashlib.sha256(
+                    signature.encode()).hexdigest()[:12],
+                "reused": True}
     seen = _history_signatures(state)
     chosen = None
     for step in range(total):
@@ -133,7 +180,7 @@ def pick_scene_diversity(state, channel, kind, job_id, topic="",
             picks[name] = values[m % len(values)]
             m //= len(values)
         signature = "|".join(
-            [str(channel or key)] + [picks[name] for name, _ in dims])
+            [picks[name] for name, _ in dims])
         if signature not in seen:
             chosen = (signature, picks)
             break
@@ -145,7 +192,7 @@ def pick_scene_diversity(state, channel, kind, job_id, topic="",
             picks[name] = values[m % len(values)]
             m //= len(values)
         signature = "|".join(
-            [str(channel or key)] + [picks[name] for name, _ in dims]
+            [picks[name] for name, _ in dims]
             + [f"seed-{job_id}-{attempt}"])
         chosen = (signature, picks)
     signature, picks = chosen

@@ -58,7 +58,7 @@ MAX_JOB_JSON = 200_000
 MAX_JOB_DEPTH = 20
 MAX_ZIP_ENTRIES = 1000
 MAX_TOTAL_UNCOMPRESSED = 500 * 1024 * 1024  # 500 MB
-MAX_POLL_SECONDS = 2700
+MAX_POLL_SECONDS = 2100  # C20: notebook timeout 2250s ke andar
 MIN_AUDIO_BYTES = 10000
 _MAX_ERROR_ECHO = 300
 _VALID_ASCII = frozenset(
@@ -866,7 +866,8 @@ def _collect_zip_entries(zip_bytes):
     return blobs
 
 
-def extract_audio(zip_bytes, out_dir, job_id=None):
+def extract_audio(zip_bytes, out_dir, job_id=None,
+                  expected_lyrics_sha256=None, expected_seed=None):
     """Manifest jobs[] exact selection; legacy takes[] sirf marked legacy
     (jobs absent + job_id None). First-WAV kabhi nahi. Return caller
     contract: status/audio_file/route + paths/job_id/used_legacy_takes."""
@@ -978,6 +979,17 @@ def extract_audio(zip_bytes, out_dir, job_id=None):
         files = selected.get("files")
         if not isinstance(files, list) or not files:
             raise RuntimeError("selected job has no files[]")
+        # C14: purana audio naye lyrics/seed par nahi uthega —
+        # manifest ka lyrics-sha/seed expected se milna lazmi.
+        if expected_lyrics_sha256 is not None and \
+                selected.get("lyrics_sha256") != expected_lyrics_sha256:
+            raise RuntimeError(
+                "manifest lyrics_sha256 milan fail — purana audio "
+                "naye lyrics par reject")
+        if expected_seed is not None and \
+                selected.get("seed") != expected_seed:
+            raise RuntimeError(
+                "manifest seed milan fail — purana audio reject")
 
     def _find(artifact_path, hint=None):
         if not isinstance(artifact_path, str) or not artifact_path:
@@ -1067,6 +1079,12 @@ def extract_audio(zip_bytes, out_dir, job_id=None):
         ok, err = _validate_audio(member, data)
         if not ok:
             raise RuntimeError(f"artifact {base}: {err}")
+        _fsha = artifact.get("sha256")
+        if _fsha is not None:
+            import hashlib as _hl14
+            if _hl14.sha256(data).hexdigest() != str(_fsha).lower():
+                raise RuntimeError(
+                    f"artifact {base}: sha256 milan fail")
         used_names.add(base)
         validated.append((member, data, base))
 
@@ -1141,7 +1159,11 @@ def extract_audio(zip_bytes, out_dir, job_id=None):
 
     return {"status": "audio-ready", "audio_file": paths[0], "paths": paths,
             "job_id": selected.get("id"), "used_legacy_takes": used_legacy,
-            "route": "kaggle-api", "manifest": manifest}
+            "route": "kaggle-api", "manifest": manifest,
+            # C21: cache hit/miss summary tak sach pahunche.
+            "model_cache": manifest.get("model_cache", "unknown"),
+            "seed": selected.get("seed"),
+            "lyrics_sha256": selected.get("lyrics_sha256")}
 
 
 def _retry_readonly(fn, sleep, label, tries=3):
@@ -1207,7 +1229,7 @@ def _output_error_wajah(env, opener, sleep, version=None):
 
 def check_existing_kernel_output(job_id, out_dir, env=None, opener=None,
                                  sleep=time.sleep, poll_seconds=60,
-                                 max_seconds=2700, expected_version=None):
+                                 max_seconds=2100, expected_version=None):
     """Bina naya push kiye maujooda kernel run ka output check karo.
 
     16 Dec 2026: push asal mein safal tha (kernel version 7 ban gaya)
@@ -1320,9 +1342,9 @@ def check_existing_kernel_output(job_id, out_dir, env=None, opener=None,
 
 
 def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
-                 poll_seconds=60, max_seconds=2700, expected_version=None):
+                 poll_seconds=60, max_seconds=2100, expected_version=None):
     """Poora chakkar khud: push -> poll -> download -> jaanch.
-    45 minute hard seema (notebook timeout se mili hui)."""
+    Notebook timeout 2250s ke andar poll budget (C20)."""
     env = _env_or_default(env)
     if not configured(env):
         return {"status": "waiting",
@@ -1372,7 +1394,7 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
     # Grace ke andar error/cancelled = purana status maan kar poll
     # jaari; grace ke baad bhi error = asal fail. Env se badal
     # sakte ho, galat value saaf error (chup-chaap ignore nahi).
-    grace_seconds = 180.0
+    grace_seconds = 45.0  # C20: turant-fail 60s andar wajah ke saath ruke
     if isinstance(env, collections.abc.Mapping):
         raw_grace = env.get("KAGGLE_STATUS_GRACE_SECONDS")
         if raw_grace is not None and str(raw_grace).strip() != "":
@@ -1504,7 +1526,11 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
                 lambda: download_output(
                     env, opener=opener, version=kernel_version),
                 sleep, "output-download"),
-            out_dir, job_id=job.get("id"))
+            out_dir, job_id=job.get("id"),
+            expected_lyrics_sha256=__import__("hashlib").sha256(
+                str(job.get("lyrics") or "").encode("utf-8")
+            ).hexdigest() if job.get("lyrics") else None,
+            expected_seed=job.get("seed"))
         result["kernel_version"] = kernel_version
         return result
     except Exception as e:

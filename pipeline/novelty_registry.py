@@ -1715,8 +1715,30 @@ def record(state, channel, job_id="", master_id="", derivative_of="", candidate_
     led = state.get("noveltyLedger") if isinstance(state, dict) else None
     if not isinstance(led, list):
         led = []
-    if job_id and any(e.get("job_id") == job_id and e.get("channel") == channel
-                     for e in led):
+    _dup_entry = next(
+        (e for e in led if isinstance(e, dict)
+         and e.get("job_id") == job_id
+         and e.get("channel") == channel), None) if job_id else None
+    if _dup_entry is not None:
+        # A38: same id par ALAG content bhi ok mil jata tha.
+        # Script fingerprint mel na khaye toh blocked; wahi
+        # content idempotent retry hi rahega.
+        _old_sig = _dup_entry.get("sig") or {}
+        _old_script = _dup_entry.get("script_sig") or (
+            _old_sig.get("script_sig")
+            if isinstance(_old_sig, dict) else None)
+        _new_script_text = kw.get("script", "")
+        if _old_script and _new_script_text:
+            try:
+                _new_sig = candidate(script=_new_script_text)
+                _new_script = _new_sig.get("script_sig") \
+                    if isinstance(_new_sig, dict) else None
+            except Exception:
+                _new_script = None
+            if _new_script and _new_script != _old_script:
+                return _blocked_generic(
+                    detail="same job_id par alag script — "
+                           "duplicate id content takkar")
         # return a fake “success” with duplicate=True (no gate performed)
         return {"ok": True, "status": "ok", "wajah": "",
                 "verdict": "DISTINCT", "allowed": True,

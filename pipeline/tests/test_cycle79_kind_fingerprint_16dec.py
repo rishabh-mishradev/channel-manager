@@ -84,7 +84,7 @@ for rel in ("app.js", os.path.join("deploy", "app.js")):
     src = open(os.path.join(root, rel), encoding="utf-8").read()
     chk(f"{rel} mein kind fields kram se",
         # Cycle80: kind ke baad privacy teeno field aaye, kram wahi.
-        "p.format,p.generation_kind,p.kind,p.youtube_privacy,"
+        "p.format,p.generation_kind,p.reel_kind,p.kind,p.youtube_privacy,"
         "p.privacy,p.visibility,p.thumbnail_path,_fpUrl(resolved.video)" in src)
 
 # 2) kind tamper par dono python fingerprint badle

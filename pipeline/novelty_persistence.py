@@ -18,6 +18,17 @@ except ImportError:
 
 TERMINAL_STATUSES = {"RELEASED", "EXPIRED", "GENERATED", "FAILED"}
 
+def _fetch_fresh(client):
+    """Read-after-write asal fresh padho (A4) — cache wala fetch
+    purana state dikha kar jhootha verify kar deta tha. Purane
+    fake client (bina fresh arg) par saaf fallback."""
+    try:
+        return client.fetch(fresh=True)
+    except TypeError:
+        return client.fetch()
+
+
+
 
 def _raise_invalid(field: str, expected: str, got: Any) -> None:
     raise ValueError(f"'{field}' {expected}, got {type(got).__name__}")
@@ -406,7 +417,7 @@ def reserve_with_cas(
         # 4. Duplicate: skip upsert, verify existing reservation
         if r.get("duplicate"):
             try:
-                state2 = client.fetch()
+                state2 = _fetch_fresh(client)
             except Exception as exc:
                 return {
                     "ok": False,
@@ -442,7 +453,7 @@ def reserve_with_cas(
 
         # 6. Read-after-write verification
         try:
-            state2 = client.fetch()
+            state2 = _fetch_fresh(client)
         except Exception as exc:
             return {
                 "ok": False,

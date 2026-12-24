@@ -78,6 +78,7 @@ def verify_song_derivatives(
     alignment: Optional[Dict[str, Any]] = None,
     photo_report: Optional[Dict[str, Any]] = None,
     vocal_report: Optional[Dict[str, Any]] = None,
+    mp3: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     if not isinstance(render_result, dict):
         return _bad("render_result must be a dict")
@@ -152,7 +153,7 @@ def verify_song_derivatives(
 
         try:
             p = probe(path, width=want_w, height=want_h,
-                      min_duration=1, max_duration=900)
+                      min_duration=1, max_duration=300)
         except Exception as exc:  # noqa: BLE001
             problems.append(f"{key} re-probe raised: {exc}")
             continue
@@ -204,6 +205,40 @@ def verify_song_derivatives(
         problems.append("long and teaser share sha256")
     if audio_sha and (audio_sha == long_sha or audio_sha == teaser_sha):
         problems.append("audio file shares sha256 with a video")
+
+    # C13: vocal/alignment report isi audio ke sha se bandha ho —
+    # doosre gaane ki report yahan pass nahi hogi.
+    for _rep, _name in ((vocal_report, "vocal"), (alignment, "alignment")):
+        if isinstance(_rep, dict):
+            _rsha = _rep.get("audio_sha256")
+            if not _is_valid_sha(_rsha):
+                problems.append(
+                    f"{_name} report audio_sha256 se bandha nahi")
+            elif ("sha256-" + _rsha.strip().lower()
+                    .removeprefix("sha256-")) != audio_sha:
+                problems.append(
+                    f"{_name} report sha-milan fail — report "
+                    "doosre audio ki hai")
+    # C28: MP3 master se bandha — source sha + apna sha dono milen.
+    if mp3 is not None:
+        if not isinstance(mp3, dict) or not isinstance(
+                mp3.get("file"), str) or not os.path.isfile(
+                mp3.get("file") or ""):
+            problems.append("mp3 file missing")
+        else:
+            _msha = "sha256-" + _sha256_file(mp3["file"])
+            _declared = mp3.get("sha256")
+            if not _is_valid_sha(_declared) or (
+                    "sha256-" + _declared.strip().lower()
+                    .removeprefix("sha256-")) != _msha:
+                problems.append("mp3 sha256 mismatch")
+            _src = mp3.get("source_audio_sha256")
+            if not _is_valid_sha(_src) or (
+                    "sha256-" + _src.strip().lower()
+                    .removeprefix("sha256-")) != audio_sha:
+                problems.append(
+                    "mp3 source sha-milan fail — mp3 doosre "
+                    "gaane ka hai")
 
     # Evidence reports
     if vocal_report is None:

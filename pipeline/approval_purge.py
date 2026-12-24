@@ -427,7 +427,11 @@ def main(argv=None):
                        execute=execute, before=before)
     if execute and result["stripped"]:
         client.upsert(state)
-        fresh = client.fetch()
+        # A4: read-after-write cache nahi, asal fresh row.
+        try:
+            fresh = client.fetch(fresh=True)
+        except TypeError:
+            fresh = client.fetch()
         result["approval_visible_refetch"] = sum(
             1 for c in ("posts", "generation_jobs")
             for it in (fresh.get(c) or [])

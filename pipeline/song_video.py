@@ -32,7 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 TEASER_MAX_SEC = 30.0
 # container rounding ki chhoot — render -t 30 par hi rukta hai
 TEASER_PROBE_MAX_SEC = 30.5
-LONG_MAX_SEC = 900.0
+LONG_MAX_SEC = 300.0  # C26 ek seema
 XFADE = 0.30
 
 # Hardening / safety limits
@@ -596,11 +596,26 @@ def _teaser_segments(lines, alignment, audio_dur, window_sec):
         segs, total, seg_words = aligned0
         return 0.0, segs, total, seg_words
 
+    # C29: chorus = dohraayi hui line; teaser wahan se shuru ho
+    # jahan chorus/hook hai, sirf shabd-ghanatva se nahi.
+    _line_counts = {}
+    for _ln in lines:
+        _k = str(_ln).strip().lower()
+        _line_counts[_k] = _line_counts.get(_k, 0) + 1
+    _chorus_starts = [
+        float(aline["start"]) for aline in alignment["lines"]
+        if _line_counts.get(
+            str(aline.get("display_text") or "").strip().lower(), 0) > 1
+        and isinstance(aline.get("start"), (int, float))]
+
     def _score(offset):
         end = offset + window_sec
-        return sum(1 for aline in alignment["lines"]
+        base = sum(1 for aline in alignment["lines"]
                    for wd in aline["words"]
                    if offset <= float(wd["start"]) < end)
+        chorus_bonus = 1000 if any(
+            offset <= cs < end for cs in _chorus_starts) else 0
+        return base + chorus_bonus
 
     best_offset, best = 0.0, aligned0
     best_score = _score(0.0)
@@ -786,7 +801,8 @@ _SENSITIVE_MANIFEST_KEY = re.compile(
     r"(?i)(api[_-]?key|apikey|access[_-]?token|auth[_-]?token|"
     r"secret|password|passwd|credential|private[_-]?key)")
 _VERBATIM_MANIFEST_KEYS = frozenset(
-    {"path", "sha256", "audio_sha", "audio_sha256", "hash"})
+    {"path", "sha256", "audio_sha", "audio_sha256", "hash",
+     "prompt_sha256", "prompt"})  # C27: sha/prompt verbatim, scrub sirf dikhane par
 
 
 def _validate_manifest_str(value, path):
@@ -1229,6 +1245,20 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
     if audio_dur > LONG_MAX_SEC:
         raise ValueError("audio duration exceeds maximum for long video")
 
+    # C25: vocal/alignment fail par render/photo kharch 0 — gate
+    # render ke BAAD faisla deta tha, dono MP4 + vision kharch ho
+    # jata tha. Report diya ho aur fail ho toh yahin rukho.
+    if isinstance(vocal_report, dict) and \
+            vocal_report.get("status") != "VOCAL_OK":
+        raise ValueError(
+            "vocal gate fail — render/photo kharch 0: "
+            + str(vocal_report.get("status")))
+    if isinstance(alignment, dict) and \
+            alignment.get("status") != "ALIGNED":
+        raise ValueError(
+            "alignment gate fail — render/photo kharch 0: "
+            + str(alignment.get("status")))
+
     # ── backgrounds ───────────────────────────────────────────────────
     _bgs_injected = bgs is not None
     if bgs is None:
@@ -1485,4 +1515,10 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
             "caption_segments": (
                 __import__("song_lyric_alignment").caption_segments(alignment)
                 if isinstance(alignment, dict) and _align else []),
+            "teaser_offset_sec": (outputs.get("teaser") or {}).get(
+                "offset_sec"),
+            "teaser_wajah": (
+                "chorus/hook window se shuru"
+                if (outputs.get("teaser") or {}).get("offset_sec")
+                else "shuru ka window hi sabse majboot"),
             "duration_sec": teaser_dur}

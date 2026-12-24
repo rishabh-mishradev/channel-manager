@@ -248,7 +248,8 @@ class TestMaxDurationValidation(BaseAcceptanceTest):
         probe = self._make_probe(duration=10.0)
         self._patch_probe_media(probe)
         self._patch_average_luma(50.0)
-        result = sma.accept_song_long(str(self.file_path), max_duration=600)
+        # C26: ek seema 300s
+        result = sma.accept_song_long(str(self.file_path), max_duration=300)
         self.assertTrue(result["ok"])
 
     def test_duration_inf_rejected(self):

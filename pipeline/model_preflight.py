@@ -791,11 +791,26 @@ def run(env=None):
 
 
 
+def preflight_call_count(results):
+    """B17: preflight asal HTTP call ginati — kharch chhupa nahi.
+    http/status wala har row ek call; key-nahi unverified 0."""
+    n = 0
+    for r in results or []:
+        if not isinstance(r, dict):
+            continue
+        if r.get("http") is not None or r.get("status") in (
+                "alive", "dead", "ok", "missing"):
+            n += 1
+    return n
+
+
 def _write_preflight_json(results, vision_alive):
     for _name in ("model-preflight.json", "model-health.json"):
         try:
             with open(_name, "w", encoding="utf-8") as fh:
                 json.dump({"results": results,
+                           "preflight_calls":
+                               preflight_call_count(results),
                            "vision_alive": bool(vision_alive)},
                           fh, ensure_ascii=False)
         except OSError:

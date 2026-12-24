@@ -499,7 +499,7 @@ KIND_LEDGER_ROUTES: Dict[str, tuple] = {
     "image": ("cloudflare_flux", "agnes"),
     "thumbnail": ("cloudflare_flux", "agnes", "local"),
     "photo_post": ("cloudflare_flux", "agnes"),
-    "script": ("groq", "gemini", "nvidia"),
+    "script": ("gemini", "groq", "nvidia"),
     "reel": ("local",),
     "template": ("local",),
     "voice": ("edge_tts",),
@@ -830,5 +830,53 @@ def daily_ledger(raw: Any, today: Any) -> Dict[str, Any]:
         return _corrupt("ledger recorded_ids galat hai")
     if date != today_s:
         return {"date": today_s, "usage": {}, "recorded_ids": []}
-    return {"date": today_s, "usage": usage,
-            "recorded_ids": ids[-500:]}
+    # A44: ek kharab route entry poora ledger park kar deti thi.
+    # Kharab entry quarantine soochi mein, baaki route chalein —
+    # ginati chup-chaap reset nahi, wajah saath jayegi.
+    _clean_usage, _quarantined = {}, []
+    for _route, _info in usage.items():
+        if (isinstance(_info, int)
+                and not isinstance(_info, bool) and _info >= 0) or (
+                isinstance(_info, dict) and isinstance(
+                    _info.get("calls"), int)
+                and not isinstance(_info.get("calls"), bool)
+                and _info["calls"] >= 0):
+            _clean_usage[_route] = _info
+        else:
+            _quarantined.append(str(_route))
+    _out = {"date": today_s, "usage": _clean_usage,
+            "recorded_ids": ids[-2000:]}
+    if _quarantined:
+        _out["quarantined_routes"] = _quarantined
+        _out["quarantine_wajah"] = (
+            "kharab usage entry quarantine: "
+            + ",".join(_quarantined)
+            + " — baaki route ginati barkarar")
+    return _out
+
+
+# B16: ek key ki saari ginati ek jagah — Groq text+whisper (aur
+# aage vision) ek hi in-process counter baant-te hain, alag-alag
+# cap se kul kharch cap se upar nahi jayega.
+import time as _time_shared
+_SHARED_CALLS = {}
+
+
+def shared_call_allow(route, cap, now=None):
+    now = _time_shared.time() if now is None else now
+    calls = [t for t in _SHARED_CALLS.get(route, [])
+             if now - t < 86400]
+    _SHARED_CALLS[route] = calls
+    return len(calls) < max(0, int(cap))
+
+
+def shared_call_record(route, now=None):
+    now = _time_shared.time() if now is None else now
+    _SHARED_CALLS.setdefault(route, []).append(now)
+    return len(_SHARED_CALLS[route])
+
+
+def shared_call_count(route, now=None):
+    now = _time_shared.time() if now is None else now
+    return len([t for t in _SHARED_CALLS.get(route, [])
+                if now - t < 86400])

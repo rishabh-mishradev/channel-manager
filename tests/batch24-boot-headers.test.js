@@ -130,16 +130,17 @@ t("headers: CORP + HSTS (bina preload/includeSubDomains) + asset no-cache", () =
            headers.includes(a + "\n  Content-Type: application/manifest+json\n  Cache-Control: no-cache"), a);
 });
 
-t("headers CSP: media/connect chauda barkarar (draft tight REJECT), COEP nahi", () => {
+t("headers CSP: C42 asal host seemit, COEP nahi", () => {
   const csp = (headers.match(/Content-Security-Policy:\s*([^\n]+)/) || [])[1];
   /* safeMediaUrl koi bhi https media/thumbnail Approval mein chalata hai —
      img/media se https hataya toh preview tootega. */
-  assert(csp.includes("img-src 'self' https: data: blob:"));
-  assert(csp.includes("media-src 'self' https: blob:"));
+  assert(csp.includes("img-src 'self' https://liwfvgotjqzpjeuttdhg.supabase.co data: blob:"));
+  assert(csp.includes("media-src 'self' https://liwfvgotjqzpjeuttdhg.supabase.co blob:"));
+  assert(!csp.includes("https: data:") && !csp.includes("*.supabase.co"));
   assert(app.includes("function safeMediaUrl"));
   /* Supabase URL + AI backend URL settings se badalte hain — placeholder
      YOUR_PROJECT lagaya toh sync/backend band ho jayega. */
-  assert(csp.includes("connect-src 'self' https://*.supabase.co https://*.workers.dev"));
+  assert(csp.includes("connect-src 'self' https://liwfvgotjqzpjeuttdhg.supabase.co https://channel-manager-chotu.rishabhmishwork.workers.dev"));
   assert(!headers.includes("YOUR_") && !index.includes("YOUR_"));
   assert(!headers.includes("Cross-Origin-Embedder-Policy"),
     "COEP require-corp cross-origin media preview todega");

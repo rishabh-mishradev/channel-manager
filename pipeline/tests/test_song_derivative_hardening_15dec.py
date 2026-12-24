@@ -258,9 +258,13 @@ class TestSongDerivativeHardening(unittest.TestCase):
 
     def test_all_good_ready(self):
         render = self._make_render()
-        result = self._run(render, vocal_report={"status": "VOCAL_OK"},
+        # C13: report audio sha se bandha lazmi hai
+        _sha = self._sha(self.audio_path)
+        result = self._run(render, vocal_report={
+                               "status": "VOCAL_OK", "audio_sha256": _sha},
                            photo_report={"status": "PASS"},
-                           alignment={"status": "ALIGNED"})
+                           alignment={"status": "ALIGNED",
+                                      "audio_sha256": _sha})
         self.assertEqual(result["status"], "READY_FOR_OWNER_REVIEW")
         self.assertEqual(result["problems"], [])
         self.assertIsNotNone(result["long"])
@@ -287,9 +291,13 @@ class TestSongDerivativeHardening(unittest.TestCase):
     def test_audio_duration_missing_problem(self):
         render = self._make_render()
         del render["audio_duration_sec"]
-        result = self._run(render, vocal_report={"status": "VOCAL_OK"},
+        # C13: report audio sha se bandha lazmi hai
+        _sha = self._sha(self.audio_path)
+        result = self._run(render, vocal_report={
+                               "status": "VOCAL_OK", "audio_sha256": _sha},
                            photo_report={"status": "PASS"},
-                           alignment={"status": "ALIGNED"})
+                           alignment={"status": "ALIGNED",
+                                      "audio_sha256": _sha})
         self.assertIn("audio_duration_sec missing", result["problems"])
         self.assertEqual(result["status"], "HOLD")
 

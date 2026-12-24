@@ -395,37 +395,12 @@ class TestRedirectHandler(unittest.TestCase):
 
 
 class TestOvhPollinationsGeometry(unittest.TestCase):
-    def test_ovh_geometry_check_present(self):
-        img = make_image(1024, 1536)
-        img_b64 = base64.b64encode(img).decode()
-        resp = json.dumps({"data": [{"b64_json": img_b64}]}).encode()
-
-        with patch.object(gen_images, "_post", return_value=resp):
-            result = gen_images.ovh("test prompt", w=768, h=1344, seed=42)
-            self.assertEqual(result, img)
-
-    def test_ovh_wrong_geometry_fails(self):
-        img = make_image(768, 768)
-        img_b64 = base64.b64encode(img).decode()
-        resp = json.dumps({"data": [{"b64_json": img_b64}]}).encode()
-
-        with patch.object(gen_images, "_post", return_value=resp):
-            with self.assertRaises(ValueError):
-                gen_images.ovh("test prompt", w=768, h=1344, seed=42)
-
-    def test_pollinations_geometry_check_present(self):
-        img = make_image(768, 1344)
-        with patch.object(gen_images, "_urlopen", return_value=img), \
-             patch.object(gen_images, "_last_pollinations", 0.0):
-            result = gen_images.pollinations("test prompt", w=768, h=1344, seed=42)
-            self.assertEqual(result, img)
-
-    def test_pollinations_wrong_geometry_fails(self):
-        img = make_image(100, 100)
-        with patch.object(gen_images, "_urlopen", return_value=img), \
-             patch.object(gen_images, "_last_pollinations", 0.0):
-            with self.assertRaises(ValueError):
-                gen_images.pollinations("test prompt", w=768, h=1344, seed=42)
+    # B12 (24 Dec): mare route code+ROUTES dono gayab.
+    def test_mare_route_gayab(self):
+        self.assertFalse(hasattr(gen_images, "ovh"))
+        self.assertFalse(hasattr(gen_images, "pollinations"))
+        self.assertEqual([r for r, _ in gen_images.ROUTES],
+                         ["cloudflare", "agnes"])
 
 
 class TestSeedValidationInRoutes(unittest.TestCase):

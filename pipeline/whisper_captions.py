@@ -261,32 +261,28 @@ def _halki_copy(path):
     trim nahi — alignment timestamps na bigdein). ACE full-mix mein
     bass/music awaaz dabata tha, transcript shuruaat garbled aati
     thi (17 Dec). Returns (path, is_temp) or (None, False)."""
-    fd, tmp = tempfile.mkstemp(suffix=".mp3", prefix="whisper-")
-    os.close(fd)
-    try:
-        subprocess.run(
-            ["ffmpeg", "-y", "-v", "error", "-i", path, "-vn",
-             "-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11",
-             "-ac", "1", "-ar", "16000", "-b:a", "64k", tmp],
-            check=True, capture_output=True, timeout=600)
-    except Exception:
+    # C10: bitrate seedhi — 64k par cap paar ho toh 32k/16k mono
+    # speech copy; Groq bada model hi chalega, tiny par girna
+    # sirf tab jab compressed copy bhi cap mein na aaye.
+    for _br in ("64k", "32k", "16k"):
+        fd, tmp = tempfile.mkstemp(suffix=".mp3", prefix="whisper-")
+        os.close(fd)
+        try:
+            subprocess.run(
+                ["ffmpeg", "-y", "-v", "error", "-i", path, "-vn",
+                 "-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11",
+                 "-ac", "1", "-ar", "16000", "-b:a", _br, tmp],
+                check=True, capture_output=True, timeout=600)
+            size = os.path.getsize(tmp)
+        except Exception:
+            size = 0
+        if 0 < size <= MAX_BYTES:
+            return tmp, True
         try:
             os.unlink(tmp)
         except OSError:
             pass
-        return None, False
-    # race-safe getsize
-    try:
-        size = os.path.getsize(tmp)
-    except OSError:
-        return None, False
-    if size == 0 or size > MAX_BYTES:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        return None, False
-    return tmp, True
+    return None, False
 
 
 def _bound_text(text, words):
@@ -326,6 +322,14 @@ def _groq_words(path, env, opener=None):
     _day = [t for t in _WHISPER_DAY_CALLS if _now - t < 86400]
     if len(_day) >= WHISPER_DAY_CAP:
         return None, f"Whisper din cap {WHISPER_DAY_CAP} khatm — local fallback chalega"
+    # B16: Groq key text+whisper ek ginati (provider_quota shared).
+    try:
+        import provider_quota as _pq16
+        if not _pq16.shared_call_allow("groq", WHISPER_DAY_CAP):
+            return None, "Groq kul din cap khatm (text+whisper) — local fallback chalega"
+        _pq16.shared_call_record("groq")
+    except ImportError:
+        pass
     _WHISPER_DAY_CALLS.append(_now)
     key, key_err = _resolve_groq_key(env)
     if key is None:
@@ -398,7 +402,14 @@ def _groq_words(path, env, opener=None):
             d = opener(GROQ_URL, body, headers)
         else:
             req = urllib.request.Request(GROQ_URL, data=body, headers=headers)
-            with urllib.request.urlopen(req, timeout=600) as r:
+            # B31: kul samay seema, 600s latka nahi.
+            try:
+                _wtimeout = max(10.0, min(600.0, float(
+                    _safe_env_value(env, "WHISPER_TIMEOUT_S")
+                    or 180)))
+            except Exception:
+                _wtimeout = 180.0
+            with urllib.request.urlopen(req, timeout=_wtimeout) as r:
                 raw = r.read(_MAX_RESP_BYTES + 1)
                 if len(raw) > _MAX_RESP_BYTES:
                     raise ValueError("response too large")
@@ -495,7 +506,10 @@ def _local_words(path, env):
     if len(text) > _MAX_TEXT_CHARS:
         text = text[:_MAX_TEXT_CHARS]
     return {"words": words, "text": text,
-            "route": "faster-whisper-local", "model": model_name}, None
+            "route": "faster-whisper-local", "model": model_name,
+            # B31: tiny/base fallback item mein saaf nishan.
+            "local_fallback": True,
+            "fallback_model": model_name}, None
 
 
 # --- Transcript cache (17 Dec) -------------------------------------------

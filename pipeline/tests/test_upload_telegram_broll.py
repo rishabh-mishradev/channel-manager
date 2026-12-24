@@ -97,7 +97,7 @@ class ResumableUpload(Base):
 
         r = posting.yt_upload("snap", "T", "d", ["a"], video_path=self.path,
                               opener=self.opener, transport=transport,
-                              chunk_size=256 * 1024, today=self.today, state={'postingFinalOk': True},
+                              chunk_size=256 * 1024, today=self.today, state={'postingFinalOk': True}, item={'approved': True},
                               sleep=lambda s: None)
         self.assertEqual(r["video_id"], "vid123")
         self.assertEqual(r["url"], "https://youtu.be/vid123")
@@ -120,7 +120,7 @@ class ResumableUpload(Base):
 
         r = posting.yt_upload("snap", "T", "d", [], video_path=self.path,
                               opener=self.opener, transport=transport,
-                              chunk_size=256 * 1024, today=self.today, state={'postingFinalOk': True},
+                              chunk_size=256 * 1024, today=self.today, state={'postingFinalOk': True}, item={'approved': True},
                               sleep=lambda s: None)
         self.assertEqual(r["video_id"], "vidResume")
 
@@ -132,11 +132,11 @@ class ResumableUpload(Base):
 
         r = posting.yt_upload("snap", "T", "d", [], video_path=self.path,
                               opener=self.opener, transport=transport,
-                              today=self.today, state={'postingFinalOk': True}, sleep=lambda s: None)
+                              today=self.today, state={'postingFinalOk': True}, item={'approved': True}, sleep=lambda s: None)
         self.assertIn("session khatm", r["error"])
         r = posting.yt_upload("snap", "T", "d", [],
                               video_path="/gayab.mp4", opener=boom,
-                              transport=boom, today=self.today, state={'postingFinalOk': True})
+                              transport=boom, today=self.today, state={'postingFinalOk': True}, item={'approved': True})
         self.assertIn("nahi mili", r["error"])
 
 

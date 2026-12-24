@@ -8,11 +8,18 @@ andar ka purana id `editing` data/history na tootne ke liye barkarar hai).
 RamTech **channel ka content** yahan hai; RamTech/Papa ke **leads ka data**
 yahan nahi hai — unke dashboard alag hain. Dono baatein alag hain, takraav nahi.
 
-## Asal sthiti — 15 Dec 2026 (honest status, complete ka daava NAHI)
+## Asal sthiti — 24 Dec 2026 (honest status, complete ka daava NAHI)
 
-- **Posting band hai.** Do taale lage hain: `POSTING_ENABLED=false` aur
-  `POSTING_NOT_BEFORE=2026-12-17`. 17 Dec ke baad bhi asal post sirf owner ke
+- **Posting band hai.** Do taale lage hain: har workflow mein
+  `POSTING_ENABLED=false` aur app Final OK. Asal post sirf owner ke
   final OK par hoga. Is README ke likhne tak koi post is system se nahi gaya.
+  Schedule-off hai: kisi workflow mein cron nahi.
+- **Gaana proof baaki hai.** Nayi lyric → ACE → vocal/alignment →
+  per-line photo → teaser+long MP4 Approval mein chalna + MP3 bajna
+  owner ki asal jaanch se pass hona baaki hai (live run owner ki
+  haan par). Pronunciation anjaan shabd app mein approve hota hai.
+- **NOT VERIFIED (live):** Supabase schema applied/signup-off,
+  Meta token issued date — `docs/SCHEMA-STATUS.md` dekho.
 - **System complete-working ghoshit NAHI hai.** Code, pipeline aur tests bane
   hain aur kuch asal reel/gaana output bana hai, lekin poora chakkar
   (generation → Approval mein asal MP4/MP3 chalna → posting → analysis)

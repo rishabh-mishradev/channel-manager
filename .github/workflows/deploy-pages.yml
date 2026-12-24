@@ -9,6 +9,9 @@ permissions:
 concurrency:
   group: deploy-channel-manager
   cancel-in-progress: false
+# C37: posting taala har workflow mein ek-roop band.
+env:
+  POSTING_ENABLED: "false"
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -27,16 +30,16 @@ jobs:
             exit 1
           fi
           echo "workflow_dispatch main branch se — OK"
-      # Root file badle aur deploy copy purani reh jaye to purana code
-      # deploy hota tha — parity jaanch fail-closed, sync chhupana nahi.
-      # deploy/ ki har file ka root mirror hai, sab par parity.
+      # C43: deploy copy build par root se banti hai — haath parity
+      # khatm, purani copy deploy hona band.
+      - name: Root se deploy copy banao (build sync)
+        run: python3 tools/sync_deploy.py
       - name: Root aur deploy copy parity jaanch
         run: |
           set -euo pipefail
           for f in app.js boot.js index.html styles.css sw.js _headers icon.svg manifest.webmanifest netlify.toml icons/apple-touch-icon.png icons/favicon-32.png icons/icon-192.png icons/icon-512.png icons/icon-maskable-512.png; do
             test -f "$f" || { echo "::error::Root file gayab: $f"; exit 1; }
-            test -f "deploy/$f" || { echo "::error::Deploy copy gayab: deploy/$f"; exit 1; }
-            cmp -s "$f" "deploy/$f" || { echo "::error::Parity mismatch: $f aur deploy/$f alag hain, deploy copy sudhaaro"; exit 1; }
+            cmp -s "$f" "deploy/$f" || { echo "::error::Parity mismatch: $f"; exit 1; }
           done
           echo "Parity sahi hai"
       # deploy/ allowlist: sirf known files deploy hoti hain,

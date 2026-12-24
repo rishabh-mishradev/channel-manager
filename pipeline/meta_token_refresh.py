@@ -23,6 +23,8 @@ import datetime
 import json
 import math
 import os
+import tempfile
+import threading
 import sys
 import urllib.error
 import urllib.parse
@@ -285,6 +287,9 @@ def refresh_token(env=None, opener=None, now=None):
             "issued_at": effective_now.isoformat()}
 
 
+_WRITE_LOCK = threading.Lock()
+
+
 def write_env_file(result, path):
     """Naya token + issued date env file mein (0600). GitHub Secret isse
     haath se / gh CLI se badlo — token chat/log mein kabhi nahi."""
@@ -312,22 +317,26 @@ def write_env_file(result, path):
     if os.path.islink(path):
         raise ValueError("path must not be a symlink")
 
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-
-    fd = os.open(path, flags, 0o600)
-    try:
-        os.fchmod(fd, 0o600) if hasattr(os, "fchmod") else None
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(f"IG_ACCESS_TOKEN={token}\n")
-            f.write(f"META_TOKEN_ISSUED_AT={issued_at}\n")
-    except Exception:
+    # Run79b: poora sequence (temp likho -> fsync -> os.replace)
+    # ek lock ke andar; aadhi file kabhi dikhe nahi, do writer takrayen nahi.
+    with _WRITE_LOCK:
+        directory = os.path.dirname(os.path.abspath(path))
+        fd, tmp = tempfile.mkstemp(dir=directory, prefix=".meta-token-")
         try:
-            os.close(fd)
-        except OSError:
-            pass
-        raise
+            os.fchmod(fd, 0o600) if hasattr(os, "fchmod") else None
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(f"IG_ACCESS_TOKEN={token}\n")
+                f.write(f"META_TOKEN_ISSUED_AT={issued_at}\n")
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+            tmp = None
+        finally:
+            if tmp is not None:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
     return path
 
 

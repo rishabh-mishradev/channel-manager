@@ -670,8 +670,59 @@ def _rebase_state(base, local, fresh, notes):
                         _seen.add(_k)
                         _union.append(copy.deepcopy(_e))
             result[_ukey] = _union[-6000:]
+    # A23: ledger takkar par fresh-jeet se quota ginati peeche
+    # jaati thi / quarantine-diversity entry kho jati thi.
+    # provider_usage_ledger: ek hi din ho toh usage delta merge +
+    # recorded_ids union; alag din ho toh nayi tarih jeete.
+    # noveltyQuarantine/sceneDiversityLedger: union, koi entry na khoye.
+    if any("provider_usage_ledger" in src
+           for src in (base, local, fresh)):
+        _b = base.get("provider_usage_ledger")
+        _l = local.get("provider_usage_ledger")
+        _f = fresh.get("provider_usage_ledger")
+        _b = _b if isinstance(_b, dict) else {}
+        _l = _l if isinstance(_l, dict) else {}
+        _f = _f if isinstance(_f, dict) else {}
+        _dates = [str(x.get("date") or "") for x in (_b, _l, _f)]
+        _newest = max(_dates) if _dates else ""
+        if _l.get("date") == _newest and _f.get("date") == _newest \
+                and _newest:
+            _merged = copy.deepcopy(_f)
+            _merged["usage"] = _merge_usage(
+                _b.get("usage") if _b.get("date") == _newest else {},
+                _l.get("usage"), _f.get("usage"))
+            _ids = []
+            for _src in (_f, _l):
+                for _i in _src.get("recorded_ids") or []:
+                    if isinstance(_i, str) and _i not in _ids:
+                        _ids.append(_i)
+            _merged["recorded_ids"] = _ids[-2000:]
+            result["provider_usage_ledger"] = _merged
+        else:
+            _win = _l if str(_l.get("date") or "") >= \
+                str(_f.get("date") or "") else _f
+            if _win:
+                result["provider_usage_ledger"] = copy.deepcopy(_win)
+        notes.append("provider_usage_ledger takkar: delta/union merge")
+    for _ukey2 in ("noveltyQuarantine", "sceneDiversityLedger"):
+        if any(_ukey2 in src for src in (base, local, fresh)):
+            _union2, _seen2 = [], set()
+            for _src in (fresh, local, base):
+                _reg2 = _src.get(_ukey2)
+                if not isinstance(_reg2, list):
+                    continue
+                for _e2 in _reg2:
+                    _k2 = json.dumps(_e2, sort_keys=True,
+                                     ensure_ascii=False, default=str)
+                    if _k2 not in _seen2:
+                        _seen2.add(_k2)
+                        _union2.append(copy.deepcopy(_e2))
+            result[_ukey2] = _union2[-1000:]
     for key in set(base) | set(local) | set(fresh):
         if key in _novelty_keys and key in result:
+            continue
+        if key in ("provider_usage_ledger", "noveltyQuarantine",
+                   "sceneDiversityLedger") and key in result:
             continue
         if key in ("mediaFingerprints", "effectCooldownLedger",
                    "photoPostSeenHashes", "usedSeedTopics",
@@ -1975,7 +2026,7 @@ def normalize_generation_jobs(state):
     aur alag queue state mein nahi rehti — dono taraf ek hi jagah."""
     if not isinstance(state, dict):
         return state
-    jobs, seen = [], set()
+    jobs, seen = [], {}
     for container in ("generation_jobs", "generationQueue"):
         items = state.get(container)
         if not isinstance(items, list):
@@ -1985,9 +2036,20 @@ def normalize_generation_jobs(state):
                 continue
             iid = _job_id(item.get("id"))
             if iid and iid in seen:
+                # A27: pehli (purani) copy nayi ko dabaye nahi —
+                # updated/generated samay mein jo nayi, wahi jeete.
+                _prev = jobs[seen[iid]]
+                _prev_ts = _usage_last(
+                    _prev.get("updated_at"), _prev.get("generated_at"),
+                    _prev.get("finished_at")) or ""
+                _new_ts = _usage_last(
+                    item.get("updated_at"), item.get("generated_at"),
+                    item.get("finished_at")) or ""
+                if _new_ts > _prev_ts:
+                    jobs[seen[iid]] = item
                 continue
             if iid:
-                seen.add(iid)
+                seen[iid] = len(jobs)
             # App job mein status aur generation_status dono rakhta hai;
             # purana job sirf status wala ho toh wahi haal ban jaye.
             if not item.get("generation_status") and item.get("status"):
@@ -2148,9 +2210,20 @@ def _free_provider_ready(job, env=None):
             return bool(env.get("HF_TOKEN") or
                         str(env.get("ACE_ANONYMOUS") or "").lower() == "true")
         return False
+    # A45: photo-dependent job ke liye photo key hi chahiye —
+    # sirf text key (Groq/Gemini) photo nahi bana sakti. Agnes
+    # health fail ghoshit ho toh key hona zinda hona nahi hai.
+    _agnes_ok = bool(str(env.get("AGNES_API_KEY") or "").strip()) \
+        and str(env.get("AGNES_HEALTH_OK") or "").strip().lower() \
+        not in ("false", "0", "no")
+    if kind in ("photo_post", "photo-post", "image", "reel", "reels",
+                "shayari", "bakchodi", "comedy", "editing",
+                "ramtech", "template"):
+        return bool(str(env.get("CLOUDFLARE_API_TOKEN")
+                        or "").strip()) or _agnes_ok
     return any(env.get(k) for k in ("GROQ_API_KEY", "GEMINI_API_KEY",
-               "CLOUDFLARE_API_TOKEN", "NVIDIA_API_KEY", "HF_TOKEN",
-               "AGNES_API_KEY"))
+               "CLOUDFLARE_API_TOKEN", "NVIDIA_API_KEY", "HF_TOKEN")) \
+        or _agnes_ok
 
 def resume_waiting(state, job_id, env=None):
     """WAITING job explicit resume — ek hi baar. Dobara resume
@@ -2200,7 +2273,10 @@ def auto_resume_waiting(state, env=None, now=None, min_wait_hours=12):
             if not isinstance(job, dict):
                 continue
             if str(job.get("generation_status") or "").upper() not in (
-                    "WAITING_FOR_FREE_GPU", "WAITING_FOR_FREE_QUOTA"):
+                    "WAITING_FOR_FREE_GPU", "WAITING_FOR_FREE_QUOTA",
+                    # A30: media-review park permanent nahi — seema
+                    # (resume_count<3) ke saath dobara prayas ka raasta.
+                    "WAITING_FOR_MEDIA_REVIEW"):
                 continue
             if _safe_counter(job.get("resume_count")) >= 3:
                 # 4th trial A5: resume seema paar job hamesha
@@ -2220,7 +2296,13 @@ def auto_resume_waiting(state, env=None, now=None, min_wait_hours=12):
                 if since.tzinfo is None:
                     since = since.replace(tzinfo=_dt.timezone.utc)
             except ValueError:
-                continue  # samay anjaan = auto resume nahi
+                # A45 stamp recovery: waiting_since na ho toh job
+                # hamesha atki rehti thi. Ab stamp lagao — resume
+                # agle chakkar mein, turant nahi (samay ka saboot
+                # pehle bane, phir intezaar gina jaye).
+                job["waiting_since"] = now.isoformat(
+                    timespec="seconds")
+                continue
             # Run #51 jad: Cloudflare quota roz 00:00 UTC (5:30 AM
             # IST) reset hota hai. Raat 1 baje WAITING hua job
             # 5:30 wale run mein sirf ~4.5 ghante purana hota tha,
@@ -2238,7 +2320,10 @@ def auto_resume_waiting(state, env=None, now=None, min_wait_hours=12):
             _agnes_backup = (
                 _status == "WAITING_FOR_FREE_QUOTA"
                 and bool(str(_env_map.get("AGNES_API_KEY")
-                             or "").strip()))
+                             or "").strip())
+                # A45: Agnes health fail ho toh turant resume nahi.
+                and str(_env_map.get("AGNES_HEALTH_OK") or "")
+                .strip().lower() not in ("false", "0", "no"))
             if _waited < min_wait_hours * 3600 and not _agnes_backup:
                 _reset = now.replace(hour=0, minute=0, second=0,
                                       microsecond=0)
@@ -2434,6 +2519,7 @@ def find_queued_jobs(state):
     posts = {_job_id(p.get("id")): p for p in state.get("posts") or []
              if isinstance(p, dict) and _job_id(p.get("id"))}
     queued_post_ids, seen_ids, seen_post_ids = set(), set(), set()
+    _blank_pid_keys = set()  # A28: post_id khaali queued job ki pehchan
     for job in state["generation_jobs"]:
         _fill_job_destinations(job)
         if job.get("generation_status") == "running":
@@ -2478,6 +2564,11 @@ def find_queued_jobs(state):
         seen_ids.add(jid)
         if pid:
             seen_post_ids.add(pid)
+        else:
+            _t = str(job.get("title") or "").strip().lower()
+            if _t:
+                _blank_pid_keys.add(
+                    (str(job.get("channel") or "").strip().lower(), _t))
         post = posts.get(pid) if pid else None
         if post is not None:
             queued_post_ids.add(_job_id(post.get("id")))
@@ -2514,6 +2605,12 @@ def find_queued_jobs(state):
             continue  # bina asal id wala post kaam nahi banega (upar)
         if pid in queued_post_ids or pid in seen_ids:
             continue                    # iska job pehle hi uth chuka hai
+        # A28: job ka post_id khaali tha par wahi channel+title ka
+        # post queued hai — dono chalenge toh ek kaam do baar.
+        _pt = str(post.get("title") or "").strip().lower()
+        if _pt and (str(post.get("channel") or "").strip().lower(),
+                    _pt) in _blank_pid_keys:
+            continue
         seen_ids.add(pid)
         out.append({"container": "posts", "item": post})
     return out
@@ -2640,7 +2737,7 @@ def prune_state(state, max_bytes=_STATE_PRUNE_BUDGET_BYTES, now=None):
     hatte. Returns {pruned, before, after, dropped, over_cap}.
     """
     info = {"pruned": False, "before": 0, "after": 0,
-            "dropped": [], "over_cap": False}
+            "dropped": [], "over_cap": False, "trimmed": {}}
     if not isinstance(state, dict):
         return info
     before = _serialized_size(state)
@@ -2650,11 +2747,25 @@ def prune_state(state, max_bytes=_STATE_PRUNE_BUDGET_BYTES, now=None):
         return info
     info["pruned"] = True
 
-    # 1) History blobs: sabse purane pehle.
+    # 1) History blobs: sabse purane pehle. A6: har badhne wali
+    # key cap ke andar, katauti chup-chaap nahi — trimmed ginati
+    # info/summary mein jayegi (novelty yaad kata toh dikhega).
     for _key, _cap in (("mediaFingerprints", 800),
-                       ("photoPostSeenHashes", 500)):
+                       ("photoPostSeenHashes", 500),
+                       ("noveltyEvents", 1000),
+                       ("noveltyReservations", 500),
+                       ("reservations", 500),
+                       ("replies", 1000),
+                       ("nightlyPrompts", 500),
+                       ("trends", 500),
+                       ("aiQueue", 500),
+                       ("assetRegistry", 1000),
+                       ("sceneDiversityLedger", 500),
+                       ("usedSeedTopics", 1000),
+                       ("effectCooldownLedger", 1000)):
         _val = state.get(_key)
         if isinstance(_val, list) and len(_val) > _cap:
+            info["trimmed"][_key] = len(_val) - _cap
             state[_key] = _val[-_cap:]
     # 2) Finished rows: purane pehle, protected kabhi nahi.
     protected = set()
@@ -2682,19 +2793,29 @@ def prune_state(state, max_bytes=_STATE_PRUNE_BUDGET_BYTES, now=None):
             if st in ("queued", "running") or status in (
                     "READY", "APPROVED", "PUBLISHED", "POSTED"):
                 continue
-            if st not in ("done", "blocked", "qa_failed", "rendered", "") \
-                    and not st.startswith("waiting"):
+            # A6: waiting/parked row drop-candidate kabhi nahi —
+            # park kiya job prune mein udna matlab kaam gayab.
+            if st not in ("done", "blocked", "qa_failed", "rendered", ""):
                 continue
             ts = _usage_last(item.get("finished_at"), item.get("generated_at"),
                              item.get("updated_at"), item.get("created_at"))
             _drop_candidates.append((ts or "", coll, idx, str(item.get("id") or "")))
     _drop_candidates.sort(key=lambda x: x[0])
     _dropped_ids = {}
+    # A5 jad: pehle loop size naapta tha par row hatata nahi tha
+    # (removal loop ke baad) — budget paar hote hi SAARE candidate
+    # ud jate the. Ab har drop ka serialized size ghata kar hisaab.
+    _cur_size = _serialized_size(state)
     for _ts, coll, idx, iid in _drop_candidates:
-        if _serialized_size(state) <= int(max_bytes):
+        if _cur_size <= int(max_bytes):
             break
+        _items = state.get(coll)
+        _row_size = _serialized_size(_items[idx]) \
+            if isinstance(_items, list) and idx < len(_items) else 0
         _dropped_ids.setdefault(coll, set()).add(idx)
         info["dropped"].append(iid)
+        if _row_size > 0:
+            _cur_size -= _row_size + 1
     for coll, idxs in _dropped_ids.items():
         items = state.get(coll)
         if isinstance(items, list):
@@ -2806,6 +2927,12 @@ def cleanup_stale_approval(state):
                 continue
             item["status"] = "MAKING"
             item["generation_status"] = "queued"
+            # A22: requeue par retry/resume ginati reset — warna
+            # purani ginati se turant blocked/resume-seema lagti thi.
+            item["retry_count"] = 0
+            item["resume_count"] = 0
+            item["fix_resume_count"] = 0
+            item.pop("fix_resumed_on", None)
             item.pop("approval_pending", None)
             item["preview_only"] = False
             for _f in ("media_url", "video_url", "audio_url",
@@ -2819,6 +2946,66 @@ def cleanup_stale_approval(state):
                 item["script"] = ""
             out.append(str(item.get("id") or ""))
     return out
+
+
+def _package_proof(result, kind, photo_route_ok=True):
+    """Ek kasauti (A1/A2): done package asal reviewable hai kya.
+
+    Posts aur generation_jobs dono copy yahi kasauti — pehle sirf
+    posts-copy par package_ready banta tha, job-only ready item
+    carry/cleanup-protection se bahar tha. Kasauti: remote_verified
+    + sha256 + bytes + https media + approval_pending (bool True ya
+    dict pending) + video kind par probe_ok + song package poora
+    https upload. Wapas (ok, wajah_list, pkg_ok)."""
+    kind = str(kind or "").strip().lower()
+    _ap = result.get("approval_pending")
+    _sha_ok = bool(re.fullmatch(
+        r"sha256-[0-9a-f]{64}", str(result.get("media_sha256") or "")))
+    _bytes_ok = (isinstance(result.get("media_bytes"), int)
+                 and not isinstance(result.get("media_bytes"), bool)
+                 and result["media_bytes"] > 0)
+    _probe_ok = True
+    if kind not in ("photo_post", "photo-post", "thumbnail", "image"):
+        _probe_ok = (isinstance(_ap, dict)
+                     and _ap.get("probe_ok") is True)
+    _approval_ok = _ap is True or (
+        isinstance(_ap, dict) and _ap.get("status") == "pending")
+    _so = result.get("song_outputs")
+    _is_song = kind in ("song", "song_reel", "song_video",
+                        "gaana_video") or (isinstance(_so, dict)
+                                           and bool(_so))
+    _pkg_ok = True
+    if _is_song:
+        _so = _so if isinstance(_so, dict) else {}
+        _pkg_ok = all(
+            isinstance(_so.get(_k), dict)
+            and str(_so[_k].get("media_url") or "").startswith("https://")
+            and _so[_k].get("upload_status") == "uploaded"
+            and _so[_k].get("remote_verified") is True
+            for _k in ("teaser", "long", "mp3"))
+    _media_ok = any(
+        str(result.get(_f) or "").startswith("https://")
+        for _f in ("media_url", "video_url", "audio_url")) or _pkg_ok \
+        and _is_song
+    _wajah = []
+    if result.get("remote_verified") is not True:
+        _wajah.append("remote_verified nahi")
+    if not _sha_ok:
+        _wajah.append("media_sha256 nahi/galat")
+    if not _bytes_ok:
+        _wajah.append("media_bytes nahi")
+    if not _probe_ok:
+        _wajah.append("probe_ok nahi")
+    if not _approval_ok:
+        _wajah.append("approval_pending nahi")
+    if not _media_ok:
+        _wajah.append("https media_url nahi")
+    if not _pkg_ok:
+        _wajah.append("song package teaser/long/mp3 "
+                      "upload+verify adhoora")
+    if kind in ("photo_post", "photo-post") and not photo_route_ok:
+        _wajah.append("photo route proof nahi")
+    return (not _wajah), _wajah, _pkg_ok
 
 
 def apply_job_result(state, job_id, result, now=None):
@@ -3014,6 +3201,16 @@ def apply_job_result(state, job_id, result, now=None):
                 # voice=True stale saboot nahi chalega.
                 item.pop("audio", None)
                 item.pop("voice", None)
+            # B24: captions_ok state mein persist — dusre run load
+            # par bhi fallback-fail reviewable nahi hoga.
+            if "render_fallback" in result:
+                item["render_fallback"] = _safe_json_string(
+                    result.get("render_fallback") or "", 300)
+                item["render_fallback_captions_ok"] = (
+                    result.get("render_fallback_captions_ok")
+                    if isinstance(result.get(
+                        "render_fallback_captions_ok"), bool)
+                    else None)
             if isinstance(result.get("visual_reviews"), list):
                 item["visual_reviews"] = [
                     {k: r[k] for k in (
@@ -3021,7 +3218,8 @@ def apply_job_result(state, job_id, result, now=None):
                         "subject_match", "photorealistic",
                         "face_status", "detail_ok",
                         "natural_appearance", "anatomy_ok",
-                        "text_free", "route", "reason")
+                        "text_free", "route", "reason",
+                        "vision_opinions")
                      if k in r}
                     for r in result["visual_reviews"][:60]
                     if isinstance(r, dict)]
@@ -3052,6 +3250,15 @@ def apply_job_result(state, job_id, result, now=None):
             if isinstance(_va, int) and not isinstance(_va, bool) \
                     and 0 <= _va <= 99:
                 item["vocal_attempts"] = _va
+            # C12: lyrics-sha + kul ginati carry, warna reset/kul
+            # seema agle run mein yaad hi nahi rahegi.
+            _vsha = result.get("vocal_attempts_lyrics_sha")
+            if isinstance(_vsha, str) and len(_vsha) == 64:
+                item["vocal_attempts_lyrics_sha"] = _vsha
+            _vtot = result.get("vocal_attempts_total")
+            if isinstance(_vtot, int) and not isinstance(_vtot, bool) \
+                    and 0 <= _vtot <= 99:
+                item["vocal_attempts_total"] = _vtot
             # 4th trial B2: song_improvement persist hi nahi hota
             # tha, sudhra style agli koshish mein kabhi lagta nahi
             # tha. Aur vocal fail par purana kaggle version saaf —
@@ -3126,6 +3333,9 @@ def apply_job_result(state, job_id, result, now=None):
                 item["media_bytes"] = _mb
             if result.get("remote_verified") is True:
                 item["remote_verified"] = True
+            if result.get("approval_pending") is True:
+                # A3: bool approval gayab ho jata tha — carry 0.
+                item["approval_pending"] = True
             if isinstance(result.get("approval_pending"), dict):
                 _ap = result["approval_pending"]
                 item["approval_pending"] = {
@@ -3137,6 +3347,9 @@ def apply_job_result(state, job_id, result, now=None):
             if status != "done":
                 item.pop("approval_pending", None)
                 item["package_ready"] = False
+                # A3: done->waiting par purana remote_verified
+                # stale sach bankar bacha rehta tha.
+                item["remote_verified"] = False
                 if container == "posts" and item.get("status") in (
                         "READY", "APPROVED"):
                     item["status"] = "MAKING"
@@ -3240,66 +3453,17 @@ def apply_job_result(state, job_id, result, now=None):
                 # par ffprobe bhi. Kuch bhi na mile toh jhootha
                 # READY kabhi nahi (pehle remote_verified missing
                 # bhi pass ho jata tha).
-                _ap = result.get("approval_pending")
-                _sha_ok = bool(re.fullmatch(
-                    r"sha256-[0-9a-f]{64}",
-                    str(result.get("media_sha256") or "")))
-                _bytes_ok = (isinstance(result.get("media_bytes"), int)
-                             and not isinstance(
-                                 result.get("media_bytes"), bool)
-                             and result["media_bytes"] > 0)
-                _probe_ok = True
-                if _kind in ("reel", "song", "template", ""):
-                    _probe_ok = (isinstance(_ap, dict)
-                                 and _ap.get("probe_ok") is True)
-                _so = result.get("song_outputs")
-                _pkg_ok = True
+                _proof_ok, _proof_wajah, _pkg_ok = _package_proof(
+                    result, _kind, _photo_route_ok)
                 if _kind in ("song", "song_reel", "song_video",
                              "gaana_video") or (
-                        isinstance(_so, dict) and _so):
-                    _so = _so if isinstance(_so, dict) else {}
-                    # Package adhoora (MP3/long upload ya remote
-                    # verify nahi) toh READY nahi — Approval mein
-                    # toota player dikhna jhootha saboot hai.
-                    _pkg_ok = all(
-                        isinstance(_so.get(_k), dict)
-                        and _so[_k].get("media_url")
-                        and _so[_k].get("upload_status") == "uploaded"
-                        and _so[_k].get("remote_verified") is True
-                        for _k in ("teaser", "long", "mp3"))
+                        isinstance(result.get("song_outputs"), dict)
+                        and result.get("song_outputs")):
                     item["package_ready"] = _pkg_ok
-                _proof_ok = (result.get("remote_verified") is True
-                             and _sha_ok and _bytes_ok and _probe_ok
-                             and _pkg_ok
-                             and (_kind not in ("photo_post", "photo-post")
-                                  or _photo_route_ok)
-                             and not (isinstance(_ap, dict)
-                                      and _ap.get("status")
-                                      != "pending"))
-                # Run #79 jad: package_ready pehle sirf song branch mein
-                # likha jata tha. Non-song ready reel par kabhi True nahi
-                # hota tha, isliye carry-forward aur cleanup protection use
-                # ready hi nahi maante the. Ab ek canonical jagah: proof
-                # pass = True, warna explicit False (purana True stale na rahe).
                 if status == "done":
                     item["package_ready"] = bool(_proof_ok)
                 if status == "done" and not _proof_ok:
-                    _rw = []
-                    if result.get("remote_verified") is not True:
-                        _rw.append("remote_verified nahi")
-                    if not _sha_ok:
-                        _rw.append("media_sha256 nahi/galat")
-                    if not _bytes_ok:
-                        _rw.append("media_bytes nahi")
-                    if not _probe_ok:
-                        _rw.append("probe_ok nahi")
-                    if not _pkg_ok:
-                        _rw.append("song package teaser/long/mp3 "
-                                   "upload+verify adhoora")
-                    if _kind in ("photo_post", "photo-post") \
-                            and not _photo_route_ok:
-                        _rw.append("photo route proof nahi")
-                    item["ready_blocked_wajah"] = "; ".join(_rw)
+                    item["ready_blocked_wajah"] = "; ".join(_proof_wajah)
                     result["ready_blocked_wajah"] = item[
                         "ready_blocked_wajah"]
                 elif status == "done":
@@ -3401,6 +3565,20 @@ def apply_job_result(state, job_id, result, now=None):
                          if not ln.startswith(NOTE_PREFIX)]
                 lines.append(note_line)
                 item["analysisNote"] = "\n".join(lines)
+            if container == "generation_jobs" and status == "done":
+                # A1: job-copy par bhi wahi kasauti — job-only done
+                # ready item carry + cleanup-protection payega.
+                _jk = str(result.get("kind")
+                          or item.get("generation_kind")
+                          or item.get("kind") or "").lower()
+                _jok, _jwajah, _jpkg = _package_proof(
+                    result, _jk, _photo_route_ok)
+                item["package_ready"] = bool(_jok)
+                item["ready_blocked_wajah"] = (
+                    "" if _jok else "; ".join(_jwajah))
+                if not _jok:
+                    result["ready_blocked_wajah"] = \
+                        item["ready_blocked_wajah"]
             touched += 1
     if status == "done":
         _ready_ids = {p.get("id") for p in st.get("posts") or []

@@ -6,7 +6,7 @@
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Resource-Policy: same-origin
   Strict-Transport-Security: max-age=31536000
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data: blob:; media-src 'self' https: blob:; connect-src 'self' https://*.supabase.co https://*.workers.dev; font-src 'self' data:; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://liwfvgotjqzpjeuttdhg.supabase.co data: blob:; media-src 'self' https://liwfvgotjqzpjeuttdhg.supabase.co blob:; connect-src 'self' https://liwfvgotjqzpjeuttdhg.supabase.co https://channel-manager-chotu.rishabhmishwork.workers.dev; font-src 'self' data:; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'
 /manifest.webmanifest
   Content-Type: application/manifest+json
   Cache-Control: no-cache

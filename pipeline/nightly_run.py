@@ -72,6 +72,13 @@ def _approved_pm():
     except Exception:
         return {("cloudflare-workers-ai", "flux-2-klein-4b")}
 
+def _env_flag(env, key):
+    """Ek flag parser (A54): 1/true/yes/on sab jagah ek matlab.
+    Pehle seed 'on' nahi manta tha, gate manta tha — pakka fail."""
+    return str(_env_get(env, key) or "").strip().lower() in (
+        "1", "true", "yes", "on")
+
+
 def _scrub_secrets(text):
     """Replace known secret patterns with [REDACTED]."""
     if not isinstance(text, str):
@@ -580,6 +587,15 @@ def ensure_song_reel_job(state, env):
         return {"seeded": False, "id": "", "wajah": "invalid state"}
     import song_factory
     week_id = song_factory.weekly_song_id()
+    # Run79b: ACE band/route galat ho toh seed se pehle saaf wajah,
+    # gaana queued hokar run mein chup-chaap na atke.
+    if str(_env_get(env, "ACE_ENABLED") or "").strip().lower() == "false":
+        return {"seeded": False, "id": week_id, "status": "blocked",
+                "wajah": "ACE_ENABLED=false kill-switch laga hai — gaana band"}
+    _route = str(_env_get(env, "ACE_ROUTE") or "kaggle").strip().lower()
+    if _route not in ("kaggle", "auto"):
+        return {"seeded": False, "id": week_id, "status": "blocked",
+                "wajah": f"ACE_ROUTE={_route!r} allowed nahi — sirf kaggle"}
     raw = _env_get(env, "ACE_LYRICS")
     lines = []
     if isinstance(raw, str) and raw.strip():
@@ -1041,8 +1057,7 @@ def ensure_reel_job(state, env, force=False, skip_ids=None):
     # Fourth-run proof bundle needs all three shorts. Seed all three
     # regardless of the old single ENSURE_REEL_CHANNEL selector, while
     # preserving that selector for manual one-channel test dispatch.
-    _proof = str(_env_get(env, "GENERATION_PROOF_BUNDLE") or "").strip().lower() in (
-        "true", "1", "yes")
+    _proof = _env_flag(env, "GENERATION_PROOF_BUNDLE")
     if _proof:
         ids = []
         seeded_any = False
@@ -1280,6 +1295,16 @@ def _provider_quota_gate(state, env):
     except Exception:
         return decisions
     ledger = _usage_ledger(state)
+    # B14: in-run reservation — cap kareeb ho toh saare queued job
+    # ek saath cap paar nahi karenge. Reservation sirf is gate
+    # pass ke andar hai (persist nahi, asal kharch baad mein
+    # ledger mein ginega, double-count nahi).
+    _reserved = {}
+    _base_usage = {}
+    try:
+        _base_usage = dict(ledger.get("usage") or {})
+    except Exception:
+        _base_usage = {}
     for container in ("generation_jobs", "posts"):
         items = state.get(container)
         if not isinstance(items, list):
@@ -1303,7 +1328,11 @@ def _provider_quota_gate(state, env):
                 kind = "song"
             if _pq.canonical_ledger_kind(kind) is None:
                 continue
-            decision = _pq.gate_with_ledger(kind, env, ledger)
+            _eff_usage = dict(_base_usage)
+            for _r, _a in _reserved.items():
+                _eff_usage[_r] = _eff_usage.get(_r, 0) + _a
+            decision = _pq.gate_with_ledger(
+                kind, env, {"usage": _eff_usage, "date": ledger.get("date")})
             wajah = str(decision.get("wajah") or "")
             cap_stop = wajah.startswith("quota_100") \
                 or "ledger corrupt" in wajah
@@ -1338,6 +1367,20 @@ def _provider_quota_gate(state, env):
                     or entry.get("switched_from") \
                     or entry.get("warning"):
                 decisions.append(entry)
+            # Ready job ka anumaanit kharch reserve karo taaki
+            # agla job wahi cap dobara na khaye (reel = line photo).
+            if not (cap_stop or key_stop) and decision.get("route"):
+                _amt = 1
+                if kind == "reel" and str(
+                        item.get("channel") or "").lower() in (
+                        "snap", "editing"):
+                    _ln = item.get("lines") or item.get("lyrics")
+                    _amt = len(_ln) if isinstance(
+                        _ln, list) and _ln else 6
+                _reserved[decision["route"]] = (
+                    _reserved.get(decision["route"], 0) + _amt)
+                entry["reserved_amount"] = _amt
+                item["quota_route"] = decision["route"]
     return decisions
 
 
@@ -1437,12 +1480,17 @@ def _apply_cloudflare_quota_stop(state, env):
     aur report karna hi asal fix hai. Faltu chakkar band."""
     wajah = _cloudflare_quota_wajah(env)
     if not wajah or not isinstance(state, dict):
-        return {"exhausted": False, "waiting": []}
+        # A49: preflight file gayab = quota haal anjaan, chup nahi.
+        return {"exhausted": False, "waiting": [],
+                "preflight_wajah": "model-preflight saboot nahi "
+                                   "mila — CF quota haal anjaan"}
     # 19 Dec Rishabh aadesh + Agnes test 10/10 pass: Cloudflare
     # na chale toh Agnes photo backup chalega -- quota stop ab
     # sirf tab jab Agnes key bhi na ho. Job _run_image/generate
     # mein CF fail hokar Agnes par giregi.
-    if str(_env_get(env, "AGNES_API_KEY") or "").strip():
+    if str(_env_get(env, "AGNES_API_KEY") or "").strip() and \
+            str(_env_get(env, "AGNES_HEALTH_OK") or "").strip() \
+            .lower() not in ("false", "0", "no"):
         return {"exhausted": True, "waiting": [],
                 "backup_route": "agnes",
                 "note": ("Cloudflare quota khatm, par Agnes photo "
@@ -1528,7 +1576,8 @@ def _actual_routes_for_job(job, _pq):
         man_counts = {}
         for entry in manifest:
             if isinstance(entry, dict) and entry.get(
-                    "status") == "ready":
+                    "status") == "ready" and not entry.get(
+                    "cache_hit"):  # B10 cache-hit kharch nahi
                 route = _pq.canonical_actual_route(
                     entry.get("route") or entry.get("provider"))
                 if route:
@@ -1625,7 +1674,13 @@ def _record_provider_usage(state, jobs, env):
         if isinstance(script, str) and script.strip() \
                 and canonical_kind != "script" \
                 and status in ("done", "rendered"):
-            dedupe = f"{job_id}:script"
+            # A48: script dedupe bina run-id tha — retry ki asal
+            # script call kabhi gini nahi jaati thi.
+            _srun = str((env or {}).get("GITHUB_RUN_ID") or "local")
+            _src = job.get("retry_count")
+            _src = _src if isinstance(_src, int) \
+                and not isinstance(_src, bool) else 0
+            dedupe = f"{job_id}:script:{_srun}:r{_src}"
             if dedupe not in seen and f"{job_id}:script" not in seen_old:
                 seen.add(dedupe)
                 script_route = _pq.canonical_actual_route(
@@ -1643,7 +1698,13 @@ def _record_provider_usage(state, jobs, env):
                         ledger["usage"], "script", env)
                     entry["id"] = job_id
                     recorded.append(entry)
-    ledger["recorded_ids"] = sorted(seen)[-500:]
+    # A48: sorted[-500:] arbitrary id gira deta tha, 600 ke baad
+    # double-count. Kram barkarar + cap 2000.
+    _ordered = list(ledger["recorded_ids"])
+    for _rid in seen:
+        if _rid not in _ordered:
+            _ordered.append(_rid)
+    ledger["recorded_ids"] = _ordered[-2000:]
     return {"date": ledger["date"],
             "status": _pq.usage_status(ledger["usage"], env),
             "warnings": _pq.quota_warnings(ledger["usage"], env),
@@ -1730,6 +1791,9 @@ def _item_is_fresh_for_carry(item, now=None,
 
     # Sirf bane hue waqt wale field — updated_at/target/scheduled
     # tareekh purane item ko taaza dikha sakti hai (Mercury audit).
+    # A19: pehla field nahi, SABSE TAAZA tareekh jeetegi — purana
+    # created + taaza generated wala asal ready item stale nahi.
+    _dts = []
     for field in ("created_at", "requested_at",
                   "generated_at", "uploaded_at"):
         raw = item.get(field)
@@ -1746,10 +1810,12 @@ def _item_is_fresh_for_carry(item, now=None,
                 d = datetime.date.fromisoformat(s[:10])
                 dt = datetime.datetime(
                     d.year, d.month, d.day, tzinfo=datetime.timezone.utc)
-            age_days = (now - dt).total_seconds() / 86400.0
-            return (-1.0 <= age_days <= float(max_age_days))
+            _dts.append(dt)
         except Exception:
             continue
+    if _dts:
+        age_days = (now - max(_dts)).total_seconds() / 86400.0
+        return (-1.0 <= age_days <= float(max_age_days))
 
     # ID mein ISO week (e.g. snap-song-2026-W52) ya 8-digit date
     _iid = str(item.get("id") or "")
@@ -1774,7 +1840,8 @@ def _ready_row_from_state(item, note):
     _iid = item.get("id")
     return {
         "id": _iid,
-        "channel": item.get("channel") or "snap",
+        # A9: channel khaali ho toh snap andaza nahi — khaali hi rahega.
+        "channel": item.get("channel") or "",
         "kind": item.get("kind") or ("song" if _item_is_song(item)
                                       else "reel"),
         "generation_kind": item.get("generation_kind")
@@ -1846,7 +1913,7 @@ def _carry_forward_ready_song(jobs, state, now=None):
     return jobs
 
 
-def _carry_forward_ready_items(jobs, state, now=None):
+def _carry_forward_ready_items(jobs, state, now=None, report=None):
     """Har channel ka state-ready AUR taaza item summary mein lao (run #75 jad).
 
     Ek channel ka blocked/queued row doosre channel ke ready item ko
@@ -1860,7 +1927,7 @@ def _carry_forward_ready_items(jobs, state, now=None):
     existing_ids = {str(j.get("id") or "") for j in jobs
                     if isinstance(j, dict)}
     have_ready = {
-        str(j.get("channel") or "").strip().lower()
+        _channel_of(j)  # A21: raw channel nahi, wahi pehchan jo gate ki
         for j in jobs
         if isinstance(j, dict) and _ready_reviewable_item(j)
         and not _item_is_song(j)
@@ -1883,6 +1950,13 @@ def _carry_forward_ready_items(jobs, state, now=None):
                 if _item_is_song(item) or not _ready_reviewable_item(item):
                     continue
                 if not _item_is_fresh_for_carry(item, now=now):
+                    # A20: expire chup-chaap nahi — wajah report mein.
+                    if isinstance(report, list):
+                        report.append({
+                            "id": str(item.get("id") or ""),
+                            "channel": channel,
+                            "wajah": "carry expire: ready item "
+                                     "7 din se purana, summary se hata"})
                     continue
                 if str(item.get("kind") or "").lower() in (
                         "photo_post", "photo-post", "thumbnail", "image"):
@@ -1971,11 +2045,16 @@ def _channel_of(job):
     kind = str(job.get("kind") or job.get("generation_kind")
                or "").strip().lower()
     jid = str(job.get("id") or "").lower()
-    if kind == "ramtech" or "ramtech" in jid:
+    # A18: substring andaza nahi ("snapshot" mein snap ghus jata
+    # tha) — id ke token hi pehchan hain. A9: kind=song akela
+    # snap ka saboot nahi, channel field lazmi hai gaane ke liye.
+    _tokens = set(re.split(r"[^a-z0-9]+", jid)) - {""}
+    if kind == "ramtech" or "ramtech" in _tokens:
         return "ramtech"
-    if kind == "editing" or "editing" in jid or "framewala" in jid:
+    if kind == "editing" or "editing" in _tokens \
+            or "framewala" in _tokens:
         return "editing"
-    if kind in ("shayari", "bakchodi", "comedy", "song") or "snap" in jid:
+    if kind in ("shayari", "bakchodi", "comedy") or "snap" in _tokens:
         return "snap"
     return ch
 
@@ -2005,8 +2084,36 @@ def gate_verdict(summary, event="schedule"):
         return {"exit_code": 1, "verdict": "fail",
                 "wajah": "Supabase sync fail — Approval tak kuch nahi pahuncha",
                 "mp4_required": False, "song_waiting": False}
+    # A7: carry exception gate padhta hi nahi tha — ready item
+    # summary se gayab aur gate phir bhi pass ho sakta tha.
+    _carry_err = summary.get("carry_forward_error") or \
+        summary.get("carry_forward_error_pass2")
+    if _carry_err:
+        return {"exit_code": 1, "verdict": "fail",
+                "wajah": "carry-forward error — ready item summary "
+                         "tak nahi pahuncha: " + str(_carry_err)[:300],
+                "mp4_required": False, "song_waiting": False,
+                "approval_ready": 0, "preview_ready": 0}
     jobs = [j for j in summary.get("generation_jobs") or []
             if isinstance(j, dict)]
+    # A14: gate summary ke daave ko final state se parkhe — state
+    # mein wahi id reviewable na ho toh state jeetega, summary nahi.
+    _state_jobs = summary.get("state_jobs")
+    if isinstance(_state_jobs, list) and _state_jobs:
+        _state_by_id = {str(x.get("id") or ""): x
+                        for x in _state_jobs if isinstance(x, dict)}
+        for _j in jobs:
+            if _ready_reviewable_item(_j):
+                _sj = _state_by_id.get(str(_j.get("id") or ""))
+                if _sj is not None and not _ready_reviewable_item(_sj):
+                    return {"exit_code": 1, "verdict": "fail",
+                            "wajah": "state jeeta: summary ready "
+                                     "bolta hai par final state mein "
+                                     + str(_j.get("id") or "?")
+                                     + " reviewable nahi",
+                            "mp4_required": False,
+                            "song_waiting": False,
+                            "approval_ready": 0, "preview_ready": 0}
     for _j in jobs:
         if not str(_j.get("channel") or "").strip():
             _j["channel"] = _channel_of(_j)
@@ -2047,9 +2154,18 @@ def gate_verdict(summary, event="schedule"):
             and _ap.get("probe_ok") is True
             and _ap.get("remote_verified") is True
             and _ap.get("package_ready") is True)
-    approval_ready = sum(1 for j in jobs if _approval_ready_ok(j))
-    preview_ready = sum(1 for j in jobs if j.get("preview_only")
-                        and j.get("media_url"))
+    # A11: ginati phuli thi — blocked+True gin jata tha, http
+    # preview bhi. Ab wahi sakht kasauti jo carry ki hai.
+    approval_ready = sum(
+        1 for j in jobs
+        if _st(j) in ("done", "rendered")
+        and _approval_ready_ok(j)
+        and (str(j.get("media_url") or "").startswith("https://")
+             or isinstance(j.get("approval_pending"), dict)))
+    preview_ready = sum(1 for j in jobs
+                        if j.get("preview_only") is True
+                        and str(j.get("media_url") or "")
+                        .startswith("https://"))
     if summary.get("proof_bundle_required") is True:
         missing = []
 
@@ -2111,11 +2227,8 @@ def gate_verdict(summary, event="schedule"):
             return True
 
         def _reviewable(job):
-            return (job.get("package_ready") is True
-                    and job.get("remote_verified") is True
-                    and job.get("approval_pending") is True
-                    and str(job.get("media_url") or "").startswith("https://")
-                    and not _fallback_caption_problem(job))
+            # A12: ek shared kasauti — gate/carry/cleanup alag nahi.
+            return _ready_reviewable_item(job)
 
         _carried_used = []
         _fallback_used = []
@@ -2263,6 +2376,18 @@ def gate_verdict(summary, event="schedule"):
                         reel, reel.get("photo_proof"))):
                 missing.append(
                     "Snap short missing verified visual review")
+            if channel == "ramtech":
+                # A13: RamTech photo proof lazmi — bina proof gate
+                # pass ho jata tha.
+                if not _verified_photo_proof(reel):
+                    missing.append(
+                        "ramtech short missing verified "
+                        "real-photo proof")
+                elif not _verified_visual_review_proof(
+                        reel, reel.get("photo_proof")):
+                    missing.append(
+                        "ramtech short missing verified "
+                        "visual review")
             if channel == "editing":
                 # Run #48 jad: editing bina real-photo proof ke
                 # gate pass ho jata tha. Ek asal photo, usi ka
@@ -2380,9 +2505,14 @@ def gate_verdict(summary, event="schedule"):
                 "song_waiting": song_waiting,
                 "approval_ready": 0, "preview_ready": 0}
     if done:
+        _done_ch = {_channel_of(j) for j in done}
+        _gayab = [c for c in ("snap", "editing", "ramtech")
+                  if c not in _done_ch]
         return {"exit_code": 0, "verdict": "pass",
                 "wajah": (f"{len(done)} done, {len(waiting)} waiting, "
-                          f"{len(blocked)} blocked, Approval READY "
+                          + (f"channel gayab: {','.join(_gayab)}; "
+                             if _gayab else "")
+                          + f"{len(blocked)} blocked, Approval READY "
                           f"{approval_ready}, preview-review "
                           f"{preview_ready} — generation aage "
                           "badhi, waiting agle run mein chalega"),
@@ -2399,11 +2529,6 @@ def gate_verdict(summary, event="schedule"):
                           "asal wajah har job ke error mein hai"),
                 "mp4_required": False, "song_waiting": song_waiting,
                 "approval_ready": 0, "preview_ready": preview_ready}
-    if blocked:
-        return {"exit_code": 1, "verdict": "fail",
-                "wajah": f"sirf {len(blocked)} blocked job, kuch aage "
-                         "nahi badha — asal wajah job error mein hai",
-                "mp4_required": False, "song_waiting": False}
     # Koi job hi nahi: dispatch par saboot maanga gaya tha toh fail,
     # schedule par khaali raat laal nahi.
     if event == "workflow_dispatch":
@@ -2568,13 +2693,38 @@ def run(env=None, pack=None, client=None, runners=None,
     try:
         import meta_token_channels as _mtc
         _mts = _mtc.channel_status(env)
+        _mt_channels = {}
+        for ch, row in (_mts.get("channels") or {}).items():
+            if not isinstance(row, dict):
+                continue
+            _dl = row.get("days_left")
+            _mt_channels[str(ch)] = {
+                k: row.get(k) for k in (
+                    "token_present", "due", "expired", "ok", "error",
+                    "action", "age_days", "days_left",
+                    "issued_source")}
+            # C39: 15-din pehle warning summary mein saaf.
+            _mt_channels[str(ch)]["warning_15d"] = bool(
+                row.get("expired") or row.get("due")
+                or (isinstance(_dl, (int, float))
+                    and not isinstance(_dl, bool) and _dl <= 15))
         summary["meta_token_status"] = _scrub_recursive({
             "ok": _mts.get("ok") is True,
-            "channels": {str(ch): {k: row.get(k) for k in (
-                "token_present", "due", "expired", "ok", "error",
-                "action")}
-                for ch, row in (_mts.get("channels") or {}).items()
-                if isinstance(row, dict)}})
+            # Sach ghoshna: secret-write haath se (gh CLI) hota hai,
+            # auto refresh sirf META_TOKEN_REFRESH_ENABLED=true par.
+            "refresh_mode": ("auto-opt-in" if str(
+                env.get("META_TOKEN_REFRESH_ENABLED") or ""
+            ).strip().lower() == "true" else "manual"),
+            "channels": _mt_channels})
+        if summary["meta_token_status"]["refresh_mode"] == "auto-opt-in":
+            _ref = _mtc.refresh_all(env)
+            summary["meta_token_refresh"] = _scrub_recursive({
+                "ok": _ref.get("ok") is True,
+                "refreshed": _ref.get("refreshed"),
+                "due": _ref.get("due"),
+                "expired": _ref.get("expired"),
+                # Sirf secret NAAM, token value kabhi summary mein nahi.
+                "secret_update_names": _mtc.secret_update_plan(_ref)})
     except Exception as e:  # noqa: BLE001
         summary["meta_token_status"] = {"ok": False,
                                        "error": type(e).__name__}
@@ -2825,8 +2975,7 @@ def run(env=None, pack=None, client=None, runners=None,
     _seeded_before = False
     _seeded_ids = set()
     if (_env_get(env, "ENSURE_REEL_JOB") == "true"
-            and str(_env_get(env, "GENERATION_PROOF_BUNDLE")
-                    or "").strip().lower() in ("true", "1", "yes")):
+            and _env_flag(env, "GENERATION_PROOF_BUNDLE")):
         try:
             summary["test_reel_seed"] = ensure_reel_job(
                 state, env, force=True)
@@ -2862,7 +3011,7 @@ def run(env=None, pack=None, client=None, runners=None,
     try:
         jobs = generation_jobs.run_queued_jobs(
             state, out_dir, env=env, runners=runners, uploader=uploader,
-            on_status=lambda st: client.upsert(st))
+            on_status=lambda st: _upsert_with_retry(client, st)[0])  # A24 retry
         if not isinstance(jobs, list):
             jobs = [{"generation_status": "blocked",
                      "note": "run_queued_jobs returned non-list",
@@ -2893,7 +3042,11 @@ def run(env=None, pack=None, client=None, runners=None,
                 or ""})
     try:
         if isinstance(state, dict):
-            jobs = _carry_forward_ready_items(jobs, state)
+            _carry_report = []
+            jobs = _carry_forward_ready_items(
+                jobs, state, report=_carry_report)
+            if _carry_report:
+                summary["carry_expired"] = _carry_report
     except Exception as e:  # noqa: BLE001
         summary["carry_forward_error"] = (_scrub_secrets(
             f"{type(e).__name__}: {e}")[:300])
@@ -2906,8 +3059,7 @@ def run(env=None, pack=None, client=None, runners=None,
         _write(summary_path, summary)
     except Exception:
         pass
-    _proof_env = str(_env_get(env, "GENERATION_PROOF_BUNDLE")
-                     or "").strip().lower() in ("true", "1", "yes")
+    _proof_env = _env_flag(env, "GENERATION_PROOF_BUNDLE")
     _done_channels = {
         str(j.get("channel") or "").lower() for j in jobs
         if isinstance(j, dict)
@@ -2959,13 +3111,12 @@ def run(env=None, pack=None, client=None, runners=None,
             _apply_cloudflare_quota_stop(state, env)
         try:
             _proof_limit = 4 if (
-                str(_env_get(env, "GENERATION_PROOF_BUNDLE")
-                    or "").strip().lower() in ("true", "1", "yes")
+                _env_flag(env, "GENERATION_PROOF_BUNDLE")
             ) else 1
             extra = generation_jobs.run_queued_jobs(
                 state, out_dir, env=env, runners=runners,
                 uploader=uploader, limit=_proof_limit,
-                on_status=lambda st: client.upsert(st))
+                on_status=lambda st: _upsert_with_retry(client, st)[0])  # A24 retry
             if not isinstance(extra, list):
                 extra = []
         except Exception as e:  # noqa: BLE001
@@ -2985,7 +3136,11 @@ def run(env=None, pack=None, client=None, runners=None,
         jobs = _merge_pass2_rows(jobs, extra)
         try:
             if isinstance(state, dict):
-                jobs = _carry_forward_ready_items(jobs, state)
+                _carry_report = []
+            jobs = _carry_forward_ready_items(
+                jobs, state, report=_carry_report)
+            if _carry_report:
+                summary["carry_expired"] = _carry_report
         except Exception as e:  # noqa: BLE001
             summary["carry_forward_error_pass2"] = (_scrub_secrets(
                 f"{type(e).__name__}: {e}")[:300])
@@ -3209,11 +3364,37 @@ def run(env=None, pack=None, client=None, runners=None,
     summary["trend_candidates"] = _scrub_recursive(
         pack.get("trendCandidates")
         if isinstance(pack.get("trendCandidates"), dict) else {})
-    summary["proof_bundle_required"] = (
-        str(_env_get(env, "GENERATION_PROOF_BUNDLE") or "").lower()
-        in ("1", "true", "yes", "on"))
+    summary["proof_bundle_required"] = _env_flag(
+        env, "GENERATION_PROOF_BUNDLE")
+    # A5/A26: state size + prune summary mein, 4MiB chetaavni.
+    try:
+        _state_bytes = len(json.dumps(
+            state, ensure_ascii=False).encode("utf-8")) \
+            if isinstance(state, dict) else 0
+    except Exception:
+        _state_bytes = -1
+    summary["state_bytes"] = _state_bytes
+    summary["state_size_warning"] = bool(
+        _state_bytes > 4 * 1024 * 1024)
+    _prune = getattr(client, "last_prune", None)
+    if isinstance(_prune, dict):
+        summary["state_prune"] = _prune
+    # A14/A15: gate final state + bina-kata (unscrubbed) jobs par;
+    # scrub sirf display/log ke liye hai, wajah gate tak poori.
+    _gate_summary = dict(summary)
+    _gate_summary["generation_jobs"] = jobs
+    if isinstance(state, dict):
+        _gate_summary["state_jobs"] = [
+            {k: it.get(k) for k in (
+                "id", "generation_status", "package_ready",
+                "remote_verified", "approval_pending", "media_url",
+                "render_fallback", "render_fallback_captions_ok")}
+            for _coll in ("posts", "generation_jobs")
+            for it in (state.get(_coll) or [])
+            if isinstance(it, dict)]
     summary["gate"] = gate_verdict(
-        summary, event=str(_env_get(env, "GITHUB_EVENT_NAME") or "schedule"))
+        _gate_summary,
+        event=str(_env_get(env, "GITHUB_EVENT_NAME") or "schedule"))
     _write(pack_path, pack)
     _write(summary_path, summary)
     return summary

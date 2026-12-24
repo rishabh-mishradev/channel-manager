@@ -183,7 +183,7 @@ const tick = () => new Promise(r => setImmediate(r));
     assert(!/require\(|from\s+["']node:|process\./.test(worker),
       "Node API aa gaya — nodejs_compat faisla dobara jaancho");
     /* workers_dev=true ka saboot: CSP workers.dev par nirbhar hai */
-    assert(read("_headers").includes("https://*.workers.dev"));
+    assert(read("_headers").includes("https://channel-manager-chotu.rishabhmishwork.workers.dev"));
     /* Posting taale asal jagah band hain */
     const nightly = read(".github/workflows/nightly.yml");
     assert(nightly.includes('POSTING_ENABLED: "false"'));

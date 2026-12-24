@@ -895,6 +895,15 @@ function migrate(d){
     media_bytes:_cleanNum(j.media_bytes),
     photo_proof:Array.isArray(j.photo_proof)?j.photo_proof.filter(e=>e&&typeof e==="object"&&!Array.isArray(e)).slice(0,64):[],
     visual_reviews:Array.isArray(j.visual_reviews)?j.visual_reviews.filter(e=>e&&typeof e==="object"&&!Array.isArray(e)).slice(0,64):[],
+    /* C2/C12: pronunciation + vocal attempt haal migrate mein
+       na ude — warna app save karte hi approval/attempt gayab. */
+    unknown_words:Array.isArray(j.unknown_words)?j.unknown_words.filter(w=>typeof w==="string"&&/^[A-Za-z]{1,60}$/.test(w)).slice(0,40):[],
+    pronunciation_suggestions:(j.pronunciation_suggestions&&typeof j.pronunciation_suggestions==="object"&&!Array.isArray(j.pronunciation_suggestions))?j.pronunciation_suggestions:{},
+    pronunciation_approved:(j.pronunciation_approved&&typeof j.pronunciation_approved==="object"&&!Array.isArray(j.pronunciation_approved))?j.pronunciation_approved:{},
+    vocal_attempts:_cleanCounter(j.vocal_attempts),
+    vocal_attempts_total:_cleanCounter(j.vocal_attempts_total),
+    vocal_attempts_lyrics_sha:_cleanShaField(j.vocal_attempts_lyrics_sha),
+    song_improvement:(j.song_improvement&&typeof j.song_improvement==="object"&&!Array.isArray(j.song_improvement))?j.song_improvement:null,
     resume_count:_cleanCounter(j.resume_count),
     fix_resume_count:_cleanCounter(j.fix_resume_count),
     fix_resumed_on:_cleanFpStr(j.fix_resumed_on),
@@ -932,6 +941,13 @@ function migrate(d){
  aiQueue:_cleanAIQueue(d.aiQueue).slice(0,50),
  aiAnswersStatus:_cleanFpStr(d.aiAnswersStatus),
  postingFinalOk:d.postingFinalOk===true,
+ /* C2: owner-approved pronunciation map migrate/sync mein bache. */
+ pronunciation_approved:(()=>{ const out={};
+  const src=(d.pronunciation_approved&&typeof d.pronunciation_approved==="object"&&!Array.isArray(d.pronunciation_approved))?d.pronunciation_approved:{};
+  for(const [k,v] of Object.entries(src).slice(0,500)){
+   if(/^[A-Za-z]{1,60}$/.test(k)&&typeof v==="string"&&/[\u0900-\u097F]/.test(v)&&!/[A-Za-z]/.test(v)&&v.length<=60)
+    out[k.toLowerCase()]=v.trim(); }
+  return out; })(),
  updatedAt:_cleanUpdatedAt(d.updatedAt) };
 }
 let db;
@@ -1110,6 +1126,40 @@ function resumeWaitingJob(jobId){
  toast("Resume ho gaya — backend agle run mein uthayega");
  return job; }
 window.resumeWaitingJob=resumeWaitingJob;
+/* C2: pronunciation approval UI — anjaan shabd + sujhav dikhao,
+   Rishabh Devanagari pakka karke approve kare, map state mein
+   save+sync, waiting gaana dobara queue. Bina owner-haan guess nahi. */
+function pronunciationCard(){
+ const approved=(db.pronunciation_approved&&typeof db.pronunciation_approved==="object")?db.pronunciation_approved:{};
+ const seen=new Map();
+ for(const j of [...(db.generation_jobs||[]),...(db.posts||[])]){
+  for(const w of (Array.isArray(j.unknown_words)?j.unknown_words:[])){
+   if(typeof w!=="string"||approved[w.toLowerCase()]) continue;
+   const sug=(j.pronunciation_suggestions||{})[w]||"";
+   if(!seen.has(w)) seen.set(w,sug); } }
+ if(!seen.size) return "";
+ const rows=[...seen.entries()].slice(0,40).map(([w,sug])=>
+  `<div class="meta"><b>${esc(w)}</b> — Devanagari: <input id="pron-${esc(w)}" value="${esc(sug)}" size="14" aria-label="${esc(w)} ka Devanagari"> <button class="btn small" type="button" data-action="approvePronunciation" data-id="${esc(w)}">Approve karo</button></div>`).join("");
+ return `<div class="card"><h3>Gaane ke shabd — pronunciation approve karo</h3>
+ <p class="meta">Ye shabd map mein nahi hain, isliye gaana ruka hai. Sujhav jaanch kar sahi Devanagari approve karo — agla run wahi map use karega.</p>${rows}</div>`; }
+function approvePronunciation(word){
+ const w=String(word||"").toLowerCase();
+ if(!/^[a-z]{1,60}$/.test(w)){ toast("Shabd galat hai"); return null; }
+ const input=document.getElementById("pron-"+w);
+ const deva=input?String(input.value||"").trim():"";
+ if(!/[\u0900-\u097F]/.test(deva)||/[A-Za-z]/.test(deva)||deva.length>60){
+  toast("Devanagari mein sahi roop bharo"); return null; }
+ if(!db.pronunciation_approved||typeof db.pronunciation_approved!=="object") db.pronunciation_approved={};
+ db.pronunciation_approved[w]=deva;
+ for(const j of [...(db.generation_jobs||[]),...(db.posts||[])]){
+  if(Array.isArray(j.unknown_words)&&j.unknown_words.includes(w)){
+   j.pronunciation_approved=Object.assign({},j.pronunciation_approved||{}, {[w]:deva});
+   if(j.song_wait_status==="WAITING_FOR_LYRICS"||j.generation_status==="WAITING_FOR_LYRICS"){
+    j.generation_status="queued"; j.status="queued"; j.song_wait_status=""; } } }
+ save(); renderAll(); _syncAfterOwnerAction();
+ toast(w+" = "+deva+" approve ho gaya — agla run wahi map use karega");
+ return deva; }
+window.approvePronunciation=approvePronunciation;
 function queueGeneration(postId,kind,opts){ opts=opts||{};
  kind=["reel","song","song_reel","thumbnail","image","photo_post"].includes(kind)?kind:"reel";
  const post=(db.posts||[]).find(p=>p.id===postId); if(!post) return null;
@@ -1244,7 +1294,7 @@ function noveltyDashboardCard(state=db){
  return `<div class="card"><h3>Novelty — repeat jaanch</h3>${rows}${uAny?`<div class="meta"><span class="tag red">Unknown channel data: coverage ${u.last60_coverage}, exact ${u.exact_blocked}, near ${u.near_held}</span></div>`:""}</div>`;
 }
 function renderPipeline(){
- document.getElementById("pipelineBoard").innerHTML = backendStatusCard() + noveltyDashboardCard() + `<div class="slider-head"><div><h2>Stage slider</h2><p class="hint">Idea se Sudhaar tak — side mein swipe/scroll karo, har stage apna column hai.</p></div></div><div class="kanban" id="kanbanBoard">` + STAGES.map(st=>{
+ document.getElementById("pipelineBoard").innerHTML = backendStatusCard() + pronunciationCard() + noveltyDashboardCard() + `<div class="slider-head"><div><h2>Stage slider</h2><p class="hint">Idea se Sudhaar tak — side mein swipe/scroll karo, har stage apna column hai.</p></div></div><div class="kanban" id="kanbanBoard">` + STAGES.map(st=>{
  const items = db.posts.filter(p=>p.status===st);
  return `<div class="stage-col"><h3>${STAGE_HI[st]} <span class="count">${items.length}</span></h3>` +
  (items.length ? items.map(p=>`
@@ -1599,7 +1649,7 @@ function approvalFingerprint(p){ const media=mediaShaHex(p); if(!media)return ""
     job se aaya video/audio/thumb/generic bhi shaamil. Formula badla hai:
     purane approval_fingerprint stale dikhenge, ye jaan-boojh kar hai. */
  const resolved=postMedia(p);
- const fields=[p.title,p.script,p.caption,p.description,_fpUrl(p.media_url),_fpUrl(p.video_url),_fpUrl(p.audio_url),p.channel,p.platform,p.scheduleDate,p.scheduleTime,p.asset_id,p.metadata_sha256,p.rights,p.source,p.musicSource,_fpUrl(p.thumbnail_url),p.thumbnail_sha256,p.audio_sha256,p.format,p.generation_kind,p.kind,p.youtube_privacy,p.privacy,p.visibility,p.thumbnail_path,_fpUrl(resolved.video),_fpUrl(resolved.audio),_fpUrl(resolved.thumb),_fpUrl(resolved.generic)];
+ const fields=[p.title,p.script,p.caption,p.description,_fpUrl(p.media_url),_fpUrl(p.video_url),_fpUrl(p.audio_url),p.channel,p.platform,p.scheduleDate,p.scheduleTime,p.asset_id,p.metadata_sha256,p.rights,p.source,p.musicSource,_fpUrl(p.thumbnail_url),p.thumbnail_sha256,p.audio_sha256,p.format,p.generation_kind,p.reel_kind,p.kind,p.youtube_privacy,p.privacy,p.visibility,p.thumbnail_path,_fpUrl(resolved.video),_fpUrl(resolved.audio),_fpUrl(resolved.thumb),_fpUrl(resolved.generic)];
  const strs=fields.map(approvalFieldStr);
  if(strs.some(s=>s===null))return "";
  /* Cycle85: lone surrogate par encodeURIComponent URIError deta tha — crash nahi, fail-closed "" (python twins) */
@@ -2911,6 +2961,7 @@ const ACTION_HANDLERS = Object.assign(Object.create(null), {
   togglePause: (el) => { const k=el.getAttribute('data-id'); if(['snap','ramtech','editing'].includes(k)) window.togglePause(k); },
   resumeWaitingJob: (el) => { const id=el.getAttribute('data-id'); if(id) resumeWaitingJob(id); },
   togglePostingFinalOk: () => togglePostingFinalOk(),
+  approvePronunciation: (el) => { const id=el.getAttribute('data-id'); if(id) approvePronunciation(id); },
   sync: () => { const b=document.getElementById('syncBtn'); if(b) b.click(); },
   stepPost: (el) => { const id=el.getAttribute('data-id'); const d=Number(el.getAttribute('data-arg')); if(id&&(d===-1||d===1)) window.stepPost(id,d); },
   generateForPost: (el) => { const id=el.getAttribute('data-id'); const kind=el.getAttribute('data-arg'); if(id&&['reel','song_reel','thumbnail','photo_post'].includes(kind)) window.generateForPost(id,kind); },

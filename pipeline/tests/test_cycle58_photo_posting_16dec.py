@@ -27,7 +27,8 @@ chk("dispatcher photo dry_run caption=title fallback", r.get("dry_run") is True 
 chk("dispatcher opener zero", calls==[], calls)
 # malformed / not routed / unknown
 chk("malformed None", "error" in P.post_approved_item(None))
-chk("reel not_routed", "not_routed" in P.post_approved_item({"kind":"reel"}).get("error",""))
+# C32: reel ab dispatcher se routed hai; bina approval/channel blocked
+chk("reel routed approval jaanch", "not_approved" in P.post_approved_item({"kind":"reel"}).get("error",""))
 chk("unknown kind", "unknown_kind" in P.post_approved_item({"kind":"xyz"}).get("error",""))
 chk("http media_url roka", "error" in P.post_approved_item({"kind":"photo_post","channel":"snap","media_url":"http://x/a.jpg"}))
 chk("bad url type", "error" in P.ig_post_photo("snap","","cap",opener=fake))
@@ -37,7 +38,8 @@ P.posting_gate=lambda today=None,state=None,env=None:(True,"ok")
 P._ig_validate_url=lambda u:{"ok":True,"problems":[]}
 os.environ["IG_TOKEN_RAMTECH"]="fake-token-test"
 try:
-    r=P.ig_post_photo("ramtech","https://example.com/a.jpg","cap",opener=fake,sleep=lambda s:None,poll_interval=1)
+    # C31: gate khula + APPROVED item tabhi asal publish
+    r=P.ig_post_photo("ramtech","https://example.com/a.jpg","cap",opener=fake,sleep=lambda s:None,poll_interval=1,item={"approved":True})
     chk("gate open fake publish", r.get("dry_run") is False and r.get("media_id")=="media1", r)
     chk("token output mein nahi", "fake-token-test" not in str(r), r)
 finally:

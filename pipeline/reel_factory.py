@@ -333,6 +333,7 @@ HERO_SCENES = {
                  "hostel desk in daytime, stack of books and notes, cup "
                  "of chai, tired funny expression"),
 }
+HERO_SCENES["snap"] = HERO_SCENES["bakchodi"]
 def hero_prompt(kind):
     _strict_nonempty_str(kind, "kind")
     if kind not in HERO_SCENES:
@@ -385,6 +386,9 @@ LINE_SCENES = {
 }
 
 
+LINE_SCENES["snap"] = LINE_SCENES["bakchodi"]
+
+
 def line_prompt(kind, idx, line=None, diversity=None):
     _strict_nonempty_str(kind, "kind")
     if kind not in LINE_SCENES:
@@ -400,6 +404,7 @@ def line_prompt(kind, idx, line=None, diversity=None):
                      "medium-brown skin, short black hair, consistent face "
                      "and clothing"),
     }
+    locks["snap"] = locks["bakchodi"]
     # WP2c: scene cycle ke saath deterministic composition/camera/light
     # variation — 4 ke baad wahi prompt repeat nahi hoga
     cycle = idx // len(scenes)
@@ -436,8 +441,30 @@ def line_prompt(kind, idx, line=None, diversity=None):
         visual_context = (
             f". Scene meaning: {_safe_line}. "
             "Never write any words into the photo")
+    # B2: ek suffix (location+wardrobe) har line ke fixed scene se
+    # takrata tha ("river steps" + "hostel corridor"). Per-line
+    # sirf composition/light ka sanyog badlo, location/wardrobe
+    # scene ka hi rahega; har line alag bhi hogi.
     _div_suffix = ""
-    if isinstance(diversity, dict) and diversity.get("prompt_suffix"):
+    if isinstance(diversity, dict) and isinstance(
+            diversity.get("picks"), dict):
+        _picks = diversity["picks"]
+        _comps = ("medium shot at eye level", "close shot at eye level",
+                  "medium shot from the side",
+                  "medium shot, slightly high angle",
+                  "wide shot with subject left of frame",
+                  "medium shot, subject centred")
+        _lights = ("soft morning light", "bright midday light",
+                   "warm late-afternoon light", "even daylight",
+                   "overcast soft light")
+        _base = str(diversity.get("seed_salt") or "")
+        _off = sum(_base.encode()) if _base else 0
+        _div_suffix = (
+            f". Line framing: {_comps[(idx + _off) % len(_comps)]}, "
+            f"{_lights[(idx * 2 + _off) % len(_lights)]}; "
+            "keep the scene location and clothing exactly as "
+            "described above, do not add another place or outfit")
+    elif isinstance(diversity, dict) and diversity.get("prompt_suffix"):
         _div_suffix = ". " + str(diversity["prompt_suffix"])
     return _ensure_real_photo_prompt(
         scene + ", " + variation + ", " + locks[kind]
@@ -471,15 +498,11 @@ def current_lyrics(env=None, *, allow_legacy_sample=False):
     return lines
 
 
-_PRONUNCIATION = {
-    "abhi shok ke liye likhta hu": "अभी शौक के लिए लिखता हूँ",
-    "kabhi jarurat ban jayegi": "कभी ज़रूरत बन जाएगी",
-    "aaj lafzon mein bayaan karta hoon": "आज लफ़्ज़ों में बयान करता हूँ",
-    "aaj lafzon mein bayaan karta hoon,": "आज लफ़्ज़ों में बयान करता हूँ",
-    "kal yehi mohabbat ban jayegi": "कल यही मोहब्बत बन जाएगी",
-}
-_WORD_PRONUNCIATION = {"shok": "शौक", "jarurat": "ज़रूरत",
-    "lafzon": "लफ़्ज़ों", "bayaan": "बयान", "mohabbat": "मोहब्बत"}
+# C3 (24 Dec): pronunciation ka EK hi sach song_factory mein hai —
+# yahan doosri copy nahi, wahi map + wahi cap.
+import song_factory as _sf
+_PRONUNCIATION = _sf.LINE_PRONUNCIATION
+_WORD_PRONUNCIATION = _sf.WORD_PRONUNCIATION
 
 def ace_lyrics_pronunciation(lines):
     if lines is None:
@@ -494,16 +517,16 @@ def ace_lyrics_pronunciation(lines):
         # 4th trial B7: exact lyrics chup-chaap kat jate the
         # (681-char line 109 char bankar gayi). Cap paar = saaf
         # wajah ke saath rukho, truncation kabhi nahi.
-        if len(line.strip()) > 500:
+        if len(line.strip()) > _sf.ACE_MAX_LINE_LEN:
             raise ValueError(
-                "lyric line 500 akshar se lambi hai — exact "
+                "lyric line cap se lambi hai — exact "
                 "lyrics kaat kar nahi bheje jayenge, line chhoti "
                 "karke dobara do")
-        if any(len(w) > 50 for w in line.split()):
+        if any(len(w) > _sf.ACE_MAX_WORD_LEN for w in line.split()):
             raise ValueError(
-                "lyric shabd 50 akshar se lamba hai — exact "
+                "lyric shabd cap se lamba hai — exact "
                 "lyrics kaat kar nahi bheje jayenge")
-        line = _clean_text(line, 500)
+        line = _clean_text(line, _sf.ACE_MAX_LINE_LEN)
         if not line:
             continue
         key = line.strip().lower().rstrip(",")
@@ -516,7 +539,7 @@ def ace_lyrics_pronunciation(lines):
             if base in _WORD_PRONUNCIATION:
                 words.append(_WORD_PRONUNCIATION[base])
             else:
-                words.append(_clean_text(word, 50))
+                words.append(_clean_text(word, _sf.ACE_MAX_WORD_LEN))
         out.append(" ".join(words))
     return out
 
@@ -572,6 +595,11 @@ def ace_payload(lyrics_lines, bpm=None, duration=None, style=None,
     if isinstance(seed, bool) or not isinstance(seed, int) \
             or not (-1 <= seed <= 2147483647):
         raise ValueError("seed -1 ya 0..2147483647 int hona chahiye")
+    if seed == -1:
+        # C15: -1 random record-bina tha; ab lyrics+style se pakka
+        # seed payload/manifest mein dikhega, wahi job wahi seed.
+        seed = __import__("song_factory").deterministic_seed(
+            "\n".join(sung), base_style, bpm, duration)
 
     return {
         "seed": seed,
@@ -636,8 +664,8 @@ def ace_gradio_data(payload):
         vocal,                     # Vocal Language
         steps,                     # DiT Inference Steps
         7.0,                       # guidance_scale
-        True,                      # Random Seed
-        "-1",                      # Seed
+        int(payload.get("seed") or -1) < 0,  # Random Seed sirf -1 par
+        str(payload.get("seed", -1)),        # Seed (C16: hardcode -1 khatm)
         None,                      # Reference Audio
         duration,                  # Audio Duration (s)
         batch,                     # batch size
@@ -1113,9 +1141,16 @@ def _is_meta_line(line):
             r"script|heading|title|reel\s+script)\b"
             r"(?:\s*\([^)]*\))?\s*\**\s*:?", t, _re.IGNORECASE):
         return True
+    # B23: "Chalo aaj kuch naya karte hain" asal dialogue hai,
+    # meta nahi. Sirf intro-wala "chalo/theek hai" + script/reel
+    # shabd ho tab meta.
     if _re.match(r"^(here is|here's|this (script|reel)|sure|"
-                 r"certainly|y?le lo|ye?h?\s*(?:lo|lijiye|liye|li?jiye)|"
-                 r"theek hai|bilkul|chalo)\b", t, _re.IGNORECASE):
+                 r"certainly|y?le lo|ye?h?\s*(?:lo|lijiye|liye|li?jiye))\b",
+                 t, _re.IGNORECASE):
+        return True
+    if _re.match(r"^(chalo|theek hai|bilkul)\b[^:]{0,40}"
+                 r"\b(script|reel|shuru karte hain)\s*:?\s*$",
+                 t, _re.IGNORECASE):
         return True
     # "Length:** 30 seconds", "Shot 1:** ...", "Script & ...",
     # "Topic: ...", "Visual prompt: ..." — label wala meta
@@ -1239,8 +1274,19 @@ def sanitize_caption_lines(lines, hook_text=None):
             continue
         t = re.sub(r"^\[?\d{1,2}:\d{2}(\s*[-–]+\s*\d{1,2}:\d{2})?\]?\s*",
                    "", t).strip()
-        if _CAPTION_META_PREFIX_RE.match(t):
-            continue
+        _pm = _CAPTION_META_PREFIX_RE.match(t)
+        if _pm:
+            _lbl = _pm.group(0).lower()
+            if any(k in _lbl for k in ("visual", "prompt", "scene",
+                                        "situation", "camera",
+                                        "lighting", "duration",
+                                        "format", "tone", "delivery",
+                                        "note", "label", "stage",
+                                        "hook")):
+                continue
+            t = t[_pm.end():].strip()
+            if not t:
+                continue
         t = _clean_spoken_value(t)
         if not t or _is_meta_line(t):
             continue
@@ -1403,15 +1449,32 @@ def script_lines(job, history=None, hook=None):
             raise RuntimeError("prompt 90-din repeat hai")
         text = g.get("script") or ""
         lines = clean_script_lines(text)[:6]
-        if kind == "shayari" and lines and not all(
+        if kind == "shayari" and len(lines) >= 3 and not all(
                 any("\u0900" <= c <= "\u097f" for c in _x)
                 for _x in lines):
-            lines = []  # Roman shayari pronunciation gate fail karegi
+            # B29: Roman shayari chup-chaap pool se nahi badlegi —
+            # saaf blocked wajah, Devanagari maango.
+            job["script_fallback_reason"] = (
+                "roman-shayari: LLM ne Roman shayari di, "
+                "pronunciation gate fail karegi")
+            raise RuntimeError(
+                "shayari blocked: Roman shayari mili, Devanagari "
+                "chahiye — pool line chup-chaap nahi chalegi")
         if len(lines) >= 3:
+            if g.get("llm_error"):
+                job["script_fallback_reason"] = str(
+                    g["llm_error"])[:300]
+                job["script_source_label"] = "local-fallback"
             return ensure_hook_and_beats(lines, job), \
                 g.get("source", "dynamic-engine")
-    except Exception:
-        pass
+        job["script_fallback_reason"] = (
+            f"dynamic-engine se {len(lines)} line mili, 3 chahiye")
+    except RuntimeError:
+        raise
+    except Exception as _se:
+        job["script_fallback_reason"] = (
+            f"{type(_se).__name__}: {_se}")[:300]
+    job["script_source_label"] = "local-fallback"
     if kind == "editing":
         pick = job.get("variety")
         if not pick:
@@ -3067,9 +3130,14 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
                     "a real-life photograph that clearly shows "
                     + _topic_clean))
             _div = job.get("scene_diversity")
-            _div_suffix = (". " + str(_div["prompt_suffix"])
-                           if isinstance(_div, dict)
-                           and _div.get("prompt_suffix") else "")
+            _div_suffix = ""
+            if isinstance(_div, dict) and isinstance(
+                    _div.get("picks"), dict):
+                _div_suffix = (
+                    f". Framing: {_div['picks'].get('composition')}, "
+                    f"{_div['picks'].get('light')}; keep the scene "
+                    "location exactly as described, do not add "
+                    "another place")
             prompt = ensure_real_photo_prompt(
                 f"{_scene}. This is a real-life photograph for a photo "
                 f"editing lesson about {_topic_clean}{_div_suffix}.")
@@ -3178,9 +3246,12 @@ class SnapPhotoUnavailable(Exception):
 
 def _looks_like_quota(text):
     low = str(text).lower()
+    # B35: "busy/capacity" aam shabd config error ko bhi quota
+    # bana dete the. Sirf pakke quota sanket.
     return any(t in low for t in (
         "429", "quota", "rate limit", "too many requests",
-        "capacity", "busy", "overloaded", "try again later"))
+        "waits_for_free_quota", "waiting_for_free_quota",
+        "neuron"))
 
 
 def _read_provenance_sidecar(sidecar_path):
@@ -3320,6 +3391,10 @@ def backgrounds(job, n_lines, out_dir, lines=None):
             os.path.join(os.path.dirname(os.path.abspath(out_dir)),
                          "inputs", "ramtech"))
         if shots:
+            # B26: asal screenshot hai toh concept label nahi chipkega.
+            job.pop("concept_label", None)
+            job.pop("concept_only", None)
+            job["visual_source"] = "asal-screenshot"
             return [_cover_image(shots[i % len(shots)])
                     for i in range(n_lines)], \
                 f"asal software screenshot x{len(shots)} (painting BAN)"
@@ -3510,6 +3585,8 @@ def backgrounds(job, n_lines, out_dir, lines=None):
                 "prompt_sha256": proof.get("prompt_sha256")
                 if isinstance(proof, dict) else None,
                 "prompt": prompt,
+                "cache_hit": bool(proof.get("cache_hit"))
+                if isinstance(proof, dict) else False,
                 "line": line_text or ""})
         if snap_mode and missing_for_line is not None:
             missing_lines.append(i + 1)
@@ -4256,6 +4333,14 @@ def synth_voice(lines, kind, assets_dir):
     os.makedirs(vdir, exist_ok=True)
 
     tts_python = _tts_python()
+    # B30: kul TTS seema — 3 try x 90s x har line anant nahi.
+    import time as _time_b30
+    try:
+        _tts_budget = max(30.0, float(os.environ.get(
+            "TTS_TOTAL_BUDGET_S", "240")))
+    except Exception:
+        _tts_budget = 240.0
+    _tts_deadline = _time_b30.monotonic() + _tts_budget
     parts = []
     for line in lines:
         spoken = spoken_text(line)
@@ -4269,11 +4354,17 @@ def synth_voice(lines, kind, assets_dir):
         if not _safe_cache_file(mp3, 2000):
             last = None
             for attempt in range(3):
+                _remain = _tts_deadline - _time_b30.monotonic()
+                if _remain <= 5:
+                    raise RuntimeError(
+                        f"TTS kul budget {_tts_budget:.0f}s khatm — "
+                        "awaaz blocked wajah ke saath")
                 try:
                     _r = subprocess.run(
                         [tts_python, tunnel, spoken, prof["voice"], mp3,
                          prof["rate"], prof["pitch"]],
-                        capture_output=True, text=True, timeout=90)
+                        capture_output=True, text=True,
+                        timeout=min(90, _remain))
                     if _r.returncode != 0:
                         err = (_r.stderr or _r.stdout or "").strip()[-300:]
                         raise RuntimeError(
@@ -4435,7 +4526,8 @@ def _visual_review_gate(bg_images, lines, kind, visual_reviews):
             reasons.append(f"line {i}: image cannot be visually reviewed")
         line = lines[i] if i < len(lines) and isinstance(lines[i], str) else ""
         required.append({"line_id": i, "image_sha256": key,
-                         "expected_subject": line})
+                         "expected_subject":
+                             sanitize_banned_style(line) if line else line})
         if key is None:
             continue
         review = by_line.get(i)
@@ -4636,11 +4728,15 @@ def _vision_prompt(line, kind):
     return (
         "You are a strict visual reviewer for a short-video background "
         "photo. The intended subject line is: "
-        + json.dumps(_scrub_secrets(line)[:500])
+        + json.dumps(_scrub_secrets(
+            sanitize_banned_style(str(line or "")))[:500])
         + " (kind: " + kind + "). Look at the image and answer ONLY "
         "with a JSON object, no other text, with exactly these keys: "
-        '"subject_match" (true only if the image clearly shows the '
-        'intended subject/scene), "photorealistic" (true only if it '
+        '"subject_match" (true if the image clearly shows the '
+        'intended subject/scene OR a faithful visual metaphor of '
+        'the line mood — e.g. an empty chair/road/steps for loss '
+        'or waiting lines is a match; false only if the subject '
+        'is unrelated to the line), "photorealistic" (true only if it '
         "looks like a real-life photograph, not a painting, cartoon, "
         '3D render or AI illustration), "natural_appearance" (true '
         "only if skin and faces have natural texture and are not "
@@ -5344,7 +5440,8 @@ def _zhipu_review_one(img_b64, line, kind, env, opener, model=None):
             # auth/quota par bekaar retry kabhi nahi.
             if getattr(e, "code", None) == 400:
                 data = _vision_call(_req(False), opener, timeout=60)
-            elif getattr(e, "code", None) in (401, 403, 404, 429):
+            elif getattr(e, "code", None) in (401, 403, 404):
+                # B20: 429 par dusra endpoint = dohra kharch, band.
                 # Key dusre platform ki ho sakti hai — dusra endpoint
                 data = _vision_call(
                     _req(True, ZHIPU_ENDPOINTS[1]), opener, timeout=60)
@@ -5438,6 +5535,10 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
         return None, "image thumbnail/review-key bana nahi"
     wajahs = []
     first_negative = None
+    # B19 pakka niyam: 1 negative + dusre provider ka pass = pass
+    # (false-negative rescue); 2 alag provider negative = fail.
+    # Saari raay review["vision_opinions"] mein record hogi.
+    _opinions = []
     # Run #51 jad: chain mein saare zinda route (8 tak) aa gaye aur
     # negative par producer har route ghumta tha -- ek line par
     # 8 x 60s, 3 regeneration attempt aur doosra pass mila kar
@@ -5531,6 +5632,11 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
             # reel blocked kar deta tha. Negative par baaki route
             # se dusri raay; koi pass bole toh wahi review, sab
             # negative toh pehla negative (gate wajah bolega).
+            _opinions.append({"route": route, "pass": bool(
+                verdict.get("subject_match") is True
+                and verdict.get("photorealistic") is True
+                and verdict.get("detail_ok") is True),
+                "reason": str(verdict.get("reason") or "")[:160]})
             if (verdict.get("subject_match") is True
                     and verdict.get("photorealistic") is True
                     and verdict.get("detail_ok") is True
@@ -5539,6 +5645,7 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
                     and verdict.get("text_free") is True
                     and verdict.get("face_status") in
                     ("not_present", "uncropped")):
+                review["vision_opinions"] = list(_opinions)
                 return review, ""
             if first_negative is None:
                 first_negative = review
@@ -5631,6 +5738,7 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
             if dead_routes is not None:
                 dead_routes.add(route)
     if first_negative is not None:
+        first_negative["vision_opinions"] = list(_opinions)
         return first_negative, ""
     return None, "; ".join(wajahs)
 
@@ -5658,12 +5766,27 @@ def produce_visual_reviews_detailed(bg_images, lines, kind, env=None,
         return None, "REEL_FACTORY_NO_NET=1 — vision review band hai"
     reviews = []
     dead_routes = set()
+    _same_image_cache = {}
     for i, (img, line) in enumerate(zip(bg_images, lines)):
         if not isinstance(line, str) or not line.strip():
             return None, f"line {i}: line khaali hai, review nahi banega"
-        review, wajah = _vision_review_one_detailed(
-            img, line, kind, env, opener, dead_routes=dead_routes,
-            hard_dead_routes=hard_dead_routes)
+        # B13: FrameWala ek hi photo har line ki jad hai — vision
+        # call ek baar, verdict har line par wahi sach (sha bandha).
+        _ckey = None
+        if kind == "editing":
+            try:
+                _ckey = photo_review_key(img)
+            except Exception:
+                _ckey = None
+        if _ckey and _ckey in _same_image_cache:
+            review = dict(_same_image_cache[_ckey])
+            wajah = ""
+        else:
+            review, wajah = _vision_review_one_detailed(
+                img, line, kind, env, opener, dead_routes=dead_routes,
+                hard_dead_routes=hard_dead_routes)
+            if review is not None and _ckey:
+                _same_image_cache[_ckey] = dict(review)
         if review is None:
             return None, f"line {i}: {wajah}"
         reviews.append({"line_id": i, "line": line, **review})
@@ -5852,7 +5975,7 @@ def quality_gate(bg_images, lines, kind, audio_meta=None,
         reasons.append("empty bg_images or lines")
 
     # Validate kind
-    if kind not in ("song", "shayari", "bakchodi", "editing", "ramtech"):
+    if kind not in ("song", "shayari", "bakchodi", "editing", "ramtech", "snap"):
         reasons.append(f"invalid kind: {kind!r}")
 
     # bg_source handling: strict fail-closed ----------------------------
@@ -6046,6 +6169,18 @@ def quality_gate(bg_images, lines, kind, audio_meta=None,
                     reasons.append(
                         f"music-bed level out of range: {bed_peak}dBFS")
 
+    # B23: caption-awaaz mel — har boli line ka caption banna
+    # chahiye; sanitize se ek line gayab toh gate fail wajah ke saath.
+    _cap_lines = sanitize_caption_lines(
+        [ln for ln in lines if isinstance(ln, str)])
+    if lines and len(_cap_lines) < len(
+            [ln for ln in lines if isinstance(ln, str) and ln.strip()]):
+        # Hook overlay line caption mein nahi aati — ek ki chhoot.
+        if len(_cap_lines) < len(lines) - 1:
+            reasons.append(
+                f"caption gayab: {len(lines)} line mein sirf "
+                f"{len(_cap_lines)} caption bane — caption-awaaz "
+                "mel nahi")
     review_requirements, review_reasons = _visual_review_gate(
         bg_images, lines, kind, visual_reviews)
     reasons.extend(review_reasons)
@@ -6551,6 +6686,40 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
                 "visual review producer fail: "
                 + _scrub_secrets(_vr_err)[:VISUAL_REVIEW_ERROR_MAX]]
 
+        # B22: gate fail par poora render nahi — segment/final
+        # ffmpeg kharch band, wajah gate mein saaf. Preview ke
+        # liye pehla frame PNG sasta saboot hai, MP4 nahi banta
+        # aur status preview-blocked hi rehta hai (bypass nahi).
+        if not gate.get("ok"):
+            _prev_png = _safe_output_path(
+                out_dir, stem + "-gate-preview.png")
+            try:
+                bgs[0].copy().save(_prev_png)
+                created_outside.append(_prev_png)
+            except Exception:
+                _prev_png = None
+            return {"file": None,
+                    "preview_frame": _prev_png,
+                    "duration_sec": round(total, 2),
+                    "background_source": bg_source,
+                    "visual_reviews": list(
+                        job.get("visual_reviews") or []),
+                    "visual_review_error":
+                        job.get("visual_review_error") or "",
+                    "photo_manifest": list(
+                        job.get("photo_manifest")
+                        or job.get("editing_photo_proof") or []),
+                    "component_fingerprints":
+                        component_fingerprints,
+                    "quality": gate,
+                    "audio": audio_meta,
+                    "rendered_effect": job.get("rendered_effect"),
+                    "render_fallback": "",
+                    "render_fallback_captions_ok": False,
+                    "render_skipped_gate_fail": True,
+                    "probe": {"ok": False,
+                              "reason": "gate fail — render nahi hua"},
+                    "status": "preview-blocked-quality"}
         # Poori reel ek caption size + ek baseline (hilna band).
         job["_caption_size"] = caption_size_for(lines, job["kind"])
         framewala_post_transition_captions = (

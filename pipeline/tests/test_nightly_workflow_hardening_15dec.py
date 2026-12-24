@@ -66,7 +66,9 @@ class TestNightlyWorkflowHardening(unittest.TestCase):
         cond = guard.get("if", "")
         self.assertIn("github.event_name == 'workflow_dispatch'", cond)
         self.assertIn("github.ref != 'refs/heads/main'", cond)
-        self.assertIn("github.ref != 'refs/heads/fix/generation-proof-16dec-main'", cond)
+        # A51 (24 Dec): QA branch darwaza band — purana code asal
+        # state par nahi chalega, dispatch sirf main se.
+        self.assertNotIn("generation-proof", cond)
         self.assertIn("exit 1", guard.get("run", ""))
 
     # --- preflight ---

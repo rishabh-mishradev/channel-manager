@@ -15,6 +15,9 @@ from typing import Any, Callable, Dict, List, Optional
 # Calibration constants (documented at top)
 _MAX_SKIPPED_WORDS_PER_LINE = 8
 _MAX_LINE_SPAN_SECONDS = 45.0
+# C7: ASR timestamp 1ms overlap aam hai — 30ms tak chhoot, usse
+# zyada asal overlap problem.
+_OVERLAP_TOLERANCE_SEC = 0.03
 _MAX_LINES = 500
 _MAX_WORDS = 20000
 _MAX_TOKEN_LEN_FOR_EDIT = 32
@@ -344,23 +347,29 @@ def align_reference_lyrics(
 
     problems: List[str] = []
     clean_words = []
+    dropped_words = 0
     for w in words:
         err = _validate_word(w)
         if err:
             # Punct-only (Hindi danda) ya kharab entry lyric
-            # saboot nahi hai — chup-chaap hatao, sahi gaana
-            # is par na ruke. Galat gaana vocal score gate
-            # rokta hai, ye nahi.
+            # saboot nahi hai — hatao par ginati report mein
+            # (C7: chup-chaap nahi), sahi gaana is par na ruke.
+            dropped_words += 1
             continue
         # Reject observed words with normalized length > 64
         if len(normalize_alignment_text(w["word"])) > _MAX_NORMALIZED_OBSERVED_WORD_LEN:
+            dropped_words += 1
             continue
         clean_words.append(w)
     clean_words.sort(key=lambda x: (x["start"], x["end"]))
     for i in range(len(clean_words)):
         w = clean_words[i]
-        if i > 0 and w["start"] < clean_words[i - 1]["end"]:
-            problems.append("overlapping word timestamps")
+        if i > 0 and w["start"] < clean_words[i - 1]["end"] \
+                - _OVERLAP_TOLERANCE_SEC:
+            problems.append(
+                "overlapping word timestamps (overlap "
+                f"{clean_words[i - 1]['end'] - w['start']:.3f}s > "
+                f"{_OVERLAP_TOLERANCE_SEC}s tolerance)")
             break
 
     # Nightly #42: poora milan ek baar DP se (vocal jaanch wala
@@ -468,11 +477,17 @@ def align_reference_lyrics(
         end = clean_words[last_idx]["end"]
         # Count skipped observed words between first and last matched tokens
         skipped = (last_idx - first_idx + 1) - len(line_hits)
-        if skipped > _MAX_SKIPPED_WORDS_PER_LINE:
+        # C8: seema line ki lambai/gati se bandhi — dheema sahi
+        # gaana (lambi line, dheere shabd) na ruke, toota
+        # alignment (behisab skipped/span) ab bhi ruke.
+        _skip_limit = max(_MAX_SKIPPED_WORDS_PER_LINE, len(tokens) * 2)
+        if skipped > _skip_limit:
             problems.append(f"line {idx} has too many skipped words ({skipped})")
-        # Line span check
-        if end - start > _MAX_LINE_SPAN_SECONDS:
-            problems.append(f"line {idx} span exceeds {_MAX_LINE_SPAN_SECONDS}s")
+        _span_limit = max(_MAX_LINE_SPAN_SECONDS, len(tokens) * 6.0)
+        if end - start > _span_limit:
+            problems.append(
+                f"line {idx} span exceeds {_span_limit:.0f}s "
+                f"(span {end - start:.1f}s)")
         # Missing token ko jhoothi timing nahi: pichhle mile
         # shabd ke ant aur agle mile shabd ke shuru ke beech
         # bandha hua antar (kinare par shunya-antar), matched
@@ -517,7 +532,7 @@ def align_reference_lyrics(
             )
         if start < 0 or end > dur:
             problems.append(f"line {idx} timestamps outside audio duration")
-        if out_lines and out_lines[-1].get("end") is not None and start < out_lines[-1]["end"]:
+        if out_lines and out_lines[-1].get("end") is not None and start < out_lines[-1]["end"] - _OVERLAP_TOLERANCE_SEC:
             problems.append(f"line {idx} overlaps previous line")
         out_lines.append(
             {
@@ -537,7 +552,8 @@ def align_reference_lyrics(
     status = "ALIGNED"
     if problems or saw_missing:
         status = "WAITING_FOR_LYRIC_ALIGNMENT"
-    return {"status": status, "lines": out_lines, "problems": problems}
+    return {"status": status, "lines": out_lines, "problems": problems,
+            "dropped_words": dropped_words}
 
 
 def validate_word_timestamps(alignment: Dict[str, Any], audio_duration: float) -> List[str]:
@@ -595,7 +611,7 @@ def validate_word_timestamps(alignment: Dict[str, Any], audio_duration: float) -
                 word_start = word["start"]
             if word_end is None or word["end"] > word_end:
                 word_end = word["end"]
-            if prev_end is not None and word["start"] < prev_end:
+            if prev_end is not None and word["start"] < prev_end - _OVERLAP_TOLERANCE_SEC:
                 problems.append("word overlap")
             prev_end = word["end"]
         # Check line start/end match word min/max

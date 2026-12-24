@@ -186,8 +186,8 @@ class ThirdRunRootFixTests(unittest.TestCase):
             # 18 Dec gate: editing real-photo proof + visual
             # review lazmi hai, isliye proof rakha hai.
             dict(reviewable, channel="editing", kind="reel"),
-            dict(reviewable, channel="ramtech", kind="reel",
-                 photo_proof=[]),
+            # A13 (24 Dec): RamTech photo proof bhi lazmi hai.
+            dict(reviewable, channel="ramtech", kind="reel"),
             dict(reviewable, channel="snap", kind="reel",
                  song_outputs={
                      name: {"upload_status": "uploaded",

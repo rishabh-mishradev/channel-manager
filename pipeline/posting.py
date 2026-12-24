@@ -229,6 +229,38 @@ def posting_gate(today=None, state=None, env=None):
     return (False, clean)
 
 
+def _poster_guard(channel, platform, item, allowed):
+    """C31: har poster ke andar kill-switch + per-post approval.
+    Item diya ho aur APPROVED na ho toh blocked; gate khula ho aur
+    approval saboot hi na ho toh bhi blocked (fail-closed). Gate
+    band + item nahi = purana dry-run plan barkarar."""
+    try:
+        import posting_lock
+        _on, _why = posting_lock.kill_switch()
+        if _on:
+            return {"dry_run": True, "status": "blocked",
+                    "platform": platform, "channel": channel,
+                    "error": _why or "kill switch on",
+                    "note": _why or "kill switch on"}
+        if item is not None and not posting_lock.per_post_approved(item):
+            return {"dry_run": True, "status": "blocked",
+                    "platform": platform, "channel": channel,
+                    "error": "not_approved: per-post APPROVED chahiye",
+                    "note": "not_approved: per-post APPROVED chahiye"}
+        if allowed and item is None:
+            return {"dry_run": True, "status": "blocked",
+                    "platform": platform, "channel": channel,
+                    "error": "not_approved: approval saboot (item) "
+                             "bina asal post band",
+                    "note": "not_approved: approval saboot bina post band"}
+    except Exception:
+        return {"dry_run": True, "status": "blocked",
+                "platform": platform, "channel": channel,
+                "error": "posting lock jaanch fail (fail-closed)",
+                "note": "posting lock jaanch fail (fail-closed)"}
+    return None
+
+
 def _pending_block(channel, platform):
     chan = _req_sanitize_label(channel)
     plat = _req_sanitize_label(platform)
@@ -461,7 +493,7 @@ def _posting_valid_date_string(s):
     return 2000 <= d.year <= 2100
 
 
-def yt_access_token(channel, opener=None):
+def _yt_access_token(channel, opener=None):  # C34: token bahar nahi
     _check_channel(channel)
     if opener is not None and not callable(opener):
         return {"error": "opener callable nahi hai"}
@@ -1122,7 +1154,7 @@ def yt_set_thumbnail(channel, video_id, thumbnail_path, opener=None,
         return {"dry_run": False, "platform": "youtube",
                 "channel": channel, "video_id": video_id,
                 "thumbnail": plan, "error": plan["error"]}
-    tok = yt_access_token(channel, opener=opener)
+    tok = _yt_access_token(channel, opener=opener)
     if "error" in tok:
         return {"dry_run": False, "platform": "youtube",
                 "channel": channel, "video_id": video_id, **tok}
@@ -1138,7 +1170,8 @@ def yt_set_thumbnail(channel, video_id, thumbnail_path, opener=None,
 def yt_upload(channel, title, description, tags, video_url=None,
               video_path=None, privacy="private", opener=None, transport=None,
               chunk_size=_CHUNK, max_retries=3, sleep=time.sleep,
-              progress=None, today=None, state=None, thumbnail_path=None):
+              progress=None, today=None, state=None, thumbnail_path=None,
+              item=None):
     """Resumable upload poora: session init -> media bytes chunk mein ->
     video id. Dry-run (koi bhi taala band) mein network BILKUL nahi —
     token bhi nahi manga jata, sirf payload + plan wapas milta hai.
@@ -1217,6 +1250,9 @@ def yt_upload(channel, title, description, tags, video_url=None,
     # Aakhri taala: gate band (17 Dec se pehle / final OK nahi) toh
     # public maanga bhi jaye toh payload private hi jayega.
     allowed, why = posting_gate(today=today, state=state)
+    _guard = _poster_guard(channel, "youtube", item, allowed)
+    if _guard:
+        return _guard
     effective_privacy = privacy if allowed or privacy != "public" \
         else "private"
     thumb_plan = _thumbnail_plan(thumbnail_path)
@@ -1253,25 +1289,15 @@ def yt_upload(channel, title, description, tags, video_url=None,
         return {"error": video_problem}
 
     if video_path is None:
-        tok = yt_access_token(channel, opener=opener)
-        if "error" in tok:
-            return tok
-        session, err = _yt_init_session(tok["access_token"], payload, None,
-                                        "video/mp4", transport or _raw_request)
-        if err:
-            return err
-        out = {"dry_run": False, "platform": "youtube", "channel": channel,
-                "upload_session": session, "video_url": video_url,
-                "note": "session ban gaya — bytes yahan download nahi hote; "
-                        "media bytes bhejo (URI log mat karo)"}
-        if thumb_plan is not None:
-            out["thumbnail"] = {"status": "skipped",
-                                "error": "video_id abhi nahi — bytes ke "
-                                         "baad yt_set_thumbnail chalao"}
-        return out
+        # C35: upload_session URI credential hai — bahar return
+        # band. Bytes yahin bhejne ke liye video_path lazmi hai.
+        return {"dry_run": False, "platform": "youtube",
+                "channel": channel,
+                "error": "video_path chahiye — upload session URI "
+                         "bahar nahi di jati (credential hai)"}
 
     mime = (mimetypes.guess_type(video_path)[0] if video_path else None) or "video/mp4"
-    tok = yt_access_token(channel, opener=opener)
+    tok = _yt_access_token(channel, opener=opener)
     if "error" in tok:
         return tok
     session, err = _yt_init_session(tok["access_token"], payload, size, mime,
@@ -1316,7 +1342,7 @@ def yt_analytics(channel, start, end, opener=None):
     if opener is not None and not callable(opener):
         return {"source": "youtube-analytics-api", "channel": channel,
                 "error": "opener callable nahi hai"}
-    tok = yt_access_token(channel, opener=opener)
+    tok = _yt_access_token(channel, opener=opener)
     if "error" in tok:
         return {"source": "youtube-analytics-api", "channel": channel, **tok}
     q = urllib.parse.urlencode({
@@ -1549,7 +1575,8 @@ def _ig_publish(uid, container_id, token, call):
 
 
 def ig_post_reel(channel, video_url, caption, opener=None, today=None, state=None,
-                 sleep=time.sleep, poll_interval=10, poll_timeout=600):
+                 sleep=time.sleep, poll_interval=10, poll_timeout=600,
+                 item=None):
     _check_channel(channel)
 
     # Input validation (before pending block / network)
@@ -1587,6 +1614,9 @@ def ig_post_reel(channel, video_url, caption, opener=None, today=None, state=Non
 
     url_check = _ig_validate_url(video_url)
     allowed, why = posting_gate(today=today, state=state)
+    _guard = _poster_guard(channel, "instagram", item, allowed)
+    if _guard:
+        return _guard
     if not allowed:
         return {"dry_run": True, "platform": "instagram",
                 "channel": channel, "ig_user_id": uid,
@@ -1631,7 +1661,7 @@ def ig_post_reel(channel, video_url, caption, opener=None, today=None, state=Non
 
 def ig_post_reel_resumable(channel, video_path, caption, opener=None,
                            transport=None, today=None, state=None, sleep=time.sleep,
-                           poll_interval=10, poll_timeout=600):
+                           poll_interval=10, poll_timeout=600, item=None):
     """Reel (resumable upload): bytes seedha Meta rupload ko, public
     host hi nahi. Sirf Facebook Login wale Meta app mein chalta hai —
     app Instagram Login wala ho toh ye fail hoga aur video_url raasta
@@ -1679,6 +1709,9 @@ def ig_post_reel_resumable(channel, video_path, caption, opener=None,
             pass  # keep None
 
     allowed, why = posting_gate(today=today, state=state)
+    _guard = _poster_guard(channel, "instagram", item, allowed)
+    if _guard:
+        return _guard
     if not allowed:
         return {"dry_run": True, "platform": "instagram",
                 "channel": channel, "ig_user_id": uid,
@@ -1963,7 +1996,7 @@ def wiring_status(state=None):
 
 def ig_post_photo(channel, image_url, caption, opener=None, today=None,
                   state=None, sleep=time.sleep, poll_interval=10,
-                  poll_timeout=600):
+                  poll_timeout=600, item=None):
     """IG photo post (Cycle58, 16 Dec): ig_post_reel wala hi safety
     pattern — gate band = dry-run, network zero; token gate khulne
     ke baad hi. Container: image_url + caption (REELS nahi)."""
@@ -1995,6 +2028,9 @@ def ig_post_photo(channel, image_url, caption, opener=None, today=None,
         return _pb
     url_check = _ig_validate_url(image_url)
     allowed, why = posting_gate(today=today, state=state)
+    _guard = _poster_guard(channel, "instagram", item, allowed)
+    if _guard:
+        return _guard
     if not allowed:
         return {"dry_run": True, "platform": "instagram",
                 "channel": channel, "ig_user_id": uid,
@@ -2033,8 +2069,9 @@ def ig_post_photo(channel, image_url, caption, opener=None, today=None,
 
 
 def post_approved_item(item, opener=None, today=None, state=None):
-    """Kind dispatcher (Cycle58): photo_post -> ig_post_photo.
-    Reel/video abhi routed nahi (purana caller guess nahi karenge).
+    """Kind dispatcher (C32): photo_post -> ig_post_photo,
+    reel -> ig_post_reel, video -> yt_upload. Ek hi dispatcher
+    sab kind; approval/kill-switch pehle, poster ke andar bhi.
     Kabhi raise nahi — hamesha dict."""
     if not isinstance(item, dict):
         return {"error": "malformed_item: item dict chahiye"}
@@ -2043,8 +2080,6 @@ def post_approved_item(item, opener=None, today=None, state=None):
         return {"error": "malformed_item: kind missing"}
     if kind not in ("photo_post", "reel", "video"):
         return {"error": f"unknown_kind: '{kind}'"}
-    if kind in ("reel", "video"):
-        return {"error": f"not_routed: kind '{kind}' abhi dispatcher mein nahi"}
     # Run #79: poster ke andar hi kill-switch aur per-post approval.
     # Taala aadha nahi khulta: bina approved item post nahi hoga.
     try:
@@ -2059,19 +2094,33 @@ def post_approved_item(item, opener=None, today=None, state=None):
                              "status APPROVED chahiye", "dry_run": True}
     except Exception:
         return {"error": "posting lock jaanch fail (fail-closed)"}
+    channel = item.get("channel")
+    if channel not in CHANNELS:
+        return {"error": "malformed_item: channel galat"}
+    media_url = item.get("media_url") or item.get("video_url")
+    caption = item.get("caption") or item.get("title") or ""
+    if not isinstance(caption, str):
+        return {"error": "malformed_item: caption string chahiye"}
     if kind == "photo_post":
-        channel = item.get("channel")
-        if channel not in CHANNELS:
-            return {"error": "malformed_item: channel galat"}
-        media_url = item.get("media_url")
         if not isinstance(media_url, str) or not media_url.startswith("https://"):
             return {"error": "invalid_media_url: https media_url chahiye"}
-        caption = item.get("caption") or item.get("title") or ""
-        if not isinstance(caption, str):
-            return {"error": "malformed_item: caption string chahiye"}
         return ig_post_photo(channel, media_url, caption,
-                             opener=opener, today=today, state=state)
-    return {"error": f"unknown_kind: '{kind}'"}
+                             opener=opener, today=today, state=state,
+                             item=item)
+    if kind == "reel":
+        if not isinstance(media_url, str) or not media_url.startswith("https://"):
+            return {"error": "invalid_media_url: https media_url chahiye"}
+        return ig_post_reel(channel, media_url, caption,
+                            opener=opener, today=today, state=state,
+                            item=item)
+    # video -> YouTube (video_path lazmi asal upload par, C35)
+    return yt_upload(channel, item.get("title") or caption,
+                     item.get("description") or caption,
+                     item.get("tags") or [],
+                     video_url=media_url if isinstance(
+                         media_url, str) else None,
+                     video_path=item.get("video_path"),
+                     opener=opener, today=today, state=state, item=item)
 
 if __name__ == "__main__":
     print(json.dumps(wiring_status(), ensure_ascii=False, indent=2))

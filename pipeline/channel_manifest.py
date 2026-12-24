@@ -53,8 +53,8 @@ MANIFEST = {
         # 16 Dec 2026: HF ZeroGPU pool exhausted. Re-enable only after
         # verified quota reset; current selectable free route is Kaggle.
         "song": ["kaggle"],
-        "image": ["cloudflare_flux"],  # photo sirf Cloudflare (17 Dec)
-        "script": ["groq", "gemini", "nvidia", "local"],
+        "image": ["cloudflare_flux", "agnes"],  # CF -> Agnes backup
+        "script": ["gemini", "groq", "nvidia", "gemini-hard", "local"],
         "voice": ["edge_tts"],
     },
 }
@@ -320,7 +320,7 @@ _APPROVAL_FIELDS = ("title", "script", "caption", "description",
                     "thumbnail_sha256", "audio_sha256", "format",
                     # Cycle79 (16 Dec): kind badal kar photo_post ko
                     # reel banana approval se nahi pakda jata tha.
-                    "generation_kind", "kind",
+                    "generation_kind", "reel_kind", "kind",
                     # Cycle80 (16 Dec): _resolve_yt_privacy teeno
                     # fallback field padhta hai — private approve
                     # karke public karna approval se nahi pakda

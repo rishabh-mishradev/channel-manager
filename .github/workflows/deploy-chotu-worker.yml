@@ -31,6 +31,9 @@ concurrency:
   group: deploy-chotu-worker
   cancel-in-progress: false
 
+# C37: posting taala har workflow mein ek-roop band.
+env:
+  POSTING_ENABLED: "false"
 jobs:
   deploy:
     runs-on: ubuntu-latest

@@ -21,6 +21,7 @@ AGNES_VIDEO_MODEL = os.environ.get(
     "AGNES_VIDEO_MODEL", "agnes-video-v2.0")
 MAX_VIDEO_BYTES = 200 * 1024 * 1024
 _LAST_CREATE = [0.0]
+_VIDEO_CALLS = [0]
 
 
 def _min_interval():
@@ -54,6 +55,22 @@ def generate_video(prompt, seconds=5, width=720, height=1280,
     """Text-to-video MP4 bytes + provenance dict return karo."""
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("agnes video: prompt khaali hai")
+    # B33/B5: sanitize + din cap, ledger ginati provenance mein.
+    try:
+        from real_photo_rules import sanitize_banned_style
+        prompt = sanitize_banned_style(prompt)
+    except Exception:
+        pass
+    try:
+        _vcap = max(1, int(os.environ.get(
+            "AGNES_VIDEO_DAILY_CAP", "20")))
+    except Exception:
+        _vcap = 20
+    if _VIDEO_CALLS[0] >= _vcap:
+        raise RuntimeError(
+            f"agnes video quota cap {_vcap}/din khatm — "
+            "WAITING_FOR_FREE_QUOTA")
+    _VIDEO_CALLS[0] += 1
     # Run #74: preflight mein model missing ho toh call karne se pehle
     # saaf fail taaki fallback seedha chal sake.
     try:
@@ -123,7 +140,12 @@ def generate_video(prompt, seconds=5, width=720, height=1280,
                          "video_id": vid.strip(),
                          "seconds": seconds, "fps": fps,
                          "width": int(width), "height": int(height),
-                         "bytes": len(mp4)}
+                         "bytes": len(mp4),
+                         "ledger_route": "agnes",
+                         "ledger_amount": 1,
+                         "frame_review": "unverified — frame "
+                         "vision review nahi hua, Approval par "
+                         "Rishabh dekhega"}
         if status in ("failed", "error", "cancelled", "canceled"):
             raise RuntimeError(
                 f"agnes video fail: {st.get('error') or status}")

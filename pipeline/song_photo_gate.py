@@ -19,7 +19,9 @@ MIN_DIMENSION = 512
 MAX_ASPECT_RATIO = 2.5
 MAX_PIXELS = 40_000_000
 MAX_DIMENSION = 20_000
-NEAR_DUPLICATE_HAMMING_THRESHOLD = 8
+# B21: ek dup kasauti — media_novelty IMAGE_DUP_DIST=10 ke
+# barabar (avg-hash par bhi wahi seema, sakhti kam nahi).
+NEAR_DUPLICATE_HAMMING_THRESHOLD = 10
 ALLOWED_IMAGE_FORMATS = {"JPEG", "PNG", "WEBP"}
 OK_STATUSES = {"ready", "ok", "done"}
 

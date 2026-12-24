@@ -244,6 +244,12 @@ _BANNED = [
 _SAFE_PATTERNS = [
     # drawing / animated / sketchy false positives
     (r"\bdrawing\s+room\b", "drawingroom"),
+    # B6: aam matlab wale shabd — asal cartoon-maang ab bhi reject.
+    (r"\bdrawing\s+(banayi|banaya|banaai|banai)\b", "drawingbanayi"),
+    (r"\b(usne|ladke ne|ladki ne|bacche ne)\s+drawing\b", "usnedrawing"),
+    (r"\banimated\s+(ladka|ladki|boy|girl|man|woman|person|bachcha|baccha)\b", "animatedperson"),
+    (r"\bcomic\s+timing\b", "comictiming"),
+    (r"\bcomic\s+(scene|moment|dialogue|line)\b", "comicscene"),
     (r"\banimated\s+conversation\b", "animatedconversation"),
     (r"\bsketchy\s+road\b", "sketchyroad"),
     # Indian style prints / fabrics / patterns (innocent usage)

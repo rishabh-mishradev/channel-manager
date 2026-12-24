@@ -66,11 +66,15 @@ class RealPhotoRules(unittest.TestCase):
                 gen_images.generate("a street dog near a peepal tree", out)
                 self.assertIn("real-life photograph", seen["prompt"])
                 self.assertTrue(os.path.getsize(out) > 5000)
-                # banned maang route tak pahunchegi hi nahi
+                # B5 (24 Dec): banned shabd sanitize hokar saaf
+                # prompt route tak jayega, crash nahi; banned
+                # maang model tak kabhi nahi. Direct route fn
+                # gate ab bhi reject karta hai (sakhti wahi).
                 seen.clear()
+                gen_images.generate("anime dog in a park", out)
+                self.assertNotIn("anime", seen["prompt"].lower())
                 with self.assertRaises(ValueError):
-                    gen_images.generate("anime dog in a park", out)
-                self.assertEqual(seen, {})
+                    gen_images.cloudflare("anime dog", seed=1)
         finally:
             gen_images.ROUTES = old
             gen_images._KNOWN_ROUTE_FNS.clear()

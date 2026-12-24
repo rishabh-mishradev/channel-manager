@@ -28,10 +28,10 @@ class TestGateWithLedger(unittest.TestCase):
         # Switch mechanism script kind par barkarar hai.
         d = pq.gate_with_ledger(
             "script", {"GROQ_API_KEY": "g", "GEMINI_API_KEY": "m"},
-            {"groq": 100})
+            {"gemini": 100})
         self.assertEqual(d["status"], "ready")
-        self.assertEqual(d["route"], "gemini")
-        self.assertEqual(d["switched_from"], "groq")
+        self.assertEqual(d["route"], "groq")
+        self.assertEqual(d["switched_from"], "gemini")
         self.assertIn("100%", d["wajah"])
 
     def test_all_100_stops_quota100(self):
@@ -50,13 +50,14 @@ class TestGateWithLedger(unittest.TestCase):
         d = pq.gate_with_ledger("reel", {}, {"local": 40})
         self.assertEqual(d["status"], "WAITING_FOR_FREE_QUOTA")
         env = {"GROQ_API_KEY": "g", "GEMINI_API_KEY": "g"}
-        d = pq.gate_with_ledger("script", env, {"groq": 100})
+        d = pq.gate_with_ledger("script", env, {"gemini": 100})
         self.assertEqual((d["route"], d["switched_from"]),
-                         ("gemini", "groq"))
+                         ("groq", "gemini"))
 
     def test_90_warning_in_gate_and_summary_list(self):
-        d = pq.gate_with_ledger("script", {"GROQ_API_KEY": "g"},
-                                {"groq": 92})
+        d = pq.gate_with_ledger(
+            "script", {"GROQ_API_KEY": "g", "GEMINI_API_KEY": "m"},
+            {"gemini": 92})
         self.assertEqual(d["status"], "ready")
         self.assertIn("90%", d["warning"])
         w = pq.quota_warnings({"groq": 92, "gemini": 100})

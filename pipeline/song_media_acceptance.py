@@ -25,8 +25,8 @@ Fail-closed rules applied:
   - _sha256_file rejects symlinks and invalid chunk sizes
 
 Note: The docstring for accept_song_long says ≤180s, but the default
-max_duration=600 is preserved per caller usage. This conflict is an owner
-decision to be resolved separately.
+C26 (24 Dec): ek hi seema 300s har gate par (ACE duration
+seema wahi hai); 600/900 wale alag gate khatm.
 """
 from __future__ import annotations
 
@@ -216,8 +216,8 @@ def _validate_max_duration(max_duration) -> list[str]:
         return ["max_duration must be finite"]
     if max_duration <= 0:
         return ["max_duration must be positive"]
-    if max_duration > 600:
-        return ["max_duration must be <= 600"]
+    if max_duration > 300:
+        return ["max_duration must be <= 300 (C26 ek seema)"]
     return []
 
 
@@ -278,7 +278,7 @@ def _base_report(problems, sha, probe, status=None, ok=False):
     }
 
 
-def accept_song_long(path: str, max_duration=600):
+def accept_song_long(path: str, max_duration=300):
     """Accept a Song Factory LONG video: 1920x1080, ≥3s, ≤max_duration, audio present,
     not silent, not black, not empty, not symlink."""
     early = _symlink_or_missing(path)
@@ -366,13 +366,13 @@ def accept_song_teaser(path: str):
 
 
 def accept_song_master_audio(path: str):
-    """Accept MASTER AUDIO: probe_audio bounds 5..600 s, sample_rate>0,
+    """Accept MASTER AUDIO: probe_audio bounds 5..300 s, sample_rate>0,
     not silent, not empty, not symlink."""
     early = _symlink_or_missing(path)
     if early:
         return _base_report(early, None, {}, status="BLOCKED")
 
-    probe = probe_audio(path, min_duration=5, max_duration=600)
+    probe = probe_audio(path, min_duration=5, max_duration=300)
     problems = _probe_problems_human(probe, "master_audio")
     problems += _validate_probe_shape(probe, "master_audio")
     if not isinstance(probe, dict):
@@ -382,7 +382,7 @@ def accept_song_master_audio(path: str):
         problems.append("master_audio: no audio codec")
 
     problems += _validate_sample_rate(probe, "master_audio")
-    problems += _validate_duration(probe, 5, 600, "master_audio")
+    problems += _validate_duration(probe, 5, 300, "master_audio")
     problems += _validate_bytes(probe, "master_audio")
     problems += _validate_volume(probe, "master_audio")
 

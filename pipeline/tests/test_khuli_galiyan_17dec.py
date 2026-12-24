@@ -8,11 +8,12 @@ import song_factory as sf, approval_core as ac, channel_manifest as cm
 import supabase_sync as ss, weekly_queue as wq, kaggle_api as ka
 
 def test_pronunciation_raasta():
-    r = sf.canonical_lyrics_record(["dil ka dard chhupa hai"], "T")
+    # C1: dil ab map mein hai; anjaan shabd zqxwv review raasta parkhta hai
+    r = sf.canonical_lyrics_record(["dil ka zqxwv chhupa hai"], "T")
     assert r["status"] == "needs-pronunciation-review"
-    assert r["unknown_words"] and r["pronunciation_suggestions"]["dil"]
+    assert r["unknown_words"] and r["pronunciation_suggestions"]["zqxwv"]
     approved = {w: sf.roman_suggestion(w) for w in r["unknown_words"]}
-    r2 = sf.canonical_lyrics_record(["dil ka dard chhupa hai"], "T",
+    r2 = sf.canonical_lyrics_record(["dil ka zqxwv chhupa hai"], "T",
                                     approved_word_map=approved)
     assert r2["status"] == "approved-lyrics"
     assert "दिल" in r2["lines"][0]["singing_text"]

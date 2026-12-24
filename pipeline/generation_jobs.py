@@ -135,7 +135,9 @@ def _lines(item, limit=6):
     positive int = cap. Bidi/control saaf, ZWJ barkarar."""
     if not isinstance(item, dict) or not _is_positive_int_or_none(limit):
         return []
-    raw = item.get("lines") or item.get("lyrics") or item.get("script") or ""
+    raw = (item.get("lines") or item.get("lyrics")
+           or item.get("lyric_line") or item.get("lyrics_lines")
+           or item.get("script") or "")
     _section = re.compile(r"^\[(verse|chorus|bridge|intro|outro|hook|pre-chorus)\]$", re.I)
     if isinstance(raw, list):
         lines = [y for x in raw if isinstance(x, str)
@@ -410,6 +412,18 @@ def _verify_song_vocals(audio_path, lines, env, audio_report=None):
         return {**fail, "status": "WAITING_FOR_VOCAL_REVIEW",
                 "vocal_report": vocal,
                 "reason": reasons or "vocal review baaki hai"}
+    # C13: report isi audio se bandha — sha stamp, doosre gaane ki
+    # report is par verify nahi hogi.
+    try:
+        import hashlib as _hl13
+        _h = _hl13.sha256()
+        with open(audio_path, "rb") as _fh:
+            for _chunk in iter(lambda: _fh.read(1 << 20), b""):
+                _h.update(_chunk)
+        vocal = dict(vocal); vocal["audio_sha256"] = _h.hexdigest()
+        _audio_sha13 = _h.hexdigest()
+    except Exception:
+        _audio_sha13 = ""
     words = captured.get("words")
     duration = None
     if isinstance(audio_report, dict):
@@ -427,6 +441,9 @@ def _verify_song_vocals(audio_path, lines, env, audio_report=None):
             from song_lyric_alignment import align_reference_lyrics
             alignment = align_reference_lyrics(list(lines or []), words,
                                                float(duration))
+            if isinstance(alignment, dict) and _audio_sha13:
+                alignment = dict(alignment)
+                alignment["audio_sha256"] = _audio_sha13
         except Exception as e:
             alignment = {"status": "WAITING_FOR_LYRIC_ALIGNMENT",
                          "problems": [str(e)[:200]]}
@@ -503,7 +520,12 @@ def _make_mp3_derivative(audio_path, out_dir, job_id):
     with open(mp3_path, "rb") as fh:
         for chunk in iter(lambda: fh.read(1 << 20), b""):
             h.update(chunk)
+    _src_h = _hl.sha256()
+    with open(audio_path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            _src_h.update(chunk)
     return {"file": mp3_path,
+            "source_audio_sha256": _src_h.hexdigest(),
             "artifact": os.path.basename(mp3_path),
             "kind": "song_mp3", "platform": "approval",
             "sha256": h.hexdigest(),
@@ -570,11 +592,6 @@ def _compact_vocal_qa(report, alignment=None):
 
 # ---------------- asal runners (default) ----------------
 
-def _ace_official(payload, out_dir, env):
-    import reel_factory as rf
-    return rf.ace_submit(payload, out_dir, env=env)
-
-
 def _ace_fallback(payload, out_dir, env):
     # ace_kaggle folder pipeline ke andar hai — path jod kar import.
     import sys as _sys
@@ -587,7 +604,9 @@ def _ace_fallback(payload, out_dir, env):
 
 
 # Tests inhe badal kar bina network/quota poora raasta jaanchte hain.
-ACE_SUBMITTERS = {"official": _ace_official, "fallback": _ace_fallback}
+# C17: official-HF branch dead thi (caller 0, route blocked) —
+# sirf asal fallback submitter bacha.
+ACE_SUBMITTERS = {"fallback": _ace_fallback}
 
 
 _CODE_BUG_MARKERS = (
@@ -765,6 +784,26 @@ def _song_style_with_improvement(style, improvement):
         return base or None
     return f"{base}, {addition}" if base else addition
 
+def _align_singing_lines(item, lines):
+    """C4: singing_lines header samet di ho toh header wali jagah
+    hata kar singable lines se milao; bina-header waisi hi."""
+    singing = item.get("singing_lines") if isinstance(item, dict) else None
+    if not isinstance(singing, list) or len(singing) == len(lines):
+        return singing
+    raw = item.get("lines") or item.get("lyrics") or item.get("script")
+    if isinstance(raw, str):
+        raw = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+    if isinstance(raw, list) and len(raw) == len(singing):
+        _sec = re.compile(
+            r"^\[(verse|chorus|bridge|intro|outro|hook|pre-chorus)\]$",
+            re.I)
+        kept = [sv for rv, sv in zip(raw, singing)
+                if not (isinstance(rv, str) and _sec.match(rv.strip()))]
+        if len(kept) == len(lines):
+            return kept
+    return singing
+
+
 def _run_song(item, out_dir, env):
     """Phase5 order: canonical lyrics -> Kaggle primary, configured HF
     Spaces backup only when Kaggle is unavailable -> audio QA once. Vocal/
@@ -786,7 +825,7 @@ def _run_song(item, out_dir, env):
     try:
         record = song_factory.canonical_lyrics_record(
             lines, str(item.get("title") or "Gaana — Rishabh ke shabd"),
-            singing_lines=item.get("singing_lines"),
+            singing_lines=_align_singing_lines(item, lines),
             approved_word_map=item.get("pronunciation_approved"))
     except Exception as e:
         return _blocked(f"canonical lyrics fail: {e}"[:300])
@@ -884,6 +923,10 @@ def _run_song(item, out_dir, env):
                       "audio_sha256": report.get("audio_sha256") or "",
                       "lyrics_record": record,
                       "lyrics_id": record.get("lyrics_id"),
+                      "chorus_repeat": payload.get("chorus_repeat") is True,
+                      "seed": payload.get("seed"),
+                      "lyrics_sha256": record.get(
+                          "singing_lyrics_sha256"),
                       "attempts": attempts})
 
     quota_hit = False
@@ -2249,6 +2292,19 @@ def _ensure_ramtech_concept_fields(item):
         return item
     if item.get("screenshot") or item.get("screen_record"):
         return item
+    # B26: directory mein asal screenshot ho toh concept label
+    # nahi chipkega (field khaali hone par bhi).
+    _shot_dir = os.environ.get("RAMTECH_SCREENSHOTS_DIR") or ""
+    if _shot_dir and os.path.isdir(_shot_dir):
+        try:
+            if any(f.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
+                   for f in os.listdir(_shot_dir)):
+                item.pop("concept_label", None)
+                item.pop("concept_only", None)
+                item["visual_source"] = "asal-screenshot"
+                return item
+        except OSError:
+            pass
     def _has(k):
         return isinstance(item.get(k), str) and item[k].strip()
     if not all(_has(k) for k in ("occupation", "service", "problem")):
@@ -2285,6 +2341,14 @@ def _ensure_ramtech_concept_fields(item):
     return item
 
 def _run_reel(item, out_dir, env):
+    # B5: topic/format crash ke BAAD nahi, pehle sanitize.
+    try:
+        from real_photo_rules import sanitize_banned_style as _sbs
+        for _k in ("topic", "format_label", "image_prompt"):
+            if isinstance(item.get(_k), str) and item[_k].strip():
+                item[_k] = _sbs(item[_k])
+    except Exception:
+        pass
     import reel_factory as rf
     import song_video
     from media_probe import probe_media
@@ -2484,6 +2548,11 @@ def _run_reel(item, out_dir, env):
 
         if not lines:
             lines = _lines(item, limit=None)  # long video = har line (Defect 5)
+        if song.get("chorus_repeat") is True:
+            # C11: chorus doosri baar bhi caption/photo ke saath —
+            # expected lines dugni, alignment/render/photo sab usi par.
+            import song_factory as _sf11
+            lines = _sf11.sung_lines(lines, chorus_repeat=True)
         job["lines"] = lines
 
         # Phase5: ek vocal jaanch (audio_report pass) + alignment;
@@ -2513,10 +2582,26 @@ def _run_reel(item, out_dir, env):
             # vocal_attempts badhega, agla nightly naya gaana
             # banayega (seed random hai). 3 baar fail = blocked,
             # Rishabh khud dekhe — Kaggle quota behisab nahi jalegi.
-            _att = item.get("vocal_attempts")
-            _att = _att + 1 if isinstance(_att, int) and \
-                not isinstance(_att, bool) and _att >= 0 else 1
+            import hashlib as _hl12
+            _lyr_sha = _hl12.sha256(
+                "\n".join(lines).encode("utf-8")).hexdigest()
+            _prev_att = item.get("vocal_attempts")
+            _prev_att = _prev_att if isinstance(_prev_att, int) and \
+                not isinstance(_prev_att, bool) and _prev_att >= 0 else 0
+            # C12: lyrics badli toh attempt reset (naya gaana, nayi
+            # koshish); wahi lyrics par blocked barkarar. Kul seema
+            # 9 — lyrics badal-badal kar quota behisab nahi jalegi.
+            if item.get("vocal_attempts_lyrics_sha") != _lyr_sha:
+                _prev_att = 0
+            _total = item.get("vocal_attempts_total")
+            _total = _total + 1 if isinstance(_total, int) and \
+                not isinstance(_total, bool) and _total >= 0 else 1
+            _att = _prev_att + 1
+            if _total > 9:
+                _att = 3  # kul seema paar = blocked raasta
             job["vocal_attempts"] = _att
+            job["vocal_attempts_lyrics_sha"] = _lyr_sha
+            job["vocal_attempts_total"] = _total
             _imp = _song_improvement_from_vocal(_voc, attempt=_att)
             job["song_improvement"] = _imp
             if _att >= 3:
@@ -2525,6 +2610,8 @@ def _run_reel(item, out_dir, env):
                     "dobara banana band, khud sun kar faisla karo: "
                     + str(_voc.get("reason") or "unknown")[:600])
                 _blk["vocal_attempts"] = _att
+                _blk["vocal_attempts_lyrics_sha"] = _lyr_sha
+                _blk["vocal_attempts_total"] = _total
                 _blk["song_improvement"] = _imp
                 _blk["file"] = audio_path
                 _blk["audio_file"] = audio_path
@@ -2539,6 +2626,8 @@ def _run_reel(item, out_dir, env):
                 f"banega): "
                 + str(_voc.get("reason") or "unknown")[:900], env)
             wait["vocal_attempts"] = _att
+            wait["vocal_attempts_lyrics_sha"] = _lyr_sha
+            wait["vocal_attempts_total"] = _total
             wait["song_improvement"] = _imp
             wait["file"] = audio_path
             wait["audio_file"] = audio_path
@@ -2734,7 +2823,9 @@ def _run_reel(item, out_dir, env):
                 song_master_id=str(item.get("id") or job_id),
                 alignment=_al_in,
                 photo_report=_photo_report,
-                vocal_report=_vr_in)
+                vocal_report=_vr_in,
+                mp3=_mp3_early if isinstance(_mp3_early, dict)
+                and not _mp3_early.get("error") else None)
             if not (isinstance(_deriv, dict)
                     and _deriv.get("status") == "READY_FOR_OWNER_REVIEW"):
                 _pkg_reasons.append(
@@ -2862,6 +2953,25 @@ def _run_reel(item, out_dir, env):
             meta = rf.render_with_meta(
                 job, lines, out_dir, audio_path=audio_path)
         except rf.SnapPhotoUnavailable as e:
+            # B4: intra-reel dup par seedha blocked nahi — dup line
+            # usi run naye salt se dobara (hadd attempt 3), pass
+            # line cached. Quota/missing mila-jula ho toh purana
+            # wait/blocked raasta.
+            _reasons = [str(r) for r in (getattr(e, "reasons", [])
+                                         or [])]
+            if (attempt < 3 and _reasons and all(
+                    "intra-reel duplicate" in r for r in _reasons)):
+                job["_regen_line_ids"] = sorted(
+                    {int(x) - 1 for x in (e.missing or [])
+                     if isinstance(x, int) and x > 0})
+                job["_force_regen_photo"] = True
+                job["_photo_seed_salt"] = f"dup-regen-{attempt}"
+                job["_regen_attempt"] = attempt + 1
+                render_errors.append(
+                    f"attempt {attempt} intra-reel dup line "
+                    f"{e.missing} — usi run naye seed se regen")
+                meta = None
+                continue
             return _snap_wait_response(e, job)
         except Exception as e:
             _fw = _framewala_photo_wait(e, job)
@@ -2970,6 +3080,18 @@ def _run_reel(item, out_dir, env):
                     job["_regen_line_feedback"] = _fail_feedback
                 else:
                     job.pop("_regen_line_feedback", None)
+                # B25: awaaz/caption/duration fail par photo/vision
+                # dobara nahi jalega — visual fail hi na ho toh
+                # regen band, wajah upar saaf hai.
+                if not _fail_ids and not any(
+                        k in " ".join(reasons).lower() for k in (
+                            "visual", "photo", "subject",
+                            "photorealistic", "face", "detail",
+                            "anatomy", "text_free", "natural")):
+                    render_errors.append(
+                        "ghair-visual gate fail — photo regen band "
+                        "(awaaz/caption wajah sudharo, photo wahi)")
+                    break
                 _n_lines = len(lines)
                 if (0 < len(_fail_ids) < _n_lines
                         and job.get("kind") not in
@@ -4277,6 +4399,15 @@ def _nov_candidate_for(item, kind, ch):
 def _prepare_run_item(item, state, kind, cid, prompt_history, hook_history):
     """Build the runner copy from item + live state histories."""
     run_item = dict(item)
+    # C2: app se owner-approved pronunciation state par rehta hai;
+    # job item mein merge karo taaki agla run wahi map use kare.
+    _pa_state = state.get("pronunciation_approved") \
+        if isinstance(state, dict) else None
+    if isinstance(_pa_state, dict) and _pa_state:
+        _pa_item = run_item.get("pronunciation_approved")
+        run_item["pronunciation_approved"] = {
+            **_pa_state,
+            **(_pa_item if isinstance(_pa_item, dict) else {})}
     if kind == "photo_post" and not _photo_caption_lines(run_item):
         for _p in state.get("posts") or []:
             if isinstance(_p, dict) and _p.get("id") in (
@@ -5985,6 +6116,10 @@ def _call_poster(fn, *a, state=None, **k):
         if "thumbnail_path" in k and not has_var_kw \
                 and "thumbnail_path" not in params:
             del k["thumbnail_path"]
+        # C31: poster ke andar approval jaanch ke liye item; purana
+        # stub jo item nahi leta use zabardasti mat do.
+        if "item" in k and not has_var_kw and "item" not in params:
+            del k["item"]
     except (TypeError, ValueError):
         k["state"] = state
     res = fn(*a, **k)
@@ -6486,7 +6621,7 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
                         channel, _title, _desc, _tags,
                         video_url=media_url or None, video_path=yt_path,
                         privacy=_yt_privacy, thumbnail_path=_thumb,
-                        today=today, state=state)
+                        today=today, state=state, item=post)
                 except Exception as e:
                     entry["youtube"] = {"status": "blocked",
                                         "error": _redact(e)}
@@ -6519,7 +6654,7 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
                     entry["instagram"] = _call_poster(
                         ig, channel,
                         media_url or "https://example.invalid/photo.jpg",
-                        caption, today=today, state=state)
+                        caption, today=today, state=state, item=post)
                 except Exception as e:
                     entry["instagram"] = {"status": "blocked",
                                           "error": _redact(e)}
@@ -6533,7 +6668,7 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
                 try:
                     entry["instagram"] = _call_poster(ig, channel, path,
                                                      caption, today=today,
-                                                     state=state)
+                                                     state=state, item=post)
                 except Exception as e:
                     entry["instagram"] = {"status": "blocked",
                                           "error": _redact(e)}
@@ -6574,7 +6709,7 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
                     try:
                         entry["instagram"] = _call_poster(ig, channel, media_url,
                                                          caption, today=today,
-                                                         state=state)
+                                                         state=state, item=post)
                     except Exception as e:
                         entry["instagram"] = {"status": "blocked",
                                               "error": _redact(e)}
@@ -6596,7 +6731,7 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
                 try:
                     entry["instagram"] = _call_poster(ig,
                         channel, media_url or "https://example.invalid/reel.mp4",
-                        caption, today=today, state=state)
+                        caption, today=today, state=state, item=post)
                 except Exception as e:
                     entry["instagram"] = {"status": "blocked",
                                           "error": _redact(e)}

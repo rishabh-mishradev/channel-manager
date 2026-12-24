@@ -13,7 +13,7 @@ ok(readme.includes("**SnapBakchod, RamTech Labs, FrameWala.**"),
    "README FrameWala final naam");
 ok(readme.includes("@framewala.editing"), "README FrameWala handle");
 ok(readme.includes("POSTING_ENABLED=false"), "README posting taala 1");
-ok(readme.includes("POSTING_NOT_BEFORE=2026-12-17"), "README posting taala 2");
+ok(readme.includes("app Final OK"), "README posting taala 2");
 ok(readme.includes("complete-working ghoshit NAHI"),
    "README complete ka daava nahi");
 ok(readme.includes("20 short master + 1 long gaana"),

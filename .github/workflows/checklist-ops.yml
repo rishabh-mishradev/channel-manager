@@ -33,8 +33,13 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: checklist-ops
+  # A52: state chhune wala kaam nightly ke saath ek hi group —
+  # alag group mein takkar (CAS) sambhav thi.
+  group: nightly-channel-loop
   cancel-in-progress: false
+# C37: posting taala har workflow mein ek-roop band.
+env:
+  POSTING_ENABLED: "false"
 jobs:
   ops:
     runs-on: ubuntu-latest

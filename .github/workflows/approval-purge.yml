@@ -26,6 +26,9 @@ concurrency:
   cancel-in-progress: false
 permissions:
   contents: read
+# C37: posting taala har workflow mein ek-roop band.
+env:
+  POSTING_ENABLED: "false"
 jobs:
   approval-purge:
     runs-on: ubuntu-latest

@@ -95,8 +95,12 @@ class TestRecordAndWindow(unittest.TestCase):
         st = _fresh_state()
         r1 = record(st, "snap", job_id="same", script="content")
         self.assertTrue(r1["ok"])
+        # A38 (24 Dec): same id + alag script = blocked, duplicate
+        # ok nahi. Wahi script idempotent duplicate rahega.
         r2 = record(st, "snap", job_id="same", script="different")
-        self.assertTrue(r2.get("duplicate", False))
+        self.assertFalse(r2.get("ok", True))
+        r3 = record(st, "snap", job_id="same", script="content")
+        self.assertTrue(r3.get("duplicate", False))
         self.assertEqual(len(st["noveltyEvents"]), 1)
 
 class TestVisualAudioMapping(unittest.TestCase):

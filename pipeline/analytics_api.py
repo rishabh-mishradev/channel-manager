@@ -570,7 +570,7 @@ def youtube_channel_analytics(channel, start, end, limit=25, opener=None,
                 "error": "invalid token_opener", "rows": []}
     try:
         import posting
-        tok = posting.yt_access_token(channel, opener=token_opener)
+        tok = posting._yt_access_token(channel, opener=token_opener)
     except Exception:
         return {"source": "youtube-analytics-api", "channel": channel,
                 "error": "token refresh failed", "rows": []}

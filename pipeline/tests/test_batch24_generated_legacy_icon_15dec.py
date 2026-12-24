@@ -55,16 +55,18 @@ with tempfile.TemporaryDirectory() as td:
                  "old.orig", "config.bak", "auth.json", "auth.json.bak",
                  "client_secret_1.json", "kaggle.json", "cookies.txt"):
         ok(f"ignored {name}", ignored(name))
-    for name in ("channel-manager-phone-v7.html", "index.html", "README.md",
+    for name in ("index.html", "README.md",
                  ".env.example", "auth.example.json",
                  "pipeline/prompt_history.json", "tools/secret_scan.py",
                  "icon.svg", "manifest.webmanifest"):
         ok(f"not ignored {name}", not ignored(name))
 
-# legacy duplicate sach mein byte-identical hai (draft ka md5 mila)
-ok("live == v7 md5",
-   hashlib.md5(readb("channel-manager-live.html")).hexdigest()
-   == hashlib.md5(readb("channel-manager-phone-v7.html")).hexdigest())
+# C46 (24 Dec): dead duplicate html (live == phone-v7, 6,796 line)
+# hata diya — asal app index.html/app.js hai.
+ok("dead html gayab",
+   not os.path.exists(os.path.join(ROOT, "channel-manager-live.html"))
+   and not os.path.exists(
+       os.path.join(ROOT, "channel-manager-phone-v7.html")))
 
 # prompt_history asal format: sirf hash strings (invented timestamps nahi)
 ph = json.loads(read("pipeline/prompt_history.json"))

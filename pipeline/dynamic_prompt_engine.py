@@ -648,9 +648,11 @@ def _openai_chat(url, key, model, prompt):
     return text
 
 
-def _gemini_generate(prompt):
-    model = _resolve_model("GEMINI_MODEL", "gemini-3.5-flash-lite",
-                           _GEMINI_MODEL_RE, "GEMINI_MODEL")
+def _gemini_generate(prompt, model_override=None):
+    # B27: gemini-hard model argument se, env global nahi badalta.
+    model = model_override or _resolve_model(
+        "GEMINI_MODEL", "gemini-3.5-flash-lite",
+        _GEMINI_MODEL_RE, "GEMINI_MODEL")
     key = _env_value("GEMINI_API_KEY")
     url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
            f"{model}:generateContent")
@@ -753,19 +755,26 @@ def _llm(prompt):
             errors.append("gemini: " + _scrub_secrets(str(e)))
 
     groq_key = _env_value("GROQ_API_KEY")
+    # B28: lamba prompt tukdon mein alag chat = joda jawab kabhi
+    # nahi. Ek call mein na aaye toh Groq chhodo, agla route.
+    _chunks = chunk_prompt(prompt, max_tokens=7000)
+    if groq_key and len(_chunks) > 1:
+        errors.append("groq: prompt lamba hai, tukde-jod band — "
+                      "agla route")
+        groq_key = None
     if groq_key and _groq_allow():
         try:
             model = _resolve_model("GROQ_MODEL", "openai/gpt-oss-120b",
                                    _OPENAI_LIKE_MODEL_RE, "GROQ_MODEL")
-            parts = []
-            for chunk in chunk_prompt(prompt, max_tokens=7000):
-                if not _groq_allow():
-                    raise RuntimeError("Groq hadd khatm (10/min ya 100/day)")
-                _groq_record()
-                parts.append(_openai_chat(
-                    "https://api.groq.com/openai/v1/chat/completions",
-                    groq_key, model, chunk))
-            return "groq", "\n".join(parts)
+            _groq_record()
+            try:
+                import provider_quota as _pq16
+                _pq16.shared_call_record("groq")
+            except Exception:
+                pass
+            return "groq", _openai_chat(
+                "https://api.groq.com/openai/v1/chat/completions",
+                groq_key, model, _chunks[0])
         except Exception as e:
             errors.append("groq: " + _scrub_secrets(str(e)))
     elif groq_key:
@@ -785,16 +794,8 @@ def _llm(prompt):
 
     if gem_key:
         try:
-            import os as _os
-            _old = _os.environ.get("GEMINI_MODEL")
-            _os.environ["GEMINI_MODEL"] = "gemini-3.8-flash"
-            try:
-                return "gemini-hard", _gemini_generate(prompt)
-            finally:
-                if _old is None:
-                    _os.environ.pop("GEMINI_MODEL", None)
-                else:
-                    _os.environ["GEMINI_MODEL"] = _old
+            return "gemini-hard", _gemini_generate(
+                prompt, model_override="gemini-3.8-flash")
         except Exception as e:
             errors.append("gemini-hard: " + _scrub_secrets(str(e)))
 
