@@ -490,8 +490,13 @@ def quota_gate(kind: Any, env: Any) -> Dict[str, Any]:
 # cap hai (env QUOTA_CAP_<ROUTE> se badle). CF asal pool 10,000
 # neurons/UTC-din; flux cap 25 photo usi ke andar ka hisaab hai.
 CF_NEURONS_PER_DAY = 10000
-CF_NEURON_RUN_BUDGET_TOTAL = 6900  # B15/A42: main 4500 + ACE 1200x2 kul, 10000 pool ke andar
-CF_NEURON_PER_PROCESS_BUDGET = 4500  # B15 ek sach: main process; ACE step env se 1200
+# Ek sach (antim jod jaanch): nightly.yml ke dono generation step
+# (main chakkar + ACE-Step) env se 1200-1200 band hain, kul 2400
+# < 10000 pool. PER_PROCESS 4500 sirf code-chhat hai (env na ho
+# tab ka default); workflow env use hamesha 1200 par rakhta hai,
+# isliye kul mein 4500 jodna jhooth tha (2400 != 6900 fail ki jad).
+CF_NEURON_RUN_BUDGET_TOTAL = 2400  # A42: workflow env kul
+CF_NEURON_PER_PROCESS_BUDGET = 4500  # code-chhat, env sirf kam kare
 CAP_SOURCE = "self-imposed free-budget cap (env QUOTA_CAP_<ROUTE>)"
 DAILY_CAPS: Dict[str, int] = {
     "kaggle": 4, "hf_zerogpu": 4,

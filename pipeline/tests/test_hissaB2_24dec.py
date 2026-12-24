@@ -83,9 +83,10 @@ os.environ["PHOTO_RUN_NEURON_BUDGET"] = "1200"
 ok(gi.run_neuron_budget() == 1200, "B15 ACE env 1200")
 os.environ.pop("PHOTO_RUN_NEURON_BUDGET", None)
 import provider_quota as pq
-ok(pq.CF_NEURON_PER_PROCESS_BUDGET + 1200 * 2
-   == pq.CF_NEURON_RUN_BUDGET_TOTAL < pq.CF_NEURONS_PER_DAY,
-   "B15 kul 6900 pool andar")
+ok(pq.CF_NEURON_RUN_BUDGET_TOTAL == 1200 * 2
+   < pq.CF_NEURONS_PER_DAY
+   and pq.CF_NEURON_PER_PROCESS_BUDGET == 4500,
+   "B15 kul 2400 pool andar, chhat 4500 alag")
 
 # B16 shared: text cap paar toh groq nahi; whisper key-na-ho ginati 0
 pq._SHARED_CALLS.clear()

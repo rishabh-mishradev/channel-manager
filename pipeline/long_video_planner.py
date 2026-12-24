@@ -662,12 +662,12 @@ def apply_monthly_long_plan(state, now=None, env=None):
         try:
             del posts[original_len:]
         except Exception:
-            pass
+            pass  # C49:ROLLBACK
         if created_posts_key and not posts:
             try:
                 del state["posts"]
             except Exception:
-                pass
+                pass  # C49:ROLLBACK
         return {"applied": False, "reason": "append_failed", "added": []}
 
     return {

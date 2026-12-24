@@ -125,7 +125,7 @@ def append_entry(manifest_path, entry):
         os.replace(tmp, manifest_path)
     except Exception:
         try: os.unlink(tmp)
-        except OSError: pass
+        except OSError: pass  # C49:CLEANUP
         raise
     return new_entry, True
 

@@ -72,7 +72,7 @@ def _floor_date():
         floor = datetime.date.fromisoformat(
             str(channel_manifest.MANIFEST["posting"]["not_before"]))
     except Exception:
-        pass
+        pass  # C49:OPTIONAL-IMPORT
     return floor
 
 

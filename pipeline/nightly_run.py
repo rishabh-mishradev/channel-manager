@@ -363,7 +363,7 @@ def _valid_thumbnail_url(url):
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
-        pass  # hostname, not an IP
+        pass  # hostname, not an IP  # C49:PARSE-GUARD
     else:
         if ip.is_private or ip.is_loopback or ip.is_link_local or \
            ip.is_reserved or ip.is_multicast:
@@ -532,7 +532,7 @@ def _requeue_existing_weekly_song(state, week_id):
                 has_lyrics = True
                 break
         except Exception:
-            pass
+            pass  # C49:OPTIONAL-FEATURE
     if not has_lyrics:
         return None
     retryable = {"blocked", "failed", "qa_failed", "waiting",
@@ -1259,7 +1259,7 @@ def ensure_reel_job(state, env, force=False, skip_ids=None):
     try:
         weekly_queue.record_used_topics(state, [post], _today_dt)
     except Exception:
-        pass
+        pass  # C49:BEST-EFFORT-SYNC
     return {"seeded": True, "id": job_id}
 
 
@@ -2711,7 +2711,7 @@ def run(env=None, pack=None, client=None, runners=None,
             _phase_marks[_name] = round(
                 time.monotonic() - _run_started, 1)
         except Exception:
-            pass
+            pass  # C49:OPTIONAL-FEATURE
 
     # Final jaanch: deadline ghadi run ke shuru se, pre-phase
     # samet — generation se ginne par step-kill paar ho jata tha.
@@ -2724,7 +2724,7 @@ def run(env=None, pack=None, client=None, runners=None,
                 env["GENERATION_DEADLINE_EPOCH"] = str(
                     _tm.time() + _dlm * 60)
     except Exception:
-        pass
+        pass  # C49:OPTIONAL-IMPORT
     client = client or supabase_sync.SupabaseState(env=env)
     if pack is not None and not isinstance(pack, dict):
         pack = {}
@@ -2784,43 +2784,14 @@ def run(env=None, pack=None, client=None, runners=None,
                "thumbnails": [],
                "supabase": {"synced": False}, "generation_jobs": [],
                "posting_plans": []}
-    # Run #79: Meta token ki asal umar/refresh sach summary mein — koi
-    # cron nahi hai, isliye due/expired/missing yahan saaf dikhe.
+    # C39: Meta token warning/refresh sach ek pakke raaste se
+    # (meta_token_channels.summary_status) — warning due se 15 din
+    # pehle, refresh sirf auto-opt-in par, secret naam hi summary
+    # mein, live NOT VERIFIED imaandaari saath. Koi cron nahi hai.
     try:
         import meta_token_channels as _mtc
-        _mts = _mtc.channel_status(env)
-        _mt_channels = {}
-        for ch, row in (_mts.get("channels") or {}).items():
-            if not isinstance(row, dict):
-                continue
-            _dl = row.get("days_left")
-            _mt_channels[str(ch)] = {
-                k: row.get(k) for k in (
-                    "token_present", "due", "expired", "ok", "error",
-                    "action", "age_days", "days_left",
-                    "issued_source")}
-            # C39: 15-din pehle warning summary mein saaf.
-            _mt_channels[str(ch)]["warning_15d"] = bool(
-                row.get("expired") or row.get("due")
-                or (isinstance(_dl, (int, float))
-                    and not isinstance(_dl, bool) and _dl <= 15))
-        summary["meta_token_status"] = _scrub_recursive({
-            "ok": _mts.get("ok") is True,
-            # Sach ghoshna: secret-write haath se (gh CLI) hota hai,
-            # auto refresh sirf META_TOKEN_REFRESH_ENABLED=true par.
-            "refresh_mode": ("auto-opt-in" if str(
-                env.get("META_TOKEN_REFRESH_ENABLED") or ""
-            ).strip().lower() == "true" else "manual"),
-            "channels": _mt_channels})
-        if summary["meta_token_status"]["refresh_mode"] == "auto-opt-in":
-            _ref = _mtc.refresh_all(env)
-            summary["meta_token_refresh"] = _scrub_recursive({
-                "ok": _ref.get("ok") is True,
-                "refreshed": _ref.get("refreshed"),
-                "due": _ref.get("due"),
-                "expired": _ref.get("expired"),
-                # Sirf secret NAAM, token value kabhi summary mein nahi.
-                "secret_update_names": _mtc.secret_update_plan(_ref)})
+        for _k, _v in _mtc.summary_status(env).items():
+            summary[_k] = _scrub_recursive(_v)
     except Exception as e:  # noqa: BLE001
         summary["meta_token_status"] = {"ok": False,
                                        **_err_wajah(e)}
@@ -3146,7 +3117,7 @@ def run(env=None, pack=None, client=None, runners=None,
     try:
         _write(summary_path, summary)
     except Exception:
-        pass
+        pass  # C49:BEST-EFFORT-WRITE
     _proof_env = _env_flag(env, "GENERATION_PROOF_BUNDLE")
     _done_channels = {
         str(j.get("channel") or "").lower() for j in jobs
@@ -3501,7 +3472,7 @@ def run(env=None, pack=None, client=None, runners=None,
             summary["preflight_usage"] = _record_external_usage(
                 state, _pf_entries, env)
     except Exception:
-        pass
+        pass  # C49:BEST-EFFORT-WRITE
     summary["cf_quota_day_utc"] = cf_quota_day()
     # A14/A15: gate final state + bina-kata (unscrubbed) jobs par;
     # scrub sirf display/log ke liye hai, wajah gate tak poori.

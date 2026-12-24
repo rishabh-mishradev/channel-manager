@@ -84,7 +84,7 @@ def _fn_index(base, endpoint, token):
             if "/" + str(dep.get("api_name", "")) == endpoint:
                 return i
     except Exception:
-        pass
+        pass  # C49:PARSE-GUARD
     return None
 
 

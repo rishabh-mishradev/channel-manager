@@ -65,26 +65,11 @@ _FROZEN_WEEKLY = {"snap": {"shayari": 3, "comedy": 3, "song_long_yt": 1}, "editi
 IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30),
                         "Asia/Kolkata")
 
-_SCRUB_PATTERNS = (
-    "token", "key", "secret", "password", "bearer", "apikey", "api_key",
-)
-
-
-def _scrub(text):
-    """Return text with secrets scrubbed. Never raise."""
-    try:
-        text = str(text)
-    except Exception:
-        text = ""
-    low = text.lower()
-    for pat in _SCRUB_PATTERNS:
-        if pat in low:
-            return "<secret-scrubbed>"
-    # long opaque strings (>=32 chars, mostly non-space) -> scrub
-    stripped = text.strip()
-    if len(stripped) >= 32 and len(stripped.split()) == 1:
-        return "<opaque-scrubbed>"
-    return text
+try:  # C30: ek canonical _scrub (secret_scrub)
+    from secret_scrub import partial as _scrub_partial, scrub as _scrub_canon
+except ImportError:
+    from pipeline.secret_scrub import partial as _scrub_partial, scrub as _scrub_canon
+_scrub = _scrub_partial(_scrub_canon, profile='manifest')
 
 
 def ist_today(now=None):

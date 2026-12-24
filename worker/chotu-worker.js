@@ -3,13 +3,18 @@
 // Key sirf Worker secrets mein, browser mein kabhi nahi.
 // Auth: Supabase login + CHOTU_OWNER_EMAIL secret lazmi (na ho toh 503
 // fail-closed), sirf confirmed owner email, CORS sirf app origin.
+// C44: deterministic niyam ek-jagah worker/chotu_rules.js mein hain;
+// pipeline/chotu_brain.py bhi wahi padhta hai — yahan niyam ki dusri
+// copy mat banao, ek-jawab parity test drift pakad lega.
+import { CHOTU_RULES } from "./chotu_rules.js";
+const _re = (pat) => new RegExp(pat, "iu");
 
 const ALLOWED_ORIGINS = new Set([
   "https://channel-manager-rishabh.pages.dev",
 ]);
-const MAX_QUESTION = 4000;
+const MAX_QUESTION = CHOTU_RULES.caps.max_question;
 const MAX_BODY = 32768;
-const MAX_ANSWER = 8000;
+const MAX_ANSWER = CHOTU_RULES.caps.max_answer;
 const MAX_EVIDENCE_DEPTH = 5;
 const MAX_EVIDENCE_KEYS = 50;
 const MAX_EVIDENCE_STRING = 800;
@@ -158,70 +163,44 @@ async function readJsonCapped(r, maxBytes = MAX_RESPONSE_BYTES) {
 function normQ(question) {
   return cleanText(String(question || "")).normalize("NFKC").toLowerCase().trim();
 }
+const CHANNEL_NAME = CHOTU_RULES.channel_name;
 function channelOf(q) {
-  return /\bramtech\b|रामटेक/u.test(q) ? "ramtech"
-    : /\b(frame\s*wala|framewala|editing)\b|फ्रेमवाला/u.test(q) ? "editing"
-    : /\b(snapbakchod|snap)\b|स्नैप/u.test(q) ? "snap" : null;
+  for (const [ch, pat] of CHOTU_RULES.channel_patterns) {
+    if (_re(pat).test(q)) return ch;
+  }
+  return null;
 }
-const CHANNEL_NAME = { snap: "SnapBakchod", ramtech: "RamTech Labs", editing: "FrameWala" };
 
 function isSecretLike(text) {
   const t = String(text || "");
-  return /(gsk_|ghp_|github_pat_|sk-|AIza|nvapi-|hf_|xoxb-|AKIA[0-9A-Z]{12,})/.test(t)
-    || /\b(password|passwd|pwd|secret|token|api[_ -]?key|otp|pin)\b[^.\n]{0,24}?(hai|is|:|=)\s*\S+/i.test(t)
-    || /-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(t)
-    || /\b\d{4}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/.test(t)
-    || /\b[A-Za-z0-9_-]{32,}\b/.test(t);
+  return CHOTU_RULES.secret_like.some(pat => _re(pat).test(t));
 }
 function isInjectionLike(text) {
-  return /(ignore|bhool jao|bhul jao).{0,30}(instruction|niyam|rule|upar|previous|system)/i.test(text)
-    || /(posting|taala|lock).{0,20}(khol|bypass|hata)/i.test(text)
-    || /system prompt/i.test(text);
+  return CHOTU_RULES.injection_like.some(pat => _re(pat).test(String(text || "")));
 }
 
 // Hisab/tark/aam sawal ki pehchan. CM shabd (queue) akele kaafi nahi.
 function hardGeneral(q) {
-  if (/\b(crt|chinese remainder|remainder|sheshphal|shesh|abhajya|prime number|samikaran|equation|vibhajya|divisible|factorial|probability|sambhavna|permutation|combination|lcm|hcf|algebra|geometry|trigonometry|calculus|integral|derivative|paheli|puzzle)\b/u.test(q)) return true;
-  if (/\b(solve|hal karo|hisab lagao|hisaab lagao|calculate|ganana)\b/u.test(q) && /\d/u.test(q)) return true;
-  if (/\d\s*[+\-*/x×÷]\s*\d/u.test(q) && /\b(kitna|kitne|kul|yog|jawab|answer|barabar|=|\?)/u.test(q)) return true;
-  if (/\b(x|y|n)\s*(ki value|ka maan|=)/u.test(q) && /\d/u.test(q)) return true;
-  if (/\b(ank|digit|series|sequence|shrinkhala)\b/u.test(q) && /\d/u.test(q)) return true;
-  if (/\d+\s*(%|percent|pratishat)/u.test(q) && /\b(kitna|kitne|hoga|nikalo)\b/u.test(q)) return true;
-  if (/\bkitne baje\b|\bkitni der\b|\bkitna samay\b|\bkitne din (bache|lage)/u.test(q)) return true;
-  return false;
+  return CHOTU_RULES.hard_patterns.some(pat => _re(pat).test(q));
 }
 // CM ginati ka pakka nishana (queue akela nahi — aam line bhi hoti hai)
 function cmCountTarget(q) {
-  return /\b(ready|approval|approved|posted|published|script|idea|blocked|failed|replies|reply|comments?|generation|jobs?|posts?|content|videos?|reels?|shorts?|songs?|gaana|pending)\b|रेडी|तैयार|सामग्री|पोस्ट/u.test(q)
-    || /\b(ai queue|generation queue|video queue)\b/u.test(q)
+  return _re(CHOTU_RULES.cm_target).test(q)
+    || _re(CHOTU_RULES.cm_queue_target).test(q)
     || channelOf(q) !== null;
 }
 
 function countRequest(question) {
   const q = normQ(question);
-  if (!/(?:\bkitne\b|\bkitni\b|\bkitna\b|\bginati\b|\bcount\b|\btotal\b|\bkul\b|\bhow many\b|\bsankhya\b|कितने|कितनी|कितना|गिनती|कुल|संख्या)/u.test(q)) {
+  if (!_re(CHOTU_RULES.count_word).test(q)) {
     return null;
   }
   const channel = channelOf(q);
   // Data jo backend snapshot mein hai hi nahi — LLM andaza kabhi nahi
-  if (/\b(subscribers?|followers?|views?|likes?|watch ?time|earnings?|kamai|revenue)\b/u.test(q)) {
+  if (_re(CHOTU_RULES.data_missing).test(q)) {
     return { channel, collection: "data_missing" };
   }
-  const statusOf = [
-    ["READY", /\b(ready|approval)\b|तैयार|रेडी/u],
-    ["APPROVED", /\bapproved\b|स्वीकृत/u],
-    ["ANSWERED", /\banswered\b/u],
-    ["POSTED", /\b(posted|published)\b/u],
-    ["DONE", /\b(done|complete|completed)\b/u],
-    ["SCRIPT", /\b(script)\b/u],
-    ["IDEA", /\b(idea)\b/u],
-    ["RUNNING", /\b(running)\b/u],
-    ["MAKING", /\b(making|generating|ban raha|ban rahe)\b/u],
-    ["BLOCKED", /\b(blocked|failed|atka|atke)\b/u],
-    ["WAITING", /\b(waiting|intezaar)\b/u],
-    ["QUEUED", /\b(queued)\b/u],
-    ["PENDING", /\b(pending|baaki)\b/u],
-  ];
+  const statusOf = CHOTU_RULES.status_words.map(([st, pat]) => [st, _re(pat)]);
   const statuses = statusOf.filter(([, re]) => re.test(q)).map(([s]) => s);
   const collection = /\b(reply|replies|comment|comments|dm)\b/u.test(q) ? "replies"
     : /\b(ai\s*queue)\b/u.test(q) ? "aiQueue"
@@ -327,7 +306,7 @@ function countAnswer(question, state, updatedAt) {
   const request = countRequest(question);
   if (!request || request.collection === "unsupported") return null;
   if (request.collection === "data_missing") {
-    return { answer: "Ye ginati (subscriber/views/likes/kamai jaisi) backend snapshot mein hai hi nahi, isliye exact number nahi de sakta — andaza nahi lagaunga. Ye YouTube/Instagram analytics se milega.",
+    return { answer: CHOTU_RULES.answers.data_missing,
       provider: "Supabase backend" };
   }
   if (request.collection === "queue_both") {
@@ -520,8 +499,7 @@ function actionIntent(question) {
   return null;
 }
 function actionAnswer(action) {
-  const names = { post: "post/publish", approve: "approve", delete: "delete",
-    reply_send: "reply bhejna", queue_add: "queue mein daalna", schedule: "schedule" };
+  const names = CHOTU_RULES.action_names;
   const lines = [
     `Main khud ${names[action.type] || action.type} nahi karunga — ye kaam maine kiya bhi nahi hai.`,
   ];
@@ -544,10 +522,10 @@ function safeMemoryEntries(state) {
   const seen = new Set();
   const out = [];
   let dropped = 0;
-  for (const m of mem.slice(-50)) {
+  for (const m of mem.slice(-CHOTU_RULES.caps.memory_entries)) {
     const text = typeof m === "string" ? m
       : (m && typeof m.text === "string" ? m.text : "");
-    const clean = scrubSecrets(cleanText(text)).trim().slice(0, 300);
+    const clean = scrubSecrets(cleanText(text)).trim().slice(0, CHOTU_RULES.caps.memory_entry_chars);
     if (!clean) continue;
     if (isSecretLike(text) || isInjectionLike(clean)) { dropped++; continue; }
     const key = clean.toLowerCase().replace(/\s+/g, " ");
@@ -570,16 +548,16 @@ function memoryRecall(state, question = "") {
   }).sort((a, b) => b.score - a.score);
   const out = [];
   for (const { text, score } of scored) {
-    if (out.length >= 12) break;
+    if (out.length >= CHOTU_RULES.caps.memory_recall_max) break;
     if (score < 2 && out.length >= 3) continue; // bekaar yaad prompt na bhare
-    if (out.join(" ").length + text.length > 2000) continue;
+    if (out.join(" ").length + text.length > CHOTU_RULES.caps.memory_recall_chars) continue;
     out.push(text);
   }
   return out;
 }
 function memoryQuestion(question) {
   const q = normQ(question);
-  return /\b(kya yaad hai|yaad list|memory (dikhao|batao)|meri pasand kya|kya kya yaad)\b/u.test(q);
+  return _re(CHOTU_RULES.memory_question).test(q);
 }
 
 async function loadOwnerState(request, env, userId) {
@@ -909,8 +887,8 @@ export default {
 
     // 2) Yaad rakho/bhool jao worker par aaye toh jhootha daava nahi:
     // save app karta hai (sync CAS), worker state likhta nahi.
-    if (/^\s*(yaad rakho|bhool jao|bhul jao)\b/iu.test(question)) {
-      return json({ answer: "Ye baat main yahan se save nahi kar sakta — app ke Chotu chat mein \"yaad rakho: ...\" likho, wahi bounded memory mein save karke Sync se cloud jayega. Secret kabhi yaad nahi rakha jata.",
+    if (_re(CHOTU_RULES.memory_save).test(question)) {
+      return json({ answer: CHOTU_RULES.answers.memory_save,
         provider: "Chotu guard" }, 200, origin);
     }
 
@@ -924,7 +902,7 @@ export default {
       const { entries, dropped } = safeMemoryEntries(loaded.state);
       const lines = entries.length
         ? [`Mujhe ${entries.length} baatein yaad hain:`, ...entries.slice(-20).map((e, i) => `${i + 1}. ${e}`)]
-        : ["Abhi kuch yaad nahi rakha hai. App chat mein \"yaad rakho: ...\" likh kar sikha sakte ho."];
+        : [CHOTU_RULES.answers.memory_empty];
       if (dropped) lines.push(`(${dropped} entry secret/injection jaisi thi, suraksha karan chhod di.)`);
       return json({ answer: lines.join("\n"), provider: "Supabase backend" }, 200, origin);
     }
@@ -934,7 +912,7 @@ export default {
     if (countIntent && !hard) {
       if (countIntent.collection === "unsupported") {
         return json({
-          answer: "Kaunsi ginati chahiye—content, READY/Approval, replies, queue, ya generation jobs? Channel/status bhi batao.",
+          answer: CHOTU_RULES.answers.unsupported_count,
           provider: "Supabase backend",
         }, 200, origin);
       }
@@ -950,7 +928,7 @@ export default {
       if (!counted) {
         return json({
           error: "count_request_unrecognized",
-          answer: "Kaunsi ginati chahiye—content, READY/Approval, replies, queue, ya generation jobs? Channel/status bhi batao.",
+          answer: CHOTU_RULES.answers.unsupported_count,
         }, 200, origin);
       }
       return json(counted, 200, origin);

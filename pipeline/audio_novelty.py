@@ -535,7 +535,7 @@ def check_and_register(state, fp, job_id, channel, role, env=None):
                 if _cw and _ew and _ew < _cw:
                     continue
             except Exception:
-                pass
+                pass  # C49:OPTIONAL-IMPORT
         # Gehri jaanch 22 Dec: BGM candidate vs song_master entry
         # coarse kasauti par jhootha sim=1.0 de sakta tha (legacy
         # 6/8 band). BGM kisi bhi taraf ho toh bareek kasauti —

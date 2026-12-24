@@ -67,8 +67,9 @@ def neuron_estimate(w, h):
 
 
 def run_neuron_budget():
-    # B15: ek hi sach provider_quota mein (main 4500, ACE env
-    # 1200, kul 6900 < 10000 pool); env sirf kam kar sakta hai.
+    # B15: ek hi sach provider_quota mein (code-chhat 4500;
+    # workflow main+ACE dono env 1200, kul 2400 < 10000 pool);
+    # env sirf kam kar sakta hai.
     try:
         import provider_quota as _pq15
         _cap = int(_pq15.CF_NEURON_PER_PROCESS_BUDGET)
@@ -169,7 +170,7 @@ def _host_blocked(host):
     try:
         ip = ipaddress.ip_address(h)
     except ValueError:
-        pass
+        pass  # C49:PARSE-GUARD
     else:
         return _blocked_ip(ip)
 
@@ -337,7 +338,7 @@ def _check_safe_path(path):
         if st.st_nlink > 1:
             raise ValueError("refusing to overwrite hardlinked file")
     except FileNotFoundError:
-        pass
+        pass  # C49:STAT-GUARD
     basename = os.path.basename(path)
     if basename == ".env" or basename.startswith(".env."):
         raise ValueError("refusing to overwrite sensitive file")
@@ -366,7 +367,7 @@ def _write_atomic(path, data):
             try:
                 os.unlink(clean_tmp)
             except OSError:
-                pass
+                pass  # C49:CLEANUP
 
 
 def _scrub_secrets(text):
@@ -434,13 +435,13 @@ def _rollback_backups(backups):
                 if os.path.exists(bak):
                     os.replace(bak, path)
             except OSError:
-                pass
+                pass  # C49:STAT-GUARD
         else:
             try:
                 if os.path.exists(path):
                     os.unlink(path)
             except OSError:
-                pass
+                pass  # C49:CLEANUP
 
 
 def _replace_with_backup(path, data, backups):
@@ -460,12 +461,12 @@ def _replace_with_backup(path, data, backups):
         try:
             os.unlink(tmp)
         except OSError:
-            pass
+            pass  # C49:CLEANUP
         if bak is not None:
             try:
                 os.unlink(bak)
             except OSError:
-                pass
+                pass  # C49:CLEANUP
         _rollback_backups(backups)
         raise
 
@@ -573,7 +574,7 @@ def _cf_err_detail(exc):
         if m:
             detail += " " + re.sub(r"[^A-Za-z0-9 _.:/-]", "", m.group(1))
     except Exception:
-        pass
+        pass  # C49:OPTIONAL-FEATURE
     return detail
 
 
@@ -1088,7 +1089,7 @@ def generate(prompt, out_path, seed=42, prefer_route=None):
                 try:
                     os.unlink(bak)
                 except OSError:
-                    pass
+                    pass  # C49:CLEANUP
         return name
 
     # Run #55: saare route fail aur Agnes 429 par atka ho toh

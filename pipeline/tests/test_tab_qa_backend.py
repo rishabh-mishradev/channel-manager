@@ -459,14 +459,15 @@ def main():
           and schema.count("enable row level security") >= 2
           and "drop policy if exists" in schema
           and "media-temp" in schema)
-    check("schema RLS: apni row hi, legacy sirf select, jobs owner-only",
-          "id = auth.uid()::text or id = 'rishabh'" in schema
+    check("schema RLS: C40 owner-only, legacy select bhi nahi, jobs owner-only",
+          "or id = 'rishabh'" not in schema
+          and "C40 legacy migration guard" in schema
           and schema.count("id = auth.uid()::text") >= 4
           and "add column if not exists owner_id" in schema
           and schema.count("owner_id = auth.uid()") >= 4
           and "auth.uid() is not null" not in schema
           and "CHALANA RISHABH KA" in schema
-          and "TABHI hatana jab migration sync pakka" in schema)
+          and "signup BAND karo" in schema)  # C40 kadam sach
     check("nightly mein SUPABASE_STATE_ROW_ID optional secret raasta",
           "secrets.SUPABASE_STATE_ROW_ID" in nightly_yml)
 

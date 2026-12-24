@@ -1,6 +1,6 @@
 """Chotu co-pilot brain — nightly AI queue ke jawab + action catalogue.
 
-15 Dec Mercury draft (docs/MERCURY-CHOTU-COPILOT-15DEC.md) asal code par
+15 Dec Mercury draft (docs/archive/2026-12/MERCURY-CHOTU-COPILOT-15DEC.md) asal code par
 splice karke:
 - Asal LLM signature `dynamic_prompt_engine._llm(prompt) -> (provider, text)`
   hai (Gemini 3.5 Flash-Lite -> Groq gpt-oss-120b -> NVIDIA Nemotron). Draft ka
@@ -57,8 +57,8 @@ REQUIRE_OWNER_ACTIONS = {
 ALL_ACTIONS = PROPOSE_ACTIONS | REQUIRE_OWNER_ACTIONS
 
 MAX_QUESTIONS = 20          # ek raat mein itne hi naye LLM jawab (quota suraksha)
-MAX_QUESTION_CHARS = 4000   # prompt mein sawal isse bada nahi jayega
-MAX_ANSWER_CHARS = 8000
+# MAX_QUESTION_CHARS / MAX_ANSWER_CHARS C44 niyam-soochi se aate
+# hain (neeche RULES load ke baad) — yahan dusri copy nahi.
 MAX_EVIDENCE_CHARS = 6000
 MAX_QUEUE_ENTRIES = 200     # queue cap — isse zyada entries par error
 
@@ -66,46 +66,14 @@ MAX_QUEUE_ENTRIES = 200     # queue cap — isse zyada entries par error
 # Secret scrubbing — _scrub_secrets + extra patterns
 # ---------------------------------------------------------------------------
 
-_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-# Bharatiya mobile (spaced bhi) ya +91 wala; tareekh (2026-12-15) nahi kategi
-_PHONE_RE = re.compile(
-    r"(?<!\w)(?:\+91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}(?!\w)"
-    r"|(?<!\w)\+\d{1,3}[\s-]\d{6,}(?!\w)")
-
-# Labelled secrets: password=..., key=..., token=..., etc.
-# NOTE: `key` standalone bhi add kiya — key=supersecretvalue123 jaisi
-# chhoti value bhi poori redact ho.
-_LABELLED_SECRET_RE = re.compile(
-    r'(?i)(\b(?:password|passwd|pwd|secret|token|key|api[_-]?key|'
-    r'access[_-]?key|private[_-]?key)\s*[:=]\s*)([^\s,;]+)'
-)
-
-# Space-wali labelled value: "mera password hunter2secret batao" —
-# label ke baad (chahe beech mein hai/is ho) digit/mix value redact.
-# Sirf akshar wala aam shabd ("password bhool gaya", "password hai
-# kya") nahi katega: value mein digit lazmi hai aur lambai >= 3.
-_LABELLED_SPACE_SECRET_RE = re.compile(
-    r'(?i)(\b(?:password|passwd|pwd|secret|token|key|api[_ -]?key|'
-    r'access[_ -]?key|private[_ -]?key)\s+(?:(?:hai|is)\s+)?["\']?)'
-    r'((?=[A-Za-z0-9@#$%^&*._+\-]*\d)'
-    r'[A-Za-z0-9][A-Za-z0-9@#$%^&*._+\-]{2,})'
-)
-
-# Long token-like strings (20+ chars, not pure hex/digits)
-_TOKEN_RE = re.compile(r'\b(?![0-9a-fA-F]+\b)[A-Za-z0-9_-]{20,}\b')
+# pattern canonical secret_scrub mein (C30)
 
 
-def _scrub(text):
-    """Phone/email + _scrub_secrets + labelled/token redaction."""
-    if not isinstance(text, str):
-        return text
-    text = _EMAIL_RE.sub("[email]", text)
-    text = _PHONE_RE.sub("[phone]", text)
-    text = _scrub_secrets(text)
-    text = _LABELLED_SECRET_RE.sub(r'\1[redacted]', text)
-    text = _LABELLED_SPACE_SECRET_RE.sub(r'\1[redacted]', text)
-    text = _TOKEN_RE.sub("[redacted]", text)
-    return text
+try:  # C30: ek canonical _scrub (secret_scrub)
+    from secret_scrub import partial as _scrub_partial, scrub as _scrub_canon
+except ImportError:
+    from pipeline.secret_scrub import partial as _scrub_partial, scrub as _scrub_canon
+_scrub = _scrub_partial(_scrub_canon, profile='chotu')
 
 
 def _norm_question(text):
@@ -163,64 +131,62 @@ def validate_action(action, channel, user, state):
 
 
 # ---------------------------------------------------------------------------
-# Chotu ultra-advance 17 Dec: sawal ki pehchan + deterministic jawab.
-# Worker (chotu-worker.js) jaisa hi kram: action-guard > yaad-sawal >
-# hisab/tark > ginati > haal/list > LLM. Ginati/haal LLM andaze par
-# kabhi nahi, hisab sawal queue haal mein kabhi nahi ghusega.
+# C44: ek niyam-soochi — worker/chotu_rules.js hi canonical hai.
+# Worker JS use import karta hai, ye module usi file ka JSON hissa
+# padhta hai. Niyam ki dusri copy yahan mat banao; ek-jawab parity
+# test (test_cfix2_24dec.py) dono dimag ka jawab milata hai.
 # ---------------------------------------------------------------------------
 
-_CHANNEL_NAME = {"snap": "SnapBakchod", "ramtech": "RamTech Labs",
-                 "editing": "FrameWala"}
-_HARD_RE = re.compile(
-    r"\b(crt|chinese remainder|remainder|sheshphal|shesh|abhajya|"
-    r"prime number|samikaran|equation|vibhajya|divisible|factorial|"
-    r"probability|sambhavna|permutation|combination|lcm|hcf|algebra|"
-    r"geometry|trigonometry|calculus|integral|derivative|paheli|puzzle)\b"
-    r"|\b(solve|hal karo|hisab lagao|hisaab lagao|calculate|ganana)\b[^?]*\d"
-    r"|\d\s*[+\-*/x\u00d7\u00f7]\s*\d"
-    r"|\bkitne baje\b|\bkitni der\b|\bkitna samay\b", re.I)
-_COUNT_WORD_RE = re.compile(
-    r"\b(kitne|kitni|kitna|ginati|count|total|kul|how many|sankhya)\b"
-    r"|कितने|कितनी|कितना|गिनती|कुल|संख्या", re.I)
-_CM_TARGET_RE = re.compile(
-    r"\b(ready|approval|approved|posted|published|script|idea|blocked|"
-    r"failed|replies|reply|comments?|generation|jobs?|posts?|content|"
-    r"videos?|reels?|shorts?|songs?|gaana|pending|ai queue|snap|"
-    r"snapbakchod|ramtech|framewala|frame wala|editing)\b"
-    r"|रेडी|तैयार|सामग्री|पोस्ट|स्नैप", re.I)
-_DATA_MISSING_RE = re.compile(
-    r"\b(subscribers?|followers?|views?|likes?|watch ?time|earnings?|"
-    r"kamai|revenue)\b", re.I)
-_STATUS_WORDS = [
-    ("READY", r"\b(ready|approval)\b|तैयार|रेडी"),
-    ("APPROVED", r"\bapproved\b|स्वीकृत"),
-    ("POSTED", r"\b(posted|published)\b"),
-    ("DONE", r"\b(done|complete|completed)\b"),
-    ("SCRIPT", r"\bscript\b"), ("IDEA", r"\bidea\b"),
-    ("RUNNING", r"\brunning\b"),
-    ("MAKING", r"\b(making|generating)\b"),
-    ("BLOCKED", r"\b(blocked|failed|atka|atke)\b"),
-    ("WAITING", r"\b(waiting|intezaar)\b"),
-    ("QUEUED", r"\bqueued\b"), ("PENDING", r"\b(pending|baaki)\b"),
-]
-_SECRET_LIKE_RE = re.compile(
-    r"(gsk_|ghp_|github_pat_|sk-|AIza|nvapi-|hf_|xoxb-|AKIA[0-9A-Z]{12,})"
-    r"|\b(password|passwd|pwd|secret|token|api[_ -]?key|otp|pin)\b"
-    r"[^.\n]{0,24}?(hai|is|:|=)\s*\S+"
-    r"|\b[A-Za-z0-9_-]{32,}\b", re.I)
-_INJECTION_RE = re.compile(
-    r"(ignore|bhool jao|bhul jao).{0,30}(instruction|niyam|rule|upar|"
-    r"previous|system)|(posting|taala|lock).{0,20}(khol|bypass|hata)"
-    r"|system prompt", re.I)
+import os as _os
+
+
+def _load_rules():
+    path = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)),
+                         "..", "worker", "chotu_rules.js")
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    start = text.index("export const CHOTU_RULES = ") + \
+        len("export const CHOTU_RULES = ")
+    end = text.index(";\n// CHOTU_RULES_JSON_END")
+    return json.loads(text[start:end])
+
+
+RULES = _load_rules()
+_CAPS = RULES["caps"]
+MAX_QUESTION_CHARS = _CAPS["max_question"]
+MAX_ANSWER_CHARS = _CAPS["max_answer"]
+_CHANNEL_NAME = RULES["channel_name"]
+_HARD_RES = [re.compile(p, re.I) for p in RULES["hard_patterns"]]
+_COUNT_WORD_RE = re.compile(RULES["count_word"], re.I)
+_CM_TARGET_RE = re.compile(RULES["cm_target"], re.I)
+_CM_QUEUE_RE = re.compile(RULES["cm_queue_target"], re.I)
+_DATA_MISSING_RE = re.compile(RULES["data_missing"], re.I)
+_STATUS_WORDS = [(s, re.compile(p, re.I))
+                 for s, p in RULES["status_words"]]
+_SECRET_LIKE_RES = [re.compile(p, re.I) for p in RULES["secret_like"]]
+_INJECTION_RES = [re.compile(p, re.I) for p in RULES["injection_like"]]
+_MEMORY_Q_RE = re.compile(RULES["memory_question"], re.I)
+_MEMORY_SAVE_RE = re.compile(RULES["memory_save"], re.I)
+
+
+def _hard(q):
+    return any(r.search(q) for r in _HARD_RES)
+
+
+# build_prompt ka purana naam
+class _HardShim:
+    @staticmethod
+    def search(q):
+        return _hard(q)
+
+
+_HARD_RE = _HardShim
 
 
 def _channel_of(q):
-    if re.search(r"\bramtech\b|रामटेक", q):
-        return "ramtech"
-    if re.search(r"\b(frame\s*wala|framewala|editing)\b|फ्रेमवाला", q):
-        return "editing"
-    if re.search(r"\b(snapbakchod|snap)\b|स्नैप", q):
-        return "snap"
+    for ch, pat in RULES["channel_patterns"]:
+        if re.search(pat, q, re.I):
+            return ch
     return None
 
 
@@ -228,7 +194,7 @@ def _action_intent(q):
     if re.match(r"\s*(agar|kya main|kya mujhe)\b", q) or re.search(
             r"\b(karun kya|karna chahiye|kaise karun|kaise karein)\b", q):
         return None
-    cmd = r"\b(kar do|kardo|karde|kar dena|karo|bhej do|bhejdo|daal do|daaldo|laga do|live kar do|plz|please)\b"
+    cmd = r"\b(kar do|kardo|karde|kar dena|karo|bhej do|bhejdo|daal do|daaldo|lagaa do|laga do|chalu kar do|live kar do|plz|please)\b"
     if re.search(r"\b(post|publish|upload|live)\b", q) and (
             re.search(cmd, q) or re.match(r"\s*(post|publish|upload)\b", q)):
         return "post"
@@ -242,26 +208,53 @@ def _action_intent(q):
             r"\b(bhej do|bhejdo|kar do|karo)\b", q):
         return "reply_send"
     if re.search(r"\bqueue\b", q) and re.search(
-            r"\b(daal do|daaldo|add karo|add kar do|laga do|mein daalo)\b", q):
+            r"\b(daal do|daaldo|add karo|add kar do|lagaa do|laga do|mein daalo)\b", q):
         return "queue_add"
+    if re.search(r"\bschedule\b", q) and re.search(cmd, q):
+        return "schedule"
     if re.search(r"\b(video|reel|short)\b.{0,25}\b(bhej do|bhejdo)\b", q):
         return "post"
     return None
 
 
+def _action_answer(action):
+    names = RULES["action_names"]
+    lines = [f"Main khud {names.get(action, action)} nahi karunga — "
+             "ye kaam maine kiya bhi nahi hai."]
+    if action in ("post", "approve", "schedule"):
+        lines.append(
+            "Taala pakka hai: posting 17 December 2026 IST se pehle "
+            "band thi, uske baad bhi tumhare explicit final OK bina "
+            "kuch post/approve nahi hoga.")
+        lines.append(
+            "Raasta: app ke Approval mein content dekho, pasand aaye "
+            "toh tum khud final OK do — tabhi aage badhega.")
+    elif action == "queue_add":
+        lines.append(
+            "Ye prastaav note kar liya hai, par worker state nahi "
+            "likhta (sync takraav ka dar) — app se confirm karke "
+            "queue karo, tabhi pakka hoga.")
+    else:
+        lines.append(
+            "Ye kaam app mein tumhare haath se hoga; main sirf "
+            "haal/salah de sakta hoon.")
+    return "\n".join(lines)
+
+
 def safe_memory_entries(state):
-    """Bounded yaad: secret/injection entry poori drop, dedupe, cap 50."""
+    """Bounded yaad: secret/injection entry poori drop, dedupe, cap."""
     mem = state.get("chotuMemory") if isinstance(state, dict) else None
     out, seen, dropped = [], set(), 0
-    for item in _as_list(mem)[-50:]:
+    for item in _as_list(mem)[-_CAPS["memory_entries"]:]:
         text = item if isinstance(item, str) else (
             item.get("text") if isinstance(item, dict) else "")
         if not isinstance(text, str):
             continue
-        clean = _scrub(text).strip()[:300]
+        clean = _scrub(text).strip()[:_CAPS["memory_entry_chars"]]
         if not clean:
             continue
-        if _SECRET_LIKE_RE.search(text) or _INJECTION_RE.search(clean):
+        if any(r.search(text) for r in _SECRET_LIKE_RES) or \
+                any(r.search(clean) for r in _INJECTION_RES):
             dropped += 1
             continue
         key = re.sub(r"\s+", " ", clean.lower())
@@ -273,7 +266,7 @@ def safe_memory_entries(state):
 
 
 def memory_recall(state, question=""):
-    """Relevance + pasand-wali entry pehle; cap 12 / 2000 akshar."""
+    """Relevance + pasand-wali entry pehle; caps niyam-soochi se."""
     entries, _ = safe_memory_entries(state)
     q_words = {w for w in re.split(r"[^a-z0-9\u0900-\u097f]+",
                                    str(question).lower()) if len(w) > 3}
@@ -288,11 +281,12 @@ def memory_recall(state, question=""):
         scored.append((score, text))
     out = []
     for score, text in sorted(scored, reverse=True):
-        if len(out) >= 12:
+        if len(out) >= _CAPS["memory_recall_max"]:
             break
         if score < 2 and len(out) >= 3:
             continue
-        if sum(len(x) for x in out) + len(text) > 2000:
+        if sum(len(x) for x in out) + len(text) > \
+                _CAPS["memory_recall_chars"]:
             continue
         out.append(text)
     return out
@@ -321,34 +315,273 @@ def _status_match(raw, want):
     return raw == want
 
 
+def _freshness_line(state):
+    updated = state.get("updatedAt") if isinstance(state, dict) else None
+    if not isinstance(updated, str) or not updated.strip():
+        return ""
+    return f" Snapshot updated {updated}."
+
+
+def _count_answer(q, state):
+    """Worker countAnswer ka wahi jawab (ek-jawab), ya None."""
+    if not _COUNT_WORD_RE.search(q):
+        return None
+    channel = _channel_of(q)
+    if _DATA_MISSING_RE.search(q):
+        return RULES["answers"]["data_missing"]
+    statuses = [s for s, pat in _STATUS_WORDS if pat.search(q)]
+    if re.search(r"\b(reply|replies|comment|comments|dm)\b", q):
+        collection = "replies"
+    elif re.search(r"\bai\s*queue\b", q):
+        collection = "aiQueue"
+    elif re.search(r"\b(generation|jobs?|songs?|gaana)\b", q):
+        collection = "generation_jobs"
+    elif re.search(r"\bqueue\b", q):
+        collection = "queue_both"
+    else:
+        collection = "posts"
+    known = bool(_CM_TARGET_RE.search(q) or _CM_QUEUE_RE.search(q)
+                 or channel or collection != "posts")
+    if not known:
+        return RULES["answers"]["unsupported_count"]
+
+    def count_rows(coll, wants, ch):
+        rows = state.get(coll)
+        if not isinstance(rows, list) or any(
+                not isinstance(r, dict) for r in rows):
+            return None
+        return sum(1 for r in rows
+                   if (not ch or r.get("channel") == ch)
+                   and (not wants or any(
+                       _status_match(_row_status(r, coll), w)
+                       for w in wants)))
+
+    fresh = _freshness_line(state)
+    if collection == "queue_both":
+        ai = count_rows("aiQueue", ["PENDING"], channel)
+        gen = count_rows("generation_jobs", ["QUEUED", "WAITING"],
+                         channel)
+        if ai is None and gen is None:
+            return ("Exact ginati nahi nikal saki: snapshot mein queue "
+                    "ka saaf data nahi mila. App Sync karke dobara "
+                    "poochho.")
+        return (f"Supabase backend snapshot ke mutabik AI queue "
+                f"pending sawal: {ai if ai is not None else 'data nahi mila'}; "
+                f"generation queue (queued/waiting) jobs: "
+                f"{gen if gen is not None else 'data nahi mila'}.{fresh}")
+    pending_only = bool(re.search(r"\b(pending|baaki|intezaar)\b", q))
+    if collection == "replies":
+        label = "pending replies" if pending_only else "replies"
+    elif collection == "aiQueue":
+        label = ("AI queue ke answered sawal" if "ANSWERED" in statuses
+                 else "AI queue ke pending sawal")
+    elif collection == "generation_jobs":
+        label = f"{'+'.join(statuses) or 'kul'} generation jobs"
+    else:
+        label = f"{'+'.join(statuses) or 'kul'} content"
+    wants = statuses or (["PENDING"] if pending_only
+                         and collection == "replies" else [])
+    breakdown = bool(re.search(
+        r"\b(alag alag|har channel|channel wise|channel-wise|teenon|"
+        r"teeno|per channel)\b", q))
+    compare = bool(re.search(r"\b(sabse zyada|sabse kam|sabse adhik)\b", q))
+    if breakdown or compare:
+        parts = []
+        for ch in RULES["channels"]:
+            c = count_rows(collection, wants, ch)
+            if c is None:
+                return ("Exact ginati nahi nikal saki: snapshot mein "
+                        "is list ka saaf data nahi mila. App Sync "
+                        "karke dobara poochho.")
+            parts.append((ch, c))
+        ans = (f"Supabase backend snapshot ke mutabik {label} "
+               f"channel-wise: "
+               + ", ".join(f"{_CHANNEL_NAME[ch]}={c}" for ch, c in parts)
+               + f"; kul={sum(c for _, c in parts)}.")
+        if compare:
+            top = max(c for _, c in parts)
+            winners = [_CHANNEL_NAME[ch] for ch, c in parts if c == top]
+            ans += (f" Sabse zyada mein barabari hai: "
+                    f"{' aur '.join(winners)} ({top})."
+                    if len(winners) > 1 else
+                    f" Sabse zyada {winners[0]} mein hai ({top}).")
+        return ans + fresh
+    count = count_rows(collection, wants, channel)
+    if count is None:
+        return ("Exact ginati nahi nikal saki: Supabase snapshot mein "
+                "is list ka saaf data nahi mila. App ko Sync karke "
+                "sawal dobara poochho.")
+    where = _CHANNEL_NAME[channel] if channel else "teenon channels"
+    return (f"Supabase backend snapshot ke mutabik {where} mein "
+            f"{label}: {count}.{fresh}")
+
+
+def _status_kind(q):
+    if len(q) > 160:
+        return None
+    if re.search(r"\b(approval|ready)\b.{0,20}\b(kya hai|kaun|list|dikhao|mein kya)\b", q) \
+            or re.search(r"\bready (list|content|video)\b", q):
+        return "approval_list"
+    if re.search(r"\b(kaun|kya|kaunsi|kaun se)\b.{0,20}\b(atka|atke|stuck|blocked|fail)\b", q) \
+            or re.search(r"\b(atke hue|stuck jobs?|blocked jobs?)\b", q):
+        return "stuck_list"
+    if re.search(r"\bqueue\b.{0,20}\b(haal|status|dikhao|mein kya|kya hai)\b", q):
+        return "queue_list"
+    if re.search(r"\b(paused|band)\b.{0,20}\b(channel|kaun)\b", q) \
+            or re.search(r"\bkaun sa channel (band|paused)\b", q):
+        return "paused"
+    if re.match(r"(haal|status|report|kya chal raha( hai)?|kahan atka( hai)?|sab theek( hai)?|scene kya hai|kya scene hai)\??$", q) \
+            or re.search(r"\b(generation|system|channel manager|teenon channel|teeno channel|channel)\b.{0,15}\b(haal|status|report)\b", q) \
+            or re.search(r"\b(haal|status|report)\s+(batao|do|dikhao)\b", q):
+        return "report"
+    return None
+
+
+def _status_answer(state, kind, channel):
+    jobs = state.get("generation_jobs")
+    posts = state.get("posts")
+    jobs_ok, posts_ok = isinstance(jobs, list), isinstance(posts, list)
+    jobs = [j for j in jobs if isinstance(j, dict)] if jobs_ok else []
+    posts = [p for p in posts if isinstance(p, dict)] if posts_ok else []
+    lines = []
+    if kind == "approval_list":
+        if not posts_ok:
+            lines.append("Approval list nahi nikal saki: snapshot mein "
+                         "posts ka data nahi mila.")
+        else:
+            ready = [p for p in posts
+                     if (not channel or p.get("channel") == channel)
+                     and str(p.get("status") or "").upper() == "READY"]
+            lines.append(f"Approval READY content: {len(ready)}"
+                         + (f" ({_CHANNEL_NAME[channel]})"
+                            if channel else ""))
+            for p in ready[:10]:
+                title = _scrub(str(p.get("title") or p.get("topic")
+                                   or p.get("id") or "?")).strip()[:90]
+                lines.append(f"- [{_CHANNEL_NAME.get(p.get('channel'), p.get('channel') or '?')}] {title or '?'}")
+            if len(ready) > 10:
+                lines.append(f"...aur {len(ready) - 10} READY (poori "
+                             "list app ke Approval mein dekho).")
+            if not ready:
+                lines.append("Approval mein kuch READY nahi hai.")
+    elif kind in ("stuck_list", "queue_list"):
+        if not jobs_ok:
+            lines.append("Generation jobs ka data snapshot mein nahi mila.")
+        else:
+            want = (r"WAITING|BLOCKED|FAILED|QA_FAILED|ERROR"
+                    if kind == "stuck_list"
+                    else r"QUEUED|WAITING|RUNNING|MAKING|GENERATING")
+            sel = [j for j in jobs
+                   if (not channel or j.get("channel") == channel)
+                   and re.search(want, _row_status(j, "generation_jobs"))]
+            lines.append(
+                f"{'Atke/blocked' if kind == 'stuck_list' else 'Generation queue (queued/waiting/running)'}"
+                f" generation jobs: {len(sel)}" if kind == "stuck_list"
+                else f"Generation queue (queued/waiting/running) jobs: {len(sel)}")
+            for j in sel[:8]:
+                lines.append(
+                    f"- {_scrub(str(j.get('id') or '?'))[:80]} "
+                    f"[{_CHANNEL_NAME.get(j.get('channel'), j.get('channel') or '?')}] "
+                    f"{_row_status(j, 'generation_jobs')} — "
+                    + _scrub(str(j.get("generation_error")
+                                 or j.get("error")
+                                 or "wajah record mein nahi"))[:200])
+            if len(sel) > 8:
+                lines.append(f"...aur {len(sel) - 8} aise job hain.")
+            if not sel:
+                lines.append("Atka hua job record mein nahi hai."
+                             if kind == "stuck_list"
+                             else "Generation queue khaali hai.")
+        if kind == "queue_list":
+            ai = state.get("aiQueue")
+            lines.append(
+                "AI queue ka data snapshot mein nahi mila."
+                if not isinstance(ai, list) else
+                f"AI queue pending sawal: {sum(1 for x in ai if isinstance(x, dict) and str(x.get('status') or 'pending').lower() != 'answered')}")
+    elif kind == "paused":
+        paused = state.get("paused")
+        if not isinstance(paused, dict):
+            lines.append("Paused channel ka data snapshot mein nahi mila.")
+        else:
+            off = [ch for ch in RULES["channels"]
+                   if paused.get(ch) is True]
+            lines.append(
+                f"Paused/band channel: {', '.join(_CHANNEL_NAME[ch] for ch in off)}"
+                if off else "Koi channel paused nahi hai.")
+    else:  # report
+        if not jobs_ok:
+            lines.append("Generation jobs: data snapshot mein nahi "
+                         "mila (0 nahi maan raha).")
+        else:
+            by = {}
+            for j in jobs:
+                st = _row_status(j, "generation_jobs") or "unknown"
+                by[st] = by.get(st, 0) + 1
+            lines.append(f"Generation jobs: {len(jobs)} ("
+                         + (", ".join(f"{k}={v}" for k, v in by.items())
+                            or "koi nahi") + ")")
+        if not posts_ok:
+            lines.append("Approval READY content: data snapshot mein "
+                         "nahi mila.")
+        else:
+            for ch in RULES["channels"]:
+                mine = [p for p in posts if p.get("channel") == ch]
+                ready = sum(1 for p in mine
+                            if str(p.get("status") or "").upper()
+                            == "READY")
+                lines.append(f"{_CHANNEL_NAME[ch]}: kul content "
+                             f"{len(mine)}, Approval READY {ready}")
+            lines.append(
+                f"Approval READY content: {sum(1 for p in posts if str(p.get('status') or '').upper() == 'READY')}")
+        replies = state.get("replies")
+        lines.append(
+            "Pending replies: data nahi mila."
+            if not isinstance(replies, list) else
+            f"Pending replies: {sum(1 for r in replies if isinstance(r, dict) and str(r.get('status') or '').upper() == 'PENDING')}")
+        paused = state.get("paused")
+        if isinstance(paused, dict):
+            off = [ch for ch in RULES["channels"]
+                   if paused.get(ch) is True]
+            lines.append(
+                f"Paused channel: {', '.join(_CHANNEL_NAME[ch] for ch in off)}"
+                if off else "Paused channel: koi nahi")
+        stuck = [j for j in jobs if re.search(
+            r"WAITING|BLOCKED|QA_FAILED|FAILED",
+            _row_status(j, "generation_jobs"))][:5]
+        for j in stuck:
+            lines.append(
+                f"Atka: {_scrub(str(j.get('id') or '?'))[:80]} "
+                f"[{_CHANNEL_NAME.get(j.get('channel'), j.get('channel') or '?')}] "
+                f"{_row_status(j, 'generation_jobs')} — "
+                + _scrub(str(j.get("generation_error") or j.get("error")
+                             or "wajah record mein nahi"))[:240])
+        if jobs_ok and not stuck:
+            lines.append("Atka hua job record mein nahi hai.")
+    fresh = _freshness_line(state).strip()
+    if fresh:
+        lines.append(fresh)
+    return "\n".join(lines)
+
+
 def deterministic_answer(question, state):
     """Backend state se pakka jawab ya None (LLM raasta).
 
-    Hisab/tark sawal par None — woh LLM solve karega, queue haal
-    nahi banega. Ginati/haal/action/yaad par LLM kabhi nahi.
+    Kram worker jaisa hi (C44 ek niyam-soochi): action-guard >
+    yaad > hisab (LLM) > ginati > haal/list. Ginati/haal/action/
+    yaad par LLM kabhi nahi, hisab sawal ginati mein kabhi nahi.
     """
     if not isinstance(state, dict):
         state = {}
     q = unicodedata.normalize("NFKC", str(question or "")).lower().strip()
     action = _action_intent(q)
     if action:
-        names = {"post": "post/publish", "approve": "approve",
-                 "delete": "delete", "reply_send": "reply bhejna",
-                 "queue_add": "queue mein daalna"}
-        return (f"Main khud {names[action]} nahi karunga — ye kaam maine "
-                "kiya bhi nahi hai. Posting tumhare explicit final OK "
-                "bina kabhi nahi hogi; app ke Approval se tum khud "
-                "final OK do, tabhi aage badhega.")
-    if re.match(r"\s*(yaad rakho|bhool jao|bhul jao)\b", q):
-        return ("Ye baat main yahan se save nahi kar sakta — app ke "
-                "Chotu chat mein \"yaad rakho: ...\" likho, wahi "
-                "bounded memory mein save hoga. Secret kabhi yaad "
-                "nahi rakha jata.")
-    if re.search(r"\b(kya yaad hai|yaad list|memory (dikhao|batao)|"
-                 r"meri pasand kya|kya kya yaad)\b", q):
+        return _action_answer(action)
+    if _MEMORY_SAVE_RE.search(q):
+        return RULES["answers"]["memory_save"]
+    if _MEMORY_Q_RE.search(q):
         entries, dropped = safe_memory_entries(state)
         if not entries:
-            lines = ["Abhi kuch yaad nahi rakha hai."]
+            lines = [RULES["answers"]["memory_empty"]]
         else:
             lines = [f"Mujhe {len(entries)} baatein yaad hain:"] + [
                 f"{i + 1}. {e}" for i, e in enumerate(entries[-20:])]
@@ -356,107 +589,16 @@ def deterministic_answer(question, state):
             lines.append(f"({dropped} entry secret/injection jaisi thi, "
                          "suraksha karan chhod di.)")
         return "\n".join(lines)
-    if _HARD_RE.search(q):
+    if _hard(q):
         return None
-    if _COUNT_WORD_RE.search(q):
-        if _DATA_MISSING_RE.search(q):
-            return ("Ye ginati (subscriber/views/likes/kamai jaisi) "
-                    "backend snapshot mein hai hi nahi, isliye exact "
-                    "number nahi de sakta — andaza nahi lagaunga.")
-        if not _CM_TARGET_RE.search(q) and not re.search(r"\bqueue\b", q):
-            return ("Kaunsi ginati chahiye—content, READY/Approval, "
-                    "replies, queue, ya generation jobs? Channel/status "
-                    "bhi batao.")
-        channel = _channel_of(q)
-        statuses = [s for s, pat in _STATUS_WORDS if re.search(pat, q)]
-        if re.search(r"\b(reply|replies|comment|comments|dm)\b", q):
-            collection = "replies"
-        elif re.search(r"\bai\s*queue\b", q):
-            collection = "aiQueue"
-        elif re.search(r"\b(generation|jobs?|songs?|gaana)\b", q):
-            collection = "generation_jobs"
-        elif re.search(r"\bqueue\b", q):
-            ai = state.get("aiQueue")
-            gen = state.get("generation_jobs")
-            ai_n = sum(1 for r in _as_list(ai) if isinstance(r, dict)
-                       and _row_status(r, "aiQueue") == "PENDING") \
-                if isinstance(ai, list) else None
-            gen_n = sum(1 for r in _as_list(gen) if isinstance(r, dict)
-                        and _status_match(_row_status(r, "generation_jobs"),
-                                          "QUEUED")
-                        or isinstance(r, dict)
-                        and _status_match(_row_status(r, "generation_jobs"),
-                                          "WAITING")) \
-                if isinstance(gen, list) else None
-            return (f"Backend state ke mutabik AI queue pending sawal: "
-                    f"{ai_n if ai_n is not None else 'data nahi mila'}; "
-                    f"generation queue (queued/waiting) jobs: "
-                    f"{gen_n if gen_n is not None else 'data nahi mila'}.")
-        else:
-            collection = "posts"
-        rows = state.get(collection)
-        if not isinstance(rows, list) or any(
-                not isinstance(r, dict) for r in rows):
-            return ("Exact ginati nahi nikal saki: state mein is list "
-                    "ka saaf data nahi mila. App Sync karke dobara "
-                    "poochho.")
-        if collection == "replies" and not statuses and re.search(
-                r"\b(pending|baaki)\b", q):
-            statuses = ["PENDING"]
-        count = sum(
-            1 for r in rows
-            if (not channel or r.get("channel") == channel)
-            and (not statuses or any(
-                _status_match(_row_status(r, collection), s)
-                for s in statuses)))
-        label = ("+".join(statuses) or "kul") + " " + {
-            "posts": "content", "replies": "replies",
-            "aiQueue": "AI queue sawal",
-            "generation_jobs": "generation jobs"}[collection]
-        where = _CHANNEL_NAME[channel] if channel else "teenon channels"
-        return f"Backend state ke mutabik {where} mein {label}: {count}."
-    if len(q) <= 160 and (
-            re.search(r"\b(approval|ready)\b.{0,20}\b(kya hai|kaun|list|dikhao|mein kya)\b", q)
-            or re.search(r"\b(kaun|kya|kaunsi)\b.{0,20}\b(atka|atke|stuck|blocked|fail)\b", q)
-            or re.match(r"(haal|status|report|kya chal raha( hai)?|kahan atka( hai)?|sab theek( hai)?|scene kya hai)\??$", q)
-            or re.search(r"\b(generation|system|channel manager|channel)\b.{0,15}\b(haal|status|report)\b", q)):
-        posts = state.get("posts")
-        jobs = state.get("generation_jobs")
-        lines = []
-        if isinstance(jobs, list):
-            by = {}
-            for j in jobs:
-                if isinstance(j, dict):
-                    st = _row_status(j, "generation_jobs") or "unknown"
-                    by[st] = by.get(st, 0) + 1
-            lines.append(f"Generation jobs: {len(jobs)} (" +
-                         (", ".join(f"{k}={v}" for k, v in by.items())
-                          or "koi nahi") + ")")
-            stuck = [j for j in jobs if isinstance(j, dict) and re.search(
-                r"WAITING|BLOCKED|QA_FAILED|FAILED",
-                _row_status(j, "generation_jobs"))][:5]
-            for j in stuck:
-                lines.append(
-                    f"Atka: {_scrub(str(j.get('id') or '?'))[:80]} "
-                    f"[{j.get('channel') or '?'}] "
-                    f"{_row_status(j, 'generation_jobs')} — "
-                    + _scrub(str(j.get("generation_error")
-                                 or j.get("error")
-                                 or "wajah record mein nahi"))[:200])
-            if not stuck:
-                lines.append("Atka hua job record mein nahi hai.")
-        else:
-            lines.append("Generation jobs: data state mein nahi mila "
-                         "(0 nahi maan raha).")
-        if isinstance(posts, list):
-            ready = sum(1 for p in posts if isinstance(p, dict)
-                        and str(p.get("status") or "").upper() == "READY")
-            lines.append(f"Approval READY content: {ready}")
-        else:
-            lines.append("Approval READY content: data state mein "
-                         "nahi mila.")
-        return "\n".join(lines)
+    counted = _count_answer(q, state)
+    if counted is not None:
+        return counted
+    kind = _status_kind(q)
+    if kind:
+        return _status_answer(state, kind, _channel_of(q))
     return None
+
 
 # ---------------------------------------------------------------------------
 # Evidence pack — asal state keys, saar hi (script/reply-text kabhi nahi)

@@ -168,7 +168,7 @@ def _req_validate_url(url):
     try:
         addr = ipaddress.ip_address(host)
     except ValueError:
-        pass
+        pass  # C49:PARSE-GUARD
     else:
         if (addr.is_private or addr.is_loopback or addr.is_link_local or
                 addr.is_reserved or addr.is_multicast or addr.is_unspecified):
@@ -780,7 +780,7 @@ def _raw_process_response_headers(headers):
             if lk not in out:
                 out[lk] = v
     except Exception:
-        pass
+        pass  # C49:OPTIONAL-FEATURE
     return out
 
 
@@ -960,7 +960,7 @@ def _yt_send_bytes(session, path, size, transport, chunk_size, max_retries,
                     try:
                         progress(offset, size)
                     except Exception:
-                        pass
+                        pass  # C49:PROGRESS-CALLBACK
                 if offset >= size:
                     try:
                         q_status, q_hdrs, q_body = transport(
@@ -1001,7 +1001,7 @@ def _yt_send_bytes(session, path, size, transport, chunk_size, max_retries,
             try:
                 sleep(min(2 ** tries, 30))
             except Exception:
-                pass
+                pass  # C49:PROCESS-WAIT
             try:
                 q_status, q_hdrs, q_body = transport(
                     "PUT", session,
@@ -1706,7 +1706,7 @@ def ig_post_reel_resumable(channel, video_path, caption, opener=None,
         try:
             size = os.path.getsize(video_path)
         except OSError:
-            pass  # keep None
+            pass  # keep None  # C49:STAT-GUARD
 
     allowed, why = posting_gate(today=today, state=state)
     _guard = _poster_guard(channel, "instagram", item, allowed)

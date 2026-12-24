@@ -26,25 +26,11 @@ MAX_HASHTAGS = 30
 MAX_THUMBNAIL_MB = 10
 
 
-def _scrub(s):
-    """Secrets/tokens error messages mein nahi."""
-    if not isinstance(s, str):
-        s = str(s)
-    s = re.sub(r"(access_token|access-token|oauth_token|client_secret|api_key|apikey)=[^&\s\"']+", r"\1=[SCRUBBED]", s, flags=re.I)
-    s = re.sub(r"Bearer\s+[A-Za-z0-9._~+/=-]+", "Bearer [SCRUBBED]", s)
-    s = re.sub(r"([?&](?:token|key|secret|sig)=)[^&\s\"']+", r"\1[SCRUBBED]", s, flags=re.I)
-    # GitHub tokens (ghp_, gsk_)
-    s = re.sub(r"ghp_[A-Za-z0-9]+", "ghp_[SCRUBBED]", s)
-    s = re.sub(r"gsk_[A-Za-z0-9]+", "gsk_[SCRUBBED]", s)
-    # Google API keys (AIza...)
-    s = re.sub(r"AIza[0-9A-Za-z_-]{20,}", "AIza[SCRUBBED]", s)
-    # Telegram bot tokens: digits:AA...
-    s = re.sub(r"\b\d{6,10}:[A-Za-z0-9_-]{20,}\b", "[SCRUBBED]", s)
-    # URL userinfo https://user:pass@host
-    s = re.sub(r"(https?://)[^/\s:@]+:[^/\s@]+@", r"\1[SCRUBBED]:[SCRUBBED]@", s)
-    # api_key: xyz colon style
-    s = re.sub(r"(api_key|apikey|access_token|client_secret)\s*:\s*\S+", r"\1: [SCRUBBED]", s, flags=re.I)
-    return s
+try:  # C30: ek canonical _scrub (secret_scrub)
+    from secret_scrub import partial as _scrub_partial, scrub as _scrub_canon
+except ImportError:
+    from pipeline.secret_scrub import partial as _scrub_partial, scrub as _scrub_canon
+_scrub = _scrub_partial(_scrub_canon, profile='dry_run')
 
 
 def _parse_fraction(s):

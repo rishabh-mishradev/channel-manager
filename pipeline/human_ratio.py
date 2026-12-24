@@ -296,7 +296,7 @@ class HumanLog:
             try:
                 os.unlink(tmp_path)
             except OSError:
-                pass
+                pass  # C49:CLEANUP
             raise
 
         # Only update memory after successful disk write.

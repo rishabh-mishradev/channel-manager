@@ -192,7 +192,7 @@ def get_tracked_files(root):
             names = [n for n in names if n]
             return [root / n for n in names]
     except (subprocess.SubprocessError, FileNotFoundError):
-        pass
+        pass  # C49:FALLBACK
 
     files = []
     for dirpath, dirnames, filenames in os.walk(root):

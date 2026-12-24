@@ -78,10 +78,11 @@ _UNSAFE_CHARS = re.compile(
 _ASS_OVERRIDE = re.compile(r"\{[^}]*\}")
 
 
-def _scrub(text, secret):
-    if secret and isinstance(secret, str) and secret:
-        text = text.replace(secret, "[REDACTED]")
-    return text
+try:  # C30: ek canonical _scrub (secret_scrub)
+    from secret_scrub import partial as _scrub_partial, scrub as _scrub_canon
+except ImportError:
+    from pipeline.secret_scrub import partial as _scrub_partial, scrub as _scrub_canon
+_scrub = _scrub_partial(_scrub_canon, profile='whisper')
 
 
 def _env_get(env, key):
@@ -281,7 +282,7 @@ def _halki_copy(path):
         try:
             os.unlink(tmp)
         except OSError:
-            pass
+            pass  # C49:CLEANUP
     return None, False
 
 
@@ -450,7 +451,7 @@ def _groq_words(path, env, opener=None):
             try:
                 os.unlink(send_path)
             except OSError:
-                pass
+                pass  # C49:CLEANUP
 
     if not isinstance(d, dict):
         return None, "Groq Whisper response galat format"
@@ -646,7 +647,7 @@ def _cache_store(cache_path, key, result):
             try:
                 os.unlink(tmp)
             except OSError:
-                pass
+                pass  # C49:CLEANUP
             raise
     except Exception as e:
         return False, f"cache likhna fail ({type(e).__name__})"
@@ -778,7 +779,7 @@ def caption_video(video_path, out_mp4, audio_path=None, words=None,
         if os.path.exists(out_mp4) and os.path.samefile(out_mp4, video_path):
             return {"error": "output video jaisi nahi ho sakti"}
     except OSError:
-        pass
+        pass  # C49:SAMEFILE-GUARD
     if audio_path:
         if not isinstance(audio_path, str) or not audio_path:
             return {"error": "audio file nahi mili: invalid path"}
@@ -790,7 +791,7 @@ def caption_video(video_path, out_mp4, audio_path=None, words=None,
             if os.path.samefile(out_mp4, audio_path):
                 return {"error": "output audio jaisi nahi ho sakti"}
         except OSError:
-            pass
+            pass  # C49:SAMEFILE-GUARD
 
     # words type check: None or list; empty list means transcribe (falsy)
     if words is not None and not isinstance(words, list):
@@ -904,7 +905,7 @@ def caption_video(video_path, out_mp4, audio_path=None, words=None,
         try:
             os.unlink(tmp_out)
         except OSError:
-            pass
+            pass  # C49:CLEANUP
         # scrub secrets
         msg = _scrub(str(e), env.get("GROQ_API_KEY") if isinstance(env, Mapping) else None)
         return {"error": f"caption process fail: {msg}"[:240]}

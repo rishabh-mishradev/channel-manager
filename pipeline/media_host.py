@@ -103,7 +103,7 @@ def _parse_numeric_ip(host):
     try:
         return ipaddress.ip_address(h)
     except ValueError:
-        pass
+        pass  # C49:PARSE-GUARD
 
     # Single integer form (decimal, hex, octal)
     if "." not in h:

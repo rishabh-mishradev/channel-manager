@@ -317,7 +317,7 @@ def _validate_out_path(out, inputs):
                 if os.path.samefile(out, inp):
                     raise ValueError("out_mp4 input ke barabar nahi ho sakta")
             except OSError:
-                pass
+                pass  # C49:SAMEFILE-GUARD
 
 
 def _run(cmd, timeout=600):
@@ -353,7 +353,7 @@ def _render_video(cmd, out_mp4):
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
         except OSError:
-            pass
+            pass  # C49:CLEANUP
         raise
     return out_mp4
 
@@ -376,7 +376,7 @@ def editing_before_after(before_img, after_img, out_mp4, seconds=6, label=True):
         if os.path.samefile(before_img, after_img):
             raise ValueError("before_img aur after_img ek hi file nahi ho sakti")
     except OSError:
-        pass
+        pass  # C49:SAMEFILE-GUARD
     if _file_sha256(before_img) == _file_sha256(after_img):
         raise ValueError("before_img aur after_img ka content same nahi ho sakta")
 
@@ -730,7 +730,7 @@ def render_photo_post(photo_path, caption, channel, output_dir,
             try:
                 os.unlink(tmp_path)
             except OSError:
-                pass
+                pass  # C49:CLEANUP
             raise
     except OSError:
         return _photo_post_rejected("output file nahi bani")

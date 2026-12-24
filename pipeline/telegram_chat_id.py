@@ -1,5 +1,8 @@
 """TELEGRAM_CHAT_ID nikalne ka surakshit tool — token kabhi print nahi.
 
+C46: OPERATOR CLI — caller-0 jaan-boojh kar (docs/OPERATOR-TOOLS.md).
+Pipeline ise import nahi karta; Rishabh haath se chalata hai.
+
 Raasta (Rishabh ke liye):
   1. Telegram mein Channel Manager bot ko /start ya "hi" bhejo.
   2. Token sirf env se do (command-line par kabhi nahi — shell history /

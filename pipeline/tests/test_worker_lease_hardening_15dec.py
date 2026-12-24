@@ -1,6 +1,6 @@
 """Worker lease hardening tests (15 Dec 2026, batch23).
 
-Draft: docs/MERCURY-WORKER-LEASE-HARDENING-15DEC.md — asal code se
+Draft: docs/archive/2026-12/MERCURY-WORKER-LEASE-HARDENING-15DEC.md — asal code se
 mila kar adapted (import path pipeline/, ek hi __main__).
 """
 import sys

@@ -437,6 +437,17 @@ def _verify_song_vocals(audio_path, lines, env, audio_report=None):
                 "reason": f"vocal jaanch crash: {e}"[:300]}
     if not isinstance(vocal, dict):
         return {**fail, "status": "QA_FAILED", "reason": "vocal non-dict"}
+    # C10: whisper route summary mein — kaunsa raasta/model chala,
+    # local tiny/base fallback laga ya nahi, ye vocal_report aur
+    # _compact_vocal_qa (nightly summary) dono mein saaf dikhe.
+    # Pehle captured route kahin stamp hi nahi hota tha.
+    vocal = dict(vocal)
+    for _k in ("route", "model", "fallback_model", "cache"):
+        _v = captured.get(_k)
+        if isinstance(_v, str) and _v:
+            vocal["whisper_" + _k] = _v[:80]
+    if captured.get("local_fallback") is True:
+        vocal["whisper_local_fallback"] = True
     vstatus = vocal.get("status")
     reasons = "; ".join(str(r) for r in vocal.get("reasons") or [])
     if vstatus == "REJECT":
@@ -646,6 +657,14 @@ def _compact_vocal_qa(report, alignment=None):
             ]
         compact["lyric_match"] = compact_match
 
+    # C10: whisper route summary mein barkarar (bounded, sirf naam)
+    for key in ("whisper_route", "whisper_model",
+                "whisper_fallback_model", "whisper_cache"):
+        value = report.get(key)
+        if isinstance(value, str) and value:
+            compact[key] = value[:80]
+    if report.get("whisper_local_fallback") is True:
+        compact["whisper_local_fallback"] = True
     if isinstance(alignment, dict):
         compact["alignment_status"] = str(alignment.get("status") or "")[:40]
     return compact
@@ -1010,7 +1029,7 @@ def _run_song(item, out_dir, env):
         try:
             raw = kaggle_api._redact(raw, env)
         except Exception:
-            pass
+            pass  # C49:OPTIONAL-FEATURE
         return raw[:320]
 
     def _try_kaggle():
@@ -1926,7 +1945,7 @@ def _run_photo_post(item, out_dir, env):
             try:
                 os.unlink(_tmp_path)
             except OSError:
-                pass
+                pass  # C49:CLEANUP
         return _blocked(
             f"photo_post evidence embed/read-back failed: {type(exc).__name__}")
     if (_final_bytes <= 0
@@ -2370,7 +2389,7 @@ def _ensure_ramtech_concept_fields(item):
                 item["visual_source"] = "asal-screenshot"
                 return item
         except OSError:
-            pass
+            pass  # C49:STAT-GUARD
     def _has(k):
         return isinstance(item.get(k), str) and item[k].strip()
     if not all(_has(k) for k in ("occupation", "service", "problem")):
@@ -2414,7 +2433,7 @@ def _run_reel(item, out_dir, env):
             if isinstance(item.get(_k), str) and item[_k].strip():
                 item[_k] = _sbs(item[_k])
     except Exception:
-        pass
+        pass  # C49:OPTIONAL-IMPORT
     import reel_factory as rf
     import song_video
     from media_probe import probe_media
@@ -2638,7 +2657,7 @@ def _run_reel(item, out_dir, env):
                   + " wajah=" + str(_voc.get("reason") or "-")[:200],
                   flush=True)
         except Exception:
-            pass
+            pass  # C49:PARSE-GUARD
         job["voice"] = _voc.get("voice") is True
         job["vocal_verified"] = _voc.get("vocal_verified") is True
         job["lyric_alignment_verified"] = \
@@ -3424,7 +3443,7 @@ def _run_agnes_video(item, out_dir, env):
     try:
         os.unlink(raw_path)
     except OSError:
-        pass
+        pass  # C49:CLEANUP
     with open(path, "rb") as fh:
         mp4 = fh.read()
     return _done(path, os.path.basename(path), {
@@ -3637,7 +3656,7 @@ def _preview_upload(result, item, kind, out_dir, env, uploader):
         result["media_sha256"] = "sha256-" + _h.hexdigest()
         result["media_bytes"] = os.path.getsize(fpath)
     except OSError:
-        pass
+        pass  # C49:STAT-GUARD
     # Audio master WAV hai toh MP3 derivative bhi upload — Approval
     # player MP3 bajaye, WAV bada/adhura na atke.
     _audio_master = fpath if ext == ".wav" else result.get("audio_file")
@@ -4560,7 +4579,7 @@ def _prepare_run_item(item, state, kind, cid, prompt_history, hook_history):
                     _ch, item.get("topic") or item.get("title") or "reel",
                     history=_hh, seed=f"job:{cid}")
             except Exception:
-                pass
+                pass  # C49:OPTIONAL-IMPORT
     return run_item
 
 
@@ -4964,7 +4983,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                     env["GENERATION_DEADLINE_EPOCH"] = str(
                         _time_mod.time() + _dl_min * 60)
                 except Exception:
-                    pass
+                    pass  # C49:OPTIONAL-FEATURE
     except Exception:
         _deadline_s = None
     try:
@@ -5124,8 +5143,9 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                         try:
                             supabase_sync.apply_job_result(
                                 state, cid, _g_res)
-                        except Exception:
-                            pass
+                        except Exception as _c49_exc:
+                            print('[c49] best-effort sync/manifest fail: '
+                                  + type(_c49_exc).__name__)
                         summary.append(_row(
                             cid, container, kind, "blocked",
                             str(_g_why), channel=ch,
@@ -5226,8 +5246,9 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                                 {"generation_status": "blocked",
                                  "generation_error": _owner_why,
                                  "reason_code": "OWNER_REVIEW"})
-                        except Exception:
-                            pass
+                        except Exception as _c49_exc:
+                            print('[c49] best-effort sync/manifest fail: '
+                                  + type(_c49_exc).__name__)
                         summary.append(_row(
                             cid, container, kind, "blocked",
                             _owner_why, channel=ch,
@@ -5240,8 +5261,9 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                                  "generation_error":
                                  str(_nov_why)[:600],
                                  "reason_code": "NOVELTY_BLOCK"})
-                        except Exception:
-                            pass
+                        except Exception as _c49_exc:
+                            print('[c49] best-effort sync/manifest fail: '
+                                  + type(_c49_exc).__name__)
                         summary.append(_row(
                             cid, container, kind, "queued",
                             str(_nov_why), channel=ch,
@@ -5257,8 +5279,9 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                         {"generation_status": "blocked",
                          "generation_error":
                          f"novelty gate error: {_nov_e}"[:600]})
-                except Exception:
-                    pass
+                except Exception as _c49_exc:
+                    print('[c49] best-effort sync/manifest fail: '
+                          + type(_c49_exc).__name__)
                 summary.append(_row(cid, container, kind, "blocked",
                                     f"novelty gate error: {_nov_e}",
                                     channel=ch))
@@ -5275,8 +5298,9 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             _on_status_error = ""
             try:
                 supabase_sync.mark_job_running(state, cid)
-            except Exception:
-                pass
+            except Exception as _c49_exc:
+                print('[c49] best-effort sync/manifest fail: '
+                      + type(_c49_exc).__name__)
             if on_status:
                 try:
                     on_status(state)
@@ -5299,7 +5323,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 try:
                     env["_SONGS_RUN_CARRY"] = str(_songs_run)
                 except Exception:
-                    pass
+                    pass  # C49:OPTIONAL-FEATURE
 
             try:
                 result = run_job(run_item, job_dir, env=env,
@@ -5381,7 +5405,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                         expected_version=_router_versions.get(cid)
                         if cid in _router_versions else None)
                 except Exception:
-                    pass
+                    pass  # C49:OPTIONAL-IMPORT
 
             try:
                 snap_plan = result.get("snap_plan") or run_item.get(
@@ -5391,7 +5415,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                     import snap_engine as _se
                     _se.append_history(state, snap_plan)
             except Exception:
-                pass
+                pass  # C49:OPTIONAL-IMPORT
             try:
                 variety = result.get("variety") or run_item.get(
                     "variety") or {}
@@ -5426,7 +5450,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                             "retention": post.get("retention") if isinstance(
                                 post, dict) else None})
             except Exception:
-                pass
+                pass  # C49:OPTIONAL-IMPORT
 
             if st == "done":
                 # batch15 media/audio perceptual novelty gate —
@@ -5480,8 +5504,9 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                                 _pend["preview_only"] = True
                                 _pend.pop("approval_pending", None)
                             supabase_sync.apply_job_result(state, cid, _pend)
-                        except Exception:
-                            pass
+                        except Exception as _c49_exc:
+                            print('[c49] best-effort sync/manifest fail: '
+                                  + type(_c49_exc).__name__)
 
                     while _attempt + 1 < _regen_limit:
                         _attempt += 1
@@ -5533,8 +5558,9 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                             hook_history)
                         try:
                             supabase_sync.mark_job_running(state, cid)
-                        except Exception:
-                            pass
+                        except Exception as _c49_exc:
+                            print('[c49] best-effort sync/manifest fail: '
+                                  + type(_c49_exc).__name__)
                         try:
                             result = run_job(
                                 run_item, job_dir, env=env,
@@ -5565,12 +5591,13 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                                     state, result["rendered_effect"],
                                     job_id=str(cid))
                             except Exception:
-                                pass
+                                pass  # C49:OPTIONAL-IMPORT
                         try:
                             supabase_sync.apply_job_result(
                                 state, cid, result)
-                        except Exception:
-                            pass
+                        except Exception as _c49_exc:
+                            print('[c49] best-effort sync/manifest fail: '
+                                  + type(_c49_exc).__name__)
                         if st != "done":
                             _retry_non_done = True
                             break
@@ -5771,8 +5798,9 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                         try:
                             supabase_sync.apply_job_result(
                                 state, cid, result)
-                        except Exception:
-                            pass
+                        except Exception as _c49_exc:
+                            print('[c49] best-effort sync/manifest fail: '
+                                  + type(_c49_exc).__name__)
                 except Exception as _re_e:
                     result["generation_status"] = "blocked"
                     result["generation_error"] = (
@@ -5780,15 +5808,16 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                     _preserve_preview_on_block(result)
                     try:
                         supabase_sync.apply_job_result(state, cid, result)
-                    except Exception:
-                        pass
+                    except Exception as _c49_exc:
+                        print('[c49] best-effort sync/manifest fail: '
+                              + type(_c49_exc).__name__)
                 try:
                     import p0_amal
                     if kind in ("song", "song_reel") and not result.get(
                             "song_outputs"):
                         result["song_outputs"] = p0_amal.song_outputs()
                 except Exception:
-                    pass
+                    pass  # C49:OPTIONAL-IMPORT
                 # Phase-3 commit: record fail swallow NAHI — visible
                 # blocked, wajah generation_error mein
                 if result.get("generation_status") == "done":
@@ -5837,8 +5866,9 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                         try:
                             supabase_sync.apply_job_result(
                                 state, cid, result)
-                        except Exception:
-                            pass
+                        except Exception as _c49_exc:
+                            print('[c49] best-effort sync/manifest fail: '
+                                  + type(_c49_exc).__name__)
 
             # fail/blocked par reservation release (waiting par rakho —
             # retry idempotent, duplicate band rahe; done par commit
@@ -5890,7 +5920,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 if _pfin is not None:
                     _life = supabase_sync.lifecycle_of(st_final, _pfin)
             except Exception:
-                pass
+                pass  # C49:BEST-EFFORT-SYNC
             summary.append(_row(
                 cid, container, result.get("kind") or kind, st_final,
                 error=result.get("generation_error"),
@@ -6112,7 +6142,7 @@ def _download_media(url, dest_dir=None):
         try:
             os.unlink(path)
         except OSError:
-            pass
+            pass  # C49:CLEANUP
         if hasattr(e, "code"):
             raise ValueError(f"Download fail hua (HTTP {e.code})")
         raise ValueError("Download fail hua")
@@ -6522,7 +6552,7 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
                     try:
                         os.unlink(_dl_tmp)
                     except OSError:
-                        pass
+                        pass  # C49:CLEANUP
                 plans.append({"id": _pid, "channel": channel,
                               "status": "blocked",
                               "error": _av["wajah"]})
@@ -7031,7 +7061,7 @@ def posting_plans(state, local_files=None, today=None, poster=None, persist=None
                 try:
                     os.unlink(yt_tmp)
                 except OSError:
-                    pass
+                    pass  # C49:CLEANUP
         _platform_results = [entry.get(p) for p in _effective_plats]
         if not allowed:
             entry["status"] = "dry-run"

@@ -283,8 +283,8 @@ def _phonetic_fold(w: str) -> str:
     spelling-badal ek roop mein — aaj jayegi, kal koi aur
     shabd, isliye niyam poora hai, ek-shabd wala fix nahi
     (17 Dec Rishabh aadesh). Sirf milan ke liye, asal shabd
-    kabhi nahi badalta. song_lyric_alignment wala fold bhi
-    bilkul yahi hai, test dono ko mila kar jaanchta hai."""
+    kabhi nahi badalta. C30: yahi ek canonical fold hai,
+    song_lyric_alignment isi ko alias karta hai."""
     w = _normalize_word(w)
     # Chhote shabd ke pakke roop: wah/woh ek hi hai
     if w == "wah":

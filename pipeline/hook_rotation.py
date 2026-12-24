@@ -237,7 +237,7 @@ def _write_atomic(path, data):
         try:
             os.unlink(tmp)
         except OSError:
-            pass
+            pass  # C49:CLEANUP
         raise
 
 class HookState:

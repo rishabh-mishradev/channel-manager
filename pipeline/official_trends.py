@@ -203,7 +203,7 @@ def _save_cache_file(path, cache):
             json.dump(cache, f, ensure_ascii=False)
         os.replace(tmp, path)
     except (OSError, TypeError, ValueError):
-        pass  # cache save fail = agla run fresh fetch, crash nahi
+        pass  # cache save fail = agla run fresh fetch, crash nahi  # C49:BEST-EFFORT-WRITE
 
 
 def _youtube_api_key():

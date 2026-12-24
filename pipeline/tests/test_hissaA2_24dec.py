@@ -603,6 +603,8 @@ class T(unittest.TestCase):
         budgets = [int(x) for x in re.findall(
             r'PHOTO_RUN_NEURON_BUDGET: "(\d+)"', wf)]
         self.assertEqual(sum(budgets), pq.CF_NEURON_RUN_BUDGET_TOTAL)
+        self.assertLess(pq.CF_NEURON_RUN_BUDGET_TOTAL,
+                        pq.CF_NEURONS_PER_DAY)
         st = {"provider_usage_ledger": {"date": n._ist_today(),
               "usage": {}, "recorded_ids": []}}
         out = n._record_external_usage(

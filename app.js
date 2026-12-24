@@ -2180,9 +2180,13 @@ const authCfg=()=>{ try{ const p=JSON.parse(localStorage.getItem("mgmtAuth"));
  return {access_token:s(p.access_token),refresh_token:s(p.refresh_token),
   expiresAt:exp,email:s(p.email),user_id:s(p.user_id)};
  }catch{return null} };
-/* Cloud row id ab user-id based hai (pehle hardcoded "rishabh" tha).
-   User id login jawab (user.id) se, na mile toh JWT ke sub se; dono na milein
-   toh purani legacy row hi chalegi taaki sync toote nahi. */
+/* Cloud row id user-id based hai (pehle hardcoded "rishabh" tha).
+   User id login jawab (user.id) se, na mile toh JWT ke sub se; dono
+   na milein toh "" — C40 owner-only schema mein legacy row par
+   likhai/padhai login wale ko milti hi nahi, isliye sync dobara
+   login maangega, legacy par andha likhne nahi jayega. Legacy row
+   sirf migration-read ke liye hai (purana schema live ho tab data
+   user row par aa jaye; owner-only ke baad woh read khaali aayegi). */
 const LEGACY_CLOUD_ROW="rishabh";
 /* Cycle121: jwtSub laundering band — sub=["evil-row"] cloud row
    "evil-row" ban jata tha, sub={} par "[object Object]", sub="  "
@@ -2198,7 +2202,7 @@ function jwtSub(tok){ try{ const part=String(tok||"").split(".")[1]||"";
   if(!p||typeof p!=="object"||Array.isArray(p)) return "";
   return typeof p.sub==="string"?p.sub.trim():""; }catch{ return ""; } }
 function cloudRowId(){ const a=authCfg()||{};
- return String(a.user_id||jwtSub(a.access_token)||LEGACY_CLOUD_ROW); }
+ return String(a.user_id||jwtSub(a.access_token)||""); }
 /* Login-expire jad (14 Dec): Supabase refresh_token EK hi baar chalta hai (rotation).
    Ek saath kai sync/refresh (login-sync + online event + manual) wahi purana
    refresh_token dobara bhej dein toh server use chori samajh kar poora session
@@ -2618,6 +2622,8 @@ async function syncOnce(){
  const backupLocal=side=>rotateBackup(side,db);
  try{
  const rowId=cloudRowId();
+ if(!rowId){ setSyncState(false,"user-id nahi mila");
+  toast("Cloud login mein user-id nahi mila — Settings mein dobara Cloud login karo, data device par surakshit hai, kuch nahi uda"); return; }
  const got=await restFetch(base+"?id=eq."+encodeURIComponent(rowId)+"&select=data,updated_at",{});
  if(!got.ok){ const detail=await syncErrorDetail(got);
   setSyncState(false,"sync fail "+got.status+(detail?" — "+detail:""));

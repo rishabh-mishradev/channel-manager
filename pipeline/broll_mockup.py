@@ -233,7 +233,7 @@ def _atomic_save_pil(img, out_path, fmt="PNG"):
         try:
             os.unlink(tmp)
         except OSError:
-            pass
+            pass  # C49:CLEANUP
         raise
 
 

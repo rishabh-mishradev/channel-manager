@@ -377,7 +377,7 @@ def increment_cloudflare_vision_count(status="called", env=None):
                             _CLOUDFLARE_VISION_COUNT,
                     }, ensure_ascii=False) + "\n")
         except Exception:
-            pass
+            pass  # C49:OPTIONAL-IMPORT
     return _CLOUDFLARE_VISION_COUNT
 
 

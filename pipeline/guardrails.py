@@ -210,7 +210,7 @@ class PublishLedger:
             if os.path.isfile(self.path) and not os.path.islink(self.path):
                 os.replace(self.path, f"{self.path}.corrupt.{int(time.time())}.bak")
         except OSError:
-            pass
+            pass  # C49:PARSE-GUARD
 
     def _save(self):
         """Atomically write ledger to disk.
@@ -236,7 +236,7 @@ class PublishLedger:
             try:
                 os.unlink(tmp_path)
             except OSError:
-                pass
+                pass  # C49:CLEANUP
             raise
 
     def count_today(self, channel, platform, now=None):
@@ -356,7 +356,7 @@ class PublishLedger:
                     try:
                         os.unlink(lock_path)
                     except OSError:
-                        pass
+                        pass  # C49:CLEANUP
                     if time.time() >= deadline:
                         return False
                     continue
@@ -370,7 +370,7 @@ class PublishLedger:
         try:
             os.unlink(lock_path)
         except OSError:
-            pass
+            pass  # C49:CLEANUP
 
     def record_publish(self, channel, platform, title="", now=None):
         """Record a publish. Raises ValueError on invalid state/params.

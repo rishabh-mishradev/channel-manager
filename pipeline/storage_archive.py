@@ -434,7 +434,7 @@ def _send_copy(path):
         try:
             os.unlink(tmp)
         except OSError:
-            pass
+            pass  # C49:CLEANUP
         return None
     try:
         sz = os.path.getsize(tmp)
@@ -444,7 +444,7 @@ def _send_copy(path):
         try:
             os.unlink(tmp)
         except OSError:
-            pass
+            pass  # C49:CLEANUP
         return None
     return tmp
 
@@ -531,7 +531,7 @@ def telegram_archive(path, caption="", env=None, opener=None):
             try:
                 os.unlink(send_path)
             except OSError:
-                pass
+                pass  # C49:CLEANUP
     if isinstance(result, dict):
         result = dict(result)
         result["send_copy"] = is_copy
@@ -600,7 +600,7 @@ def _quarantine(manifest_path):
         with open(manifest_path, "rb") as src, open(dst, "xb") as out:
             out.write(src.read())
     except OSError:
-        pass
+        pass  # C49:BEST-EFFORT-WRITE
 
 
 def _write_manifest(manifest_path, entries):
@@ -614,7 +614,7 @@ def _write_manifest(manifest_path, entries):
         os.replace(tmp, manifest_path)
     except Exception:
         try: os.unlink(tmp)
-        except OSError: pass
+        except OSError: pass  # C49:CLEANUP
         raise
 
 

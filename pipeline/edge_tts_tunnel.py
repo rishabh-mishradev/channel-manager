@@ -393,7 +393,7 @@ async def synth(text, voice, out, rate="+0%", pitch="+0Hz",
             try:
                 sock.close()
             except OSError:
-                pass
+                pass  # C49:CLEANUP
 
     # ---------- audio validation ----------
     if len(audio) < 2000:

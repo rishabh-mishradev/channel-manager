@@ -6,15 +6,18 @@
 -- 1. Ye SQL Supabase dashboard ke SQL editor mein CHALANA RISHABH KA
 --    KADAM hai — code se ye apne aap nahi chalta, aur chalaye bina
 --    purani dheeli RLS hi rehti hai.
--- 2. Chalane se pehle app khol kar ek baar Sync kar lo, taaki user-id
---    wali row ban jaye aur data usi par dikhe (legacy 'rishabh' row se
---    migration app khud karta hai). Backend nightly bhi user-id row
---    khud dhoondhta hai; service_role key RLS bypass karti hai, isliye
+-- 2. Chalane se pehle: (a) Supabase Auth mein public signup BAND karo
+--    (neeche CLAUDE AUDIT wala kadam), (b) auth.users mein sirf apna
+--    ek hi user pakka karo (docs/SCHEMA-STATUS.md ki jaanch query).
+--    Legacy 'rishabh' row mein data ho aur auth user ek se zyada/none
+--    ho toh ye file KHUD RUK jayegi (raise) — data chhupana ya ajnabi
+--    ko dena, dono nahi hoga. Ek hi user ho toh legacy data usi ki
+--    user-id row par copy ho jayega (user row khaali ho tabhi; bhari
+--    user row kuchli nahi jayegi, legacy backup ki tarah rahegi).
+-- 3. C40 (24 Dec 2026): select policy OWNER-ONLY hai — legacy
+--    id='rishabh' row ab kisi authenticated ko SELECT nahi milti.
+--    Backend nightly service_role se padhta hai (RLS bypass), isliye
 --    nightly sync is SQL se nahi rukta.
--- 3. Legacy-read wala hissa (neeche select policy mein id='rishabh')
---    TABHI hatana jab migration sync pakka ho jaye — user-id row par
---    data dikh raha ho aur ek nightly bhi usi row par likh chuka ho.
---    Hatane ka SQL file ke aakhir mein comment mein diya hai.
 create table if not exists public.app_state (
   id text primary key,
   data jsonb not null,
@@ -24,12 +27,40 @@ alter table public.app_state enable row level security;
 -- Policy ke saath table permission bhi zaroori hai, warna login sahi hone par bhi sync 403 dega.
 grant select, insert, update, delete on public.app_state to authenticated;
 revoke all on public.app_state from anon, public;
--- Sakht niyam: login wala sirf APNI row (id = auth.uid()) padhe/likhe.
--- Purani legacy row id='rishabh' sirf PADH sakta hai (migration ke
--- liye), us par likh nahi sakta — app likhta bhi user-id row par hi
--- hai, isliye maujooda sync nahi toot-ta. Bina user-id wala purana
--- login legacy par likhne jayega toh 403 aayega: dobara login karo,
--- user_id aa jayega aur sync user-id row par chalega.
+-- C40 legacy migration guard (policy sakht karne se PEHLE): legacy
+-- row mein data ho toh use ekmatra auth user ki row par copy karo;
+-- user pakka na ho (0 ya >1) toh poori file ruk jaye — aadha schema
+-- lag kar data chhup jana sabse bura hota. User row mein pehle se
+-- data ho toh use chhuo mat, legacy sirf backup rahegi (service_role
+-- / SQL editor se hi dikhegi, kisi login wale ko nahi).
+do $$
+declare
+  owner_count integer;
+  owner_row text;
+begin
+  if exists (select 1 from public.app_state
+             where id = 'rishabh'
+               and jsonb_typeof(data) = 'object'
+               and data <> '{}'::jsonb) then
+    select count(*) into owner_count from auth.users;
+    if owner_count <> 1 then
+      raise exception 'C40: legacy row mein data hai par auth.users ginati % hai (1 honi chahiye) — pehle signup band karke ajnabi user hatao, phir schema chalao', owner_count;
+    end if;
+    select id::text into owner_row from auth.users;
+    insert into public.app_state (id, data, updated_at)
+    select owner_row, data, updated_at
+    from public.app_state where id = 'rishabh'
+    on conflict (id) do update
+      set data = excluded.data, updated_at = excluded.updated_at
+      where jsonb_typeof(public.app_state.data) <> 'object'
+         or public.app_state.data = '{}'::jsonb;
+  end if;
+end $$;
+-- Sakht niyam (C40): login wala sirf APNI row (id = auth.uid())
+-- padhe/likhe. Legacy id='rishabh' row kisi authenticated ko SELECT
+-- bhi nahi milti — signup khula reh jaye tab bhi ajnabi account
+-- owner ka data nahi padh sakta. Bina user-id wala purana login
+-- app mein dobara login maangega, legacy par likhai kabhi nahi.
 drop policy if exists "owner only" on public.app_state;
 drop policy if exists "own row select" on public.app_state;
 drop policy if exists "own row insert" on public.app_state;
@@ -37,7 +68,7 @@ drop policy if exists "own row update" on public.app_state;
 drop policy if exists "own row delete" on public.app_state;
 create policy "own row select" on public.app_state
   for select to authenticated
-  using (id = auth.uid()::text or id = 'rishabh');
+  using (id = auth.uid()::text);
 create policy "own row insert" on public.app_state
   for insert to authenticated
   with check (id = auth.uid()::text);
@@ -127,8 +158,9 @@ alter table public.generation_jobs
 --      create table if not exists public.app_state_backup_legacy as
 --        select * from public.app_state where id = 'rishabh';
 --    (ye line comment mein hai — jaan-bujh kar khud chalani hai)
--- 2. App se Sync karke user-id row par poora data dikhe, ek nightly
---    bhi usi row par likhe — tabhi neeche wala legacy-read hatao.
+-- 2. C40 migration guard khud legacy data user-id row par copy
+--    karta hai (ek hi auth user ho tab); phir app Sync karke data
+--    dikhe tabhi legacy row saaf karne ki socho.
 -- 3. Backup table tab tak rakho jab tak kuch din sab theek na chale.
 
 -- Generated media ke liye private bucket (nightly upload karke signed
@@ -148,14 +180,13 @@ values ('media-temp', 'media-temp', false),
        ('media-test', 'media-test', false)
 on conflict (id) do update set public = false;
 
--- MIGRATION KE BAAD (upar kadam 3 pakka ho tabhi, pehle NAHI):
--- legacy-read hatana aur purani row saaf karna ho toh ye chalao:
---   drop policy if exists "own row select" on public.app_state;
---   create policy "own row select" on public.app_state
---     for select to authenticated using (id = auth.uid()::text);
+-- C40 ke baad legacy-read policy hai hi nahi (owner-only upar lag
+-- chuki). Purani row saaf karni ho toh user-id row par poora data
+-- pakka dikhne ke baad hi khud chalao:
 --   -- delete from public.app_state where id = 'rishabh';
--- Delete wali line tabhi chalana jab user-id row par poora data
--- pakka dikh raha ho — wahi purani copy ka aakhri backup hai.
+-- Delete tabhi jab backup pakka ho — wahi purani copy ka aakhri
+-- backup hai. Tab tak row rehne do, koi login wala use padh nahi
+-- sakta, sirf service_role/SQL editor dekh sakta hai.
 
 -- Asset registry (Phase 1.2, 14 Dec 2026): exact file ka SHA-256,
 -- append-only. Wahi file dusre job/channel par dobara nahi jayegi;
@@ -201,10 +232,13 @@ create index if not exists asset_registry_channel_idx
 --    Email > "Allow new users to sign up" OFF. App mein signup ka
 --    code hai hi nahi (sirf password login), par dashboard par signup
 --    khula ho toh koi bhi account bana kar authenticated ban sakta hai.
---    RLS own-row use Rishabh ki user-id row se rokta hai, LEKIN legacy
---    id='rishabh' row abhi har authenticated ko SELECT milti hai
---    (migration ke liye rakhi thi) — isliye signup band + legacy-read
---    hatana (upar MIGRATION KE BAAD wala hissa) dono zaroori hain.
+--    C40 ke baad RLS owner-only hai: legacy id='rishabh' row bhi
+--    kisi authenticated ko SELECT nahi milti, isliye signup khula
+--    reh jaye tab bhi ajnabi owner data nahi padh sakta. Phir bhi
+--    signup BAND karna zaroori hai (ajnabi account = bekaar surface,
+--    aur C40 migration guard >1 user par schema rok deta hai).
+--    Signup band hai ya nahi — repo se NOT VERIFIED hai, saboot
+--    docs/SCHEMA-STATUS.md mein tareekh ke saath likhna hai.
 -- 2. STORAGE: media-temp bucket private hai (public=false upar).
 --    storage.objects par anon/authenticated ke liye koi policy NAHI
 --    banani — policy na hona hi deny hai; nightly service_role se
@@ -230,9 +264,10 @@ create index if not exists asset_registry_channel_idx
 --   kuch persist nahi hota; saare naam yahan public./storage./auth.
 --   se qualified hain. Asal sudhaar neeche function-level
 --   search_path = '' hai.
--- - Gap4 legacy 'rishabh' select turant hatana: jaan-bujh kar rakha
---   hai, migration pakka hone par hatane ka SQL upar comment mein
---   hai; abhi hataya toh sync tootega.
+-- - Gap4 legacy 'rishabh' select turant hatana: 15 Dec ko reject
+--   tha (migration pakka nahi tha). C40 (24 Dec 2026) mein migration
+--   guard ke saath owner-only kar diya — upar wala do $$ block data
+--   chhupne nahi deta, isliye purana reject ab superseded hai.
 -- - Gap6 storage.objects ki saari anon/authenticated policy andha
 --   drop: upar wala niyam hi sahi hai — naam dekh kar drop karo,
 --   andaze se nahi (dusri policy bhi ud sakti hai).

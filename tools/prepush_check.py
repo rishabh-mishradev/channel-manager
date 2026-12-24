@@ -44,7 +44,7 @@ def main():
             with log.open("a", encoding="utf-8") as fh:
                 fh.write(time.strftime("%Y-%m-%d %H:%M:%S") + " prepush skip\n")
         except OSError:
-            pass
+            pass  # C49:BEST-EFFORT-WRITE
         print("CM_SKIP_PREPUSH=1 — pre-push jaanch skip (log likh diya).")
         return 0
 

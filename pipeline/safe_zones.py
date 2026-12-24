@@ -346,6 +346,6 @@ def render_overlay_png(out_path, size=(1080, 1920)):
         try:
             os.unlink(tmp_path)
         except OSError:
-            pass
+            pass  # C49:CLEANUP
         raise
     return out_path

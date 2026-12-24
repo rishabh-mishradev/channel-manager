@@ -435,7 +435,7 @@ def near_duplicate_check(candidate_bag, state, channel, exclude_job_ids=(),
         if not isinstance(ledger, list):
             return dict(_BLOCK_VERDICT)
     except Exception:
-        pass
+        pass  # C49:OPTIONAL-IMPORT
     if any(not isinstance(e, dict) for e in ledger):
         return dict(_BLOCK_VERDICT)
 
@@ -513,7 +513,7 @@ def near_duplicate_check(candidate_bag, state, channel, exclude_job_ids=(),
             if _ses(state, e, candidate_job_id):
                 continue
         except Exception:
-            pass
+            pass  # C49:OPTIONAL-IMPORT
         # Derivative entry (photo/thumbnail) master candidate ko
         # near-duplicate par bhi block nahi karegi (nightly #25);
         # asal master duplicate scan mein aage pakda jayega.
@@ -823,7 +823,7 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
             from .novelty_lifecycle import expire as _expire
         _expire(state, now_iso)
     except Exception:
-        pass
+        pass  # C49:OPTIONAL-IMPORT
     try:
         # Sweep dono copy alag (run #60): pehle dict[id]=status
         # mein posts copy generation_jobs copy ko overwrite kar
@@ -888,7 +888,7 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
                     _safe_release(state, _r.get("reservation_id"),
                                   "terminal_job_sweep", now_iso)
     except Exception:
-        pass
+        pass  # C49:OPTIONAL-FEATURE
     # Idempotent same-job retry: look for active reservation first.
     reservs = state.get("noveltyReservations")
     if isinstance(reservs, list):
@@ -1080,7 +1080,7 @@ def reserve_before_generation(state, item, channel, job_id, now_iso, ttl_seconds
                 _same_post_jobs.append(str(_entry["job_id"]))
     except Exception:
         # Do not broaden exclusions if legacy identity cannot be resolved.
-        pass
+        pass  # C49:OPTIONAL-IMPORT
     nd = {"allowed": True} if _self_match else near_duplicate_check(
         cand, state, channel, exclude_job_ids=tuple(_same_post_jobs),
         candidate_job_id=str(job_id))
@@ -1190,7 +1190,7 @@ def _safe_release(state, reservation_id, reason, now_iso):
     try:
         _get_lifecycle_release()(state, reservation_id, reason, now_iso)
     except Exception:
-        pass
+        pass  # C49:BEST-EFFORT-SYNC
 
 
 # ----------------------------------------------------------------------

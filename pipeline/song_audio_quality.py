@@ -160,7 +160,7 @@ def _run_capped(cmd, timeout, max_stdout=None, max_stderr=None):
                 else:
                     storage.extend(chunk)
         except Exception:
-            pass
+            pass  # C49:PIPE-DRAIN
         finally:
             pipe.close()
 

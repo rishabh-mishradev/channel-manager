@@ -60,7 +60,7 @@ def generate_video(prompt, seconds=5, width=720, height=1280,
         from real_photo_rules import sanitize_banned_style
         prompt = sanitize_banned_style(prompt)
     except Exception:
-        pass
+        pass  # C49:OPTIONAL-IMPORT
     try:
         _vcap = max(1, int(os.environ.get(
             "AGNES_VIDEO_DAILY_CAP", "20")))
@@ -80,7 +80,7 @@ def generate_video(prompt, seconds=5, width=720, height=1280,
                 f"agnes video: model {AGNES_VIDEO_MODEL} preflight "
                 "models-list mein missing hai — fallback route chalao")
     except ImportError:
-        pass
+        pass  # C49:OPTIONAL-IMPORT
     tok = (os.environ.get("AGNES_API_KEY") or "").strip()
     if not tok:
         raise RuntimeError(

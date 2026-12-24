@@ -160,7 +160,7 @@ def _redact(msg, env):
             b64 = base64.b64encode(raw).decode()
             msg = msg.replace(b64, "[REDACTED]")
     except Exception:
-        pass
+        pass  # C49:PARSE-GUARD
     return msg
 
 
@@ -1138,7 +1138,7 @@ def extract_audio(zip_bytes, out_dir, job_id=None,
             try:
                 os.unlink(tmp)
             except OSError:
-                pass
+                pass  # C49:CLEANUP
         # Rollback: nayi files hatao, purani backup se wapas rakho
         for final, bak in backups.items():
             try:
@@ -1148,14 +1148,14 @@ def extract_audio(zip_bytes, out_dir, job_id=None,
                     if os.path.exists(final):
                         os.unlink(final)
             except OSError:
-                pass
+                pass  # C49:CLEANUP
         raise RuntimeError(f"output likhne mein fail: {_cap_text(e)}")
     for bak in backups.values():
         if bak is not None:
             try:
                 os.unlink(bak)
             except OSError:
-                pass
+                pass  # C49:CLEANUP
 
     return {"status": "audio-ready", "audio_file": paths[0], "paths": paths,
             "job_id": selected.get("id"), "used_legacy_takes": used_legacy,

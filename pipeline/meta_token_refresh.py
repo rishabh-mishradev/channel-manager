@@ -336,7 +336,7 @@ def write_env_file(result, path):
                 try:
                     os.unlink(tmp)
                 except OSError:
-                    pass
+                    pass  # C49:CLEANUP
     return path
 
 

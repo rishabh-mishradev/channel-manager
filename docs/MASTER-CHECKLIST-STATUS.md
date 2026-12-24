@@ -16,7 +16,7 @@ Mark: ✅ ho gaya (code/test) | 🟡 aadha/baaki Muse ka | 🔑 Rishabh ka kaam 
 #12 Brand Bible JSON — ✅ ho gaya (pipeline/brand_bible.json + brand_bible.py, 3 channel; dynamic_prompt_engine yahi padhta hai)
 #13 LLM router Groq→Gemini — ✅ code laga, keys GitHub Secrets mein 🔑
 #14 Image router Cloudflare→Zhipu→Pollinations — ✅ code laga, Cloudflare token 🔑
-#15 ACE-Step music — 🟡 code pipeline+workflow mein juda, HF token Secret mein; asal gaana abhi nahi bana, ace-song workflow Run baaki (docs/ACE-INTEGRATION-14DEC.md)
+#15 ACE-Step music — 🟡 code pipeline+workflow mein juda, HF token Secret mein; asal gaana abhi nahi bana, ace-song workflow Run baaki (docs/archive/2026-12/ACE-INTEGRATION-14DEC.md)
 #16 TTS + voice polish — ✅ Edge Hindi + voice polish/phatna-repair jaanch ke saath
 #17 Whisper word captions — ✅ ek-line word caption, overlap nahi
 #18 Stock B-roll + mockup — ✅ engine poora (broll_mockup.py: query plan/dedup/variant/credit + phone/browser mockup + fallback card); 🔑 Pixabay key Rishabh ki, Pexels paused

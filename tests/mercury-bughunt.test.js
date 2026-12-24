@@ -279,7 +279,7 @@ check("B2 takraav par latest jeet-ta hai, purani copy backup mein", async () => 
     return { ok: true, status: 200, json: async () => [{ data: cloudDb, updated_at: cloudDb.updatedAt }] };
   };
   const { t, els } = loadApp(
-    { mgmtCloud: JSON.stringify({ url: "https://x.supabase.co", anon: "anon" }), mgmtAuth: JSON.stringify({ access_token: "tok", refresh_token: "ref", expiresAt: Date.now() + 3600000, email: "x@y.z" }) },
+    { mgmtCloud: JSON.stringify({ url: "https://x.supabase.co", anon: "anon" }), mgmtAuth: JSON.stringify({ access_token: "tok", refresh_token: "ref", expiresAt: Date.now() + 3600000, email: "x@y.z", user_id: "u1" }) },
     { fetch: fetchStub, confirm: () => false });
   const before = t.getDb().posts.length;
   assert.ok(before > 0);
@@ -290,7 +290,7 @@ check("B2 takraav par latest jeet-ta hai, purani copy backup mein", async () => 
 check("B2 RLS/login fail par wajah saaf, data surakshit", async () => {
   const fetchStub = async () => ({ ok: false, status: 403, json: async () => [] });
   const { t, els } = loadApp(
-    { mgmtCloud: JSON.stringify({ url: "https://x.supabase.co", anon: "anon" }), mgmtAuth: JSON.stringify({ access_token: "tok", refresh_token: "ref", expiresAt: Date.now() + 3600000, email: "x@y.z" }) },
+    { mgmtCloud: JSON.stringify({ url: "https://x.supabase.co", anon: "anon" }), mgmtAuth: JSON.stringify({ access_token: "tok", refresh_token: "ref", expiresAt: Date.now() + 3600000, email: "x@y.z", user_id: "u1" }) },
     { fetch: fetchStub });
   const before = t.getDb().posts.length;
   await t.syncNow();

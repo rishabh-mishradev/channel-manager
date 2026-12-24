@@ -67,7 +67,7 @@ class DeterministicTest(unittest.TestCase):
 
     def test_missing_field_zero_nahi(self):
         a = cb.deterministic_answer("generation ka haal", {"posts": []})
-        self.assertIn("data state mein nahi mila", a)
+        self.assertIn("data snapshot mein nahi mila", a)  # C44 ek-jawab shabd
         self.assertNotIn("Generation jobs: 0", a)
 
     def test_queue_dono(self):

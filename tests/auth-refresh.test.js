@@ -1,5 +1,5 @@
 "use strict";
-/* Login-expire fix test (14 Dec) — refresh single-flight, 401 retry, fail par saaf message.
+/* Login-expire fix test (14 Dec; antim jod: C40 owner-only ke baad fixture mein user_id lazmi, asal login jaisa) — refresh single-flight, 401 retry, fail par saaf message.
  Chalao: node tests/auth-refresh.test.js (management_app folder se) */
 const fs=require("fs"),path=require("path"),vm=require("vm"),assert=require("assert");
 function makeEl(){const el={children:[],dataset:{},style:{setProperty(){}},handlers:{},
@@ -28,7 +28,7 @@ function loadApp(seed,fetchStub){
   sandbox,{filename:"app.js"});
  return{t:sandbox.__t,store,els};}
 const cloud={mgmtCloud:JSON.stringify({url:"https://x.supabase.co",anon:"anon"})};
-const auth=exp=>JSON.stringify({access_token:"old",refresh_token:"ref1",expiresAt:exp,email:"x@y.z"});
+const auth=exp=>JSON.stringify({access_token:"old",refresh_token:"ref1",expiresAt:exp,email:"x@y.z",user_id:"u1"});
 let pass=0;const pending=[];
 const check=(n,fn)=>pending.push(async()=>{try{await fn();pass++;console.log("PASS",n);}
  catch(e){console.log("FAIL",n,"-",e.message);process.exitCode=1;}});
@@ -39,7 +39,7 @@ check("expire token par sync pehle refresh karta hai, naya refresh_token save ho
  const fetchStub=async(url,o)=>{calls.push(url);
   if(String(url).includes("grant_type=refresh_token"))
    return{ok:true,status:200,json:async()=>({access_token:"new",refresh_token:"ref2",expires_in:3600})};
-  if(o&&o.method==="POST")return{ok:true,status:201,json:async()=>[{id:"rishabh",data:{},updated_at:"2026-12-15T00:00:00.000Z"}]};
+  if(o&&o.method==="POST")return{ok:true,status:201,json:async()=>[{id:"u1",data:{},updated_at:"2026-12-15T00:00:00.000Z"}]};
   return{ok:true,status:200,json:async()=>[]};};
  const{t,store}=loadApp({...cloud,mgmtAuth:auth(Date.now()-1000)},fetchStub);
  await t.syncNow();
@@ -55,7 +55,7 @@ check("ek saath 3 sync = refresh sirf 1 baar (purana token dobara nahi jata)",as
  const fetchStub=async(url,o)=>{await new Promise(r=>setTimeout(r,20));
   if(String(url).includes("grant_type=refresh_token")){refreshes++;
    return{ok:true,status:200,json:async()=>({access_token:"new",refresh_token:"ref2",expires_in:3600})};}
-  if(o&&o.method==="POST")return{ok:true,status:201,json:async()=>[{id:"rishabh",data:{},updated_at:"2026-12-15T00:00:00.000Z"}]};
+  if(o&&o.method==="POST")return{ok:true,status:201,json:async()=>[{id:"u1",data:{},updated_at:"2026-12-15T00:00:00.000Z"}]};
   return{ok:true,status:200,json:async()=>[]};};
  const{t}=loadApp({...cloud,mgmtAuth:auth(Date.now()-1000)},fetchStub);
  await Promise.all([t.syncNow(),t.syncNow(),t.syncNow()]);
@@ -67,7 +67,10 @@ check("REST 401 par force-refresh karke ek retry, sync ho jata hai",async()=>{
  const fetchStub=async(url,o)=>{
   if(String(url).includes("grant_type=refresh_token")){refreshes++;
    return{ok:true,status:200,json:async()=>({access_token:"new",refresh_token:"ref2",expires_in:3600})};}
-  if(o&&o.method==="POST")return{ok:true,status:201,json:async()=>[{id:"rishabh",data:{},updated_at:"2026-12-15T00:00:00.000Z"}]};
+  if(o&&o.method==="POST")return{ok:true,status:201,json:async()=>[{id:"u1",data:{},updated_at:"2026-12-15T00:00:00.000Z"}]};
+  /* C40: user row khaali ho toh legacy migration-read ka ek GET
+     aur jata hai — 401-retry ginati sirf user-row GET par. */
+  if(String(url).indexOf("id=eq.rishabh")>=0)return{ok:true,status:200,json:async()=>[]};
   gets++;return gets===1?{ok:false,status:401,json:async()=>[]}
    :{ok:true,status:200,json:async()=>[]};};
  const{t,els}=loadApp({...cloud,mgmtAuth:auth(Date.now()+3600000)},fetchStub);

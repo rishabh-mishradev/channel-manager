@@ -16,14 +16,6 @@ from collections.abc import Mapping
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "remotion")
 COMPOSITIONS = ("HookCard", "WordCaption", "BeforeAfter")
 
-_SECRET_WORDS = (
-    "token", "secret", "password", "api_key", "apikey", "authorization",
-    "groq", "aws_access_key", "supabase_service_role", "database_url",
-    "session_cookie", "private_key", "bearer", "auth",
-    "credential", "credentials", "dsn", "pat", "cookie", "session",
-    "private", "access_key", "service_role", "connection_string",
-)
-
 # Segment-based secret detection for env var / prop key names.
 # Split on _ or -, then check if any segment is a known secret indicator.
 _SECRET_SEGMENTS = {
@@ -37,24 +29,14 @@ _SECRET_SEGMENTS = {
 # Regex for secret-looking assignments in strings (handles _ - and no separator).
 # Captures the value after the separator so it can be redacted too.
 # Value stops at the next whitespace so surrounding text is preserved.
-_SECRET_ASSIGN_RE = re.compile(
-    r"(?i)\b(" + "|".join(
-        re.escape(w).replace("\\_", "[_-]?") for w in _SECRET_WORDS
-    ) + r")\b([=:])(\S*)"
-)
-
-# Spaced assignment form ("token: value", "password = value"): the draft
-# regex above only matched an unspaced value, so _scrub leaked the value
-# after ": ". Bearer is excluded here so "Authorization: Bearer <t>" is
-# handled by the Bearer pass below (and keeps its exact redacted shape).
-_SECRET_ASSIGN_SPACED_RE = re.compile(
-    r"(?i)\b(" + "|".join(
-        re.escape(w).replace("\\_", "[_-]?") for w in _SECRET_WORDS
-    ) + r")\b\s*([=:])[ \t]+(?![Bb]earer\b)(\S+)"
-)
-
-# Regex for known API key formats
-_API_KEY_RE = re.compile(r"\b(gsk_|ghp_|AIza)[A-Za-z0-9_-]{10,}")
+try:  # C30: pattern canonical secret_scrub se
+    from secret_scrub import (REMOTION_SECRET_ASSIGN_RE as _SECRET_ASSIGN_RE,
+        REMOTION_SECRET_ASSIGN_SPACED_RE as _SECRET_ASSIGN_SPACED_RE,
+        REMOTION_API_KEY_RE as _API_KEY_RE)
+except ImportError:
+    from pipeline.secret_scrub import (REMOTION_SECRET_ASSIGN_RE as _SECRET_ASSIGN_RE,
+        REMOTION_SECRET_ASSIGN_SPACED_RE as _SECRET_ASSIGN_SPACED_RE,
+        REMOTION_API_KEY_RE as _API_KEY_RE)
 
 # Bidi control characters (blocked); LRM/RLM/ALM marks included (apply adapt)
 _BIDI_CONTROL = (set(range(0x202A, 0x202F)) | set(range(0x2066, 0x206A))
@@ -112,23 +94,11 @@ def _contains_secret_key(obj):
     return False
 
 
-def _scrub(text):
-    if not text:
-        return ""
-    # Redact spaced assignments first ("token: value" — draft leak), then
-    # unspaced ones (preserve separator, redact value).
-    text = _SECRET_ASSIGN_SPACED_RE.sub(
-        lambda m: m.group(1) + m.group(2) + "[REDACTED]", text)
-    text = _SECRET_ASSIGN_RE.sub(lambda m: m.group(1) + m.group(2) + "[REDACTED]", text)
-    # Redact API key formats
-    text = re.sub(r"\bgsk_[A-Za-z0-9_-]{10,}\b", "gsk_[REDACTED]", text)
-    text = re.sub(r"\bghp_[A-Za-z0-9]{36,}\b", "ghp_[REDACTED]", text)
-    text = re.sub(r"\bAIza[A-Za-z0-9_-]{20,}\b", "AIza[REDACTED]", text)
-    # Redact Bearer tokens
-    text = re.sub(r"(?i)\bBearer\s+\S+", "Bearer [REDACTED]", text)
-    # Redact URL userinfo
-    text = re.sub(r"(?i)([a-z][a-z0-9+.-]*://)[^/@\s]+@", r"\1[REDACTED]@", text)
-    return text[-400:]
+try:  # C30: ek canonical _scrub (secret_scrub)
+    from secret_scrub import partial as _scrub_partial, scrub as _scrub_canon
+except ImportError:
+    from pipeline.secret_scrub import partial as _scrub_partial, scrub as _scrub_canon
+_scrub = _scrub_partial(_scrub_canon, profile='remotion')
 
 
 def status(env=None):

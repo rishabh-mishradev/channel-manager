@@ -117,41 +117,25 @@ _SAFE_ENV_NAMES = {
     "COMPUTERNAME", "USERDOMAIN", "SESSIONNAME", "PSModulePath",
 }
 
-_SCRUB_PATTERNS = [
-    re.compile(r'(?i)(api[_-]?key|token|password|secret|credential|auth)\s*=\s*["\']?[^\s"\'&]+'),
-    re.compile(r'\bgh[pousr]_[A-Za-z0-9]{4,}\b'),
-    re.compile(r'\bgsk_[A-Za-z0-9]{4,}\b'),
-    re.compile(r'\bAIza[0-9A-Za-z_-]{4,}\b'),
-    re.compile(r'[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+:[^/\s@]+@'),
-    re.compile(r'\bBearer\s+[A-Za-z0-9._~+/=-]{10,}\b'),
-]
+try:  # C30: pattern canonical secret_scrub se
+    from secret_scrub import PACK_SCRUB_PATTERNS as _SCRUB_PATTERNS
+except ImportError:
+    from pipeline.secret_scrub import PACK_SCRUB_PATTERNS as _SCRUB_PATTERNS
 
 _HASH_SAFE_CHARS = set(
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._~-+/=")
 
 
-def _clean_text(s):
-    """Remove bidi/zero-width/control chars, keep \n/\t and ZWJ (U+200D)."""
-    out = []
-    for c in s:
-        o = ord(c)
-        if o == 10 or o == 9:
-            out.append(c)
-        elif o < 32 or o == 127 or 0xD800 <= o <= 0xDFFF:
-            continue
-        elif o in (0x200B, 0x200C, 0xFEFF):
-            continue
-        elif 0x202A <= o <= 0x202E or 0x2066 <= o <= 0x2069:
-            continue
-        else:
-            out.append(c)
-    return ''.join(out)
+try:  # C30: canonical secret_scrub
+    from secret_scrub import clean_text as _clean_text
+except ImportError:
+    from pipeline.secret_scrub import clean_text as _clean_text
 
 
-def _scrub_string_patterns(text):
-    for pat in _SCRUB_PATTERNS:
-        text = pat.sub("[redacted]", text)
-    return text
+try:  # C30: canonical secret_scrub
+    from secret_scrub import scrub_string_patterns as _scrub_string_patterns
+except ImportError:
+    from pipeline.secret_scrub import scrub_string_patterns as _scrub_string_patterns
 
 
 def _valid_hash(s):
@@ -242,10 +226,10 @@ def _save_history(hashes):
             try:
                 os.unlink(tmp_path)
             except OSError:
-                pass
+                pass  # C49:CLEANUP
             raise
     except Exception:
-        pass
+        pass  # C49:CLEANUP
 
 
 def _hook_scores(rows):
@@ -303,71 +287,11 @@ def _sensitive_values():
     return vals
 
 
-def _scrub(obj, sensitive, depth=0):
-    if depth > 12:
-        return "[redacted]"
-    if obj is None:
-        return None
-    if isinstance(obj, float):
-        if not math.isfinite(obj):
-            return None
-        return obj
-    if isinstance(obj, (bool, int)):
-        return obj
-    if isinstance(obj, str):
-        text = obj[:50000]
-        text = _clean_text(text)
-        for secret in sensitive:
-            if secret in text:
-                text = text.replace(secret, "[redacted]")
-        text = _scrub_string_patterns(text)
-        return text
-    if isinstance(obj, (list, tuple)):
-        result = []
-        for item in obj[:5000]:
-            result.append(_scrub(item, sensitive, depth + 1))
-        return result
-    if isinstance(obj, set):
-        items = sorted(obj, key=lambda x: str(x))
-        result = []
-        for item in items[:5000]:
-            result.append(_scrub(item, sensitive, depth + 1))
-        return result
-    if isinstance(obj, dict):
-        result = {}
-        count = 0
-        for key, value in obj.items():
-            if count >= 1000:
-                break
-            count += 1
-            if isinstance(key, str):
-                safe_key = _clean_text(key)
-                for secret in sensitive:
-                    if secret in safe_key:
-                        safe_key = safe_key.replace(secret, "[redacted]")
-                safe_key = _scrub_string_patterns(safe_key)
-                if not safe_key:
-                    safe_key = "[empty-key]"
-            else:
-                safe_key = _scrub(key, sensitive, depth + 1)
-                if not isinstance(safe_key, (str, int, float, bool)) \
-                        and safe_key is not None:
-                    safe_key = str(safe_key)
-            if safe_key in result:
-                n = 1
-                while f"{safe_key}__redacted_{n}" in result:
-                    n += 1
-                safe_key = f"{safe_key}__redacted_{n}"
-            result[safe_key] = _scrub(value, sensitive, depth + 1)
-        return result
-    # fallback non-JSON -> scrubbed string
-    text = str(obj)[:50000]
-    text = _clean_text(text)
-    for secret in sensitive:
-        if secret in text:
-            text = text.replace(secret, "[redacted]")
-    text = _scrub_string_patterns(text)
-    return text
+try:  # C30: ek canonical _scrub (secret_scrub)
+    from secret_scrub import partial as _scrub_partial, scrub as _scrub_canon
+except ImportError:
+    from pipeline.secret_scrub import partial as _scrub_partial, scrub as _scrub_canon
+_scrub = _scrub_partial(_scrub_canon, profile='nightly_pack')
 
 
 def _cap_list(items, cap, label, notes):
@@ -745,7 +669,7 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
         if isinstance(result, tuple) and len(result) == 2 and isinstance(result[0], list) and isinstance(result[1], dict):
             reply_drafts, reply_status = result
     except Exception:
-        pass
+        pass  # C49:OPTIONAL-FEATURE
 
     reply_drafts = _cap_list(reply_drafts, _MAX_REPLY_DRAFTS, "replyDraftsCapped", notes)
 

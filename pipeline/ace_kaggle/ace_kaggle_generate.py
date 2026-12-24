@@ -143,7 +143,7 @@ def check_env():
         import acestep  # noqa: F401
         info["acestep_importable"] = True
     except Exception:
-        pass
+        pass  # C49:OPTIONAL-IMPORT
     info["ready_for_generation"] = bool(info["gpu"])
     if not info["gpu"]:
         info["note"] = ("GPU nahi mila — Kaggle mein Settings > Accelerator "
@@ -163,7 +163,7 @@ def _dir_mb(path):
             try:
                 total += os.path.getsize(os.path.join(root, n))
             except OSError:
-                pass
+                pass  # C49:STAT-GUARD
     return total / 2**20
 
 
@@ -338,7 +338,7 @@ def _gpu_capability():
         if torch.cuda.is_available():
             return torch.cuda.get_device_capability(0)
     except Exception:
-        pass
+        pass  # C49:OPTIONAL-IMPORT
     return None
 
 
@@ -551,7 +551,7 @@ def generate(jobs, out_dir, repo_dir, audio_format="wav"):
     try:
         _write_manifest(out_dir, manifest)
     except Exception:
-        pass  # manifest na bane toh bhi generation roko mat
+        pass  # manifest na bane toh bhi generation roko mat  # C49:BEST-EFFORT-WRITE
     try:
         return _generate_inner(jobs, out_dir, repo_dir, audio_format,
                                manifest)
@@ -565,7 +565,7 @@ def generate(jobs, out_dir, repo_dir, audio_format="wav"):
         try:
             _write_manifest(out_dir, manifest)
         except Exception:
-            pass
+            pass  # C49:BEST-EFFORT-WRITE
         raise
 
 
@@ -650,7 +650,7 @@ def _generate_inner(jobs, out_dir, repo_dir, audio_format, manifest):
                         _st = os.stat(_p)
                         _before[_p] = (_st.st_size, _st.st_mtime_ns)
                     except OSError:
-                        pass
+                        pass  # C49:STAT-GUARD
             result = generate_music(dit, llm, params, cfg, save_dir=save_dir)
             files = []
             for root, _d, names in os.walk(save_dir):

@@ -63,7 +63,7 @@ def test_sync_state_remote_hisaab():
 
 def test_phase2_preflight_docs():
     base = os.path.join(os.path.dirname(__file__), "..", "..",
-                        "docs", "phase2-preflight")
+                        "docs", "archive", "2026-12", "phase2-preflight")
     for name in ("EXISTING-CODE-AUDIT.md", "CONTRACTS-AND-ARCHITECTURE.md",
                  "SOURCES-AND-QUOTAS.md", "ACCEPTANCE-PLAN.md"):
         text = open(os.path.join(base, name), encoding="utf-8").read()

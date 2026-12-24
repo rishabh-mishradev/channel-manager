@@ -729,7 +729,7 @@ def _cleanup_partial_files(out_dir, stem):
             try:
                 os.remove(mp4)
             except OSError:
-                pass
+                pass  # C49:CLEANUP
 
         try:
             for entry in os.listdir(out_dir):
@@ -745,9 +745,9 @@ def _cleanup_partial_files(out_dir, stem):
                         try:
                             os.remove(full)
                         except OSError:
-                            pass
+                            pass  # C49:CLEANUP
         except OSError:
-            pass
+            pass  # C49:CLEANUP
 
 
 def _scrub_reason(text):
@@ -995,7 +995,7 @@ def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
                         try:
                             os.unlink(png_tmp)
                         except OSError:
-                            pass
+                            pass  # C49:CLEANUP
 
                 seg = os.path.join(tmp, f"seg{n}.mp4")
                 # 4th trial B5: xfade overlap total ghata deta tha,
@@ -1126,12 +1126,12 @@ def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
                     if stat.S_ISREG(st.st_mode):
                         os.remove(mp4)
                 except OSError:
-                    pass
+                    pass  # C49:CLEANUP
             if mp4_tmp is not None:
                 try:
                     os.unlink(mp4_tmp)
                 except OSError:
-                    pass
+                    pass  # C49:CLEANUP
             for png in created_pngs:
                 try:
                     st = os.lstat(png)
@@ -1141,7 +1141,7 @@ def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
                     try:
                         os.remove(png)
                     except OSError:
-                        pass
+                        pass  # C49:CLEANUP
             raise
 
 
@@ -1306,7 +1306,7 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
                 try:
                     os.unlink(_tmp)
                 except OSError:
-                    pass
+                    pass  # C49:CLEANUP
             background_assets.append({
                 "path": _p,
                 "source": bg_source or "injected-background",

@@ -190,7 +190,7 @@ def _normalize_ip_literal(host):
     try:
         return ipaddress.ip_address(host)
     except ValueError:
-        pass
+        pass  # C49:PARSE-GUARD
     if "." in host and re.fullmatch(r"[0-9a-fA-F.xX]+", host):
         parts = host.split(".")
         if len(parts) == 4:
@@ -1121,7 +1121,7 @@ class SupabaseState:
                 self.last_prune = prune_state(data)
                 self._fetched_data = copy.deepcopy(data)
         except Exception:
-            pass
+            pass  # C49:OPTIONAL-FEATURE
         return data
 
     def _parse_rows(self, text):
@@ -1968,7 +1968,7 @@ def merge_pack_into_state(state, pack, now=None):
             apply_metrics_to_posts(
                 st, (pack["analytics"] or {}).get("metrics_by_post_id"))
         except Exception:
-            pass
+            pass  # C49:OPTIONAL-IMPORT
     # nightlyReplyDrafts asal Reply queue mein (dedupe id/dedup_key/ledger)
     replies = st.get("replies") if isinstance(st.get("replies"), list) else []
     # Cycle124: reply dedupe str() laundering band — dedup_key=["k1"]

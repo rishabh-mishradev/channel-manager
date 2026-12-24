@@ -55,19 +55,12 @@ except ImportError:
 IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 CHANNELS = ("snap", "ramtech", "editing")
 
-_SCRUB_PATTERNS = (
-    "token", "key", "secret", "password", "bearer", "apikey", "api_key",
-    "ya29.", "authorization", "ghp_", "github_pat_",
-    "xoxb-", "xoxa-", "xoxp-", "xoxr-", "xoxs-",
-)
-
-_SCRUB_REGEX_PATTERNS = (
-    re.compile(r"\bbasic\s+[A-Za-z0-9+/=]{8,}", re.IGNORECASE),
-    re.compile(r"\bbearer\s+[A-Za-z0-9._-]{8,}", re.IGNORECASE),
-    re.compile(r"\bsk-[A-Za-z0-9_-]{8,}"),
-    re.compile(r"\d{5,}:[A-Za-z0-9_-]{10,}"),  # telegram bot token
-    re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"),  # JWT
-)
+try:  # C30: pattern bhi canonical secret_scrub se
+    from secret_scrub import (CHECKLIST_SCRUB_PATTERNS as _SCRUB_PATTERNS,
+                              CHECKLIST_SCRUB_REGEX as _SCRUB_REGEX_PATTERNS)
+except ImportError:
+    from pipeline.secret_scrub import (CHECKLIST_SCRUB_PATTERNS as _SCRUB_PATTERNS,
+                              CHECKLIST_SCRUB_REGEX as _SCRUB_REGEX_PATTERNS)
 
 _HOOK_ALLOWLIST = frozenset({
     "hook_line", "hook_id", "channel", "topic", "created_at", "updated_at",
@@ -82,23 +75,11 @@ _BIDI_CONTROLS = frozenset({
 })
 
 
-def _scrub(text):
-    """Return text with secrets scrubbed. Never raises."""
-    try:
-        text = str(text)
-    except Exception:
-        return "<unprintable>"
-    low = text.lower()
-    for pat in _SCRUB_PATTERNS:
-        if pat in low:
-            return "<secret-scrubbed>"
-    for regex in _SCRUB_REGEX_PATTERNS:
-        if regex.search(text):
-            return "<secret-scrubbed>"
-    stripped = text.strip()
-    if len(stripped) >= 32 and len(stripped.split()) == 1:
-        return "<opaque-scrubbed>"
-    return text
+try:  # C30: ek canonical _scrub (secret_scrub)
+    from secret_scrub import partial as _scrub_partial, scrub as _scrub_canon
+except ImportError:
+    from pipeline.secret_scrub import partial as _scrub_partial, scrub as _scrub_canon
+_scrub = _scrub_partial(_scrub_canon, profile='checklist')
 
 
 def _is_secret_like(key):
@@ -477,7 +458,7 @@ def _is_public_https_url(url):
             if not ip2.is_global:
                 return False
         except ValueError:
-            pass
+            pass  # C49:PARSE-GUARD
     return True
 
 
@@ -995,7 +976,7 @@ def main() -> int:
                 for line in lines[1:]:
                     f.write(f"- {line}\n")
         except OSError:
-            pass  # summary na likhe toh bhi exit code asal sthiti hai
+            pass  # summary na likhe toh bhi exit code asal sthiti hai  # C49:BEST-EFFORT-WRITE
     return exit_code
 
 

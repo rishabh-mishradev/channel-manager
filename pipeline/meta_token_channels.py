@@ -222,7 +222,7 @@ def write_channel_env_file(result, channel, path):
         try:
             os.unlink(tmp_path)
         except OSError:
-            pass
+            pass  # C49:CLEANUP
         raise
     return path
 
@@ -241,3 +241,62 @@ def secret_update_plan(results):
                     names.append(f"IG_TOKEN_{ch.upper()}")
                     names.append(f"META_TOKEN_ISSUED_AT_{ch.upper()}")
     return names
+
+
+def summary_status(env=None, now=None, opener=None):
+    """C39: nightly summary ka ek pakka raasta — warning/refresh sach.
+
+    - warning_15d: refresh-due se 15 din pehle (days_left<=30,
+      kyunki due expiry se 15 din pehle padta hai), expired/due par,
+      AUR jab umar pata
+      hi nahi (token/issued missing-invalid, duplicate) tab bhi —
+      "pata nahi" chup-chaap theek nahi mana jayega.
+    - refresh sirf META_TOKEN_REFRESH_ENABLED=true (auto-opt-in) par;
+      warna manual, koi network call nahi. Workflow default false hai.
+    - Summary mein token value kabhi nahi — sirf secret NAAM
+      (secret_update_names), badalna haath se gh CLI se hota hai.
+    - live_verified hamesha False yahan se: asal token umar aur
+      secret-write live jaanch bina NOT VERIFIED hai, code daava
+      nahi karega.
+    """
+    if env is None:
+        env = os.environ
+    if not isinstance(env, Mapping):
+        env = {}
+    st = channel_status(env, now)
+    channels = {}
+    for ch, row in (st.get("channels") or {}).items():
+        if not isinstance(row, dict):
+            continue
+        dl = row.get("days_left")
+        channels[str(ch)] = {
+            k: row.get(k) for k in (
+                "token_present", "due", "expired", "ok", "error",
+                "action", "age_days", "days_left", "issued_source")}
+        channels[str(ch)]["warning_15d"] = bool(
+            row.get("expired") or row.get("due")
+            or row.get("ok") is not True
+            or (isinstance(dl, (int, float))
+                and not isinstance(dl, bool) and dl <= 30))
+    auto = str(_env_get(env, "META_TOKEN_REFRESH_ENABLED") or ""
+               ).strip().lower() == "true" \
+        if _env_get(env, "META_TOKEN_REFRESH_ENABLED") is not _MISSING \
+        else False
+    out = {"meta_token_status": {
+        "ok": st.get("ok") is True,
+        "refresh_mode": "auto-opt-in" if auto else "manual",
+        "secret_write": "manual-gh-cli",
+        "live_verified": False,
+        "live_note": "NOT VERIFIED (live): asal token umar aur "
+                     "GitHub Secret badlaav repo/code se pakka nahi; "
+                     "owner jaanch par hi pakka hoga",
+        "channels": channels}}
+    if auto:
+        ref = refresh_all(env, opener=opener, now=now)
+        out["meta_token_refresh"] = {
+            "ok": ref.get("ok") is True,
+            "refreshed": ref.get("refreshed"),
+            "due": ref.get("due"),
+            "expired": ref.get("expired"),
+            "secret_update_names": secret_update_plan(ref)}
+    return out

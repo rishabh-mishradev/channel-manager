@@ -161,7 +161,7 @@ def safe_fetch(url, path, min_size=5000, opener=None, timeout=60):
             if len(cached) > min_size and _is_valid_for_host(cached, hostname):
                 return path
         except OSError:
-            pass
+            pass  # C49:BEST-EFFORT-WRITE
 
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
 
@@ -221,7 +221,7 @@ def safe_fetch(url, path, min_size=5000, opener=None, timeout=60):
             try:
                 os.unlink(tmp_path)
             except OSError:
-                pass
+                pass  # C49:CLEANUP
         raise RuntimeError(f"failed to write file from {hostname}") from None
 
     return path

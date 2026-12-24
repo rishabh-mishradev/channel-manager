@@ -163,7 +163,7 @@ def _get(url, headers=None):
         ipaddress.ip_address(parsed.hostname)
         raise ValueError("request failed")
     except ValueError:
-        pass
+        pass  # C49:PARSE-GUARD
     if parsed.port is not None and parsed.port != 443:
         raise ValueError("request failed")
     if parsed.username is not None or parsed.password is not None:

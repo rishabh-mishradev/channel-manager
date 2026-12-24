@@ -877,7 +877,7 @@ def _ace_call(payload, token, env=None):
         try:
             r.close()
         except Exception:
-            pass
+            pass  # C49:CLEANUP
     q = " ; ".join(seen[-4:])[:800]
     raise RuntimeError(
         "queue stream bina process_completed band hua | "
@@ -1909,7 +1909,7 @@ def _hero_variants(hero_path, n, start=0, scrim=True):
     try:
         Image.MAX_IMAGE_PIXELS = 90_000_000
     except Exception:
-        pass
+        pass  # C49:OPTIONAL-FEATURE
     src = Image.open(hero_path).convert("RGB")
     # neeche ka route-logo/watermark crop — frame mein nahi aana chahiye
     src = src.crop((0, 0, src.width, int(src.height * 0.94)))
@@ -2574,7 +2574,7 @@ def _cover_image(path, scrim=True):
     try:
         Image.MAX_IMAGE_PIXELS = 90_000_000
     except Exception:
-        pass
+        pass  # C49:OPTIONAL-FEATURE
     img = Image.open(path).convert("RGB")
     # pillarbox/letterbox kaale kinare kaato (thali photo shikayat)
     _g = img.convert("L")
@@ -3295,7 +3295,7 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
                 job["editing_photo_proof"][_i13]["frame_sha256"] = \
                     hashlib.sha256(_b13.getvalue()).hexdigest()
     except Exception:
-        pass
+        pass  # C49:OPTIONAL-IMPORT
     source = (f"AI photo via {route} + asal edit filter "
               f"({fmt}/{FRAMEWALA_TEMPLATES.get(fmt, 'split_wipe')})")
     if rendered_effect is not None:
@@ -5104,7 +5104,7 @@ def _vision_error_body(exc):
     try:
         setattr(exc, "_vision_body_cache", detail)
     except Exception:
-        pass
+        pass  # C49:PROGRESS-CALLBACK
     return detail
 
 
@@ -5247,7 +5247,7 @@ def _gemini_review_one(img_b64, line, kind, env, opener, model=None):
                     try:
                         time.sleep(min(3.0, 1.0 * (attempt + 1)))
                     except Exception:
-                        pass
+                        pass  # C49:PROCESS-WAIT
                     continue
                 raise
         raise last if last is not None else RuntimeError("gemini call fail")
@@ -5477,7 +5477,7 @@ def _cloudflare_vision_review_one(img_b64, line, kind, env, opener,
                 # Agree connection par kata/khaali jawab aaya toh
                 # bhi asal call ek baar - agreement server par lag
                 # chuka ho sakta hai (run #49 jad).
-                pass
+                pass  # C49:OPTIONAL-FEATURE
             data = _vision_call(_req(), opener, timeout=60)
         if isinstance(data, dict) and data.get("success") is False:
             raise RuntimeError(str(data.get("errors") or "cloudflare fail")[:200])
@@ -5528,7 +5528,7 @@ def _cloudflare_vision_review_one(img_b64, line, kind, env, opener,
             if _verdict2 is not None:
                 return _verdict2, ""
         except Exception:
-            pass
+            pass  # C49:OPTIONAL-FEATURE
     if verdict is None:
         return None, _parse_fail_wajah("cloudflare-vision", content)
     return verdict, ""
@@ -7034,7 +7034,7 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
             try:
                 os.unlink(mp4)
             except OSError:
-                pass
+                pass  # C49:CLEANUP
             if mp4 in created_outside:
                 created_outside.remove(mp4)
 
@@ -7064,7 +7064,7 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
             try:
                 os.unlink(path)
             except OSError:
-                pass
+                pass  # C49:CLEANUP
         raise
     finally:
         if tmp is not None:
@@ -7359,7 +7359,7 @@ def _resolve_audio_url(audio):
         ipaddress.ip_address(parsed.hostname)
         raise RuntimeError("noncanonical IP host")
     except ValueError:
-        pass
+        pass  # C49:PARSE-GUARD
     return raw
 
 
@@ -7389,7 +7389,7 @@ def _atomic_write_bytes(path, data):
             if os.path.exists(tmp):
                 os.unlink(tmp)
         except OSError:
-            pass
+            pass  # C49:CLEANUP
         raise
     try:
         dfd = os.open(parent, os.O_RDONLY)
@@ -7398,7 +7398,7 @@ def _atomic_write_bytes(path, data):
         finally:
             os.close(dfd)
     except OSError:
-        pass
+        pass  # C49:BEST-EFFORT-WRITE
 
 
 def _fit_layout(line, kind, size=None):
@@ -7664,7 +7664,7 @@ def _atomic_write_wav(out_path, channels, sampwidth, framerate, frames):
         try:
             os.unlink(tmp)
         except OSError:
-            pass
+            pass  # C49:CLEANUP
         raise
 
 
@@ -7849,7 +7849,7 @@ def _write_json_atomic(path, data):
         try:
             os.unlink(tmp)
         except OSError:
-            pass
+            pass  # C49:CLEANUP
         raise
 
 

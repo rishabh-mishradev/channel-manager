@@ -1,5 +1,9 @@
 """YouTube OAuth — ek baar ka login, refresh token GitHub Secret mein.
 
+C46: OPERATOR CLI — caller-0 jaan-boojh kar (docs/OPERATOR-TOOLS.md).
+Pipeline ise import nahi karta; token expire/naya channel par haath
+se chalega. Posting band hai, abhi chalana nahi hai.
+
 Kaam: Desktop OAuth (loopback) flow se channel ka refresh token lena.
 Sirf Python stdlib (urllib + http.server) — koi pip install nahi.
 
@@ -211,7 +215,7 @@ def find_client_json(explicit=None):
                 continue
             candidates.append((mt, p))
     except OSError:
-        pass
+        pass  # C49:OPTIONAL-FEATURE
     if not candidates:
         raise SystemExit(
             "Downloads mein client_secret*.json nahi mili bhai.\n"

@@ -198,7 +198,7 @@ def _retry_after(value, sleep):
     try:
         sleep(retry)
     except Exception:
-        pass
+        pass  # C49:PROCESS-WAIT
     return retry
 
 

@@ -161,7 +161,7 @@ def _ensure_no_overwrite(out_path, *inputs):
             if os.path.exists(out_path) and os.path.samefile(out_path, inp):
                 raise ValueError("output input ka hardlink nahi ho sakta")
         except OSError:
-            pass
+            pass  # C49:SAMEFILE-GUARD
 
 
 def _atomic_write_text(path, content):
@@ -176,7 +176,7 @@ def _atomic_write_text(path, content):
         try:
             os.unlink(tmp)
         except OSError:
-            pass
+            pass  # C49:CLEANUP
         raise
 
 
@@ -1224,7 +1224,7 @@ def render_template(name, out_mp4, **kw):
             try:
                 os.unlink(out_mp4)
             except OSError:
-                pass
+                pass  # C49:CLEANUP
         raise
     pr = probe(out_file)
     # WP9 qa manifest: silent/concept final nahi, waiting/intermediate

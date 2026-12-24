@@ -300,7 +300,7 @@ def _load_bg(path):
         try:
             im.close()
         except Exception:
-            pass
+            pass  # C49:CLEANUP
 
 
 def _check_parent_not_symlink(path):
@@ -322,7 +322,7 @@ def _save_png_atomic(img, path):
         try:
             os.unlink(tmp)
         except OSError:
-            pass
+            pass  # C49:CLEANUP
         raise
 
 
@@ -345,7 +345,7 @@ def _commit_staged_files(staged):
                     try:
                         os.unlink(bak)
                     except OSError:
-                        pass
+                        pass  # C49:CLEANUP
                 raise
 
             backups[final] = bak
@@ -356,13 +356,13 @@ def _commit_staged_files(staged):
                     if os.path.exists(bak):
                         os.replace(bak, final)
                 except OSError:
-                    pass
+                    pass  # C49:STAT-GUARD
             else:
                 try:
                     if os.path.exists(final):
                         os.unlink(final)
                 except OSError:
-                    pass
+                    pass  # C49:CLEANUP
         raise
     else:
         for bak in backups.values():
@@ -370,7 +370,7 @@ def _commit_staged_files(staged):
                 try:
                     os.unlink(bak)
                 except OSError:
-                    pass
+                    pass  # C49:CLEANUP
 
 
 def _sanitize_error(exc):
@@ -600,7 +600,7 @@ def ab_variants(title, channel, out_dir, bg_image=None):
                     try:
                         os.unlink(p)
                     except OSError:
-                        pass
+                        pass  # C49:CLEANUP
                 errors.append(f"{v}: {_sanitize_error(exc)}")
 
         if errors:
@@ -615,5 +615,5 @@ def ab_variants(title, channel, out_dir, bg_image=None):
             try:
                 os.unlink(tmp)
             except OSError:
-                pass
+                pass  # C49:CLEANUP
         raise

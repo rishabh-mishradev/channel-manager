@@ -47,25 +47,9 @@ _MIN_MEAN_VOLUME_DB = -50.0  # threshold for mean_volume, NOT VERIFIED
 _MAX_FFPROBE_STDOUT_BYTES = 4 * 1024 * 1024  # 4MB
 _MAX_FFMPEG_STDERR_BYTES = 256 * 1024  # 256KB tail cap
 _MAX_STREAMS = 16
-_MAX_STR_LEN = 200
 _MAX_PROBLEMS = 50
 _MIN_MAX_VOLUME_DB_RANGE = (-80.0, 0.0)
 
-_SECRET_PATTERNS = (
-    r"gsk_[A-Za-z0-9_\-]{4,}",
-    r"ghp_[A-Za-z0-9_\-]{4,}",
-    r"AIza[A-Za-z0-9_\-]{4,}",
-    r"sk-[A-Za-z0-9_\-]{4,}",
-    r"api_key[:=][^\s,;\"']{4,}",
-    r"token[:=][^\s,;\"']{4,}",
-    r"https?://[^/\s:@]+:[^/\s@]+@",
-    r"(?:t\.me|telegram\.org)/[A-Za-z0-9_\-]{4,}",
-)
-_SECRET_RE = re.compile("|".join(_SECRET_PATTERNS), re.IGNORECASE)
-_BIDI_CONTROL_RE = re.compile(
-    r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u00ad\u061c]"
-)
-_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 _AUDIO_FORMAT_TOKENS = {
     "mp3", "mov", "mp4", "m4a", "3gp", "3g2", "mj2",
@@ -88,23 +72,11 @@ def _is_nonempty_str(path):
     return isinstance(path, str) and bool(path.strip())
 
 
-def _scrub(value):
-    """Scrub external string for safe echo.
-
-    Redacts secret patterns, strips bidi/zero-width/control chars,
-    collapses whitespace, caps length at _MAX_STR_LEN.
-    Devanagari/Hindi text is preserved.
-    """
-    if not isinstance(value, str):
-        return value
-    s = value
-    s = _SECRET_RE.sub("[REDACTED]", s)
-    s = _BIDI_CONTROL_RE.sub("", s)
-    s = _CTRL_RE.sub("", s)
-    s = re.sub(r"\s+", " ", s).strip()
-    if len(s) > _MAX_STR_LEN:
-        s = s[:_MAX_STR_LEN] + "..."
-    return s
+try:  # C30: ek canonical _scrub (secret_scrub)
+    from secret_scrub import partial as _scrub_partial, scrub as _scrub_canon
+except ImportError:
+    from pipeline.secret_scrub import partial as _scrub_partial, scrub as _scrub_canon
+_scrub = _scrub_partial(_scrub_canon, profile='media')
 
 
 def _safe_repr(value):
@@ -182,7 +154,7 @@ def _run_capped(cmd, timeout, max_stdout, max_stderr):
                     break
                 buf.extend(chunk)
         except Exception:
-            pass
+            pass  # C49:PIPE-DRAIN
 
     t_out = threading.Thread(
         target=_read, args=(proc.stdout, stdout_buf, stdout_capped, max_stdout))
@@ -203,14 +175,14 @@ def _run_capped(cmd, timeout, max_stdout, max_stderr):
         try:
             proc.wait(timeout=5)
         except Exception:
-            pass
+            pass  # C49:PROCESS-WAIT
     except Exception:
         timed_out = True
         proc.kill()
         try:
             proc.wait(timeout=5)
         except Exception:
-            pass
+            pass  # C49:PROCESS-WAIT
 
     t_out.join(timeout=10)
     t_err.join(timeout=10)
@@ -218,7 +190,7 @@ def _run_capped(cmd, timeout, max_stdout, max_stderr):
         try:
             pipe.close()
         except Exception:
-            pass
+            pass  # C49:CLEANUP
 
     if timed_out:
         return None, bytes(stdout_buf), bytes(stderr_buf), True, True

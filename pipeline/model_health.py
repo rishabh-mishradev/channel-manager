@@ -341,7 +341,7 @@ def main():
         with open("model-health.json", "w", encoding="utf-8") as fh:
             json.dump(report, fh, ensure_ascii=False)
     except OSError:
-        pass
+        pass  # C49:BEST-EFFORT-WRITE
     return 0
 
 

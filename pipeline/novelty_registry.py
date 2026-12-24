@@ -972,7 +972,7 @@ def _candidate_week_for_stale(state, candidate_job_id):
             iso = d.isocalendar()
             return (int(iso[0]), int(iso[1]))
         except ValueError:
-            pass
+            pass  # C49:PARSE-GUARD
     if not isinstance(state, dict):
         return None
     import datetime as _dt

@@ -1,14 +1,27 @@
-"""Freebuff teesra report 4 daave fix test."""
+"""Freebuff teesra report daave — C48: grep se vyavhaar test.
+
+Pehle source substring tha; ab asal function chalakar parkha jata hai.
+Quota-gate/placeholder-poster wiring daave bade teston mein hain
+(test_quota_ledger_17dec, test_hissaB_24dec), yahan dohraaye nahi.
+"""
 import os
-HERE = os.path.dirname(__file__)
-def src(name):
-    return open(os.path.join(HERE, "..", name), encoding="utf-8").read()
-assert "gemini_review_models(env)[1]" in src("model_preflight.py")
-assert "gemini_review_models(env)[1]" in src("model_health.py")
-assert "gemini-lite" in src("vision_models.py")
-assert "openai/gpt-oss-20b" in src("model_preflight.py")
-nr = src("nightly_run.py")
-assert nr.count("_provider_quota_gate(state, env)") >= 3
-assert "cloudflare_quota_pass2" in nr
-assert "placeholder poster tak kabhi nahi" in src("generation_jobs.py")
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import model_health
+import model_preflight
+import vision_models
+
+pair = vision_models.gemini_review_models({})
+assert len(pair) == 2 and all(pair), pair
+# preflight/health wahi jodi istemal karte hain, alag hardcode nahi.
+assert model_preflight.gemini_review_models({}) == pair
+assert model_health.gemini_review_models({}) == pair
+# gemini-lite route asal registry mein review model se juda hai.
+routes = vision_models.active_vision_routes({}, [])
+assert "gemini-lite" in routes, routes
+# lite model env se badle toh jodi ka dusra hissa wahi deta hai.
+assert vision_models.gemini_review_models(
+    {"GEMINI_LITE_MODEL": "lite-x"})[1] == "lite-x"
 print("SAB PASS")

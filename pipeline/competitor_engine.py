@@ -167,7 +167,7 @@ def select_competitors(existing, candidates, own_subs, own_views,
                 dropped.append({"channel_id": cid, "reason": "inactive"})
                 continue
         except (TypeError, ValueError):
-            pass
+            pass  # C49:PARSE-GUARD
         merged["score"] = score_candidate(merged, own_subs)
         merged["views_per_video"] = round(
             _num(merged.get("views"))

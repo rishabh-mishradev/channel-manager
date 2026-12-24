@@ -349,5 +349,333 @@ class DerivativeSha(unittest.TestCase):
             self.assertIn("mp3 source sha-milan fail", probs)
 
 
+class WhisperRouteC10(unittest.TestCase):
+    """C10: compressed copy seedhi, tiny sirf aakhiri raasta,
+    aur route summary (vocal_report + compact) mein saaf."""
+
+    def test_c10_halki_copy_seedhi_64_32_16(self):
+        import whisper_captions as wc
+        calls = []
+        orig_run, orig_max = wc.subprocess.run, wc.MAX_BYTES
+        wc.MAX_BYTES = 1000
+
+        def fake_run(cmd, **kw):
+            br = cmd[cmd.index("-b:a") + 1]
+            calls.append(br)
+            with open(cmd[-1], "wb") as f:
+                f.write(b"x" * (2000 if br == "64k" else 500))
+        wc.subprocess.run = fake_run
+        try:
+            path, is_temp = wc._halki_copy("asal.wav")
+            self.assertEqual(calls, ["64k", "32k"])  # 16k tak gaya hi nahi
+            self.assertTrue(is_temp and os.path.getsize(path) == 500)
+            os.unlink(path)
+            calls.clear()
+            wc.subprocess.run = lambda cmd, **kw: (
+                calls.append(cmd[cmd.index("-b:a") + 1]),
+                open(cmd[-1], "wb").write(b"x" * 2000))
+            self.assertEqual(wc._halki_copy("asal.wav"), (None, False))
+            self.assertEqual(calls, ["64k", "32k", "16k"])
+        finally:
+            wc.subprocess.run, wc.MAX_BYTES = orig_run, orig_max
+
+    def test_c10_groq_pehle_local_tiny_aakhiri(self):
+        import whisper_captions as wc
+        orig_g, orig_l = wc._groq_words, wc._local_words
+        local_calls = []
+        wc._groq_words = lambda p, e, opener=None: (
+            {"words": [{"word": "aaj", "start": 0, "end": 1}],
+             "text": "aaj", "route": "groq-whisper",
+             "model": "whisper-large-v3-turbo"}, None)
+        wc._local_words = lambda p, e: local_calls.append(p) or (None, "x")
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                audio = os.path.join(d, "a.wav")
+                open(audio, "wb").write(b"RIFF" + b"\x00" * 100)
+                env = {"WHISPER_CACHE": "0"}
+                r = wc.transcribe_words(audio, env=env)
+                self.assertEqual(r["route"], "groq-whisper")
+                self.assertEqual(local_calls, [])  # tiny/base chala hi nahi
+                # Groq fail tabhi local, aur nishan saaf
+                wc._groq_words = lambda p, e, opener=None: (None, "groq fail")
+                wc._local_words = lambda p, e: (
+                    {"words": [{"word": "aaj", "start": 0, "end": 1}],
+                     "text": "aaj", "route": "faster-whisper-local",
+                     "model": "tiny", "local_fallback": True,
+                     "fallback_model": "tiny"}, None)
+                r2 = wc.transcribe_words(audio, env=env)
+                self.assertEqual(r2["route"], "faster-whisper-local")
+                self.assertTrue(r2["local_fallback"])
+                self.assertEqual(r2["fallback_model"], "tiny")
+        finally:
+            wc._groq_words, wc._local_words = orig_g, orig_l
+
+    def test_c10_route_summary_mein(self):
+        import generation_jobs as gj
+        import song_vocal_quality as svq
+        import whisper_captions as wc
+        orig_tr, orig_val = wc.transcribe_words, svq.validate_song_vocals
+        wc.transcribe_words = lambda p, env=None: {
+            "words": [{"word": w, "start": i * 0.5, "end": i * 0.5 + 0.4}
+                      for i, w in enumerate("aaj dil hai".split())],
+            "text": "aaj dil hai", "route": "faster-whisper-local",
+            "model": "tiny", "local_fallback": True,
+            "fallback_model": "tiny", "cache": "off"}
+        svq.validate_song_vocals = lambda path, expected_lines=None, \
+            transcriber=None, audio_report=None: (
+                transcriber(path),
+                {"status": "VOCAL_OK", "reasons": []})[1]
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                audio = os.path.join(d, "a.wav")
+                open(audio, "wb").write(b"RIFF" + b"\x00" * 500)
+                voc = gj._verify_song_vocals(
+                    audio, ["aaj dil hai"], {},
+                    audio_report={"duration_seconds": 10})
+            self.assertEqual(voc["status"], "VOCAL_OK", voc.get("reason"))
+            vr = voc["vocal_report"]
+            self.assertEqual(vr["whisper_route"], "faster-whisper-local")
+            self.assertEqual(vr["whisper_model"], "tiny")
+            self.assertTrue(vr["whisper_local_fallback"])
+            compact = gj._compact_vocal_qa(vr, voc["alignment"])
+            self.assertEqual(compact["whisper_route"],
+                             "faster-whisper-local")
+            self.assertEqual(compact["whisper_fallback_model"], "tiny")
+            self.assertTrue(compact["whisper_local_fallback"])
+        finally:
+            wc.transcribe_words, svq.validate_song_vocals = orig_tr, orig_val
+
+
+class WorkflowTimeoutC22(unittest.TestCase):
+    """C22: har workflow ki timeout ginati — step yog job seema
+    ke andar, nightly ginati pakki (badle toh test todega)."""
+
+    def test_c22_har_workflow_ginati(self):
+        import re
+        wf = os.path.join(ROOT, ".github", "workflows")
+        files = sorted(f for f in os.listdir(wf) if f.endswith(".yml"))
+        self.assertEqual(len(files), 7)
+        for f in files:
+            txt = open(os.path.join(wf, f)).read()
+            jobs = [int(m.group(2)) for m in re.finditer(
+                r"^( {4})timeout-minutes: (\d+)$", txt, re.M)]
+            steps = [int(m.group(2)) for m in re.finditer(
+                r"^( {8})timeout-minutes: (\d+)$", txt, re.M)]
+            self.assertEqual(len(jobs), 1, f)  # ek job, ek seema
+            self.assertLessEqual(sum(steps), jobs[0],
+                                 f"{f}: step yog {sum(steps)} > job {jobs[0]}")
+            for s in steps:
+                self.assertLessEqual(s, jobs[0], f)
+
+    def test_c22_nightly_pakki_ginati(self):
+        import re
+        txt = open(os.path.join(
+            ROOT, ".github", "workflows", "nightly.yml")).read()
+        steps = [int(m.group(2)) for m in re.finditer(
+            r"^( {8})timeout-minutes: (\d+)$", txt, re.M)]
+        self.assertEqual(steps, [2, 2, 2, 10, 8, 12, 110, 5, 65])
+        self.assertEqual(sum(steps), 216)
+        job = int(re.search(r"^ {4}timeout-minutes: (\d+)$",
+                            txt, re.M).group(1))
+        self.assertEqual(job, 220)
+        self.assertGreaterEqual(job - sum(steps), 4)  # artifact margin
+
+
+class FallbackStateC23(unittest.TestCase):
+    """C23: ACE fallback nateeja state mein apply — approval
+    sirf upload+verify+sha par, warna preview/waiting wajah."""
+
+    def _done_file(self, d):
+        fpath = os.path.join(d, "gaana.mp3")
+        open(fpath, "wb").write(b"mp3data")
+        return fpath
+
+    def test_c23_done_verified_approval(self):
+        import ace_apply
+        with tempfile.TemporaryDirectory() as d:
+            fpath = self._done_file(d)
+            st = {"generation_jobs": [{"id": "snap-song-1",
+                                       "channel": "snap"}]}
+            out = ace_apply.apply_ace_result(
+                st, {"generation_status": "done", "file": fpath},
+                uploader=lambda p, o: {
+                    "url": "https://cdn.example/gaana.mp3",
+                    "remote_verified": True,
+                    "remote_size": os.path.getsize(p)})
+            self.assertEqual(out["approval_ready"], 1)
+            self.assertEqual(len(st["generation_jobs"]), 1)  # duplicate nahi
+            job = st["generation_jobs"][0]
+            self.assertIs(job["approval_pending"], True)
+            self.assertTrue(job["media_sha256"].startswith("sha256-"))
+
+    def test_c23_done_bina_verify_approval_nahi(self):
+        import ace_apply
+        with tempfile.TemporaryDirectory() as d:
+            fpath = self._done_file(d)
+            for uploader in (None,
+                             lambda p, o: {"url": "https://cdn.example/x.mp3",
+                                           "remote_verified": False,
+                                           "remote_size": 999}):
+                st = {"generation_jobs": []}
+                out = ace_apply.apply_ace_result(
+                    st, {"generation_status": "done", "file": fpath},
+                    uploader=uploader)
+                self.assertEqual(out["approval_ready"], 0)
+                job = st["generation_jobs"][0]
+                self.assertNotIn("approval_pending", job)
+                self.assertFalse(job["package_ready"])
+                self.assertIn("Approval-ready nahi",
+                              job["ready_blocked_wajah"])
+
+    def test_c23_fail_aur_malformed_state(self):
+        import ace_apply
+        st = {"generation_jobs": [{"id": "snap-song-1",
+                                   "approval_pending": True}]}
+        out = ace_apply.apply_ace_result(
+            st, {"generation_status": "blocked",
+                 "generation_error": "kaggle fail"})
+        self.assertEqual(out["approval_ready"], 0)
+        job = st["generation_jobs"][0]
+        self.assertEqual(job["generation_status"], "blocked")
+        self.assertNotIn("approval_pending", job)  # purana approval gira
+        self.assertFalse(ace_apply.apply_ace_result(
+            None, {})["ok"])
+        self.assertFalse(ace_apply.apply_ace_result(
+            {"generation_jobs": "x"}, {})["ok"])
+
+    def test_c23_workflow_apply_phir_upsert(self):
+        txt = open(os.path.join(
+            ROOT, ".github", "workflows", "nightly.yml")).read()
+        self.assertLess(txt.index("apply_ace_result"),
+                        txt.index("_client.upsert(_state)"))
+        self.assertIn("if not _applied.get(\"ok\")", txt)
+        # summary gayab = fallback generation band (dugna quota nahi)
+        self.assertLess(txt.index("not _summ_ok"),
+                        txt.index("gj._run_song"))
+
+
+class EkSachC30(unittest.TestCase):
+    """C30: do _phonetic_fold ek, kai _scrub ek canonical,
+    caller-0 mare hue naam gayab."""
+
+    def test_c30_ek_phonetic_ek_scrub_def(self):
+        import ast
+        pipe = os.path.join(ROOT, "pipeline")
+        fold_defs, scrub_defs = [], []
+        for f in sorted(os.listdir(pipe)):
+            if not f.endswith(".py"):
+                continue
+            tree = ast.parse(open(os.path.join(pipe, f)).read())
+            for n in tree.body:
+                if isinstance(n, ast.FunctionDef):
+                    if n.name == "_phonetic_fold":
+                        fold_defs.append(f)
+                    if n.name == "_scrub":
+                        scrub_defs.append(f)
+        self.assertEqual(fold_defs, ["song_vocal_quality.py"])
+        self.assertEqual(scrub_defs, [])  # sirf secret_scrub.scrub + alias
+
+    def test_c30_alias_identity_aur_profile(self):
+        import secret_scrub
+        import song_lyric_alignment as sla
+        import song_vocal_quality as svq
+        self.assertIs(sla._phonetic_fold, svq._phonetic_fold)
+        self.assertEqual(sla._phonetic_fold("jayegi"),
+                         svq._phonetic_fold("jaaegee"))
+        import channel_manifest, checklist_ops, chotu_brain
+        import comment_dm_engine, dry_run, media_probe
+        import nightly_pack, remotion_render, whisper_captions
+        mods = [(channel_manifest, "manifest"),
+                (checklist_ops, "checklist"), (chotu_brain, "chotu"),
+                (comment_dm_engine, "comment"), (dry_run, "dry_run"),
+                (media_probe, "media"), (nightly_pack, "nightly_pack"),
+                (remotion_render, "remotion"),
+                (whisper_captions, "whisper")]
+        for mod, profile in mods:
+            self.assertIs(mod._scrub.func, secret_scrub.scrub, profile)
+            self.assertEqual(mod._scrub.keywords, {"profile": profile})
+
+    def test_c30_scrub_vyavhaar_barkarar(self):
+        import channel_manifest as cm
+        import chotu_brain as cb
+        import comment_dm_engine as cd
+        import dry_run as dr
+        import media_probe as mp
+        import nightly_pack as npk
+        import remotion_render as rr
+        import whisper_captions as wc
+        self.assertEqual(cm._scrub("token abc"), "<secret-scrubbed>")
+        self.assertEqual(cm._scrub("aaj dil hai"), "aaj dil hai")
+        self.assertNotIn("hunter2secret",
+                         cb._scrub("mera password hunter2secret batao"))
+        self.assertNotIn("gsk_abc123", cd._scrub("error gsk_abc123def"))
+        self.assertIn("ghp_[SCRUBBED]", dr._scrub("token ghp_abc123"))
+        self.assertNotIn("gsk_abc123", mp._scrub("key gsk_abc123def"))
+        self.assertEqual(npk._scrub({"k": "secret1"}, ["secret1"]),
+                         {"k": "[redacted]"})
+        self.assertNotIn("xyz789", rr._scrub("api_key: xyz789 baaki"))
+        self.assertEqual(wc._scrub("key abc123 fail", "abc123"),
+                         "key [REDACTED] fail")
+
+    def test_c30_caller0_mare_naam_gayab(self):
+        pipe = os.path.join(ROOT, "pipeline")
+        for dead in ("make_voice_song", "make_lyrics_v8"):
+            for f in os.listdir(pipe):
+                if f.endswith(".py"):
+                    self.assertNotIn(
+                        dead, open(os.path.join(pipe, f)).read(),
+                        f"{dead} ab bhi {f} mein")
+
+
+class DryRunC36(unittest.TestCase):
+    """C36: dry_run sach — khula taala False, band taala True."""
+
+    def _post(self):
+        import approval_core as ac
+        post = {"id": "p1", "title": "t", "channel": "snap",
+                "platform": "instagram", "scheduleDate": "2026-12-20",
+                "scheduleTime": "10:00", "rights": "green",
+                "asset_sha256": "a" * 64, "destinations": []}
+        post["approval_records"] = {"snap:instagram": {
+            "approved": True,
+            "fingerprint": ac.approval_fingerprint(post)}}
+        return post
+
+    def test_c36_khula_taala_dry_run_false(self):
+        import approval_core as ac
+        from datetime import datetime
+        now = datetime(2026, 12, 20, 12, 0, tzinfo=ac.IST)
+        r = ac.publish_decision(
+            self._post(), ("snap", "instagram"),
+            {"postingFinalOk": True, "posts": [], "postingLedger": []},
+            {"POSTING_ENABLED": "true"}, now=now)
+        self.assertTrue(r["allowed"], r)
+        self.assertIs(r["dry_run"], False)
+
+    def test_c36_band_taala_dry_run_true(self):
+        import approval_core as ac
+        from datetime import datetime
+        now = datetime(2026, 12, 20, 12, 0, tzinfo=ac.IST)
+        cases = [
+            ({"postingFinalOk": False}, {"POSTING_ENABLED": "true"}),
+            ({"postingFinalOk": True}, {"POSTING_ENABLED": "false"}),
+            ({"postingFinalOk": True},
+             {"POSTING_ENABLED": "true", "PUBLISH_KILL_SWITCH": "on"}),
+        ]
+        for state, env in cases:
+            r = ac.publish_decision(self._post(), ("snap", "instagram"),
+                                    state, env, now=now)
+            self.assertFalse(r["allowed"], (state, env, r))
+            self.assertIs(r["dry_run"], True)
+        # bina per-destination approval bhi dry-run sach
+        post = self._post()
+        post["approval_records"] = {}
+        r = ac.publish_decision(
+            post, ("snap", "instagram"), {"postingFinalOk": True},
+            {"POSTING_ENABLED": "true"}, now=now)
+        self.assertFalse(r["allowed"])
+        self.assertIs(r["dry_run"], True)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

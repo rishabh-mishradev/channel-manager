@@ -32,25 +32,11 @@ def _valid_id(s):
     return True
 
 
-def _scrub(s):
-    """Secrets/tokens error messages mein nahi."""
-    if not isinstance(s, str):
-        s = str(s)
-    s = re.sub(r"\b(access_token|access-token|oauth_token|client_secret|api_key|apikey)=[^&\s\"']+",
-               r"\1=[SCRUBBED]", s, flags=re.I)
-    s = re.sub(r"Bearer\s+[A-Za-z0-9._~+/=-]+", "Bearer [SCRUBBED]", s)
-    s = re.sub(r"([?&](?:token|key|secret|sig)=)[^&\s\"']+",
-               r"\1[SCRUBBED]", s, flags=re.I)
-    # Provider-specific key prefixes
-    s = re.sub(r"gsk_[A-Za-z0-9]{4,}", "[SCRUBBED]", s)
-    s = re.sub(r"AIza[A-Za-z0-9_-]{4,}", "[SCRUBBED]", s)
-    s = re.sub(r"ghp_[A-Za-z0-9]{3,}", "[SCRUBBED]", s)
-    # URL userinfo: https://user:pass@host/
-    s = re.sub(r"https?://[^/\s:@]+:[^/\s@]+@", "https://[SCRUBBED]@", s)
-    # Colon-separated secrets
-    s = re.sub(r"\b(api_key|apikey|client_secret|token|key|secret|sig):\s*[^,\s\"']+",
-               r"\1: [SCRUBBED]", s, flags=re.I)
-    return s
+try:  # C30: ek canonical _scrub (secret_scrub)
+    from secret_scrub import partial as _scrub_partial, scrub as _scrub_canon
+except ImportError:
+    from pipeline.secret_scrub import partial as _scrub_partial, scrub as _scrub_canon
+_scrub = _scrub_partial(_scrub_canon, profile='comment')
 
 
 def _norm_text(text):
@@ -543,7 +529,7 @@ def send_reply(reply, state=None, opener=None, today=None, persist=None, env=Non
                 if now_ts - ts < 3600:
                     recent_send_ts.append(ts)
             except (ValueError, TypeError):
-                pass
+                pass  # C49:PARSE-GUARD
     if len(recent_send_ts) >= RATE_MAX_PER_HOUR:
         return {"status": "blocked", "error": "rate limit: 20/hour cross",
                 "dedup_key": dedup}

@@ -532,7 +532,7 @@ def live_probe_result(provider, model, env, opener=None,
                             method="POST")
                         continue
                     except Exception:
-                        pass
+                        pass  # C49:PARSE-GUARD
                 # Cloudflare Meta license: 403 agreement/5016 par
                 # ek baar {"prompt":"agree"} phir asal call dobara.
                 if (provider == "cloudflare" and code == 403
@@ -826,7 +826,7 @@ def _write_preflight_json(results, vision_alive):
                            "vision_alive": bool(vision_alive)},
                           fh, ensure_ascii=False)
         except OSError:
-            pass
+            pass  # C49:BEST-EFFORT-WRITE
 
 
 def main():

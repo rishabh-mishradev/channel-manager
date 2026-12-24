@@ -38,19 +38,10 @@ _FALLBACK_BRAND_BIBLE = {
                 "forbidden": ["bina edit filter ke nakli before/after daava", "personal photo bina haan", "ek hi format baar-baar"]},
 }
 
-_SECRET_PATTERNS = [
-    re.compile(r"sk-[A-Za-z0-9_-]{8,}"),
-    re.compile(r"AIza[A-Za-z0-9_-]{8,}"),
-    re.compile(r"ghp_[A-Za-z0-9]{8,}"),
-    re.compile(r"gsk_[A-Za-z0-9]{8,}"),
-    re.compile(r"nvapi-[A-Za-z0-9_-]{8,}"),
-    re.compile(r"Bearer\s+\S+", re.IGNORECASE),
-    re.compile(r"(?:api[_-]?key|authorization|token)\s*[:=]\s*\S+",
-               re.IGNORECASE),
-    re.compile(r"\d{8,10}:[A-Za-z0-9_-]{35}"),
-    re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"),
-    re.compile(r"(?:\+?\d{1,3}[\s.-]?)?(?:\d{3}[\s.-]?\d{3}[\s.-]?\d{4}|[6-9]\d{4}[\s.-]?\d{5})"),
-]
+try:  # C30: pattern canonical secret_scrub se
+    from secret_scrub import DYNAMIC_SECRET_PATTERNS as _SECRET_PATTERNS
+except ImportError:
+    from pipeline.secret_scrub import DYNAMIC_SECRET_PATTERNS as _SECRET_PATTERNS
 
 _MAX_METRIC = 1_000_000_000
 _MAX_BODY = 1024 * 1024
@@ -81,12 +72,10 @@ def _hash(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
-def _scrub_secrets(text):
-    if not isinstance(text, str):
-        return ""
-    for pat in _SECRET_PATTERNS:
-        text = pat.sub("[REDACTED]", text)
-    return text
+try:  # C30: ek canonical scrub (secret_scrub)
+    from secret_scrub import scrub_secrets as _scrub_secrets
+except ImportError:
+    from pipeline.secret_scrub import scrub_secrets as _scrub_secrets
 
 
 def _clean_control(text):
@@ -779,7 +768,7 @@ def _llm(prompt):
                 import provider_quota as _pq16
                 _pq16.shared_call_record("groq")
             except Exception:
-                pass
+                pass  # C49:OPTIONAL-IMPORT
             return "groq", _openai_chat(
                 "https://api.groq.com/openai/v1/chat/completions",
                 groq_key, model, _chunks[0])

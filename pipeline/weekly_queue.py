@@ -322,7 +322,7 @@ def _parse_requested_at(value):
                 datetime.datetime.strptime(s, "%Y-%m-%d")
                 return s, True
             except ValueError:
-                pass
+                pass  # C49:PARSE-GUARD
         # ISO datetime string: strict zero-padded date + 'T' separator only
         # (fromisoformat alone would accept "20261215" / "2026-W51-2").
         if not (len(s) > 11 and s[4] == '-' and s[7] == '-'
@@ -994,7 +994,7 @@ def _generate_job(channel, kind, week_key, date_str, slot,
         if _tpl:
             extra = {**extra, **_tpl}
     except Exception:
-        pass
+        pass  # C49:OPTIONAL-IMPORT
     _days = _CADENCE_DAYS.get((channel, kind), (0,))
     _weekday = weekday if isinstance(weekday, int) \
         and not isinstance(weekday, bool) and 0 <= weekday <= 6 \
@@ -1387,7 +1387,7 @@ def apply_weekly_plan(state, env=None, now=None):
             state["weeklyQueueSummary"] = cadence_summary(
                 state, env, now)
         except Exception:
-            pass
+            pass  # C49:BEST-EFFORT-SYNC
 
         plan = compute_weekly_plan(state, env, now)
         if not plan:

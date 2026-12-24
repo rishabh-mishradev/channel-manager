@@ -37,7 +37,7 @@ on:
       - "icon.svg"
       - "channel-manager.ico"
       - "docs/MASTER-CHECKLIST-STATUS.md"
-      - "docs/MERCURY-*.md"
+      - "docs/*.md"
       - "docs/profile-drafts/**"
   pull_request:
     paths:
@@ -63,7 +63,7 @@ on:
       - "icon.svg"
       - "channel-manager.ico"
       - "docs/MASTER-CHECKLIST-STATUS.md"
-      - "docs/MERCURY-*.md"
+      - "docs/*.md"
       - "docs/profile-drafts/**"
   workflow_dispatch:
 

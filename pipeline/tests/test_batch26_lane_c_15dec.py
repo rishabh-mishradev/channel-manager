@@ -1,7 +1,7 @@
 """Batch26 lane C (15 Dec 2026): weekly seed script/title + song structure.
 
-Drafts docs/MERCURY-WEEKLY-SEED-CONTENT-15DEC.md aur
-docs/MERCURY-SONG-FULL-STRUCTURE-15DEC.md asal code se verify karke:
+Drafts docs/archive/2026-12/MERCURY-WEEKLY-SEED-CONTENT-15DEC.md aur
+docs/archive/2026-12/MERCURY-SONG-FULL-STRUCTURE-15DEC.md asal code se verify karke:
   * Seed script/title khaali nahi, par saaf SEED PENDING placeholder —
     nakli shayari/comedy/lyrics ka daava nahi, repeat nahi,
     FrameWala final display naam.

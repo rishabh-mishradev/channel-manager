@@ -93,8 +93,11 @@ class SchemaHardening(unittest.TestCase):
 
     def test_reject_hisse_nahi_jude(self):
         s = self.schema
-        # legacy migration-gated select barkarar (turant hatana reject)
-        self.assertIn("using (id = auth.uid()::text or id = 'rishabh')", s)
+        # C40 (24 Dec): legacy select hata, owner-only + migration
+        # guard — purana "turant hatana reject" superseded hai
+        self.assertNotIn("or id = 'rishabh'", s)
+        self.assertIn('create policy "own row select"', s)
+        self.assertIn("C40: legacy row mein data hai", s)
         # storage.objects andha policy-drop reject
         self.assertNotIn("execute format", s.lower())
         self.assertNotIn("drop policy if exists %i", s.lower())

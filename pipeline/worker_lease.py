@@ -607,7 +607,7 @@ def commit_job_update(
                     try:
                         del job[rk]
                     except Exception:
-                        pass
+                        pass  # C49:ROLLBACK
                 else:
                     _safe_set(job, rk, rv)
             return False

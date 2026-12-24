@@ -4,11 +4,12 @@
 approval_core.py — Phase 7: Approval & Publishing core logic.
 
 Batch 12 splice (15 Dec 2026). NO network calls, NO real uploads,
-NO scheduling — sirf offline decision/fingerprint. `dry_run` hamesha
-True hai: asal posting is module se kabhi nahi khulti; taale
-(POSTING_ENABLED + postingFinalOk strict True + 17 Dec 2026 IST
-floor + per-destination approval) sab pass hon tab bhi caller ka
-poster hi asal kaam karega, woh bhi owner final OK ke baad.
+NO scheduling — sirf offline decision/fingerprint. C36: `dry_run`
+sach bolta hai — taale (POSTING_ENABLED + postingFinalOk strict
+True + 17 Dec 2026 IST floor + per-destination approval + schedule
++ duplicate) sab pass hon tabhi dry_run=False, warna True. Asal
+posting is module se kabhi nahi khulti; caller ka poster hi asal
+kaam karega, woh bhi owner final OK ke baad.
 
 Hardening (Phase 7): fail-closed everywhere, no crashes, no ambiguous
 fingerprints, strict input validation. Public API preserved.
@@ -818,7 +819,7 @@ def reconcile_outcome_unknown(record, posted_url=None):
                 if parsed.scheme in ("http", "https") and parsed.netloc:
                     return "posted"
             except Exception:
-                pass
+                pass  # C49:PARSE-GUARD
     return "owner_review"
 
 
