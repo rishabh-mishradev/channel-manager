@@ -71,6 +71,21 @@ class DuplicatePlaceholder(unittest.TestCase):
                                ledger=view)
         self.assertEqual(r["allowed"], False)
 
+    def test_ek_jaisi_copy_ambiguous_nahi(self):
+        # Cycle75 barkarar: ek jaisi duplicate copy ka pehla roop
+        # ledger se faisla payega, dusri copy caller rokta hai.
+        p1 = _post("1", "a")
+        state = {"posts": [p1, dict(p1)], "postingLedger": []}
+        r = ac.duplicate_check(
+            p1, DEST, state, ledger=ac.publish_ledger_view(state))
+        self.assertEqual((r["allowed"], r["wajah"]), (True, "new"))
+        state["postingLedger"] = [
+            {"post_id": "1", "platform": "youtube",
+             "status": "posted", "attempts": 1}]
+        r = ac.duplicate_check(
+            p1, DEST, state, ledger=ac.publish_ledger_view(state))
+        self.assertEqual(r["allowed"], False)
+
     def test_normal_naya_post_allowed(self):
         p1 = _post("1", "a")
         state = {"posts": [p1], "postingLedger": []}

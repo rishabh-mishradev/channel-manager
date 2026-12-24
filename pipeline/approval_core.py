@@ -791,11 +791,17 @@ def duplicate_check(post, destination, state, ledger=None):
     # ho tab bhi pehchan ambiguous hai, ledger khaali ho tab bhi.
     if _pid is not None and isinstance(state, dict) \
             and isinstance(state.get("posts"), list):
-        _same = sum(1 for _p in state["posts"]
-                    if isinstance(_p, dict)
-                    and _p.get("id") is not None
-                    and str(_p["id"]) == str(_pid))
-        if _same > 1:
+        # Ek hi id ke alag-alag roop (fingerprint alag) ambiguous
+        # hain. Bilkul ek jaisi copy ambiguous nahi — wahi key,
+        # ledger hi faisla karega, aur caller ka run-dedupe
+        # dusri copy rokta hai (cycle75 barkarar).
+        _alag = any(
+            dedup_key(_p, destination) != key
+            for _p in state["posts"]
+            if isinstance(_p, dict)
+            and _p.get("id") is not None
+            and str(_p["id"]) == str(_pid))
+        if _alag:
             return {"allowed": False,
                     "wajah": "duplicate ambiguous post id", "key": key}
 
@@ -953,15 +959,19 @@ def publish_ledger_view(state):
                            "posted_url": e.get("posted_url") or ""}
 
         if pid in ambiguous_ids:
-            _rok(_ambiguous_placeholder_key(pid, plat))
-            for cand in posts_by_id[pid]:
-                ck = dedup_key(cand, {"channel": cand.get("channel"),
+            _keys = {dedup_key(cand, {"channel": cand.get("channel"),
                                       "platform": plat})
-                if ck:
-                    _rok(ck)
-            continue
+                     for cand in posts_by_id[pid]}
+            if len(_keys) != 1 or None in _keys:
+                _rok(_ambiguous_placeholder_key(pid, plat))
+                for ck in _keys:
+                    if ck:
+                        _rok(ck)
+                continue
+            # Ek jaisi copy: pehchan pakki, aam ledger raasta.
 
-        post = posts.get(pid)
+        post = posts.get(pid) or (
+            posts_by_id[pid][0] if pid in ambiguous_ids else None)
         if post is None:
             _rok(_ambiguous_placeholder_key(pid, plat))
             continue
