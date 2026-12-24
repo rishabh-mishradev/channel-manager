@@ -689,12 +689,12 @@ class Antim25DecMercury(unittest.TestCase):
         # khaali list chalegi, pattern scrub phir bhi lagega
         out = secret_scrub.scrub(
             {"a": "token=supersecretvalue"}, [], profile="nightly_pack")
-        self.assertNotIn("supersecretvalue", json.dumps(out))
+        self.assertEqual(out, {"a": "[redacted]"})
         # asal secret list se kat-ta hai
         out = secret_scrub.scrub(
             {"a": "mera-raz-12345 yahan"}, ["mera-raz-12345"],
             profile="nightly_pack")
-        self.assertNotIn("mera-raz-12345", json.dumps(out))
+        self.assertEqual(out, {"a": "[redacted] yahan"})
 
     def test_chotu_rules_marker_whitespace_tolerant(self):
         import chotu_brain as cb
