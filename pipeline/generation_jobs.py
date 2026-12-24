@@ -378,14 +378,22 @@ def _verify_song_vocals(audio_path, lines, env, audio_report=None):
         _snip = captured.get("transcript_snippet")
         _lm = (vocal.get("lyric_match") or {}) \
             if isinstance(vocal.get("lyric_match"), dict) else {}
+        _scores = "/".join(
+            f"{k}={captured[k]:.2f}" for k in
+            ("lyric_score_unprompted",
+             "lyric_score_alternate_language",
+             "lyric_score_prompted")
+            if isinstance(captured.get(k), (int, float)))
+        if _snip:
+            reasons = (f"transcript[{captured.get('whisper_language')},"
+                       f"{captured.get('transcript_words')} shabd"
+                       + (f", {_scores}" if _scores else "")
+                       + f"]: {_snip} | " + reasons)
         if _lm.get("score") is not None:
             reasons = (reasons + f" | lyric_score={_lm['score']:.2f} "
                        f"matched={_lm.get('matched_words')}/"
                        f"{_lm.get('expected_words')} "
-                       f"confidence={vocal.get('singing_confidence')}")[:700]
-        if _snip:
-            reasons = (reasons + f" | transcript[{captured.get('whisper_language')},"
-                       f"{captured.get('transcript_words')} shabd]: {_snip}")[:900]
+                       f"confidence={vocal.get('singing_confidence')}")[:1400]
         return {**fail, "status": "WAITING_FOR_VOCAL_REVIEW",
                 "vocal_report": vocal,
                 "reason": reasons or "vocal review baaki hai"}
@@ -633,7 +641,7 @@ def _kaggle_jobs_file(item, payload, out_dir):
            "lyrics": payload["lyrics"], "style": payload["style"],
            "bpm": payload["bpm"], "duration": payload["duration"],
            "vocal_language": payload.get("vocal_language", "hi"),
-           "seed": -1}
+           "seed": payload.get("seed", -1)}
     path = os.path.join(out_dir, "ace-kaggle-jobs.json")
     try:
         os.makedirs(out_dir, exist_ok=True)
@@ -654,40 +662,84 @@ def _kaggle_jobs_file(item, payload, out_dir):
 
 
 def _song_improvement_from_vocal(voc, attempt=1):
-    """Vocal/alignment fail ki wajah -> agli koshish ka sudhaar.
+    """Vocal/alignment fail -> agli koshish ka asal escalation.
 
-    Photo regeneration loop jaisa hi: jis line par atka, wahi
-    line agli koshish mein saaf gaane ka nirdesh style mein
-    ghusega. Raw model wajah prompt mein nahi jaati, sirf
-    atki line aur pakka sudhaar jaata hai."""
+    Run #77 jad: vocal fail par alignment hota hi nahi, failed
+    line vocal_report.lyric_match.line_matches mein hoti hai —
+    purana code alignment.lines dhundhta tha, phir reason ko
+    colon par kaat kar "lyric match too low..." jaisi bakwaas
+    style mein bhej deta tha. Doosri koshish pehli jaisi hi thi
+    (wahi duration, wahi arrangement, seed random), isliye
+    3/21 phir aaya. Ab har fail par recipe asal mein badalti hai:
+    chorus repeat (shabd do baar, ASR ko do mauke), sparse
+    arrangement (awaaz aage, music peeche), chhoti duration
+    (4 line 60s mein phail kar mumbling banti thi), dheema bpm,
+    pakka alag seed. Gate (0.85 + per-line 2/3) bilkul waisa hi.
+    """
     voc = voc if isinstance(voc, dict) else {}
     failed = []
-    alignment = voc.get("alignment") if isinstance(
-        voc.get("alignment"), dict) else {}
-    for entry in alignment.get("lines") or []:
+    vr = voc.get("vocal_report") if isinstance(
+        voc.get("vocal_report"), dict) else {}
+    lm = vr.get("lyric_match") if isinstance(
+        vr.get("lyric_match"), dict) else {}
+    for entry in lm.get("line_matches") or []:
         if not isinstance(entry, dict):
             continue
-        line = entry.get("line") or entry.get("text")
-        matched, total = entry.get("matched"), entry.get("total")
+        line = entry.get("line")
+        matched = entry.get("matched_words")
+        total = entry.get("expected_words")
         if (isinstance(line, str) and line.strip()
                 and isinstance(matched, (int, float))
-                and isinstance(total, (int, float)) and total > 0
+                and not isinstance(matched, bool)
+                and isinstance(total, (int, float))
+                and not isinstance(total, bool) and total > 0
                 and matched / total < 2 / 3):
             failed.append(line.strip())
     if not failed:
-        reason = str(voc.get("reason") or "")
-        if ":" in reason:
-            cand = reason.split(":", 1)[1].split("|")[0].strip()
-            if cand and len(cand) <= 120:
-                failed.append(cand)
-    addition = ("clear Hindi enunciation, sing every word slowly "
-                "and distinctly, no mumbling")
+        alignment = voc.get("alignment") if isinstance(
+            voc.get("alignment"), dict) else {}
+        for entry in alignment.get("lines") or []:
+            if not isinstance(entry, dict):
+                continue
+            line = entry.get("display_text") or entry.get("line") \
+                or entry.get("text")
+            words = entry.get("words") or []
+            if words:
+                matched = sum(1 for w in words if isinstance(w, dict)
+                              and w.get("matched") is True)
+                total = len(words)
+            else:
+                matched, total = entry.get("matched"), entry.get("total")
+            if (isinstance(line, str) and line.strip()
+                    and isinstance(matched, (int, float))
+                    and not isinstance(matched, bool)
+                    and isinstance(total, (int, float))
+                    and not isinstance(total, bool) and total > 0
+                    and matched / total < 2 / 3):
+                failed.append(line.strip())
+    att = attempt if isinstance(attempt, int) and \
+        not isinstance(attempt, bool) and attempt >= 1 else 1
+    if att >= 2:
+        addition = ("minimal solo piano only, dry upfront lead vocal, "
+                    "no reverb, no backing vocals, sing each Hindi "
+                    "word slowly and distinctly, short pauses "
+                    "between lines, no mumbling, no humming")
+        escalation = {"chorus_repeat": True, "duration_cap": 40,
+                      "bpm": 76, "seed": 7703}
+    else:
+        addition = ("sparse acoustic arrangement, lead vocal loud "
+                    "and upfront, soft guitar only, clear Hindi "
+                    "enunciation, sing every word slowly and "
+                    "distinctly, no mumbling, no humming")
+        escalation = {"chorus_repeat": True, "duration_cap": 45,
+                      "bpm": 80, "seed": 7702}
     if failed:
         addition += ("; pay special attention to clearly singing: "
                      + " / ".join(failed[:2]))
     return {"failed_lines": failed,
             "style_addition": addition,
-            "attempt": attempt,
+            "attempt": att,
+            "escalation": escalation,
             "reason": str(voc.get("reason") or "")[:300]}
 
 
@@ -739,13 +791,29 @@ def _run_song(item, out_dir, env):
                  record.get("pronunciation_suggestions") or {}})
     _singing = [r.get("singing_text") for r in record.get("lines") or []
                 if isinstance(r, dict) and r.get("singing_text")]
+    _imp = item.get("song_improvement") if isinstance(
+        item.get("song_improvement"), dict) else {}
+    _esc = _imp.get("escalation") if isinstance(
+        _imp.get("escalation"), dict) else {}
     _style = _song_style_with_improvement(
-        item.get("style") or item.get("ace_style"),
-        item.get("song_improvement"))
+        item.get("style") or item.get("ace_style"), _imp)
+    _dur = item.get("duration")
+    if isinstance(_esc.get("duration_cap"), int):
+        # 4 line ke liye 60s phaila hua tha; escalation par cap
+        # hamesha jeetega (item duration 60 ho tab bhi), duration
+        # line-ginati se bandhi, chorus repeat do baar gayegi.
+        _cap = max(30, min(_esc["duration_cap"],
+                           len(_singing or lines) * 10))
+        _dur = min(_dur, _cap) if isinstance(_dur, int) \
+            and not isinstance(_dur, bool) else _cap
     payload = rf.ace_payload(
-        _singing or lines, bpm=item.get("bpm"),
-        duration=item.get("duration"),
-        style=_style, env=env)
+        _singing or lines,
+        bpm=item.get("bpm") or _esc.get("bpm"),
+        duration=_dur,
+        style=_style, env=env,
+        chorus_repeat=_esc.get("chorus_repeat") is True,
+        seed=_esc.get("seed") if isinstance(
+            _esc.get("seed"), int) else -1)
     # Kaggle is primary. Legacy "auto" means Kaggle first; a configured
     # HF Spaces backup is attempted only after Kaggle is unavailable.
     # Explicit direct HF routes remain blocked.
@@ -841,7 +909,7 @@ def _run_song(item, out_dir, env):
                 "lyrics": payload["lyrics"], "style": payload["style"],
                 "bpm": payload["bpm"], "duration": payload["duration"],
                 "vocal_language": payload.get("vocal_language", "hi"),
-                "seed": -1}
+                "seed": payload.get("seed", -1)}
         _kenv = dict(env)
         _kver = item.get("kaggle_kernel_version")
         if isinstance(_kver, int) and not isinstance(_kver, bool) and _kver > 0:

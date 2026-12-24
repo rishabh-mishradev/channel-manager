@@ -512,7 +512,7 @@ def ace_lyrics_pronunciation(lines):
     return out
 
 def ace_payload(lyrics_lines, bpm=None, duration=None, style=None,
-                env=None, *, chorus_repeat=False):
+                env=None, *, chorus_repeat=False, seed=-1):
     from collections.abc import Mapping
 
     if env is None:
@@ -560,8 +560,12 @@ def ace_payload(lyrics_lines, bpm=None, duration=None, style=None,
         style = _strict_nonempty_str(style, "style")
 
     base_style = _clean_text(style, 1000)
+    if isinstance(seed, bool) or not isinstance(seed, int) \
+            or not (-1 <= seed <= 2147483647):
+        raise ValueError("seed -1 ya 0..2147483647 int hona chahiye")
 
     return {
+        "seed": seed,
         "model": "acestep-v15-turbo",
         "thinking": True,
         "vocal_language": "hi",

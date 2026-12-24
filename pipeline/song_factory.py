@@ -842,7 +842,7 @@ ACE_MODEL = "acestep-v15-turbo"
 _ACE_ALLOWED_KEYS = {
     "instrumental", "vocal_language", "model", "bpm",
     "duration", "lyrics", "chorus_repeat",
-    "thinking", "steps", "batch_size", "style",
+    "thinking", "steps", "batch_size", "style", "seed",
 }
 _ACE_MAX_LYRICS_LEN = 50000
 _ACE_MAX_STYLE_LEN = 2000
@@ -908,6 +908,12 @@ def ace_payload_contract(payload) -> list[str]:
                 problems.append("style must not contain control characters")
     if "chorus_repeat" in payload and not isinstance(payload["chorus_repeat"], bool):
         problems.append("chorus_repeat must be a bool if present")
+    if "seed" in payload:
+        seed = payload["seed"]
+        if isinstance(seed, bool) or not isinstance(seed, int):
+            problems.append("seed must be an int if present")
+        elif not (-1 <= seed <= 2147483647):
+            problems.append("seed must be -1 or 0..2147483647")
 
     lyrics = payload.get("lyrics")
     if not isinstance(lyrics, str) or not lyrics.strip():
