@@ -3821,7 +3821,8 @@ def run_job(item, out_dir, env=None, runners=None, uploader=None):
                "WAITING_FOR_FREE_GPU", "WAITING_FOR_FREE_QUOTA",
                "waiting_for_free_gpu", "waiting_for_free_quota",
                "WAITING_FOR_LYRICS", "WAITING_FOR_VOCAL_REVIEW",
-               "WAITING_FOR_LYRIC_ALIGNMENT", "QA_FAILED"}
+               "WAITING_FOR_LYRIC_ALIGNMENT", "QA_FAILED",
+               "WAITING_FOR_MEDIA_REVIEW"}  # A46 _waiting wala status
     if status not in allowed:
         r = _blocked(f"invalid generation_status: {status!r}")
         r["kind"] = kind
@@ -4552,7 +4553,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                "WAITING_FOR_FREE_QUOTA", "waiting_for_free_gpu",
                "waiting_for_free_quota", "WAITING_FOR_LYRICS",
                "WAITING_FOR_VOCAL_REVIEW", "WAITING_FOR_LYRIC_ALIGNMENT",
-               "QA_FAILED"}  # asal lifecycle states
+               "QA_FAILED", "WAITING_FOR_MEDIA_REVIEW"}  # asal lifecycle
 
     def _safe_url(u):
         if not isinstance(u, str):
@@ -5815,7 +5816,8 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                     "WAITING_FOR_FREE_GPU", "WAITING_FOR_FREE_QUOTA",
                     "waiting_for_free_gpu", "waiting_for_free_quota",
                     "WAITING_FOR_LYRICS", "WAITING_FOR_VOCAL_REVIEW",
-                    "WAITING_FOR_LYRIC_ALIGNMENT"):
+                    "WAITING_FOR_LYRIC_ALIGNMENT",
+                    "WAITING_FOR_MEDIA_REVIEW"):
                 try:
                     import novelty_integration as _ni3
                     _rel3 = _ni3.release_on_failure(

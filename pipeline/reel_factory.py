@@ -1364,6 +1364,14 @@ def stretch_durations(durations, kind, target=25.0):
 
 
 
+class _ScriptBlocked(RuntimeError):
+    """Jaan-boojh kar blocked script (90-din repeat / Roman shayari):
+    fallback pool se chup-chaap nahi badlega. Provider ka apna
+    RuntimeError isse alag hai — woh fallback_reason ke saath
+    local fallback par jayega (24 Dec jad: pehle except RuntimeError
+    dono ko ek maan kar provider fail par bhi crash karta tha)."""
+
+
 def script_lines(job, history=None, hook=None):
     """history/hook milein toh dynamic engine dedupe + rotation ke
     saath script banata hai (generation queue se aata hai); na milein
@@ -1446,7 +1454,7 @@ def script_lines(job, history=None, hook=None):
         g = generate(job.get("channel"), job.get("topic") or "",
                      history=history, hook=hook)
         if g.get("repeat_90d"):
-            raise RuntimeError("prompt 90-din repeat hai")
+            raise _ScriptBlocked("prompt 90-din repeat hai")
         text = g.get("script") or ""
         lines = clean_script_lines(text)[:6]
         if kind == "shayari" and len(lines) >= 3 and not all(
@@ -1457,7 +1465,7 @@ def script_lines(job, history=None, hook=None):
             job["script_fallback_reason"] = (
                 "roman-shayari: LLM ne Roman shayari di, "
                 "pronunciation gate fail karegi")
-            raise RuntimeError(
+            raise _ScriptBlocked(
                 "shayari blocked: Roman shayari mili, Devanagari "
                 "chahiye — pool line chup-chaap nahi chalegi")
         if len(lines) >= 3:
@@ -1469,7 +1477,7 @@ def script_lines(job, history=None, hook=None):
                 g.get("source", "dynamic-engine")
         job["script_fallback_reason"] = (
             f"dynamic-engine se {len(lines)} line mili, 3 chahiye")
-    except RuntimeError:
+    except _ScriptBlocked:
         raise
     except Exception as _se:
         job["script_fallback_reason"] = (

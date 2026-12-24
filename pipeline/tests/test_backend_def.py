@@ -249,6 +249,11 @@ class IgPosting(Base):
                           IG_TOKEN_SNAP="tok")
         self.today = datetime.date(2026, 12, 17)
 
+    # C31 poster guard: gate khula ho toh per-post APPROVED saboot
+    # (item) lazmi hai — bina item asal post band (fail-closed).
+    ITEM = {"id": "p1", "channel": "snap", "status": "APPROVED",
+            "approved": True}
+
     def _stub(self, statuses):
         calls = []
 
@@ -268,7 +273,7 @@ class IgPosting(Base):
         opener, calls = self._stub(["IN_PROGRESS", "FINISHED"])
         r = posting.ig_post_reel("snap", "https://h/v.mp4", "cap",
                                  opener=opener, today=self.today, state={'postingFinalOk': True},
-                                 sleep=lambda s: None)
+                                 sleep=lambda s: None, item=self.ITEM)
         self.assertEqual(r["media_id"], "media1")
         self.assertEqual(sum("status_code" in c for c in calls), 2)
 
@@ -276,7 +281,7 @@ class IgPosting(Base):
         opener, calls = self._stub(["ERROR"])
         r = posting.ig_post_reel("snap", "https://h/v.mp4", "cap",
                                  opener=opener, today=self.today, state={'postingFinalOk': True},
-                                 sleep=lambda s: None)
+                                 sleep=lambda s: None, item=self.ITEM)
         self.assertIn("error", r)
         self.assertFalse(any("media_publish" in c for c in calls))
 
@@ -285,9 +290,19 @@ class IgPosting(Base):
         r = posting.ig_post_reel("snap", "https://h/v.mp4", "cap",
                                  opener=opener, today=self.today, state={'postingFinalOk': True},
                                  sleep=lambda s: None, poll_interval=10,
-                                 poll_timeout=20)
+                                 poll_timeout=20, item=self.ITEM)
         self.assertIn("FINISHED nahi hua", r["error"])
         self.assertFalse(any("media_publish" in c for c in calls))
+
+    def test_bina_approval_saboot_post_band_network_nahi(self):
+        # Gate khula + finalOk, par item nahi ya APPROVED nahi:
+        # poster ke andar hi band, network bilkul nahi (C31).
+        for kw in ({}, {"item": {"status": "READY"}}):
+            r = posting.ig_post_reel(
+                "snap", "https://h/v.mp4", "cap", opener=boom,
+                today=self.today, state={"postingFinalOk": True},
+                sleep=lambda s: None, **kw)
+            self.assertIn("not_approved", r["error"])
 
     def test_galat_url_gate_khula_network_se_pehle_ruka(self):
         r = posting.ig_post_reel("snap", "https://drive.google.com/x",
@@ -321,7 +336,8 @@ class IgPosting(Base):
             return 200, {}, b"{}"
         r = posting.ig_post_reel_resumable(
             "snap", path, "cap", opener=opener, transport=transport,
-            today=self.today, state={'postingFinalOk': True}, sleep=lambda s: None)
+            today=self.today, state={'postingFinalOk': True},
+            sleep=lambda s: None, item=self.ITEM)
         self.assertEqual(r["media_id"], "media9")
         self.assertEqual(seen["container"]["upload_type"], "resumable")
         self.assertEqual(seen["headers"]["file_size"], "1000")
@@ -407,7 +423,9 @@ class TemplateJob(Base):
                         "template": "ken_burns", "image": img,
                         "seconds": 1, "channel": "snap"},
                        self.p("job"), env={})
-        self.assertEqual(r["generation_status"], "waiting")
+        # A46: plain waiting persist nahi — asal wajah-status
+        self.assertEqual(r["generation_status"],
+                         "WAITING_FOR_MEDIA_REVIEW")
         self.assertEqual(r["qa"]["final_or_intermediate"],
                          "intermediate")
 

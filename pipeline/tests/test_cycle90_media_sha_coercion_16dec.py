@@ -84,7 +84,7 @@ deploy = os.path.join(ROOT, "deploy", "app.js")
 chk("app.js == deploy/app.js twin",
     open(app, "rb").read() == open(deploy, "rb").read())
 o = run_js(app)
-H = "sha256-36c4add795292b19fb795b2f91510b9c192a75900827320faf8e576e805befa8"
+H = "sha256-15887759ae13733d84782eaeaf37c2f7dc4e82164dc25b183eb4d50debb867b8"
 chk("normal fingerprint barkarar (pre-fix value)", o["normal"] == H)
 for k in ["assetArr", "asset0", "assetFalse", "assetSpaces",
           "assetPrefixOnly", "assetArrSha", "mediaArr", "asset123",

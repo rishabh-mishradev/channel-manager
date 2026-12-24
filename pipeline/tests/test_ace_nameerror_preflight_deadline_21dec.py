@@ -130,7 +130,8 @@ try:
         for _name in ("model-preflight.json", "model-health.json"):
             with open(os.path.join(_td, _name)) as _fh:
                 _data = json.load(_fh)
-            assert _data == {"results": [],
+            # B17: preflight_calls kharch ginati bhi json mein hai
+            assert _data == {"results": [], "preflight_calls": 0,
                              "vision_alive": False}, _data
         # Alive row: vision_alive True json mein.
         mp.run = lambda env=None: [{
@@ -139,6 +140,7 @@ try:
         with open(os.path.join(_td, "model-preflight.json")) as _fh:
             _data = json.load(_fh)
         assert _data["vision_alive"] is True, _data
+        assert _data["preflight_calls"] == 1, _data
         # Windows par cwd temp folder ke andar ho toh cleanup
         # PermissionError deta hai -- bahar niklo pehle.
         os.chdir(_old_cwd)

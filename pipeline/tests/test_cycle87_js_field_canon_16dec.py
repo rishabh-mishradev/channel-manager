@@ -37,7 +37,7 @@ global.genLifecycle=()=>"";
 const fs=require('fs');
 eval(fs.readFileSync(process.argv[2],'utf8'));
 const SHA='a'.repeat(64);
-const F=["title","script","caption","description","media_url","video_url","audio_url","channel","platform","scheduleDate","scheduleTime","asset_id","metadata_sha256","rights","source","musicSource","thumbnail_url","thumbnail_sha256","audio_sha256","format","generation_kind","kind","youtube_privacy","privacy","visibility","thumbnail_path"];
+const F=["title","script","caption","description","media_url","video_url","audio_url","channel","platform","scheduleDate","scheduleTime","asset_id","metadata_sha256","rights","source","musicSource","thumbnail_url","thumbnail_sha256","audio_sha256","format","generation_kind","reel_kind","kind","youtube_privacy","privacy","visibility","thumbnail_path"];
 function post(title){const p={asset_sha256:SHA,media_sha256:SHA,destinations:["youtube"]};for(const f of F)p[f]="";p.title=title;return p;}
 const fp=t=>approvalFingerprint(post(t));
 let deep="x"; for(let i=0;i<60;i++)deep=[deep];
@@ -83,7 +83,7 @@ chk("app.js == deploy/app.js twin",
     open(app, "rb").read() == open(deploy, "rb").read())
 o = run_js(app)
 chk("normal all-string fingerprint barkarar (pre-fix value)",
-    o["normal"].startswith("sha256-36c4add79529"))
+    o["normal"].startswith("sha256-15887759ae13"))
 chk("title=123 hash, title='123' ambiguous fail-closed",
     o["n123"] != "" and o["s123"] == "")
 chk("title=['a'] aur 'a' alag", o["arr"] != o["sa"] != "")

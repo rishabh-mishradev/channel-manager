@@ -32,7 +32,7 @@ def both(**kw):
 
 a, c = both()
 chk("normal post dono twin barabar, value barkarar (Cycle85 wala)",
-    a == c == "sha256-6cb3fe4b46324ee889a69485b6b430d297829453db7e181d66929238e248d9bb")
+    a == c == "sha256-2b660888cd9745b5ab9f1f78e602d1003ebceb6781ec64a0f72005c962f8a90e")
 for ok in (None, 123, 1.5, True, ["a", 1], {"a": "b"}, ("a", 1)):
     a, c = both(title=ok)
     chk(f"JSON-allowlist field {type(ok).__name__} hash dono barabar",

@@ -77,9 +77,9 @@ chk("app.js == deploy/app.js twin",
     open(app, "rb").read() == open(deploy, "rb").read())
 o = run_js(app)
 chk("normal fingerprint barkarar (pre-fix value)",
-    o["normal"] == "sha256-36c4add795292b19fb795b2f91510b9c192a75900827320faf8e576e805befa8")
+    o["normal"] == "sha256-15887759ae13733d84782eaeaf37c2f7dc4e82164dc25b183eb4d50debb867b8")
 chk("emoji paired-surrogate barkarar (pre-fix value)",
-    o["emoji"] == "sha256-186ee6581e277406b739a308fe00d5cf567187e7afc2438fdf7e5c0970acdfb1")
+    o["emoji"] == "sha256-da6126587bc832cc1c62705e6bbdef2562805b23fc0b410ec2ae6d0ad091d750")
 chk("lone high/low/mixed surrogate fail-closed",
     o["loneHigh"] == o["loneLow"] == o["mixed"] == "")
 chk("sparse hole fail-closed, explicit null jaisa",

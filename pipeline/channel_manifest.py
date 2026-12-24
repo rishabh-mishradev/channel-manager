@@ -557,6 +557,51 @@ def _fp_url_value(field, v):
         return v.split("?", 1)[0].split("#", 1)[0]
     return v
 
+
+# 24 Dec jad-fix: app.js approvalFingerprint 19 Dec SEV-2 se resolved
+# (postMedia) video/audio/thumb/generic bhi hash karta hai, par python
+# twin mein woh chaar segment the hi nahi — app se approve hua post
+# backend approval_valid mein hamesha stale dikhta tha. Ab dono python
+# twin post-carried media se wahi resolved chaar value banate hain
+# (safeMediaUrl/postMedia ka post-only roop; job-derived URL app mein
+# hi rehta hai, sync par post media_url mein aana chahiye).
+_SAFE_MEDIA_RE = re.compile(
+    r"^(?:https://|blob:|/(?!/)|[\w.-]+/[\w./-]*$)", re.I | re.ASCII)
+_UNSAFE_MEDIA_RE = re.compile(r"[\s\x00-\x1f\"'<>\\]")
+
+
+def _safe_media_url(u):
+    if not isinstance(u, str):
+        return ""
+    v = u.strip()
+    if _UNSAFE_MEDIA_RE.search(v):
+        return ""
+    return v if _SAFE_MEDIA_RE.search(v) else ""
+
+
+def _resolved_media_values(post):
+    def so(k):
+        s = post.get("song_outputs")
+        o = s.get(k) if isinstance(s, dict) else None
+        return _safe_media_url(o.get("media_url")) \
+            if isinstance(o, dict) else ""
+    media = _safe_media_url(post.get("media_url"))
+    video = _safe_media_url(post.get("video_url")) or so("long") \
+        or so("teaser")
+    audio = _safe_media_url(post.get("audio_url")) or so("mp3")
+    thumb = _safe_media_url(post.get("thumbnail_url"))
+    generic = media if not video and not audio else ""
+    if not video and re.search(r"\.(mp4|webm|mov)(\?|#|$)",
+                               media, re.I):
+        video = media
+    if not audio and re.search(r"\.(mp3|m4a|ogg|wav)(\?|#|$)",
+                               media, re.I):
+        audio = media
+    return [_fp_url_value("video_url", video),
+            _fp_url_value("audio_url", audio),
+            _fp_url_value("thumbnail_url", thumb),
+            _fp_url_value("media_url", generic)]
+
 def approval_sha(post, media_bytes=None):
     """SHA-256 approval: metadata fields + exact media file ka SHA.
     Media bytes na hon toh post.asset_sha256 (registry wala) chahiye;
@@ -583,10 +628,17 @@ def approval_sha(post, media_bytes=None):
             return ""
         if not _approval_field_safe(val):
             return ""
+    _resolved = _resolved_media_values(post)
+    if any(_ambiguous_field_str(v) or not _approval_field_safe(v)
+           for v in _resolved):
+        return ""
     h = hashlib.sha256()
     for k in _APPROVAL_FIELDS:
         val = post.get(k)
         h.update(_canonical_value_str(_fp_url_value(k, val)).encode("utf-8", "replace"))
+        h.update(b"\0")
+    for v in _resolved:
+        h.update(_canonical_value_str(v).encode("utf-8", "replace"))
         h.update(b"\0")
     ds = post.get("destinations")
     if ds is None:

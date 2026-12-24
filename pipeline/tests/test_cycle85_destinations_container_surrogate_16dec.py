@@ -31,7 +31,21 @@ def both(**kw):
 
 a, c = both(destinations=["youtube"])
 chk("normal list dono twin barabar, value barkarar",
-    a == c == "sha256-6cb3fe4b46324ee889a69485b6b430d297829453db7e181d66929238e248d9bb")
+    a == c == "sha256-2b660888cd9745b5ab9f1f78e602d1003ebceb6781ec64a0f72005c962f8a90e")
+# 24 Dec: pinned value naya sach — 19 Dec SEV-2 resolved-media
+# chaar segment + reel_kind/thumbnail_path field judne se purani
+# pre-fix value stale thi; ab JS aur dono python twin ek hi
+# fingerprint dete hain (cycle85 cross-twin assert).
+# All-string post: JS approvalFingerprint (cycle87/89/90 pinned)
+# aur dono python twin bilkul ek value — resolved-media segment
+# judne ke baad bhi takkar nahi.
+_allstr = {f: "" for f in ac.FIELDS_FOR_FINGERPRINT}
+_allstr.update(title="t", asset_sha256=SHA, media_sha256=SHA,
+               destinations=["youtube"])
+chk("all-string post JS/python twin ek fingerprint",
+    ac.approval_fingerprint(_allstr)
+    == cm.approval_sha(_allstr)
+    == "sha256-15887759ae13733d84782eaeaf37c2f7dc4e82164dc25b183eb4d50debb867b8")
 a1, c1 = both(destinations=["youtube", "instagram"])
 a2, c2 = both(destinations=["instagram", "youtube"])
 chk("list order fingerprint mein (dono twin)", a1 == c1 != a2 == c2 != "")

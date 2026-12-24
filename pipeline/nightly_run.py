@@ -1339,8 +1339,14 @@ def _provider_quota_gate(state, env):
             _eff_usage = dict(_base_usage)
             for _r, _a in _reserved.items():
                 _eff_usage[_r] = _eff_usage.get(_r, 0) + _a
-            decision = _pq.gate_with_ledger(
-                kind, env, {"usage": _eff_usage, "date": ledger.get("date")})
+            # 24 Dec jad: corrupt flag gira dene se corrupt ledger
+            # fresh usage maan liya jata tha aur gate ready de deta
+            # tha (fail-open kharch). Corrupt aage bhejo, gate
+            # fail-closed WAITING dega.
+            _led = {"usage": _eff_usage, "date": ledger.get("date")}
+            if ledger.get("corrupt"):
+                _led["corrupt"] = True
+            decision = _pq.gate_with_ledger(kind, env, _led)
             wajah = str(decision.get("wajah") or "")
             cap_stop = wajah.startswith("quota_100") \
                 or "ledger corrupt" in wajah
