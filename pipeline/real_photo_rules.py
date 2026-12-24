@@ -437,6 +437,43 @@ def banned_style_in(text):
     return None
 
 
+def sanitize_banned_style(text, fallback="a real-life photograph of an Indian street scene in natural daylight"):
+    """Prompt banne par banned style shabd saaf karo (run #78 jad).
+
+    Topic/label (FrameWala "2D Animation", "Photo se cartoon tak")
+    photo prompt mein ghus kar gate crash karata tha, teenon attempt
+    wahi galti dohrate the. Ye sirf prompt-nirman ki safai hai:
+    validate/ensure gate sakht barkarar hai, banned style maang
+    asal photo scene mein badal jati hai, model tak kabhi nahi jati.
+    Safe context (drawing room) bacha rehta hai.
+    """
+    if not isinstance(text, str):
+        return fallback
+    out = text
+    for hindi_word in sorted(_HINDI_BANNED, key=len, reverse=True):
+        out = out.replace(hindi_word, "asal photo")
+    # Safe context pehle bacha lo, safai ke baad wapas.
+    _saved = []
+    for pattern, _repl in _SAFE_PATTERNS:
+        def _keep(m, _saved=_saved):
+            _saved.append(m.group(0))
+            return f"\x00{len(_saved)-1}\x00"
+        out = re.sub(pattern, _keep, out, flags=re.I)
+    for phrase, _canonical in sorted(_BANNED, key=lambda x: len(x[0]),
+                                     reverse=True):
+        pat = _make_pattern(phrase)
+        if pat:
+            out = re.sub(pat, "real-life photo", out, flags=re.I)
+    for i, kept in enumerate(_saved):
+        out = out.replace(f"\x00{i}\x00", kept)
+    out = re.sub(r"\s+", " ", out).strip(" ,.-")
+    out = re.sub(r"(real-life photo[ ,]*){2,}", "real-life photo ",
+                 out, flags=re.I).strip(" ,.-")
+    if not out or banned_style_in(out) is not None:
+        return fallback
+    return out
+
+
 def validate_real_photo_prompt(prompt):
     """Validate a prompt is a real-photo prompt. Raises ValueError if banned style."""
     if not isinstance(prompt, str):

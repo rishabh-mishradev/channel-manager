@@ -2224,6 +2224,53 @@ def make_prompt_thumbnail(prompt, out_dir, env=None, uploader=None):
     return out
 
 
+def _ensure_ramtech_concept_fields(item):
+    """Run #78 jad: purana/carry item bina concept field ke gate par
+    HOLD ho jata tha, generation kabhi shuru hi nahi hoti thi.
+    Generation ke samay hi lazmi field bharo: topic se parse, warna
+    rotation se pakka chunaav (id hash, har baar wahi). Visual par
+    asal "CONCEPT DEMO" label reel_factory lagata hai — ye jhootha
+    screenshot daava nahi hai. Asal screenshot ho toh haath mat lagao.
+    """
+    if not isinstance(item, dict):
+        return item
+    if item.get("screenshot") or item.get("screen_record"):
+        return item
+    def _has(k):
+        return isinstance(item.get(k), str) and item[k].strip()
+    if not all(_has(k) for k in ("occupation", "service", "problem")):
+        topic = str(item.get("topic") or item.get("title") or "")
+        m = re.match(r"\s*(.+?) ke liye (.+?)\s*[—-]\s*problem:\s*(.+)",
+                     topic)
+        if m:
+            item.setdefault("occupation", m.group(1).strip())
+            item.setdefault("service", m.group(2).strip())
+            item.setdefault("problem", m.group(3).strip())
+            for k, v in zip(("occupation", "service", "problem"),
+                            m.groups()):
+                if not _has(k):
+                    item[k] = v.strip()
+    if not all(_has(k) for k in ("occupation", "service", "problem")):
+        try:
+            import weekly_queue as _wq
+            rot = _wq.RAMTECH_ROTATION
+            idx = int(hashlib.sha256(
+                str(item.get("id") or topic).encode()).hexdigest()[:8],
+                16) % len(rot)
+            occ, svc, prob = rot[idx]
+        except Exception:
+            occ, svc, prob = ("chhota business", "website",
+                              "customer online dhoondhta hai par "
+                              "business dikhta nahi")
+        for k, v in (("occupation", occ), ("service", svc),
+                     ("problem", prob)):
+            if not _has(k):
+                item[k] = v
+    item["concept_label"] = "concept demo"
+    item["visual_source"] = "concept_demo"
+    item["concept_only"] = True
+    return item
+
 def _run_reel(item, out_dir, env):
     import reel_factory as rf
     import song_video
@@ -2321,6 +2368,7 @@ def _run_reel(item, out_dir, env):
     for _k in ("format", "format_label", "occupation", "service",
                "problem", "visual_source", "concept_label",
                "concept_only", "ai_photo_path", "retry_count",
+               "scene_diversity", "scene_signature",
                "novelty_variation", "_force_regen_photo",
                "_regen_line_ids",
                "_photo_seed_salt", "bgm_nonce", "bed_mood",
@@ -2362,6 +2410,7 @@ def _run_reel(item, out_dir, env):
     if channel == "ramtech":
         try:
             import ramtech_p0 as _rp
+            _ensure_ramtech_concept_fields(item)
             _g = _rp.gate(item)
         except Exception as e:
             return _blocked("ramtech P0 gate error: " + _safe_err(e))
@@ -2806,6 +2855,23 @@ def _run_reel(item, out_dir, env):
                 return _fw
             render_errors.append(
                 f"attempt {attempt} render crash: {_safe_err(e)}")
+            if "banned style" in str(e).lower():
+                # Run #78: wahi prompt teen baar crash hua. Agla
+                # attempt saaf topic + nayi photo seed se alag hoga.
+                try:
+                    from real_photo_rules import sanitize_banned_style
+                    for _k in ("topic", "format_label"):
+                        if isinstance(job.get(_k), str):
+                            job[_k] = sanitize_banned_style(job[_k])
+                except Exception:
+                    render_errors.append(
+                        "banned style sanitize fail — wahi prompt "
+                        "dobara nahi chalega")
+                    break
+                job["_force_regen_photo"] = True
+                job["_photo_seed_salt"] = f"banned-sanitize-{attempt}"
+                job["_regen_attempt"] = attempt + 1
+                job.pop("editing_photo_proof", None)
             if attempt == 1:
                 # Doosra attempt pehle se alag: saral concat raasta.
                 job["_render_simple"] = True
@@ -4211,6 +4277,28 @@ def _prepare_run_item(item, state, kind, cid, prompt_history, hook_history):
         run_item["_photo_post_seen_hashes"] = (
             list(_pp_seen) if isinstance(_pp_seen, list) else _pp_seen)
     run_item["_prompt_history"] = prompt_history
+    # Run #78 design jad: generation se PEHLE history-aware scene
+    # chunaav (cross-channel ledger), taaki same cheez bankar
+    # similarity par na phanse. Regen par naya sanyog milega kyunki
+    # pehla ledger mein reserve ho chuka hai.
+    try:
+        import scene_diversity as _sd
+        _div = _sd.pick_scene_diversity(
+            state, item.get("channel"), kind, cid,
+            topic=str(item.get("topic") or ""),
+            attempt=int(item.get("novelty_variation") or 0)
+            if isinstance(item.get("novelty_variation"), int)
+            else 0)
+        run_item["scene_diversity"] = _div
+        run_item["scene_signature"] = _div["signature"]
+        _salt = str(run_item.get("_photo_seed_salt") or "")
+        run_item["_photo_seed_salt"] = (
+            (_salt + "|" if _salt else "") + _div["seed_salt"])
+    except Exception as _div_e:
+        # Chup-chaap nahi: wajah item par dikhegi, similarity jaanch
+        # baad mein sakht barkarar hai.
+        run_item["scene_diversity_error"] = (
+            f"{type(_div_e).__name__}: {_div_e}")[:300]
     _vh = state.get("framewalaHistory")
     if not isinstance(_vh, list):
         _vh = []
@@ -4777,6 +4865,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             if ch == "ramtech":
                 try:
                     import ramtech_p0 as _rp
+                    _ensure_ramtech_concept_fields(item)
                     _g = _rp.gate(item)
                     if not (isinstance(_g, dict)
                             and _g.get("ok") is True):
@@ -5083,6 +5172,14 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                         isinstance(_nv0, bool) and _nv0 >= 0 else 0
                     _attempt = max(_rc0, _nv0)
                     _regen_limit = 2 if is_song else 3
+                    if str(_mg.get("status") or "").upper() == \
+                            "WAITING_FOR_MEDIA_REVIEW":
+                        # Run #78: review-band (distance 15, duplicate
+                        # nahi) par purana retry_count maxed tha, regen
+                        # hua hi nahi aur item waiting atak gaya. Band
+                        # dheela nahi: is run mein ek scene-badla regen
+                        # pakka milega, phir bhi mile toh owner review.
+                        _regen_limit = max(_regen_limit, _attempt + 2)
                     _retry_ok = False
                     _retry_non_done = False
                     _attempted_regen = False
@@ -5216,11 +5313,12 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                         # par READY/approval record kabhi nahi.
                         if (result.get("remote_verified") is True
                                 and isinstance(result.get("media_url"), str)
-                                and result["media_url"].startswith("https://")
-                                and re.fullmatch(
-                                    r"sha256-[0-9a-f]{64}",
-                                    str(result.get("media_sha256") or ""))):
+                                and result["media_url"].startswith("https://")):
+                            # Owner-review asal raasta: Approval mein
+                            # preview card dikhega, approve band rahega.
                             result["preview_only"] = True
+                            result["media_review_pending"] = True
+                            result["ready_blocked_wajah"] = str(_last_why)
                             result.pop("approval_pending", None)
                         try:
                             supabase_sync.apply_job_result(

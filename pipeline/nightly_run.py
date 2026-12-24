@@ -2277,8 +2277,15 @@ def gate_verdict(summary, event="schedule"):
         if song is None:
             # Run #51: wajah sirf 'not reviewable' thi, asal karan
             # (quota/QA/upload) kahin nahi -- status + error saath.
-            _scand = next((j for j in jobs if _is_song_job(j)),
-                          None)
+            _song_cands = [j for j in jobs if _is_song_job(j)]
+            def _song_rank(j):
+                _stj = str(j.get("generation_status") or "").lower()
+                _prio = (0 if _stj.startswith("waiting") else
+                         1 if _stj in ("blocked", "failed", "done") else
+                         2 if _stj == "queued" else 3)
+                return (_prio, )
+            _scand = (sorted(_song_cands, key=_song_rank)[0]
+                      if _song_cands else None)
             _swhy = ""
             if isinstance(_scand, dict):
                 _so = _scand.get("song_outputs")
@@ -3260,7 +3267,13 @@ def _gate_annotation(gate):
     Sirf wajah + ginati, koi URL/secret nahi (scrub pehle)."""
     if not isinstance(gate, dict) or not gate.get("exit_code"):
         return ""
-    wajah = str(_scrub_recursive(gate.get("wajah") or ""))[:1500]
+    # Run #78: 1500 cap par gaane ki wajah (aakhiri hissa) kat jati
+    # thi. Har hissa alag cap, gaana pehle — koi wajah gayab nahi.
+    _raw = str(_scrub_recursive(gate.get("wajah") or "",
+                                max_len=4000))
+    _parts = [x.strip() for x in _raw.split("; ") if x.strip()]
+    _parts.sort(key=lambda x: 0 if "song" in x[:40].lower() else 1)
+    wajah = "; ".join(x[:520] for x in _parts)[:2800]
     wajah = (wajah.replace("%", "%25").replace("\r", "%0D")
              .replace("\n", "%0A"))
     return ("::error title=Nightly gate fail::" + wajah

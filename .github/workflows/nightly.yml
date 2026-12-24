@@ -739,9 +739,16 @@ jobs:
                            .lower().startswith("waiting")
                            or j.get("song_wait_status")]
           if waiting_songs:
-              print("::warning::ACE gaana waiting hai (vocal/"
-                    "alignment/quota) — intezaar fail nahi, agla "
-                    "run chalega. Wajah upar song job line mein hai.")
+              for _wj in waiting_songs:
+                  print("::warning::ACE gaana waiting hai — "
+                        + scrub(str(_wj.get("id") or "song")) + " "
+                        + scrub(str(_wj.get("song_wait_status")
+                                    or _wj.get("generation_status")
+                                    or "waiting")) + ": "
+                        + scrub(str(_wj.get("generation_error")
+                                    or _wj.get("error")
+                                    or "wajah summary mein hai"))[:600]
+                        + " — intezaar fail nahi, agla run chalega.")
               raise SystemExit(0)
           lyrics = (os.environ.get("ACE_LYRICS") or "").strip()
           # 4th trial B3: summary gayab (main step kill) par

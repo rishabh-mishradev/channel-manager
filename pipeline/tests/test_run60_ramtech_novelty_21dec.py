@@ -234,7 +234,7 @@ chk("29 khaali seed legacy jyon ka tyon",
                      seed="").tobytes() == _legacy.tobytes()
     and rf.ramtech_scene(1, 4, concept_demo=True,
                          seed=None).tobytes() == _legacy.tobytes())
-_seed_a = "ramtech-cafe-1|0|cafe website"
+_seed_a = "ramtech-cafe-1|0||cafe website"  # run78 scene_signature seed mein
 _a1 = rf.ramtech_scene(1, 4, concept_demo=True, seed=_seed_a)
 _a2 = rf.ramtech_scene(1, 4, concept_demo=True, seed=_seed_a)
 chk("30 wahi seed wahi scene",

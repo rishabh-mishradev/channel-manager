@@ -34,7 +34,8 @@ import base64, glob, hashlib, io, json, math, os, re, subprocess, sys
 import tempfile, urllib.request, uuid, wave
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from real_photo_rules import REAL_LIFE_STYLE as PHOTO_STYLE
-from real_photo_rules import banned_style_in, ensure_real_photo_prompt
+from real_photo_rules import (banned_style_in, ensure_real_photo_prompt,
+                              sanitize_banned_style)
 from collections.abc import Mapping
 
 # Regen suffix ek hi jagah: real_photo_rules "photorealistic" shabd
@@ -384,7 +385,7 @@ LINE_SCENES = {
 }
 
 
-def line_prompt(kind, idx, line=None):
+def line_prompt(kind, idx, line=None, diversity=None):
     _strict_nonempty_str(kind, "kind")
     if kind not in LINE_SCENES:
         raise ValueError("unknown line scene kind")
@@ -431,8 +432,12 @@ def line_prompt(kind, idx, line=None):
         visual_context = (
             f". Scene meaning: {line.strip()}. "
             "Never write any words into the photo")
+    _div_suffix = ""
+    if isinstance(diversity, dict) and diversity.get("prompt_suffix"):
+        _div_suffix = ". " + str(diversity["prompt_suffix"])
     return _ensure_real_photo_prompt(
-        scene + ", " + variation + ", " + locks[kind] + visual_context)
+        scene + ", " + variation + ", " + locks[kind]
+        + _div_suffix + visual_context)
 
 
 ACE_SPACE = "https://ace-music-ace-step-v1-5.hf.space"
@@ -3048,11 +3053,22 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
                     "network band hai (REEL_FACTORY_NO_NET=1) aur "
                     "asal before/after jodi bhi nahi hai")
             import gen_images
-            _scene = FRAMEWALA_FORMAT_SCENES.get(fmt) or (
-                f"a real-life photograph that clearly shows {topic}")
+            # Run #78 jad: topic/label ("2D Animation") prompt mein
+            # ghus kar banned-style crash karata tha, teenon attempt
+            # wahi dohrate the. Prompt banne par hi saaf karo; gate
+            # (ensure/validate) sakht barkarar hai.
+            _topic_clean = sanitize_banned_style(topic)
+            _scene = sanitize_banned_style(
+                FRAMEWALA_FORMAT_SCENES.get(fmt) or (
+                    "a real-life photograph that clearly shows "
+                    + _topic_clean))
+            _div = job.get("scene_diversity")
+            _div_suffix = (". " + str(_div["prompt_suffix"])
+                           if isinstance(_div, dict)
+                           and _div.get("prompt_suffix") else "")
             prompt = ensure_real_photo_prompt(
                 f"{_scene}. This is a real-life photograph for a photo "
-                f"editing lesson about {topic}.")
+                f"editing lesson about {_topic_clean}{_div_suffix}.")
             if job.get("_force_regen_photo") is True:
                 prompt += _REGEN_PHOTO_SUFFIX
                 prompt += _regen_feedback_extra(
@@ -3320,6 +3336,8 @@ def backgrounds(job, n_lines, out_dir, lines=None):
         _scene_seed = ("|".join([_seed_id,
                                  str(job.get("novelty_variation")
                                      or 0),
+                                 str(job.get("scene_signature")
+                                     or ""),
                                  _seed_topic])
                        if (_seed_id or _seed_topic) else "")
         return [ramtech_scene(i, n_lines, concept_demo=True,
@@ -3385,7 +3403,7 @@ def backgrounds(job, n_lines, out_dir, lines=None):
         line_path = os.path.join(
             assets, f"{safe_job_id}-photo-line{i + 1}.jpg")
         line_text = lines[i] if isinstance(lines, list) and i < len(lines) else None
-        prompt = line_prompt(kind, i, line_text) if kind in LINE_SCENES else None
+        prompt = line_prompt(kind, i, line_text, diversity=job.get("scene_diversity")) if kind in LINE_SCENES else None
         _line_force = force or (
             job.get("_force_regen_photo") is True
             and _regen_set is not None and i in _regen_set)

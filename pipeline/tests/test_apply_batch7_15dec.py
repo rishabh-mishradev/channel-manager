@@ -130,12 +130,15 @@ def main():
        rp.gate({"channel": "ramtech", "title": "72 ghante mein live",
                 "screenshot": __file__})["status"] == "blocked")
 
-    # WP4 direct _run_reel ramtech hold -> waiting
-    with tempfile.TemporaryDirectory() as d:
-        r = gj._run_reel({"id": "rt1", "channel": "ramtech",
-                          "reel_kind": "ramtech", "title": "Cafe demo"},
-                         d, {})
-    ok("direct ramtech waiting", r["generation_status"] == "waiting")
+    # WP4 direct ramtech: run78 design — generation par concept
+    # field bhar kar gate pass, HOLD par atka nahi (label visual par
+    # asal lagta hai). Bina label gate ab bhi HOLD (upar parkha).
+    _rt = {"id": "rt1", "channel": "ramtech",
+           "reel_kind": "ramtech", "title": "Cafe demo"}
+    gj._ensure_ramtech_concept_fields(_rt)
+    ok("direct ramtech concept gate pass",
+       rp.gate(_rt)["ok"] is True
+       and _rt["concept_label"] == "concept demo")
 
     # WP1 snap history andar, plan result mein (render stub)
     seen = {}
