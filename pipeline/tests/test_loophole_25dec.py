@@ -157,7 +157,7 @@ class BearerScrub(unittest.TestCase):
 
     def test_authorization_shape_barkarar(self):
         self.assertEqual(
-            ss.scrub("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.tok",
+            ss.scrub("Authorization: Bearer eyJhbGciOiJIUzI.tok",
                      profile="remotion"),
             "Authorization:[REDACTED] Bearer [REDACTED]")
 
