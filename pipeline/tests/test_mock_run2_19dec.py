@@ -65,12 +65,18 @@ finally:
     gen_images._agnes_throttle = _orig_throttle
 
 # Song cap: kaggle+hf dono 4/4, song_reel queued -> WAITING
+# 24 Dec: asal ledger shape {date, usage, recorded_ids} hai
+# (daily_ledger); purana fixture "routes" deta tha, jo corrupt
+# ledger banta hai — aur gate corrupt flag gira kar fail-open
+# ready de raha tha (code jad, nightly_run mein fix). Ab cap
+# asal shape par parkha jata hai, corrupt alag se bhi.
 state = {"generation_jobs": [{
     "id": "sg1", "channel": "snap", "generation_kind": "song_reel",
     "reel_kind": "song", "generation_status": "queued"}],
     "posts": [],
     "provider_usage_ledger": {"date": nr._ist_today(),
-                              "routes": {"kaggle": 4, "hf_zerogpu": 4}}}
+                              "usage": {"kaggle": 4, "hf_zerogpu": 4},
+                              "recorded_ids": []}}
 env = {"KAGGLE_USERNAME": "u", "KAGGLE_KEY": "k", "HF_TOKEN": "h",
        "AGNES_API_KEY": "x"}
 try:
@@ -79,6 +85,21 @@ try:
 except Exception as e:
     st = "error:" + str(e)
 check("song cap 4 par gate rukta hai", st != "queued")
+
+# Corrupt ledger (usage hi nahi) fail-closed WAITING, ready nahi
+state2 = {"generation_jobs": [{
+    "id": "sg2", "channel": "snap", "generation_kind": "song_reel",
+    "reel_kind": "song", "generation_status": "queued"}],
+    "posts": [],
+    "provider_usage_ledger": {"date": nr._ist_today(),
+                              "routes": {"kaggle": 4, "hf_zerogpu": 4}}}
+try:
+    nr._provider_quota_gate(state2, env)
+    st2 = state2["generation_jobs"][0]["generation_status"]
+except Exception as e:
+    st2 = "error:" + str(e)
+check("corrupt ledger fail-closed rukta hai",
+      st2.startswith("WAITING"))
 
 if fails:
     print("FAIL kul:", len(fails), fails)

@@ -57,17 +57,24 @@ try:
 finally:
     _dpe.generate = _orig_gen
 
-# Roman shayari LLM rejected; fallback must be Devanagari and pass voice gate
+# Roman shayari LLM rejected. 24 Dec B29 sakhti: pool fallback
+# chup-chaap nahi chalega (wahi purani shayari nayi bankar jaati
+# thi) — saaf blocked wajah ke saath RuntimeError, wajah job par
+# bhi likhi. Purana test Devanagari pool fallback maangta tha.
 _orig_gen = _dpe.generate
 try:
     _dpe.generate = lambda *a, **k: {
         "script": "mohabbat ki raat hai\n dil ki baat hai\n khamoshi hai\n",
         "source": "test"}
-    lines, src = rf.script_lines(
-        {"id": "s1", "channel": "snap", "kind": "shayari",
-         "topic": "mohabbat"}, history=[])
-    assert len(lines) >= 3 and src.startswith("local-fallback"), (lines, src)
-    assert rf.pronunciation_missing(lines) == [], lines
+    _job = {"id": "s1", "channel": "snap", "kind": "shayari",
+            "topic": "mohabbat"}
+    try:
+        rf.script_lines(_job, history=[])
+        raise AssertionError("Roman shayari blocked honi chahiye thi")
+    except RuntimeError as _e:
+        assert "Roman shayari" in str(_e), _e
+    assert "roman-shayari" in str(
+        _job.get("script_fallback_reason") or ""), _job
 finally:
     _dpe.generate = _orig_gen
 

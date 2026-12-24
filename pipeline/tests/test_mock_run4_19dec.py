@@ -114,9 +114,13 @@ g = nightly_run.gate_verdict({"generation_jobs": [
     {"generation_status": "blocked"},
     {"generation_status": "blocked"}]}, event="schedule")
 chk("C5 blocked+approval0 gate fail", g["exit_code"] == 1)
+# 24 Dec A11 sakhti: approval_ready ginati ke liye https
+# media_url lazmi hai (bina media Approval READY jhooth tha);
+# fixture asal READY item deta hai, gate dheela nahi hua.
 g2 = nightly_run.gate_verdict({"generation_jobs": [
     {"generation_status": "done", "artifact": "a.mp4",
-     "approval_pending": True}]}, event="schedule")
+     "approval_pending": True,
+     "media_url": "https://cdn.example/a.mp4"}]}, event="schedule")
 chk("C5 asal done+approval gate pass", g2["exit_code"] == 0)
 
 # B7: lyrics truncation band

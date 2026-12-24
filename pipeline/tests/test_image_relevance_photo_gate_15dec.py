@@ -117,8 +117,16 @@ class TestSubjectLockAndValidate(unittest.TestCase):
             self.assertTrue(v.called)
 
     def test_banned_scene_rejected_before_route(self):
-        with self.assertRaises(ValueError):
-            gen_images.scene_prompt("cartoon dog in a park")
+        # 24 Dec run-78 jad sach: scene_prompt prompt-nirman par
+        # banned style saaf karta hai (topic/label ka "cartoon"
+        # gate crash karata tha, teenon attempt wahi galti).
+        # Banned shabd model tak kabhi nahi jata, asal subject
+        # bacha rehta hai, aur final prompt validate pass karta
+        # hai. Direct route par reject ab bhi sakht hai (neeche).
+        p = gen_images.scene_prompt("cartoon dog in a park")
+        self.assertNotIn("cartoon", p.lower())
+        self.assertIn("dog in a park", p)
+        gen_images.validate_real_photo_prompt(p)
 
     def test_multiline_rejected_not_merged(self):
         # Draft ka _split_scenes nahi liya: newline pehle se control
@@ -191,10 +199,14 @@ class TestGenerateGateRetry(unittest.TestCase):
     def test_direct_route_banned_prompt_rejected(self):
         # generation_jobs seedha route bulata hai; banned prompt
         # wahan bhi model tak nahi jayega (network se pehle reject).
+        # 24 Dec: ovh/pollinations dead route hata diye gaye hain;
+        # asal route cloudflare + agnes hain, dono par wahi sakhti.
+        self.assertFalse(hasattr(gen_images, "ovh"))
+        self.assertFalse(hasattr(gen_images, "pollinations"))
         with self.assertRaises(ValueError):
-            gen_images.ovh("anime girl at a station")
+            gen_images.cloudflare("anime girl at a station")
         with self.assertRaises(ValueError):
-            gen_images.pollinations("a painting of a dog")
+            gen_images.agnes("a painting of a dog")
 
 
 if __name__ == "__main__":

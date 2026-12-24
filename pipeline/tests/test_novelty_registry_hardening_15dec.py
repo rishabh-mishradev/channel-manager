@@ -256,11 +256,18 @@ class TestDuplicateJobShortcut(unittest.TestCase):
         self.assertEqual(r["verdict"], "NOVELTY_CHECK_BLOCKED")
 
     def test_duplicate_retry_valid_ledger_idempotent(self):
+        # 24 Dec A38 sakhti (timeout ke peeche chhupa fail):
+        # idempotent retry sirf WAHI content par hai; same
+        # job_id par alag script blocked hai, duplicate ok nahi.
         st = _fresh_state()
         r1 = record(st, "snap", job_id="same", script="content")
         self.assertTrue(r1["ok"])
-        r2 = record(st, "snap", job_id="same", script="different")
+        r2 = record(st, "snap", job_id="same", script="content")
         self.assertTrue(r2.get("duplicate", False))
+        self.assertEqual(len(st["noveltyEvents"]), 1)
+        self.assertEqual(len(st["noveltyLedger"]), 1)
+        r3 = record(st, "snap", job_id="same", script="different")
+        self.assertFalse(r3["ok"])
         self.assertEqual(len(st["noveltyEvents"]), 1)
         self.assertEqual(len(st["noveltyLedger"]), 1)
 
@@ -305,12 +312,43 @@ class TestAtomicRecord(unittest.TestCase):
         self.assertEqual(len(st["noveltyEvents"]), 2)
 
     def test_ledger_cap_preserved(self):
+        # 24 Dec: pehle 2100 sequential record chalata tha — har
+        # record poora ledger validate karta hai, isliye test
+        # O(n^2) hokar 280s timeout paar kar gaya (asal cap
+        # parkhna maksad tha, raftaar nahi). Ab ledger asal
+        # entry shape (candidate sig/fp, canon store nahi hota)
+        # se cap tak bhara jata hai, phir 100 asal record cap
+        # paar karte hain: ledger cap par hi rahe, sabse purane
+        # trim hon, naye maujood hon, events poore ginein.
+        import copy
         st = _fresh_state()
-        for i in range(2100):
-            r = record(st, "snap", job_id=f"job{i}", script=f"script {i}")
+        r = record(st, "snap", job_id="job0", script="script 0")
+        self.assertTrue(r["ok"], r)
+        tmpl = st["noveltyLedger"][0]
+        led = []
+        for i in range(MAX_LEGACY_LEDGER):
+            e = copy.deepcopy(tmpl)
+            e["job_id"] = f"job{i}"
+            e["seq"] = i + 1
+            cand = candidate(script=f"script {i}")
+            e["script_sig"] = cand["script_sig"]
+            e["_fp"] = {k: v for k, v in cand["_fp"].items()
+                        if not k.endswith("_canon")}
+            led.append(e)
+        st = {"noveltyLedger": led, "noveltyEvents": [
+            {"event_id": f"e{i}", "seq": i + 1}
+            for i in range(MAX_LEGACY_LEDGER)]}
+        for i in range(MAX_LEGACY_LEDGER, MAX_LEGACY_LEDGER + 100):
+            r = record(st, "snap", job_id=f"job{i}",
+                       script=f"script {i}")
             self.assertTrue(r["ok"], r)
         self.assertEqual(len(st["noveltyLedger"]), MAX_LEGACY_LEDGER)
-        self.assertEqual(len(st["noveltyEvents"]), 2100)
+        self.assertEqual(len(st["noveltyEvents"]),
+                         MAX_LEGACY_LEDGER + 100)
+        job_ids = [e["job_id"] for e in st["noveltyLedger"]]
+        self.assertEqual(job_ids[0], "job100")
+        self.assertEqual(job_ids[-1],
+                         f"job{MAX_LEGACY_LEDGER + 99}")
 
 class TestSecretHygiene(unittest.TestCase):
     def test_blocked_reason_detail_no_echo(self):

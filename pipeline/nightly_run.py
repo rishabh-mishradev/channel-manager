@@ -1310,7 +1310,14 @@ def _provider_quota_gate(state, env):
     _reserved = {}
     _base_usage = {}
     try:
-        _base_usage = dict(ledger.get("usage") or {})
+        # A40 {calls:n} roop bhi wahi ginati hai — reservation
+        # jodte samay dict+int crash na ho, ginati int mein rakho.
+        for _r, _v in dict(ledger.get("usage") or {}).items():
+            if isinstance(_v, dict):
+                _v = _v.get("calls")
+            if isinstance(_v, int) and not isinstance(_v, bool) \
+                    and _v >= 0:
+                _base_usage[_r] = _v
     except Exception:
         _base_usage = {}
     for container in ("generation_jobs", "posts"):

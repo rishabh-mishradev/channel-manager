@@ -242,39 +242,62 @@ def _blocked_generic(reason="NOVELTY_CHECK_BLOCKED", detail="invalid input"):
     }
 
 def _validate_sig16(value):
-    return isinstance(value, str) and bool(_SIG16_HEX_RE.match(value))
+    return (type(value) is str or isinstance(value, str)) \
+        and bool(_SIG16_HEX_RE.match(value))
+
+
+# 24 Dec raftaar jad: ledger validation har record par poore
+# ledger (2000 entry tak) par chalta hai; neeche wahi kasauti
+# hai, sirf garam raaste par type() fast-path aur kam call
+# overhead hai. Subclass ke liye isinstance fallback barkarar,
+# isliye faisla har haal mein pehle jaisa hi hai.
+def _valid_shingle_hashes(v):
+    if type(v) is not list and not isinstance(v, list):
+        return False
+    if len(v) > 256:
+        return False
+    _match = _SINGLE8_HEX_RE.match
+    for x in v:
+        if (type(x) is not str and not isinstance(x, str)) \
+                or not _match(x):
+            return False
+    return True
+
 
 def _validate_fp_value(value):
     if value is None:
         return True
-    if not isinstance(value, dict):
+    if type(value) is not dict and not isinstance(value, dict):
         return False
     for k, v in value.items():
-        if not isinstance(k, str):
+        if type(k) is not str and not isinstance(k, str):
             return False
         if k == "shingle_hashes":
-            if not isinstance(v, list) or len(v) > 256:
-                return False
-            if not all(isinstance(x, str) and bool(_SINGLE8_HEX_RE.match(x)) for x in v):
+            if not _valid_shingle_hashes(v):
                 return False
         elif k == "minhash":
             # novelty_integration.attach_shingles legit bag/ledger mein
             # 64 uint32 minhash rakhta hai — use reject karna asal
             # integration path tod deta (apply-lane jaanch, 15 Dec).
-            if not isinstance(v, list) or len(v) > 64:
+            if (type(v) is not list and not isinstance(v, list)) \
+                    or len(v) > 64:
                 return False
-            if not all(isinstance(x, int) and not isinstance(x, bool)
-                       and 0 <= x < 2 ** 32 for x in v):
-                return False
-        elif v is not None and not isinstance(v, str):
+            for x in v:
+                if type(x) is not int or not 0 <= x < 2 ** 32:
+                    # bool type(x) is int nahi hai — pehle jaisa
+                    # reject; int subclass bhi yahan reject hoga
+                    # (JSON se kabhi nahi aata, sakhti badhi).
+                    return False
+        elif v is not None and type(v) is not str \
+                and not isinstance(v, str):
             return False
     return True
 
 def _validate_fp(fp):
-    if not isinstance(fp, dict):
+    if type(fp) is not dict and not isinstance(fp, dict):
         return False
     for k, v in fp.items():
-        if not isinstance(k, str):
+        if type(k) is not str and not isinstance(k, str):
             return False
         if k.endswith("_fingerprint"):
             if not _validate_fp_value(v):
@@ -283,9 +306,7 @@ def _validate_fp(fp):
             # canon in ledger is not trusted; ignore
             continue
         elif k == "shingle_hashes":
-            if not isinstance(v, list) or len(v) > 256:
-                return False
-            if not all(isinstance(x, str) and bool(_SINGLE8_HEX_RE.match(x)) for x in v):
+            if not _valid_shingle_hashes(v):
                 return False
         # other keys allowed but must not be _sig
         elif k.endswith("_sig"):
@@ -296,14 +317,16 @@ def _ledger_entry_error(e):
     """Ek entry ki kharabi ki wajah, ya None agar entry sahi hai.
     Har present *_sig 16-hex lazmi — sirf jaane-pehchane field
     nahi; khaali/garbage sig wali entry corrupt hai."""
-    if not isinstance(e, dict):
+    if type(e) is not dict and not isinstance(e, dict):
         return "ledger entry not dict"
     ch = e.get("channel")
-    if not isinstance(ch, str) or ch not in CHANNELS:
+    if (type(ch) is not str and not isinstance(ch, str)) \
+            or ch not in CHANNELS:
         return "ledger channel invalid"
     has_sig = False
     for key in e:
-        if isinstance(key, str) and key.endswith("_sig"):
+        if (type(key) is str or isinstance(key, str)) \
+                and key.endswith("_sig"):
             has_sig = True
             if not _validate_sig16(e[key]):
                 return f"{key} invalid"
@@ -312,7 +335,9 @@ def _ledger_entry_error(e):
             return "_fp invalid"
     if "seq" in e:
         seq = e["seq"]
-        if isinstance(seq, bool) or not isinstance(seq, int) or seq < 0:
+        if type(seq) is not int or seq < 0:
+            # bool bhi reject (type is int nahi); int subclass
+            # JSON se nahi aata — sakhti barkarar/badhhi.
             return "seq invalid"
     if not has_sig and "_fp" not in e:
         return "no sig/fp"
@@ -349,14 +374,24 @@ def quarantine_corrupt_ledger(state, own_job_id="", channel=""):
     kar dega. Candidate ki APNI corrupt entry kabhi move
     nahi hogi. Quarantine list kharab/bhari ho toh kuch move
     nahi hoga (fail-closed). Return: quarantine ginti."""
+    return _quarantine_and_validate(state, own_job_id, channel)[0]
+
+
+def _quarantine_and_validate(state, own_job_id="", channel=""):
+    """Quarantine + ledger validate EK pass mein (24 Dec jad:
+    gate/record har baar poora ledger 4 baar parkhta tha —
+    quarantine, validate, phir gate ke andar wahi dohra —
+    2100-record cap test 280s paar kar gaya. Sakhti wahi:
+    har entry wahi kasauti se parkhi jati hai, sirf dohra
+    kaam hata hai.) Return: (moved, ok, err)."""
     if not isinstance(state, dict) \
             or not isinstance(state.get("noveltyLedger"), list):
-        return 0
+        return 0, False, "novelty ledger nahi mila / padha nahi gaya"
     led = state["noveltyLedger"]
     bad = [(e, _ledger_entry_error(e)) for e in led]
     bad = [(e, err) for e, err in bad if err]
     if not bad:
-        return 0
+        return 0, True, ""
     own = str(own_job_id or "")
     movable = [(e, err) for e, err in bad
                if not (own and isinstance(e, dict)
@@ -366,7 +401,7 @@ def quarantine_corrupt_ledger(state, own_job_id="", channel=""):
                         and e.get("channel") in CHANNELS
                         and e.get("channel") != channel))]
     if not movable:
-        return 0
+        return 0, False, bad[0][1]
     quar = state.get("noveltyQuarantine")
     if quar is None:
         quar = []
@@ -377,13 +412,16 @@ def quarantine_corrupt_ledger(state, own_job_id="", channel=""):
         state["noveltyQuarantineFullWajah"] = (
             f"quarantine bhara hai ({len(quar) if isinstance(quar, list) else 'kharab'}"
             f"/{_QUARANTINE_CAP}) — owner_clear_quarantine(confirm=True) chalao")
-        return 0
+        return 0, False, bad[0][1]
     movable_ids = {id(e) for e, _err in movable}
     state["noveltyLedger"] = [e for e in led
                               if id(e) not in movable_ids]
     quar.extend({"entry": e, "wajah": err} for e, err in movable)
     state["noveltyQuarantine"] = quar
-    return len(movable)
+    remaining = [err for e, err in bad if id(e) not in movable_ids]
+    if remaining:
+        return len(movable), False, remaining[0]
+    return len(movable), True, ""
 
 def _last60(state, channel):
     """Return last COOLDOWN entries for channel with chronological order.
@@ -1527,7 +1565,8 @@ def _old_week_skip_diag(state, entry, self_job_id):
 
 def gate(state, channel, script="", visual="", audio="", hook="", topic="",
          structure=None, title="", caption="", cta="", kind="",
-         master_id="", derivative_of="", self_job_id="", self_post_id=""):
+         master_id="", derivative_of="", self_job_id="", self_post_id="",
+         _ledger_prevalidated=False):
     """Gate: old ok/status/wajah/sig + explainable verdict keys.
 
     Extra args:
@@ -1560,10 +1599,12 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
                 "policy_version": POLICY_VERSION,
                 "fingerprint_version": FP_SCHEMA_VERSION}
 
-    # validate state shapes first (fail closed)
-    ok, err = _validate_state_shapes(state)
-    if not ok:
-        return _bad_ledger()
+    # validate state shapes first (fail closed); record() se
+    # aaya ho toh wahi jaanch abhi ho chuki hai, state badla nahi.
+    if not _ledger_prevalidated:
+        ok, err = _validate_state_shapes(state)
+        if not ok:
+            return _bad_ledger()
 
     # check primary requirement for channel (fail closed)
     primary_missing = _channel_primary_missing(filled, channel)
@@ -1585,11 +1626,16 @@ def gate(state, channel, script="", visual="", audio="", hook="", topic="",
 
     # Corrupt entry quarantine mein alag — ek poison entry sab
     # band na kare; apni corrupt entry fail-closed rahegi.
-    _quarantined = quarantine_corrupt_ledger(
-        state, own_job_id=self_job_id, channel=channel)
-    ok, err = _validate_ledger(state)
-    if not ok:
-        return _bad_ledger()
+    # _ledger_prevalidated sirf record() deta hai, jisne wahi
+    # own/channel se abhi quarantine+validate kiya hai aur beech
+    # mein ledger badla nahi — dohra pass hatana hai, kasauti nahi.
+    if _ledger_prevalidated:
+        _quarantined = 0
+    else:
+        _quarantined, ok, err = _quarantine_and_validate(
+            state, own_job_id=self_job_id, channel=channel)
+        if not ok:
+            return _bad_ledger()
 
     best = None
     _stale_cache = {}
@@ -1778,11 +1824,10 @@ def record(state, channel, job_id="", master_id="", derivative_of="", candidate_
     if not ok:
         return _bad_ledger()
 
-    # Corrupt entry quarantine (apni entry fail-closed), phir
-    # validate ledger shape before duplicate check
-    quarantine_corrupt_ledger(state, own_job_id=job_id,
-                              channel=channel)
-    ok, err = _validate_ledger(state)
+    # Corrupt entry quarantine (apni entry fail-closed) +
+    # validate ledger ek pass mein, duplicate check se pehle
+    _moved, ok, err = _quarantine_and_validate(
+        state, own_job_id=job_id, channel=channel)
     if not ok:
         return _bad_ledger()
 
@@ -1866,7 +1911,8 @@ def record(state, channel, job_id="", master_id="", derivative_of="", candidate_
              "fingerprint_version": FP_SCHEMA_VERSION}
     else:
         r = gate(state, channel, master_id=master_id,
-                 self_job_id=job_id, self_post_id=str(post_id or ""), **kw)
+                 self_job_id=job_id, self_post_id=str(post_id or ""),
+                 _ledger_prevalidated=True, **kw)
         if not r["ok"] and not (master_id and r.get("allowed_as_derivative")):
             return r
         if master_id and r.get("allowed_as_derivative"):

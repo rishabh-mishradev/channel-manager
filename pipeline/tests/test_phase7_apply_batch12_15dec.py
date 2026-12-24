@@ -43,11 +43,20 @@ p2 = dict(p, status="READY")
 check("status se fingerprint nahi badalta",
       ac.approval_fingerprint(p2) == ac.approval_fingerprint(p))
 
-# 2 sab taale khule + per-destination haan = allowed, dry_run True
+# 2 sab taale khule + per-destination haan = allowed.
+# 24 Dec C36 sach: dry_run tabhi False jab sab gate asal khule
+# hon (allowed); band haal mein dry_run True rehta hai — purana
+# test all-ok par bhi dry_run True maangta tha, woh jhooth tha.
 st = {"posts": [p], "postingFinalOk": True, "postingLedger": []}
 d = ac.publish_decision(p, {"channel": "snap", "platform": "youtube"},
                         st, ENV, now=NOW)
-check("all-ok allowed dry_run True", d["allowed"] and d["dry_run"] is True)
+check("all-ok allowed dry_run False", d["allowed"] and d["dry_run"] is False)
+d_band = ac.publish_decision(
+    p, {"channel": "snap", "platform": "youtube"},
+    {"posts": [p], "postingFinalOk": False, "postingLedger": []},
+    ENV, now=NOW)
+check("taala band dry_run True + allowed False",
+      not d_band["allowed"] and d_band["dry_run"] is True)
 
 # 3 dusre destination ki haan nahi chalti
 p3 = mkpost(); del p3["approval_records"]["snap:instagram"]

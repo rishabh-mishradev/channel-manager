@@ -271,11 +271,14 @@ def main():
     # ho (approval_pending) tabhi pass — done par Approval/
     # preview dono khaali = jhootha green, gate fail. Isliye
     # fixture photo done ke saath approval_pending deta hai.
+    # 24 Dec A11: approval_ready ke liye https media_url bhi
+    # lazmi hai (bina media READY ginati jhoothi thi).
     g = nightly_run.gate_verdict({"generation_jobs": [
         {"generation_status": "WAITING_FOR_LYRIC_ALIGNMENT",
          "kind": "song", "song_wait_status": "WAITING_FOR_LYRIC_ALIGNMENT"},
         {"generation_status": "done", "artifact": "photo.jpg",
-         "approval_pending": True}]})
+         "approval_pending": True,
+         "media_url": "https://cdn.example/photo.jpg"}]})
     assert g["exit_code"] == 0 and g["mp4_required"] is False, g
     g = nightly_run.gate_verdict({"generation_jobs": [
         {"generation_status": "waiting", "kind": "song"}]},

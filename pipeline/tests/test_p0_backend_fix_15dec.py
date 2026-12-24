@@ -318,12 +318,17 @@ class TestThumbnail(EnvCase):
                 return 200, {"location": "https://upload.example/s"}, b""
             return 200, {}, json.dumps({"id": "vid123"}).encode()
 
+        # 24 Dec C31 sakhti: gate khula ho toh per-post approval
+        # saboot (item APPROVED) bina asal upload band hai;
+        # fixture asal approved item deta hai.
         r = posting.yt_upload(
             "snap", "Title", "desc", ["shayari"], privacy="public",
             video_path=self.video, thumbnail_path=self.thumb,
             opener=opener, transport=transport,
             today=datetime.date(2026, 12, 17),
-            state={"postingFinalOk": True})
+            state={"postingFinalOk": True},
+            item={"id": "p0-1", "channel": "snap",
+                  "status": "APPROVED"})
         self.assertEqual(r["video_id"], "vid123")
         self.assertEqual(r["privacy"], "public")
         self.assertEqual(r["thumbnail"]["status"], "ok")
@@ -353,7 +358,9 @@ class TestThumbnail(EnvCase):
             "snap", "Title", "desc", [], video_path=self.video,
             thumbnail_path=self.thumb, opener=opener,
             transport=transport, today=datetime.date(2026, 12, 17),
-            state={"postingFinalOk": True})
+            state={"postingFinalOk": True},
+            item={"id": "p0-2", "channel": "snap",
+                  "status": "APPROVED"})
         self.assertEqual(r["video_id"], "vid123")
         self.assertNotIn("error", r)
         self.assertEqual(r["thumbnail"]["status"], "error")

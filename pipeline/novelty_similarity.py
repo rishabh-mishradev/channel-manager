@@ -64,9 +64,18 @@ def _dim_available(fp):
         return False
     return True
 
+import re as _re
+
+_SHA256_HEX_RE = _re.compile(r"[0-9a-fA-F]{64}\Z")
+
+
 def _is_sha256_hex(s):
     """True if s is a 64‑character hex string (SHA‑256)."""
-    return len(s) == 64 and all(c in "0123456789abcdefABCDEF" for c in s)
+    # 24 Dec: wahi kasauti, par har akshar Python loop ki jagah
+    # C regex — last-60 verdict har record par ye baar-baar
+    # chalata tha. Non-str ab crash ki jagah False (fail-closed:
+    # barabar kabhi nahi mana jayega).
+    return isinstance(s, str) and bool(_SHA256_HEX_RE.match(s))
 
 def _values_equal(a, b):
     a = _strip_value(a)

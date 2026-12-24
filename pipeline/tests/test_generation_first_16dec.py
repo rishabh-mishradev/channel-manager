@@ -124,8 +124,13 @@ class TestReelRenderRetry(unittest.TestCase):
             def fake_render(job, lines, out_dir, audio_path=None):
                 calls.append(1)
                 if len(calls) == 1:
+                    # 24 Dec B25: regen sirf visual/photo fail par
+                    # hota hai (ghair-visual fail par photo dobara
+                    # jalana band); fixture asal visual fail deta hai.
                     return {"status": "preview-blocked-quality",
-                            "quality": {"reasons": ["transient gate issue"]}}
+                            "quality": {"reasons": [
+                                "visual review: photo photorealistic "
+                                "nahi, face detail fail"]}}
                 return {"status": "preview-ready", "file": mp4,
                         "quality": {"reasons": []}}
 
@@ -151,8 +156,11 @@ class TestReelRenderRetry(unittest.TestCase):
             calls.append(1)
             if len(calls) == 1:
                 raise RuntimeError("ffmpeg temporary failure")
+            # B25 ke baad regen visual fail par hi hota hai;
+            # font/caption jaisi ghair-visual wajah par band hai.
             return {"status": "preview-blocked-quality",
-                    "quality": {"reasons": ["font validation failed"]}}
+                    "quality": {"reasons": [
+                        "visual review: photo subject_match fail"]}}
 
         with tempfile.TemporaryDirectory() as td:
             with patch("reel_factory.script_lines",
@@ -169,7 +177,7 @@ class TestReelRenderRetry(unittest.TestCase):
         self.assertEqual(out["generation_status"], "blocked")
         self.assertIn("ffmpeg temporary failure",
                       out["generation_error"])
-        self.assertIn("font validation failed", out["generation_error"])
+        self.assertIn("subject_match fail", out["generation_error"])
         self.assertIn("after 3 attempts", out["generation_error"])
 
 
