@@ -762,7 +762,15 @@ def _llm(prompt):
         errors.append("groq: prompt lamba hai, tukde-jod band — "
                       "agla route")
         groq_key = None
-    if groq_key and _groq_allow():
+    _groq_shared_ok = True
+    if groq_key:
+        try:
+            import provider_quota as _pq16a
+            _groq_shared_ok = _pq16a.shared_call_allow(
+                "groq", GROQ_DAY_CAP)
+        except Exception:
+            _groq_shared_ok = True
+    if groq_key and _groq_allow() and _groq_shared_ok:
         try:
             model = _resolve_model("GROQ_MODEL", "openai/gpt-oss-120b",
                                    _OPENAI_LIKE_MODEL_RE, "GROQ_MODEL")
@@ -778,7 +786,8 @@ def _llm(prompt):
         except Exception as e:
             errors.append("groq: " + _scrub_secrets(str(e)))
     elif groq_key:
-        errors.append("groq: hadd khatm (10/min ya 100/day)")
+        errors.append("groq: hadd khatm (10/min, 100/day ya "
+                      "text+whisper kul cap)")
 
     nv_key = _env_value("NVIDIA_API_KEY")
     if nv_key:

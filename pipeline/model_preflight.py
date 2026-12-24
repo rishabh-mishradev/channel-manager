@@ -115,16 +115,22 @@ def _get_json(url, headers):
 
 
 def _check(provider, wanted, url, headers):
+    # B17: models-list EK HTTP call hai chahe wanted kitne hon —
+    # ginati pehle row par 1, baaki 0 (ledger asal call barabar).
     try:
         payload = _get_json(url, headers)
     except Exception as exc:  # noqa: BLE001 - preflight kabhi na roke
         code = getattr(exc, "code", None)
         wajah = f"HTTP {code}" if code else type(exc).__name__
         return [{"provider": provider, "model": w,
-                 "status": "unverified", "wajah": wajah}
-                for w in wanted]
-    return check_names(provider, wanted,
+                 "status": "unverified", "wajah": wajah,
+                 "http_calls": 1 if i == 0 else 0}
+                for i, w in enumerate(wanted)]
+    rows = check_names(provider, wanted,
                        extract_names(provider, payload))
+    for i, r in enumerate(rows):
+        r["http_calls"] = 1 if i == 0 else 0
+    return rows
 
 
 PROBE_PHOTO_MIME = "image/png"
@@ -774,6 +780,7 @@ def run(env=None):
             "provider": provider, "model": model,
             "status": row.get("live"),
             "http": row.get("http"),
+            "http_calls": 1 if row.get("http") is not None else 0,
             "verified": row.get("live") == "alive",
             "wajah": row.get("wajah") or ""})
     if _past_deadline(deadline):
@@ -786,6 +793,8 @@ def run(env=None):
     results.append({"provider": "groq", "model": _groq["model"],
                     "status": _groq.get("live"),
                     "http": _groq.get("http"),
+                    "http_calls": 1 if _groq.get("http") is not None
+                    else 0,
                     "wajah": _groq.get("wajah") or ""})
     return results
 
@@ -793,14 +802,17 @@ def run(env=None):
 
 def preflight_call_count(results):
     """B17: preflight asal HTTP call ginati — kharch chhupa nahi.
-    http/status wala har row ek call; key-nahi unverified 0."""
+    http_calls field asal hai; purane row par http hona = 1 call,
+    key-nahi/unverified = 0, models-list ke baaki row = 0."""
     n = 0
     for r in results or []:
         if not isinstance(r, dict):
             continue
-        if r.get("http") is not None or r.get("status") in (
-                "alive", "dead", "ok", "missing"):
-            n += 1
+        hc = r.get("http_calls")
+        if isinstance(hc, int) and not isinstance(hc, bool):
+            n += max(0, hc)
+        elif r.get("http") is not None or r.get("status") == "alive":
+            n += 1  # alive = asal live call hui thi
     return n
 
 

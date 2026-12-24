@@ -166,7 +166,14 @@ def _run_final_render_ffmpeg(final_cmd, n_segments, timeout):
                 + _tail(exc2.stderr)[:350])
 
 
-def _intra_reel_photo_dup_lines(paths, max_dist=10):
+def _intra_reel_photo_dup_lines(paths, max_dist=None):
+    # B21: wahi ek threshold media_novelty se.
+    if max_dist is None:
+        try:
+            import media_novelty as _mn21
+            max_dist = _mn21.IMAGE_DUP_DIST
+        except Exception:
+            max_dist = 10
     """Ek reel ke andar kaunsi line ki photo pehle ki line se match
     karti hai (perceptual dhash). Returns set of 0-based line indices
     that are too similar to an earlier line. Solid blank images are
@@ -3277,6 +3284,18 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
     label = str(job.get("format_label") or fmt)
     imgs = [_framewala_template(before, after, fmt, idx, n_lines, label)
             for idx in range(n_lines)]
+    # B13: ek photo har line ka proof nahi — har line ke asal
+    # template frame ka alag sha saboot mein.
+    try:
+        import io as _io13
+        for _i13, _im13 in enumerate(imgs):
+            _b13 = _io13.BytesIO()
+            _im13.convert("RGB").save(_b13, "PNG")
+            if _i13 < len(job.get("editing_photo_proof") or []):
+                job["editing_photo_proof"][_i13]["frame_sha256"] = \
+                    hashlib.sha256(_b13.getvalue()).hexdigest()
+    except Exception:
+        pass
     source = (f"AI photo via {route} + asal edit filter "
               f"({fmt}/{FRAMEWALA_TEMPLATES.get(fmt, 'split_wipe')})")
     if rendered_effect is not None:
@@ -3287,6 +3306,9 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
 # WP2d/WP2e: snap per-line asal photo lazmi — hero/borrowed/drawn
 # fallback band, missing photo = SnapPhotoUnavailable (WAIT).
 SNAP_KINDS = ("song", "shayari", "bakchodi", "snap")
+# B7: ek canonical kind soochi — baaki sab yahi se.
+CANONICAL_KINDS = ("song", "shayari", "bakchodi", "editing",
+                   "ramtech", "snap")
 _PHOTO_SIDECAR_MAX_BYTES = 128 * 1024
 _MAX_IMAGE_PIXELS_SNAP = 90_000_000
 
@@ -3301,14 +3323,26 @@ class SnapPhotoUnavailable(Exception):
             f"SnapPhotoUnavailable(kind={kind!r}, missing={self.missing})")
 
 
-def _looks_like_quota(text):
+def _looks_like_quota(text, http_code=None, exc=None):
+    # B35: structured pehchan pehle — HTTP code / exception class;
+    # text mein sirf pakke sanket, "busy/capacity" kabhi nahi.
+    code = http_code if isinstance(http_code, int) else getattr(
+        exc, "code", None)
+    if isinstance(code, int) and not isinstance(code, bool):
+        return code in (402, 429)
+    if exc is not None and type(exc).__name__ in (
+            "QuotaExceeded", "RateLimitError", "ResourceExhausted"):
+        return True
     low = str(text).lower()
-    # B35: "busy/capacity" aam shabd config error ko bhi quota
-    # bana dete the. Sirf pakke quota sanket.
+    if any(m in low for m in ("config error", "invalid config",
+                              "busy config")):
+        return False
     return any(t in low for t in (
-        "429", "quota", "rate limit", "too many requests",
-        "waits_for_free_quota", "waiting_for_free_quota",
-        "neuron"))
+        "http 429", "error 429", "status 429", "429 too many",
+        "quota khatm", "quota exceeded", "quota exhausted",
+        "rate limit", "too many requests",
+        "waiting_for_free_quota", "neurons khatm",
+        "neuron quota"))
 
 
 def _read_provenance_sidecar(sidecar_path):
@@ -3539,7 +3573,22 @@ def backgrounds(job, n_lines, out_dir, lines=None):
         line_path = os.path.join(
             assets, f"{safe_job_id}-photo-line{i + 1}.jpg")
         line_text = lines[i] if isinstance(lines, list) and i < len(lines) else None
-        prompt = line_prompt(kind, i, line_text, diversity=job.get("scene_diversity")) if kind in LINE_SCENES else None
+        try:
+            prompt = line_prompt(kind, i, line_text, diversity=job.get("scene_diversity")) if kind in LINE_SCENES else None
+        except Exception as _lp_e:
+            # B7: line_prompt fail traceback nahi, saaf wajah missing.
+            prompt = None
+            missing_lines.append(i + 1)
+            missing_reasons.append(
+                f"line{i + 1}: line_prompt fail: {_lp_e}")
+            if snap_mode:
+                photo_manifest.append({
+                    "line_id": i, "path": line_path, "route": None,
+                    "status": "missing", "provider": None,
+                    "model": None, "sha256": None,
+                    "prompt_sha256": None, "prompt": None,
+                    "cache_hit": False, "line": line_text or ""})
+            continue
         _line_force = force or (
             job.get("_force_regen_photo") is True
             and _regen_set is not None and i in _regen_set)
@@ -4437,9 +4486,13 @@ def synth_voice(lines, kind, assets_dir):
                 try:
                     _kokoro_voice_fallback(spoken, prof["voice"], mp3)
                 except Exception as _ke:
+                    # B30: ek hi wajah — Edge fail + halka backup
+                    # uplabdh nahi (Kokoro bhaari torch, package
+                    # mein nahi; daava nahi, saaf blocked).
                     raise RuntimeError(
-                        f"TTS fail ({spoken!r}): {last}; "
-                        f"Kokoro fallback bhi fail: {_ke}")
+                        "awaaz blocked: Edge TTS fail aur offline "
+                        "backup uplabdh nahi (Kokoro package nahi "
+                        f"hai) — {last}")
         else:
             # Make sure mp3 is not a symlink and regenerate if it is
             if os.path.islink(mp3):
@@ -4654,6 +4707,13 @@ def _visual_review_gate(bg_images, lines, kind, visual_reviews):
 # (quota guard); jo route ek baar HTTP/auth/quota par mare, baaki
 # lineon par woh route dobara nahi jalaya jata.
 _VISUAL_REVIEW_KINDS = ("song", "shayari", "bakchodi", "editing", "snap")
+# B19 pakka niyam: pehli raay negative ho toh dusre PROVIDER se
+# ek dusri raay (negative cap); koi provider poora pass bole toh
+# pass, warna pehli negative. Saari raay vision_opinions mein
+# record — pass-shopping chhupa nahi, hadd bandhi hai.
+VISION_SECOND_OPINION_RULE = (
+    "negative par dusre provider se ek dusri raay; poora pass "
+    "bole toh pass warna pehli negative; saari raay record")
 # Producer wajah ka ek hi cap. 17 Dec precise lane mein 2000 tha,
 # par Copilot audit ne pakda: 24 line x 5 route ki wajah 2000 mein
 # kat sakti hai — wajah poori dikhni chahiye, cap sirf state
@@ -4693,7 +4753,13 @@ import threading as _threading
 _VISUAL_REVIEW_LOCK = _threading.Lock()
 
 
-def _vision_prompt(line, kind):
+# B18: vision kasauti scene-prompt se bandhi — line bhaav ke liye,
+# scene asal subject ke liye. ensure_visual_reviews manifest se
+# line->scene bhar deta hai; prompt mein dono dikhenge.
+_VISION_SCENE_BY_LINE = {}
+
+
+def _vision_prompt(line, kind, scene=None):
     # Run #58 jad (FrameWala editing, 3 attempt fail): frame
     # _framewala_template ka composited frame hai — asal photo par
     # code se bane editor overlay (BEFORE/AFTER/label pill, slider
@@ -4782,12 +4848,25 @@ def _vision_prompt(line, kind):
             "When unsure about the underlying photograph, answer "
             "false / uncertain; the mere presence of the known "
             "editor overlays is never a reason to answer false.")
+    _scene = scene or _VISION_SCENE_BY_LINE.get(str(line or ""))
+    _scene_txt = ""
+    if isinstance(_scene, str) and _scene.strip():
+        _scene_txt = (
+            " The photo was generated from this scene prompt, which "
+            "is the authority for subject/place/clothing: "
+            + json.dumps(_scrub_secrets(
+                sanitize_banned_style(_scene))[:700])
+            + ". Judge subject_match against that scene first and "
+            "the line mood second; a faithful visual metaphor of "
+            "the line (empty chair/road/steps for loss or waiting) "
+            "is a match, an unrelated subject is not.")
     return (
         "You are a strict visual reviewer for a short-video background "
         "photo. The intended subject line is: "
         + json.dumps(_scrub_secrets(
             sanitize_banned_style(str(line or "")))[:500])
-        + " (kind: " + kind + "). Look at the image and answer ONLY "
+        + " (kind: " + kind + ")." + _scene_txt
+        + " Look at the image and answer ONLY "
         "with a JSON object, no other text, with exactly these keys: "
         '"subject_match" (true if the image clearly shows the '
         'intended subject/scene OR a faithful visual metaphor of '
@@ -5074,7 +5153,13 @@ def _parse_fail_wajah(route, content):
             + _scrub_secrets(content)[:200])
 
 
+_VISION_HTTP_CALLS = [0]
+
+
 def _vision_call(req, opener, timeout=60):
+    # B20: route ke andar retry bhi asal HTTP call hai — ginati
+    # yahi badhegi, ledger/review http_calls asal barabar hoga.
+    _VISION_HTTP_CALLS[0] += 1
     if opener is not None:
         raw = opener(req, timeout)
     else:
@@ -5676,20 +5761,23 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
                 + ", ".join(_baaki))
             break
         _calls += 1
+        _http0 = _VISION_HTTP_CALLS[0]
         if route == "cloudflare-vision":
             _cf_count = increment_cloudflare_vision_count(env=env)
         _t0 = time.monotonic()
         verdict, wajah = fn(img_b64, line, kind, env, opener,
                             model=_model)
         _elapsed = time.monotonic() - _t0
+        _http_n = _VISION_HTTP_CALLS[0] - _http0
         if verdict is not None:
             review = {"image_sha256": review_key, "route": route,
-                      **verdict}
+                      "http_calls": _http_n, **verdict}
             # Chain audit 17 Dec: ek model ka false-negative poori
             # reel blocked kar deta tha. Negative par baaki route
             # se dusri raay; koi pass bole toh wahi review, sab
             # negative toh pehla negative (gate wajah bolega).
-            _opinions.append({"route": route, "pass": bool(
+            _opinions.append({"route": route, "http_calls": _http_n,
+                              "pass": bool(
                 verdict.get("subject_match") is True
                 and verdict.get("photorealistic") is True
                 and verdict.get("detail_ok") is True),
@@ -5918,6 +6006,17 @@ def ensure_visual_reviews(job, bg_images, lines, env=None, opener=None):
                 kept[lid] = {**review, "line": lines[lid]}
     wajahs = []
     dead_routes = set()
+    # B18: photo_manifest ka asal scene prompt vision tak.
+    _VISION_SCENE_BY_LINE.clear()
+    _man18 = job.get("photo_manifest") or job.get(
+        "editing_photo_proof") or []
+    if isinstance(_man18, list):
+        for _e18 in _man18:
+            if isinstance(_e18, dict) and _e18.get("prompt"):
+                _lid18 = _e18.get("line_id")
+                if isinstance(_lid18, int) and 0 <= _lid18 < len(lines):
+                    _VISION_SCENE_BY_LINE[str(lines[_lid18])] = str(
+                        _e18["prompt"])
     # Run #60: hard-dead route attempton mein yaad — regen par
     # wahi mare route (auth/quota/khaali) phir nahi jalenge,
     # transient 5xx ismein aata hi nahi isliye use phir mauka.
@@ -6032,7 +6131,7 @@ def quality_gate(bg_images, lines, kind, audio_meta=None,
         reasons.append("empty bg_images or lines")
 
     # Validate kind
-    if kind not in ("song", "shayari", "bakchodi", "editing", "ramtech", "snap"):
+    if kind not in CANONICAL_KINDS:
         reasons.append(f"invalid kind: {kind!r}")
 
     # bg_source handling: strict fail-closed ----------------------------
@@ -7524,7 +7623,7 @@ def _strict_nonempty_str(value, name, max_len=None):
     return value
 
 
-KNOWN_KINDS = {"song", "shayari", "bakchodi", "editing", "ramtech", "snap"}
+KNOWN_KINDS = set(CANONICAL_KINDS)  # B7 ek soochi
 
 
 

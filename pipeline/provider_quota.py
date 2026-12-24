@@ -28,7 +28,7 @@ from typing import Any, Dict, List, Optional
 _CANONICAL_ROUTES_BY_KIND: Dict[str, tuple] = {
     "song": ("kaggle", "hf_zerogpu"),
     "image": ("cloudflare_flux", "agnes"),
-    "script": ("groq", "gemini", "nvidia", "local"),
+    "script": ("gemini", "groq", "nvidia", "local"),  # B27 TEXT_CHAIN kram
     "voice": ("edge_tts",),
     "agnes_video": ("agnes",),
 }
@@ -490,7 +490,8 @@ def quota_gate(kind: Any, env: Any) -> Dict[str, Any]:
 # cap hai (env QUOTA_CAP_<ROUTE> se badle). CF asal pool 10,000
 # neurons/UTC-din; flux cap 25 photo usi ke andar ka hisaab hai.
 CF_NEURONS_PER_DAY = 10000
-CF_NEURON_RUN_BUDGET_TOTAL = 2400  # A42: main 1200 + ACE 1200 kul
+CF_NEURON_RUN_BUDGET_TOTAL = 6900  # B15/A42: main 4500 + ACE 1200x2 kul, 10000 pool ke andar
+CF_NEURON_PER_PROCESS_BUDGET = 4500  # B15 ek sach: main process; ACE step env se 1200
 CAP_SOURCE = "self-imposed free-budget cap (env QUOTA_CAP_<ROUTE>)"
 DAILY_CAPS: Dict[str, int] = {
     "kaggle": 4, "hf_zerogpu": 4,
@@ -508,7 +509,7 @@ KIND_LEDGER_ROUTES: Dict[str, tuple] = {
     "image": ("cloudflare_flux", "agnes"),
     "thumbnail": ("cloudflare_flux", "agnes", "local"),
     "photo_post": ("cloudflare_flux", "agnes"),
-    "script": ("gemini", "groq", "nvidia"),
+    "script": ("gemini", "groq", "nvidia"),  # B27: gemini-hard wahi gemini pool, local script ledger nahi
     "reel": ("local",),
     "template": ("local",),
     "voice": ("edge_tts",),

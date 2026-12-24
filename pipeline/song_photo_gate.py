@@ -21,7 +21,12 @@ MAX_PIXELS = 40_000_000
 MAX_DIMENSION = 20_000
 # B21: ek dup kasauti — media_novelty IMAGE_DUP_DIST=10 ke
 # barabar (avg-hash par bhi wahi seema, sakhti kam nahi).
-NEAR_DUPLICATE_HAMMING_THRESHOLD = 10
+try:
+    from media_novelty import IMAGE_DUP_DIST as \
+        NEAR_DUPLICATE_HAMMING_THRESHOLD  # B21 ek kasauti
+except Exception:  # package import
+    from pipeline.media_novelty import IMAGE_DUP_DIST as \
+        NEAR_DUPLICATE_HAMMING_THRESHOLD
 ALLOWED_IMAGE_FORMATS = {"JPEG", "PNG", "WEBP"}
 OK_STATUSES = {"ready", "ok", "done"}
 

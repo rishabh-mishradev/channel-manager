@@ -3160,16 +3160,16 @@ def _run_reel(item, out_dir, env):
                         "(awaaz/caption wajah sudharo, photo wahi)")
                     break
                 _n_lines = len(lines)
-                if (0 < len(_fail_ids) < _n_lines
+                if (0 < len(_fail_ids) <= _n_lines
                         and job.get("kind") not in
                         ("editing", "ramtech")):
+                    # B25: saari line fail par bhi per-line regen,
+                    # review saaf NAHI — nayi photo par purana
+                    # review sha-mel na khaakar khud stale hoga,
+                    # oscillation (pass review udna) band.
                     job["_regen_line_ids"] = sorted(_fail_ids)
-                    # Pass review rakho; fail line ki nayi photo
-                    # par purana review sha-mel na khaakar khud
-                    # stale ho jayega aur dobara review hoga.
                 else:
                     job.pop("_regen_line_ids", None)
-                    job["visual_reviews"] = []
                     job.pop("editing_photo_proof", None)
                 job["visual_review_error"] = ""
                 job.pop("photo_manifest", None)
@@ -4464,6 +4464,27 @@ def _nov_candidate_for(item, kind, ch):
     }
 
 
+def _commit_diversity_if_ran(state, run_item, result):
+    """B1: diversity combination tabhi ledger mein jab asal
+    generation photo/render tak gaya (manifest/review/file/done).
+    Skip/block/quota-wait/script-fail par entry 0."""
+    try:
+        if not isinstance(result, dict):
+            return False
+        _ran = bool(
+            result.get("photo_manifest") or result.get("visual_reviews")
+            or result.get("file") or result.get("media_url")
+            or str(result.get("generation_status") or "").lower()
+            in ("done", "rendered"))
+        if not _ran:
+            return False
+        import scene_diversity as _sd
+        return _sd.commit_scene_diversity(
+            state, (run_item or {}).get("scene_diversity"))
+    except Exception:
+        return False
+
+
 def _prepare_run_item(item, state, kind, cid, prompt_history, hook_history):
     """Build the runner copy from item + live state histories."""
     run_item = dict(item)
@@ -4496,12 +4517,14 @@ def _prepare_run_item(item, state, kind, cid, prompt_history, hook_history):
     # pehla ledger mein reserve ho chuka hai.
     try:
         import scene_diversity as _sd
+        # B1: prepare par reserve NAHI — skip/block/quota-wait job
+        # ka combination nahi jalega. Asal run ke baad commit hoga.
         _div = _sd.pick_scene_diversity(
             state, item.get("channel"), kind, cid,
             topic=str(item.get("topic") or ""),
             attempt=int(item.get("novelty_variation") or 0)
             if isinstance(item.get("novelty_variation"), int)
-            else 0)
+            else 0, reserve=False)
         run_item["scene_diversity"] = _div
         run_item["scene_signature"] = _div["signature"]
         _salt = str(run_item.get("_photo_seed_salt") or "")
@@ -5292,6 +5315,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 result["generation_error"] = f"ajnabee generation_status '{st}' blocked"
                 st = "blocked"
             result["generation_status"] = st
+            _commit_diversity_if_ran(state, run_item, result)
 
             # Worker-lease fencing (batch16, sirf router ON par):
             # run ke beech lease kisi aur ne le liya ho (owner ya
@@ -5531,6 +5555,8 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                                 f"ajnabee generation_status '{st}' blocked")
                             st = "blocked"
                             result["generation_status"] = st
+                        _commit_diversity_if_ran(
+                            state, run_item, result)
                         if ch == "editing" and st == "done" \
                                 and result.get("rendered_effect") is not None:
                             try:

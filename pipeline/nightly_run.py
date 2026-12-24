@@ -1402,6 +1402,16 @@ def _provider_quota_gate(state, env):
                     _reserved.get(decision["route"], 0) + _amt)
                 entry["reserved_amount"] = _amt
                 item["quota_route"] = decision["route"]
+                # B14: reel ke andar vision (har line) + script
+                # kharch bhi reserve — dusra job cap paar na kare.
+                if kind == "reel":
+                    _ln2 = item.get("lines") or item.get("lyrics")
+                    _n2 = len(_ln2) if isinstance(
+                        _ln2, list) and _ln2 else 6
+                    _reserved["gemini"] = (
+                        _reserved.get("gemini", 0) + _n2 + 1)
+                    entry["reserved_vision_script"] = _n2 + 1
+                    item["quota_reserved_vision_script"] = _n2 + 1
     return decisions
 
 
@@ -1622,8 +1632,18 @@ def _actual_routes_for_job(job, _pq):
             if isinstance(review, dict):
                 route = _pq.canonical_actual_route(review.get("route"))
                 if route:
+                    # B20: retry samet asal HTTP ginati.
+                    _hc20 = review.get("http_calls")
+                    _n20 = (_hc20 if isinstance(_hc20, int)
+                            and not isinstance(_hc20, bool)
+                            and _hc20 > 0 else 1)
+                    _ops = review.get("vision_opinions")
+                    if isinstance(_ops, list) and _ops:
+                        _n20 = max(_n20, sum(
+                            int(o.get("http_calls") or 1)
+                            for o in _ops if isinstance(o, dict)))
                     review_counts[route] = \
-                        review_counts.get(route, 0) + 1
+                        review_counts.get(route, 0) + _n20
         for route, amount in review_counts.items():
             if has_attempts and route in counts:
                 continue  # attempts mein gin chuka
@@ -2015,6 +2035,39 @@ def _carry_forward_ready_items(jobs, state, now=None, report=None):
             existing_ids.add(str(found.get("id") or ""))
             have_ready.add(channel)
     return jobs
+
+
+def _queue_rows_or_blocked(value, pass_label, row_id="unknown"):
+    """run_queued_jobs ka return ek hi kasauti se, dono pass mein.
+
+    Jad (24 Dec fresh mock): pass-1 non-list par blocked row banta
+    tha par usmein error/generation_error khaali tha (gate kehta
+    tha 'wajah job error mein hai'), aur pass-2 non-list/non-dict
+    chup-chaap [] ho jata tha — jobs=0, gate 'khaali raat, fail
+    nahi' exit 0, asal nakami gayab. Ab dono pass: non-list ya
+    non-dict row = blocked row, type samet wajah error mein.
+    Asal run_queued_jobs hamesha list deta hai (summary=[]);
+    non-list sirf toota contract/mock hai, isliye fail-closed.
+    """
+    if not isinstance(value, list):
+        _wajah = (f"run_queued_jobs returned non-list "
+                  f"({pass_label}, type={type(value).__name__})")
+        return [{"generation_status": "blocked", "note": _wajah,
+                 "error": _wajah, "generation_error": _wajah,
+                 "reason_code": "QUEUE_NON_LIST", "id": row_id}]
+    rows = []
+    for _j in value:
+        if isinstance(_j, dict):
+            rows.append(_j)
+        else:
+            _wajah = (f"run_queued_jobs returned non-dict job "
+                      f"({pass_label}, type={type(_j).__name__})")
+            rows.append({"generation_status": "blocked",
+                         "note": _wajah, "error": _wajah,
+                         "generation_error": _wajah,
+                         "reason_code": "QUEUE_NON_DICT_JOB",
+                         "id": row_id})
+    return rows
 
 
 def _merge_pass2_rows(jobs, extra):
@@ -3055,20 +3108,12 @@ def run(env=None, pack=None, client=None, runners=None,
         jobs = generation_jobs.run_queued_jobs(
             state, out_dir, env=env, runners=runners, uploader=uploader,
             on_status=lambda st: _upsert_with_retry(client, st)[0])  # A24 retry
-        if not isinstance(jobs, list):
-            jobs = [{"generation_status": "blocked",
-                     "note": "run_queued_jobs returned non-list",
-                     "id": "unknown"}]
+        jobs = _queue_rows_or_blocked(jobs, "pass-1")
     except Exception as e:  # noqa: BLE001
         jobs = [{"generation_status": "blocked", "note": _err_wajah(e)["error"],
                  "error": f"{type(e).__name__}: {e}"[:500],
                  "generation_error": f"{type(e).__name__}: {e}"[:500],
                  "id": "unknown"}]
-    # sanitize jobs list
-    jobs = [j if isinstance(j, dict) else {"generation_status": "blocked",
-                                            "note": "non-dict job",
-                                            "id": "unknown"}
-            for j in jobs]
     # Quota-waiting job summary/gate mein saaf dikhe -- warna
     # gate wajah sirf 'not reviewable' bolta aur asal karan
     # (quota + reset) kahin nahi dikhta (run #51).
@@ -3160,15 +3205,14 @@ def run(env=None, pack=None, client=None, runners=None,
                 state, out_dir, env=env, runners=runners,
                 uploader=uploader, limit=_proof_limit,
                 on_status=lambda st: _upsert_with_retry(client, st)[0])  # A24 retry
-            if not isinstance(extra, list):
-                extra = []
+            extra = _queue_rows_or_blocked(
+                extra, "pass-2", row_id="test-reel-")
         except Exception as e:  # noqa: BLE001
             extra = [{"generation_status": "blocked",
                       "note": _err_wajah(e)["error"],
                       "error": f"{type(e).__name__}: {e}"[:500],
                       "generation_error": f"{type(e).__name__}: {e}"[:500],
                       "id": "test-reel-"}]
-        extra = [x for x in extra if isinstance(x, dict)]
         # Freebuff audit 20 Dec: pehle sirf test-reel- id wale
         # pass-2 job summary/gate mein aate the; manual/photo_post/
         # song job doosre pass mein chale toh summary aur gate se
@@ -3440,10 +3484,19 @@ def run(env=None, pack=None, client=None, runners=None,
         _pf_rows = _pf.get("results") if isinstance(_pf, dict) else []
         _pf_entries = []
         for _i, _row in enumerate(_pf_rows or []):
-            if isinstance(_row, dict) and _row.get("provider"):
-                _pf_entries.append((
-                    f"preflight:{_env_get(env, 'GITHUB_RUN_ID') or 'local'}:{_i}",
-                    str(_row["provider"]), 1))
+            if not (isinstance(_row, dict) and _row.get("provider")):
+                continue
+            # B17: bina-call row (key nahi/unverified) ledger mein
+            # nahi; models-list ek call ek hi baar ginegi.
+            _hc = _row.get("http_calls")
+            if not (isinstance(_hc, int)
+                    and not isinstance(_hc, bool)):
+                _hc = 1 if _row.get("http") is not None else 0
+            if _hc <= 0:
+                continue
+            _pf_entries.append((
+                f"preflight:{_env_get(env, 'GITHUB_RUN_ID') or 'local'}:{_i}",
+                str(_row["provider"]), _hc))
         if _pf_entries:
             summary["preflight_usage"] = _record_external_usage(
                 state, _pf_entries, env)

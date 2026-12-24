@@ -83,8 +83,11 @@ _gsrc = open(os.path.join(os.path.dirname(__file__), "..",
 chk("3b fail-line chunaav + whitelist",
     'job["_regen_line_ids"] = sorted(_fail_ids)' in _gsrc
     and '"_regen_line_ids",' in _gsrc)
-chk("3c khaali/saari fail par global barkarar",
-    "0 < len(_fail_ids) < _n_lines" in _gsrc)
+# B25 naya sach: saari line fail par bhi per-line regen, review
+# saaf nahi (oscillation band) — sakhti wahi, kharcha kam.
+chk("3c saari fail per-line, review saaf nahi",
+    "0 < len(_fail_ids) <= _n_lines" in _gsrc
+    and 'job["visual_reviews"] = []' not in _gsrc)
 
 print(f"\n{PASS} PASS, {len(FAIL)} FAIL")
 sys.exit(1 if FAIL else 0)

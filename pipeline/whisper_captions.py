@@ -323,17 +323,20 @@ def _groq_words(path, env, opener=None):
     if len(_day) >= WHISPER_DAY_CAP:
         return None, f"Whisper din cap {WHISPER_DAY_CAP} khatm — local fallback chalega"
     # B16: Groq key text+whisper ek ginati (provider_quota shared).
+    # Ginati asal call se pehle par key pakki hone ke BAAD —
+    # key-na-ho par kharch jhootha nahi ginega.
     try:
         import provider_quota as _pq16
         if not _pq16.shared_call_allow("groq", WHISPER_DAY_CAP):
             return None, "Groq kul din cap khatm (text+whisper) — local fallback chalega"
-        _pq16.shared_call_record("groq")
     except ImportError:
-        pass
-    _WHISPER_DAY_CALLS.append(_now)
+        _pq16 = None
     key, key_err = _resolve_groq_key(env)
     if key is None:
         return None, key_err
+    if _pq16 is not None:
+        _pq16.shared_call_record("groq")
+    _WHISPER_DAY_CALLS.append(_now)
     # key is never echoed in errors
 
     if os.path.islink(path):
@@ -488,14 +491,37 @@ def _local_words(path, env):
     if not _SAFE_MODEL.match(model_name) or ".." in model_name or "/" in model_name or "\\" in model_name:
         return None, "local Whisper model naam invalid hai"
     try:
-        model = WhisperModel(model_name, device="cpu", compute_type="int8")
-        lang = _safe_env_value(env, "WHISPER_LANGUAGE")
-        segments, _info = model.transcribe(
-            path, word_timestamps=True,
-            language=lang,
-            initial_prompt=_whisper_prompt(env))
-        raw = [{"word": w.word, "start": w.start, "end": w.end}
-               for seg in segments for w in (seg.words or [])]
+        # B31: local transcribe kul budget ke andar thread mein —
+        # dheema model anant nahi atkayega, wajah saaf milegi.
+        import threading as _th31
+        _box31 = {}
+        def _run31():
+            try:
+                model = WhisperModel(model_name, device="cpu",
+                                     compute_type="int8")
+                lang = _safe_env_value(env, "WHISPER_LANGUAGE")
+                segments, _info = model.transcribe(
+                    path, word_timestamps=True, language=lang,
+                    initial_prompt=_whisper_prompt(env))
+                _box31["raw"] = [
+                    {"word": w.word, "start": w.start, "end": w.end}
+                    for seg in segments for w in (seg.words or [])]
+            except Exception as _e31:
+                _box31["err"] = _e31
+        try:
+            _budget31 = max(10.0, float(
+                env.get("WHISPER_TOTAL_BUDGET_S") or 600))
+        except Exception:
+            _budget31 = 600.0
+        _th = _th31.Thread(target=_run31, daemon=True)
+        _th.start()
+        _th.join(_budget31)
+        if _th.is_alive():
+            return None, (f"local Whisper kul budget "
+                          f"{_budget31:.0f}s paar — ruka wajah ke saath")
+        if "err" in _box31:
+            raise _box31["err"]
+        raw = _box31.get("raw") or []
     except Exception as e:
         msg = _scrub(str(e), model_name)
         return None, f"local Whisper fail: {type(e).__name__}: {msg}"[:240]
@@ -679,8 +705,21 @@ def transcribe_words(audio_path, env=None, opener=None):
 
     kram = ([_local_words, _groq_words] if env.get("WHISPER_LOCAL") == "1"
             else [_groq_words, _local_words])
+    # B31: kul samay budget — dheema route dusre ko anant nahi rokega.
+    import time as _t31
+    try:
+        _budget31 = max(10.0, float(
+            env.get("WHISPER_TOTAL_BUDGET_S") or 600))
+    except Exception:
+        _budget31 = 600.0
+    _deadline31 = _t31.monotonic() + _budget31
     wajah = []
     for fn in kram:
+        if _t31.monotonic() >= _deadline31:
+            wajah.append(
+                f"whisper kul budget {_budget31:.0f}s khatm — "
+                "baaki route nahi chalaya")
+            break
         if fn is _groq_words:
             result, err = fn(audio_path, env, opener=opener)
         else:

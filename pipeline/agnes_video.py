@@ -135,7 +135,11 @@ def generate_video(prompt, seconds=5, width=720, height=1280,
             if len(mp4) < 50000 or mp4[4:8] != b"ftyp":
                 raise RuntimeError(
                     f"agnes video: MP4 sahi nahi ({len(mp4)} bytes)")
+            import hashlib as _hl33
             return mp4, {"route": "agnes-video",
+                         "frame_sha256": _hl33.sha256(
+                             mp4[:262144]).hexdigest(),
+                         "prompt_sanitized": True,
                          "model": AGNES_VIDEO_MODEL,
                          "video_id": vid.strip(),
                          "seconds": seconds, "fps": fps,
@@ -143,9 +147,12 @@ def generate_video(prompt, seconds=5, width=720, height=1280,
                          "bytes": len(mp4),
                          "ledger_route": "agnes",
                          "ledger_amount": 1,
-                         "frame_review": "unverified — frame "
-                         "vision review nahi hua, Approval par "
-                         "Rishabh dekhega"}
+                         "frame_review": {
+                             "status": "unverified",
+                             "wajah": "frame vision review nahi "
+                             "hua, Approval par Rishabh dekhega",
+                             "ledger_route": "agnes",
+                             "ledger_amount": 1}}
         if status in ("failed", "error", "cancelled", "canceled"):
             raise RuntimeError(
                 f"agnes video fail: {st.get('error') or status}")

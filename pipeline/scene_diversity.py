@@ -139,7 +139,7 @@ def _existing_for_job(state, job_id, pools):
 
 
 def pick_scene_diversity(state, channel, kind, job_id, topic="",
-                         attempt=0):
+                         attempt=0, reserve=True):
     """History se alag scene sanyog chuno, ledger mein reserve karo.
 
     Deterministic shuruaat (job+topic hash), phir kram se aage —
@@ -157,7 +157,18 @@ def pick_scene_diversity(state, channel, kind, job_id, topic="",
     start = int(hashlib.sha256(
         f"{job_id}|{topic}|{attempt}".encode()).hexdigest()[:10],
         16) % total
-    existing = _existing_for_job(state, job_id, pools)
+    # B1: novelty-regen (attempt>0) par purana sanyog wahi takraav
+    # dohraayega — naya sanyog chahiye. Wahi attempt resume par
+    # wahi sanyog (pass photo dobara nahi).
+    _prev_attempt = None
+    if isinstance(state, dict):
+        for _e in reversed(state.get("sceneDiversityLedger") or []):
+            if isinstance(_e, dict) and str(
+                    _e.get("job_id") or "") == str(job_id):
+                _prev_attempt = _e.get("attempt", 0)
+                break
+    existing = (_existing_for_job(state, job_id, pools)
+                if _prev_attempt in (None, attempt) else None)
     if existing is not None:
         signature, picks = existing
         suffix = (f"Scene setting: {picks['location']}, "
@@ -202,12 +213,41 @@ def pick_scene_diversity(state, channel, kind, job_id, topic="",
               "This exact setting is chosen fresh for this job; "
               "do not reuse a previous scene composition.")
     seed_salt = hashlib.sha256(signature.encode()).hexdigest()[:12]
-    if isinstance(state, dict):
+    if reserve and isinstance(state, dict):
         ledger = state.setdefault("sceneDiversityLedger", [])
         if isinstance(ledger, list):
             ledger.append({"signature": signature,
                            "channel": str(channel or key),
-                           "job_id": str(job_id or "")})
+                           "job_id": str(job_id or ""),
+                           "attempt": attempt})
             del ledger[:-500]  # aakhiri 500 yaad, state phule nahi
     return {"signature": signature, "picks": picks,
-            "prompt_suffix": suffix, "seed_salt": seed_salt}
+            "prompt_suffix": suffix, "seed_salt": seed_salt,
+            "reserved": bool(reserve), "attempt": attempt,
+            "channel": str(channel or key), "kind": key,
+            "job_id": str(job_id or "")}
+
+
+def commit_scene_diversity(state, div):
+    """B1: combination tabhi reserve jab job asal chala aur photo/
+    render raaste tak pahuncha. Skip/block/quota-wait par ledger
+    entry 0. Wahi job+attempt dobara commit = ek hi entry."""
+    if not isinstance(state, dict) or not isinstance(div, dict):
+        return False
+    sig = str(div.get("signature") or "")
+    if not sig:
+        return False
+    ledger = state.setdefault("sceneDiversityLedger", [])
+    if not isinstance(ledger, list):
+        return False
+    for e in ledger:
+        if isinstance(e, dict) and e.get("signature") == sig \
+                and str(e.get("job_id") or "") == str(
+                    div.get("job_id") or ""):
+            return True
+    ledger.append({"signature": sig,
+                   "channel": str(div.get("channel") or ""),
+                   "job_id": str(div.get("job_id") or ""),
+                   "attempt": div.get("attempt", 0)})
+    del ledger[:-500]
+    return True

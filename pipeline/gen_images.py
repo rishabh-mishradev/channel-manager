@@ -67,11 +67,18 @@ def neuron_estimate(w, h):
 
 
 def run_neuron_budget():
+    # B15: ek hi sach provider_quota mein (main 4500, ACE env
+    # 1200, kul 6900 < 10000 pool); env sirf kam kar sakta hai.
     try:
-        return max(500, int(os.environ.get(
-            "PHOTO_RUN_NEURON_BUDGET", "4500")))
+        import provider_quota as _pq15
+        _cap = int(_pq15.CF_NEURON_PER_PROCESS_BUDGET)
     except Exception:
-        return 4500
+        _cap = 4500
+    try:
+        return max(100, min(_cap, int(os.environ.get(
+            "PHOTO_RUN_NEURON_BUDGET", str(_cap)))))
+    except Exception:
+        return _cap
 
 
 def run_neurons_used():
@@ -855,10 +862,15 @@ APPROVED_PROVIDER_MODELS = {(p, m) for _r, p, m in
 
 
 def photo_day_cap():
+    # B15: din cap neuron budget ke andar — cap x ek photo ka
+    # neuron kharch budget se zyada kabhi nahi.
+    _max_by_budget = max(1, int(run_neuron_budget()
+                                // neuron_estimate(576, 1024)))
     try:
-        return max(1, int(os.environ.get("PHOTO_DAY_CAP", "36")))
+        return max(1, min(_max_by_budget, int(
+            os.environ.get("PHOTO_DAY_CAP", "36"))))
     except Exception:
-        return 36
+        return _max_by_budget
 
 
 def reset_photo_day_count():
@@ -953,11 +965,9 @@ def generate(prompt, out_path, seed=42, prefer_route=None):
         if fn is not _KNOWN_ROUTE_FNS[name]:
             errors.append(f"{name}: route function tampered")
             continue
-        # B12: draft/mare route (pollinations/ovh) default band —
-        # sirf REEL_FACTORY_DRAFT_ROUTES=1 par hi call honge.
-        if name not in PHOTO_QUALITY_ROUTES and os.environ.get(
-                "REEL_FACTORY_DRAFT_ROUTES") != "1":
-            errors.append(f"{name}: draft route band (default)")
+        # B12: draft/mare route band hi hai — env se bhi nahi khulega.
+        if name not in PHOTO_QUALITY_ROUTES:
+            errors.append(f"{name}: draft route band")
             continue
 
         if name in _dead_routes:
