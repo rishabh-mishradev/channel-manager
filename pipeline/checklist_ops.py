@@ -553,7 +553,7 @@ def supabase_keepalive(env=None, opener=None):
                 "wajah": _scrub("network error")}
 
 
-def meta_refresh_status(env=None):
+def meta_refresh_status(env=None, now=None):
     """#11: token refresh due hai ya nahi — token kabhi nahi dikhta.
     env non-dict -> fail closed; issued malformed/blank/CRLF/huge -> fail
     closed; refresh_due exceptions scrubbed; per-channel rows guarded
@@ -568,7 +568,7 @@ def meta_refresh_status(env=None):
            or env.get(f"META_TOKEN_ISSUED_AT_{c.upper()}") is not None
            for c in CHANNELS):
         try:
-            _cs = _meta_channels(env)
+            _cs = _meta_channels(env, now=now)
         except Exception:
             return {"ok": False,
                     "wajah": "per-channel refresh jaanch unavailable — scrub"}
@@ -608,7 +608,7 @@ def meta_refresh_status(env=None):
     if len(issued) > 200:
         return {"ok": False, "wajah": "META_TOKEN_ISSUED_AT too long — band"}
     try:
-        result = refresh_due(issued)
+        result = refresh_due(issued, now=now)
     except Exception:
         return {"ok": False, "wajah": "refresh jaanch unavailable — scrub"}
     if not isinstance(result, dict):

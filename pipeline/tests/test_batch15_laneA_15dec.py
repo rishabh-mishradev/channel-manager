@@ -178,9 +178,9 @@ with tempfile.TemporaryDirectory() as td:
           open(ef).read().startswith("IG_TOKEN_SNAP=")
           and (os.name == "nt" or stat.S_IMODE(os.stat(ef).st_mode) == 0o600))
     check("meta malformed env fail-closed", not mtc.channel_status("x")["ok"])
-    mr = ops.meta_refresh_status(env=env)
+    mr = ops.meta_refresh_status(env=env, now=now)
     check("checklist meta per-channel", "channels" in mr and mr["due"], mr)
-    mr2 = ops.meta_refresh_status(env={"META_TOKEN_ISSUED_AT": "2026-12-13"})
+    mr2 = ops.meta_refresh_status(env={"META_TOKEN_ISSUED_AT": "2026-12-13"}, now=now)
     check("checklist meta legacy generic barkarar",
           mr2["ok"] and not mr2["expired"], mr2)
 
