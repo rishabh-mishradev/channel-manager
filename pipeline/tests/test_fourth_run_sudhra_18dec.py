@@ -134,11 +134,18 @@ class FourthRunProofTests(unittest.TestCase):
         self.assertEqual(item["platform"], "both")
 
     def test_preview_and_approval_counts_follow_real_media_shape(self):
+        # Run #81: approval_ready canonical reviewable_item se — poora
+        # package (package_ready + remote_verified + approval + https).
+        # preview_only card alag ginti hai, dono takraye nahi.
         summary = {
             "generation_jobs": [
                 {"generation_status": "done", "approval_pending": True,
-                 "preview_only": True,
+                 "preview_only": False, "package_ready": True,
+                 "remote_verified": True,
                  "media_url": "https://example.test/review.mp4"},
+                {"generation_status": "done", "approval_pending": False,
+                 "preview_only": True,
+                 "media_url": "https://example.test/preview.mp4"},
                 {"generation_status": "done", "approval_pending": False,
                  "preview_only": False, "media_url": ""},
             ]

@@ -264,26 +264,26 @@ class WorkflowDocs(unittest.TestCase):
         files = [f for f in os.listdir(wf) if f.endswith(".yml")]
         self.assertEqual(len(files), 7)
         for f in files:
-            txt = open(os.path.join(wf, f)).read()
+            txt = open(os.path.join(wf, f), encoding="utf-8").read()
             self.assertIn('POSTING_ENABLED: "false"', txt, f)
             self.assertNotIn("cron:", txt, f)
             self.assertNotIn("schedule:", txt, f)
 
     def test_c24_notebook_check_ci(self):
         txt = open(os.path.join(
-            ROOT, ".github", "workflows", "tests.yml")).read()
+            ROOT, ".github", "workflows", "tests.yml"), encoding="utf-8").read()
         self.assertIn("build_notebook.py --check", txt)
 
     def test_c38_outbound_soochi_docs_milan(self):
         import telegram_alert as ta
-        doc = open(os.path.join(ROOT, "docs", "OUTBOUND-SENDS.md")).read()
+        doc = open(os.path.join(ROOT, "docs", "OUTBOUND-SENDS.md"), encoding="utf-8").read()
         for entry in ta.OUTBOUND_SENDS:
             self.assertIn(entry["name"], doc)
             self.assertIn(entry["module"], doc)
 
     def test_c42_csp_wildcard_nahi(self):
         for fn in ("index.html", "_headers"):
-            txt = open(os.path.join(ROOT, fn)).read()
+            txt = open(os.path.join(ROOT, fn), encoding="utf-8").read()
             self.assertNotIn("https: data:", txt, fn)
             self.assertNotIn("*.supabase.co", txt, fn)
             self.assertNotIn("*.workers.dev", txt, fn)
@@ -302,7 +302,7 @@ class WorkflowDocs(unittest.TestCase):
             open(os.path.join(d, "app.js"), "w").write("naya")
             self.assertEqual(sync_deploy.sync(d), ["app.js"])
             self.assertEqual(
-                open(os.path.join(d, "deploy", "app.js")).read(), "naya")
+                open(os.path.join(d, "deploy", "app.js"), encoding="utf-8").read(), "naya")
 
     def test_c26_ek_duration_seema(self):
         import song_factory as sf
@@ -456,7 +456,7 @@ class WorkflowTimeoutC22(unittest.TestCase):
         files = sorted(f for f in os.listdir(wf) if f.endswith(".yml"))
         self.assertEqual(len(files), 7)
         for f in files:
-            txt = open(os.path.join(wf, f)).read()
+            txt = open(os.path.join(wf, f), encoding="utf-8").read()
             jobs = [int(m.group(2)) for m in re.finditer(
                 r"^( {4})timeout-minutes: (\d+)$", txt, re.M)]
             steps = [int(m.group(2)) for m in re.finditer(
@@ -470,7 +470,7 @@ class WorkflowTimeoutC22(unittest.TestCase):
     def test_c22_nightly_pakki_ginati(self):
         import re
         txt = open(os.path.join(
-            ROOT, ".github", "workflows", "nightly.yml")).read()
+            ROOT, ".github", "workflows", "nightly.yml"), encoding="utf-8").read()
         steps = [int(m.group(2)) for m in re.finditer(
             r"^( {8})timeout-minutes: (\d+)$", txt, re.M)]
         self.assertEqual(steps, [2, 2, 2, 10, 8, 12, 110, 5, 65])
@@ -545,7 +545,7 @@ class FallbackStateC23(unittest.TestCase):
 
     def test_c23_workflow_apply_phir_upsert(self):
         txt = open(os.path.join(
-            ROOT, ".github", "workflows", "nightly.yml")).read()
+            ROOT, ".github", "workflows", "nightly.yml"), encoding="utf-8").read()
         self.assertLess(txt.index("apply_ace_result"),
                         txt.index("_client.upsert(_state)"))
         self.assertIn("if not _applied.get(\"ok\")", txt)
@@ -565,7 +565,7 @@ class EkSachC30(unittest.TestCase):
         for f in sorted(os.listdir(pipe)):
             if not f.endswith(".py"):
                 continue
-            tree = ast.parse(open(os.path.join(pipe, f)).read())
+            tree = ast.parse(open(os.path.join(pipe, f), encoding="utf-8").read())
             for n in tree.body:
                 if isinstance(n, ast.FunctionDef):
                     if n.name == "_phonetic_fold":
@@ -623,7 +623,7 @@ class EkSachC30(unittest.TestCase):
             for f in os.listdir(pipe):
                 if f.endswith(".py"):
                     self.assertNotIn(
-                        dead, open(os.path.join(pipe, f)).read(),
+                        dead, open(os.path.join(pipe, f), encoding="utf-8").read(),
                         f"{dead} ab bhi {f} mein")
 
 

@@ -119,7 +119,8 @@ chk("C5 blocked+approval0 gate fail", g["exit_code"] == 1)
 # fixture asal READY item deta hai, gate dheela nahi hua.
 g2 = nightly_run.gate_verdict({"generation_jobs": [
     {"generation_status": "done", "artifact": "a.mp4",
-     "approval_pending": True,
+     "approval_pending": True, "package_ready": True,
+     "remote_verified": True,
      "media_url": "https://cdn.example/a.mp4"}]}, event="schedule")
 chk("C5 asal done+approval gate pass", g2["exit_code"] == 0)
 

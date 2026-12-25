@@ -3385,7 +3385,11 @@ def _cached_prompt_sha(expected_prompt):
         return ""
     try:
         import gen_images as _gi_prompt
-        locked = _gi_prompt._subject_lock_prompt(expected_prompt)
+        # Run #81 jad: wahi canonical roop jo generate() sidecar mein
+        # likhta hai (sanitize + subject-lock). Pehle sanitize chhoot
+        # jata tha — regen suffix wale prompt ka trailing '.' sidecar
+        # mein strip hota tha aur har verify 'prompt mismatch' deta tha.
+        locked = _gi_prompt.canonical_prompt(expected_prompt)
         return hashlib.sha256(locked.encode("utf-8")).hexdigest()
     except Exception:
         return ""
@@ -6094,7 +6098,7 @@ def _photo_manifest_problems(photo_manifest, lines):
         import gen_images as _gen_images
         prompt_sha = entry.get("prompt_sha256")
         expected_prompt_sha = hashlib.sha256(
-            _gen_images._subject_lock_prompt(prompt).encode("utf-8")
+            _gen_images.canonical_prompt(prompt).encode("utf-8")
         ).hexdigest()
         if not isinstance(prompt_sha, str) or \
                 not re.fullmatch(r"[a-fA-F0-9]{64}", prompt_sha) or \

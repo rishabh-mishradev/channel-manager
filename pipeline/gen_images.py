@@ -531,7 +531,11 @@ def _subject_lock_prompt(prompt):
     validate_real_photo_prompt(ensured)
     if _SUBJECT_LOCK_MARKER in ensured.lower():
         return ensured
-    scene = ensured.replace(REAL_LIFE_STYLE, "").strip(" ,")
+    # Run #81: REAL_LIFE_STYLE beech se hataane par double space bach
+    # jata tha (prompt,  Alternate...) — canonical_prompt dobara
+    # chalane par hash badal jata tha. Ab whitespace ek jaisa.
+    scene = re.sub(r"\s+", " ",
+                   ensured.replace(REAL_LIFE_STYLE, "")).strip(" ,")
     if not scene:
         return ensured
     excerpt = scene[:180]
@@ -550,6 +554,17 @@ def _subject_lock_prompt(prompt):
     validate_real_photo_prompt(candidate)
     _reject_control(candidate)
     return candidate
+
+
+def canonical_prompt(prompt):
+    """EK canonical prompt (run #81 jad): sanitize + subject-lock —
+    wahi roop jo generate() model ko bhejta hai aur sidecar
+    prompt_sha256 banata hai. Sidecar verify aur manifest gate sab
+    yahin se hash lein; alag-alag roop se hash kabhi match nahi
+    karega (regen suffix ka trailing '.' sanitize strip kar deta tha
+    aur har regen photo 'prompt mismatch' par gir jaati thi).
+    """
+    return _subject_lock_prompt(sanitize_banned_style(prompt))
 
 
 def _check_real_photo_image(data, prompt):
@@ -934,7 +949,7 @@ def generate(prompt, out_path, seed=42, prefer_route=None):
 
     # B5: ek sanitize jagah — generate() har prompt-builder ka
     # aakhiri darwaza hai; direct route fn gate ab bhi reject karega.
-    prompt = _subject_lock_prompt(sanitize_banned_style(prompt))
+    prompt = canonical_prompt(prompt)
     _reject_control(prompt)
     generate._last_cache_hit = False
 
@@ -1120,7 +1135,7 @@ def scene_prompt(line_scene):
     if not line_scene.strip():
         raise ValueError("scene_prompt must not be blank")
     _reject_control(line_scene)
-    return _subject_lock_prompt(sanitize_banned_style(line_scene))
+    return canonical_prompt(line_scene)
 
 
 if __name__ == "__main__":

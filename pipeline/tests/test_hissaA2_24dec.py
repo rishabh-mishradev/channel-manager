@@ -72,7 +72,7 @@ class T(unittest.TestCase):
     def test_A04_fresh_teen_jagah_network(self):
         src = ""
         for f in ("approval_purge.py", "novelty_persistence.py"):
-            src += open(os.path.join(ROOT, "pipeline", f)).read()
+            src += open(os.path.join(ROOT, "pipeline", f), encoding="utf-8").read()
         self.assertGreaterEqual(src.count("fetch(fresh=True)"), 2)
         self.assertGreaterEqual(src.count("_fetch_fresh(client)"), 2)
         import supabase_sync as s
@@ -163,7 +163,7 @@ class T(unittest.TestCase):
         import nightly_run as n
         self.assertEqual(n._channel_of(
             {"id": "song-1", "kind": "song", "channel": ""}), "")
-        src = open(os.path.join(ROOT, "pipeline", "nightly_run.py")).read()
+        src = open(os.path.join(ROOT, "pipeline", "nightly_run.py"), encoding="utf-8").read()
         self.assertNotIn('or "snap")\n            row["kind"] = "song"', src)
 
     def test_A10_sanitize_har_prompt(self):
@@ -176,7 +176,7 @@ class T(unittest.TestCase):
             self.assertIsNone(banned_style_in(
                 sanitize_banned_style(raw)), raw)
         src = open(os.path.join(ROOT, "pipeline",
-                                "generation_jobs.py")).read()
+                                "generation_jobs.py"), encoding="utf-8").read()
         self.assertGreaterEqual(src.count("sanitize_banned_style"), 3)
 
     def test_A11_ginati_phuli_nahi(self):
@@ -191,7 +191,7 @@ class T(unittest.TestCase):
 
     def test_A12_ek_reviewable_kasauti(self):
         import supabase_sync as s, nightly_run as n
-        src_n = open(os.path.join(ROOT, "pipeline", "nightly_run.py")).read()
+        src_n = open(os.path.join(ROOT, "pipeline", "nightly_run.py"), encoding="utf-8").read()
         self.assertIn("supabase_sync.reviewable_item", src_n)
         for row in (done_row(), done_row(package_ready=False),
                     done_row(media_url="http://x/v.mp4"),
@@ -231,7 +231,7 @@ class T(unittest.TestCase):
             dict(done_row(), generation_status="blocked",
                  generation_error=lambi)]})
         self.assertEqual(g["exit_code"], 1)
-        src = open(os.path.join(ROOT, "pipeline", "nightly_run.py")).read()
+        src = open(os.path.join(ROOT, "pipeline", "nightly_run.py"), encoding="utf-8").read()
         self.assertIn('_gate_summary["generation_jobs"] = jobs', src)
 
     def test_A16_gayab_channel_verdict(self):
@@ -258,7 +258,7 @@ class T(unittest.TestCase):
             "workflow_dispatch")
         self.assertTrue(skip)
         wf = open(os.path.join(ROOT, ".github", "workflows",
-                               "nightly.yml")).read()
+                               "nightly.yml"), encoding="utf-8").read()
         self.assertIn("probe_decision", wf)
 
     def test_A18_channel_token(self):
@@ -355,7 +355,7 @@ class T(unittest.TestCase):
         self.assertEqual(meta["retried"], 2)
 
     def test_A25_app_cas_ready_bacha(self):
-        app = open(os.path.join(ROOT, "app.js")).read()
+        app = open(os.path.join(ROOT, "app.js"), encoding="utf-8").read()
         self.assertIn("updated_at=eq.", app)
         self.assertIn('"PATCH"', app)
         import supabase_sync as s
@@ -381,7 +381,7 @@ class T(unittest.TestCase):
         self.assertEqual(src, "legacy")
         rid, src, _ = s.pick_state_row([])
         self.assertEqual(src, "legacy-fallback-new")
-        src_n = open(os.path.join(ROOT, "pipeline", "nightly_run.py")).read()
+        src_n = open(os.path.join(ROOT, "pipeline", "nightly_run.py"), encoding="utf-8").read()
         self.assertIn("state_size_warning", src_n)
         self.assertIn("state_row_source", src_n)
 
@@ -465,7 +465,7 @@ class T(unittest.TestCase):
     def test_A33_stale_ek_function(self):
         for f in ("media_novelty.py", "audio_novelty.py",
                   "novelty_integration.py"):
-            src = open(os.path.join(ROOT, "pipeline", f)).read()
+            src = open(os.path.join(ROOT, "pipeline", f), encoding="utf-8").read()
             self.assertIn("stale_entry_skip", src, f)
             self.assertNotIn("_legacy_entry_stale, _nonready", src, f)
         import novelty_registry as nr
@@ -522,12 +522,12 @@ class T(unittest.TestCase):
             "snap", "j1", {})
         self.assertEqual(out["reason_code"], "RESERVATION_EXPIRED")
         src = open(os.path.join(ROOT, "pipeline",
-                                "generation_jobs.py")).read()
+                                "generation_jobs.py"), encoding="utf-8").read()
         self.assertIn("novelty_release_failures", src)
 
     def test_A37_owner_loop(self):
         src = open(os.path.join(ROOT, "pipeline",
-                                "generation_jobs.py")).read()
+                                "generation_jobs.py"), encoding="utf-8").read()
         self.assertIn("novelty_block_count", src)
         self.assertIn("OWNER_REVIEW", src)
         self.assertIn("_nb_count >= 2", src)
@@ -599,7 +599,7 @@ class T(unittest.TestCase):
     def test_A42_neuron_kul_ledger(self):
         import provider_quota as pq, nightly_run as n
         wf = open(os.path.join(ROOT, ".github", "workflows",
-                               "nightly.yml")).read()
+                               "nightly.yml"), encoding="utf-8").read()
         budgets = [int(x) for x in re.findall(
             r'PHOTO_RUN_NEURON_BUDGET: "(\d+)"', wf)]
         self.assertEqual(sum(budgets), pq.CF_NEURON_RUN_BUDGET_TOTAL)
@@ -657,7 +657,7 @@ class T(unittest.TestCase):
         out = s.auto_resume_waiting(st, env={})
         self.assertEqual(out["resumed"], ["s1"])
         src = open(os.path.join(ROOT, "pipeline",
-                                "generation_jobs.py")).read()
+                                "generation_jobs.py"), encoding="utf-8").read()
         self.assertNotIn('_waiting("waiting"', src)
 
     def test_A47_veto_structured(self):
@@ -713,13 +713,13 @@ class T(unittest.TestCase):
 
     def test_A50_timeout_yog(self):
         wf = open(os.path.join(ROOT, ".github", "workflows",
-                               "nightly.yml")).read()
+                               "nightly.yml"), encoding="utf-8").read()
         ts = [int(x) for x in re.findall(r"timeout-minutes: (\d+)", wf)]
         self.assertLessEqual(sum(ts[1:]), ts[0])
 
     def test_A51_sirf_main(self):
         wf = open(os.path.join(ROOT, ".github", "workflows",
-                               "nightly.yml")).read()
+                               "nightly.yml"), encoding="utf-8").read()
         self.assertIn("github.ref != 'refs/heads/main'", wf)
         self.assertNotIn("fix/generation-proof", wf)
         self.assertNotIn("cron:", wf)
@@ -728,7 +728,7 @@ class T(unittest.TestCase):
         for name in ("nightly.yml", "checklist-ops.yml",
                      "ace-song.yml", "approval-purge.yml"):
             wf = open(os.path.join(ROOT, ".github", "workflows",
-                                   name)).read()
+                                   name), encoding="utf-8").read()
             self.assertIn("group: nightly-channel-loop", wf, name)
 
     def test_A53_ace_state_apply(self):
@@ -747,7 +747,7 @@ class T(unittest.TestCase):
             self.assertIs(st["generation_jobs"][0]["approval_pending"],
                           True)
         wf = open(os.path.join(ROOT, ".github", "workflows",
-                               "nightly.yml")).read()
+                               "nightly.yml"), encoding="utf-8").read()
         self.assertIn("ace_apply", wf)
 
     def test_A54_flag_parser_env(self):
@@ -755,7 +755,7 @@ class T(unittest.TestCase):
         for v in ("on", "true", "1", "yes"):
             self.assertTrue(n._env_flag({"X": v}, "X"), v)
         wf = open(os.path.join(ROOT, ".github", "workflows",
-                               "nightly.yml")).read()
+                               "nightly.yml"), encoding="utf-8").read()
         for env_name in ("PHASE5_NEW_STATUSES", "WEEKLY_QUEUE_ENABLED",
                          "GENERATION_PROOF_BUNDLE", "ENSURE_REEL_JOB",
                          "ACE_REQUIRE_MODEL_CACHE"):
@@ -767,7 +767,7 @@ class T(unittest.TestCase):
                              {"WEEKLY_QUEUE_ENABLED": "true"})
         self.assertIn("plan", rep)
         src = open(os.path.join(ROOT, "pipeline",
-                                "weekly_queue.py")).read()
+                                "weekly_queue.py"), encoding="utf-8").read()
         self.assertIn("weeklyRefillLog", src)
         self.assertIn("weeklyPlanError", src)
 
@@ -794,7 +794,7 @@ class T(unittest.TestCase):
                                    used)
         self.assertNotIn(wq._topic_key(topic), used)  # repeat 0
         src = open(os.path.join(ROOT, "pipeline",
-                                "nightly_pack.py")).read()
+                                "nightly_pack.py"), encoding="utf-8").read()
         self.assertIn("hours=5, minutes=30", src)
         import supabase_sync as s
         st = {"posts": [{"id": "p1", "generation_status": "done",
@@ -807,7 +807,7 @@ class T(unittest.TestCase):
 
     def test_A58_limit_wajah(self):
         src = open(os.path.join(ROOT, "pipeline",
-                                "generation_jobs.py")).read()
+                                "generation_jobs.py"), encoding="utf-8").read()
         self.assertIn("limit_wajah=_why", src)
         self.assertIn('"limit_wajah"', src)
 
@@ -816,7 +816,7 @@ class T(unittest.TestCase):
         w = n._err_wajah(RuntimeError("asal wajah yahan"))
         self.assertIn("asal wajah", w["error"])
         self.assertEqual(w["reason_code"], "EXCEPTION_RUNTIMEERROR")
-        src = open(os.path.join(ROOT, "pipeline", "nightly_run.py")).read()
+        src = open(os.path.join(ROOT, "pipeline", "nightly_run.py"), encoding="utf-8").read()
         self.assertNotIn('"error": type(e).__name__', src)
 
     def test_A60_ginati(self):

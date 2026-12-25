@@ -2249,19 +2249,22 @@ def gate_verdict(summary, event="schedule"):
             and _ap.get("probe_ok") is True
             and _ap.get("remote_verified") is True
             and _ap.get("package_ready") is True)
-    # A11: ginati phuli thi — blocked+True gin jata tha, http
-    # preview bhi. Ab wahi sakht kasauti jo carry ki hai.
-    approval_ready = sum(
+    # Run #81: ek canonical kasauti — approval_ready wahi item ginta
+    # hai jo asal Approval mein reviewable hai (supabase_sync.
+    # reviewable_item: package_ready + remote_verified + approval +
+    # https media). Pehle yahan adhoora _approval_ready_ok + media_url
+    # ginta tha aur carry/cleanup se milta nahi tha — run #80 mein
+    # approval_ready=3 par koi bhi package_ready nahi tha.
+    approval_ready = sum(1 for j in jobs if _ready_reviewable_item(j))
+    # preview_ready sirf preview-only cards — jo approval_ready mein
+    # gin gaye woh dobara nahi ginenge (ginati takraye nahi).
+    preview_ready = sum(
         1 for j in jobs
-        if _st(j) in ("done", "rendered")
-        and _approval_ready_ok(j)
-        and str(j.get("media_url") or "").startswith("https://"))
-    preview_ready = sum(1 for j in jobs
-                        if (_st(j) in ("done", "rendered")
-                            or _st(j).startswith("waiting"))
-                        and j.get("preview_only") is True
-                        and str(j.get("media_url") or "")
-                        .startswith("https://"))
+        if (_st(j) in ("done", "rendered")
+            or _st(j).startswith("waiting"))
+        and j.get("preview_only") is True
+        and str(j.get("media_url") or "").startswith("https://")
+        and not _ready_reviewable_item(j))
     if summary.get("proof_bundle_required") is True:
         missing = []
 
@@ -3579,12 +3582,58 @@ def _gate_annotation(gate):
             + " preview_ready=" + str(gate.get("preview_ready")))
 
 
+def _gate_annotations(gate, chunk_limit=850):
+    """Run #81 jad: GitHub annotation ~1000 chars par kaat deti hai —
+    run #80 mein wajah 'line2: generation fa' par beech shabd kata.
+    Ab har hissa alag annotation hai, seema ke andar, beech shabd
+    nahi kata; sab hisse + ginati ek saath print hote hain.
+    """
+    if not isinstance(gate, dict) or not gate.get("exit_code"):
+        return []
+    _raw = str(_scrub_recursive(gate.get("wajah") or "", max_len=4000))
+    _parts = [x.strip() for x in _raw.split("; ") if x.strip()]
+    _parts.sort(key=lambda x: 0 if "song" in x[:40].lower() else 1)
+    _counts = (" | approval_ready=" + str(gate.get("approval_ready"))
+               + " preview_ready=" + str(gate.get("preview_ready")))
+    _chunks, _cur = [], ""
+    for _p in _parts:
+        while len(_p) > chunk_limit:
+            _cut = _p.rfind(" ", 0, chunk_limit)
+            if _cut <= 0:
+                _cut = chunk_limit
+            if _cur:
+                _chunks.append(_cur)
+                _cur = ""
+            _chunks.append(_p[:_cut].strip())
+            _p = _p[_cut:].strip()
+        if not _p:
+            continue
+        _join = (_cur + "; " + _p) if _cur else _p
+        if len(_join) > chunk_limit:
+            _chunks.append(_cur)
+            _cur = _p
+        else:
+            _cur = _join
+    if _cur:
+        _chunks.append(_cur)
+    if not _chunks:
+        _chunks = [""]
+    # aakhri chunk mein ginati (aur bhi lamba na ho toh alag)
+    if len(_chunks[-1]) + len(_counts) > 1000:
+        _chunks.append(_counts.strip(" |"))
+    else:
+        _chunks[-1] = _chunks[-1] + _counts
+    _prefix = "::error title=Nightly gate fail::"
+    return [_prefix + c.replace("%", "%25").replace("\r", "%0D")
+            .replace("\n", "%0A") for c in _chunks]
+
+
 if __name__ == "__main__":
     result = run()
     _gate = result.get("gate") if isinstance(result, dict) else None
-    _ann = _gate_annotation(_gate)
-    if _ann and os.environ.get("GITHUB_ACTIONS") == "true":
-        print(_ann)
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        for _ann in _gate_annotations(_gate):
+            print(_ann)
     # Ek non-serializable value print crash karke gate-pass run ko
     # laal na kare (triage D6).
     print(json.dumps(_scrub_recursive(result), ensure_ascii=False,

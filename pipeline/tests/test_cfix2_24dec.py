@@ -317,7 +317,7 @@ console.log(JSON.stringify(out));
             payload = json.dumps({"state": STATE, "questions": QUESTIONS,
                                   "hard": HARD})
             r = subprocess.run([node, path, payload],
-                               capture_output=True, text=True, timeout=120)
+                               capture_output=True, text=True, encoding="utf-8", timeout=120)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         out = json.loads(r.stdout.strip().splitlines()[-1])
         self.assertEqual(out["rules_caps"], cb.RULES["caps"])

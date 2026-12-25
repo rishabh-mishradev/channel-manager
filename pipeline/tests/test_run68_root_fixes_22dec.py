@@ -228,8 +228,10 @@ PROMPT_B = "A young woman rides a bicycle on a city street in natural light."
 
 
 def _prompt_sha(prompt):
+    # Run #81: sidecar wahi hash likhta hai jo generate() ka canonical
+    # prompt (sanitize + subject-lock) deta hai.
     return hashlib.sha256(
-        gi._subject_lock_prompt(prompt).encode("utf-8")).hexdigest()
+        gi.canonical_prompt(prompt).encode("utf-8")).hexdigest()
 
 
 with tempfile.TemporaryDirectory() as td:

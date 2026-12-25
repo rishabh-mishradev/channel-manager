@@ -6,7 +6,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import nightly_run as nr
 
 _DONE = {"generation_status": "done", "artifact": "x.mp4",
-         "approval_pending": True, "media_url": "https://m/x.mp4"}
+         "approval_pending": True, "package_ready": True,
+         "remote_verified": True, "media_url": "https://m/x.mp4"}
 
 
 def test_first_fail_final_ok_gate_pass():

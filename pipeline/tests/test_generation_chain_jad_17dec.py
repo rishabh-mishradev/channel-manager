@@ -277,7 +277,8 @@ def main():
         {"generation_status": "WAITING_FOR_LYRIC_ALIGNMENT",
          "kind": "song", "song_wait_status": "WAITING_FOR_LYRIC_ALIGNMENT"},
         {"generation_status": "done", "artifact": "photo.jpg",
-         "approval_pending": True,
+         "approval_pending": True, "package_ready": True,
+         "remote_verified": True,
          "media_url": "https://cdn.example/photo.jpg"}]})
     assert g["exit_code"] == 0 and g["mp4_required"] is False, g
     g = nightly_run.gate_verdict({"generation_jobs": [
