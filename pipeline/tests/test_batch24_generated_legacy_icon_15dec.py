@@ -123,8 +123,8 @@ ok("kaan gole safe-zone andar", 'cx="18" cy="57" r="7.5"' in svg
 manifest = json.loads(read("manifest.webmanifest"))
 index = read("index.html")
 ok("theme manifest==index meta (app bg)",
-   manifest["theme_color"] == "#faf6f1"
-   and 'name="theme-color" content="#faf6f1"' in index)
+   manifest["theme_color"] == "#f7f7f5"  # v7 Freebuff palette 25 Dec
+   and 'name="theme-color" content="#f7f7f5"' in index)
 ok("favicon+apple-touch index mein hain",
    "icons/favicon-32.png" in index and "icons/apple-touch-icon.png" in index)
 

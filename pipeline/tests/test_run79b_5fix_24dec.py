@@ -11,7 +11,8 @@ class T(unittest.TestCase):
             txt = open(path).read()
             self.assertIn("META_TOKEN_ISSUED_AT=2026-12-24", txt)
             self.assertEqual(os.listdir(d), ["env"])  # temp bacha nahi
-            self.assertEqual(oct(os.stat(path).st_mode)[-3:], "600")
+            if os.name != "nt":  # Windows par POSIX mode nahi hota (666 dikhta hai)
+                self.assertEqual(oct(os.stat(path).st_mode)[-3:], "600")
     def test_lyric_line(self):
         import generation_jobs as g
         self.assertEqual(g._lines({"lyric_line": "pehli line\ndusri line"}, limit=None),
