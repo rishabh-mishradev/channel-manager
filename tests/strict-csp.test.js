@@ -39,8 +39,8 @@ t("app: onclick/onerror/style attr/eval zero", () => {
   assert.strictEqual((app.match(/data-media-error="/g) || []).length, 4,
     "media error delegation 4 jagah");
 });
-t("sw mgmt-v23 + boot precache", () => {
-  assert(sw.includes('const CACHE="mgmt-v23";'));
+t("sw mgmt-v24 + boot precache", () => {
+  assert(sw.includes('const CACHE="mgmt-v24";'));
   assert(sw.includes('"boot.js"'));
 });
 t("mirrors byte-identical", () => {

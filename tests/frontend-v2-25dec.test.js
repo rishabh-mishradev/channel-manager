@@ -130,7 +130,7 @@ t("wow: aankh-tracking, confetti, din-ring, title badge, menu", () => {
 });
 t("posting taale chhue nahi + SW v23 + deploy parity", () => {
   assert(app.includes("POSTING_ENABLED") && app.includes("postingFinalOk"));
-  assert(sw.includes('const CACHE="mgmt-v23";'));
+  assert(sw.includes('const CACHE="mgmt-v24";'));
   for (const f of ["index.html", "styles.css", "app.js", "sw.js", "boot.js"])
     assert(fs.readFileSync(path.join(ROOT, f))
       .equals(fs.readFileSync(path.join(ROOT, "deploy", f))), f);

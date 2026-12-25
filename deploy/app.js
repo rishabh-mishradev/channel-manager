@@ -1042,7 +1042,7 @@ function renderDashboard(){
  /* Samay ke hisaab se salaam + din-ring (asal ginati se) */
  const hr=new Date().getHours();
  const salaam=hr<5?"Shubh raatri":hr<12?"Suprabhat":hr<17?"Namaste":hr<21?"Shubh sandhya":"Shubh raatri";
- const ht=document.getElementById("heroTitle"); if(ht) ht.textContent=salaam+", Rishabh";
+ const ht=document.getElementById("heroTitle"); if(ht) ht.innerHTML=salaam+", Rishabh. <span class=\"grey\">Aaj ka kaam taiyaar hai.</span>";
  const hs=document.getElementById("heroSub");
  if(hs) hs.textContent=new Date().toLocaleDateString("hi-IN",{weekday:"long",day:"numeric",month:"long"})+" · "+(ready>0?ready+" approval tumhara intezaar kar raha hai":"aaj ka kaam saaf hai");
  const ring=document.getElementById("heroRing");
@@ -1072,6 +1072,11 @@ function renderDashboard(){
  stat(replyPending,"Reply baaki","Reply kholo","replies")+
  stat(analysisDue,"Analysis baaki","Analysis kholo","analysis");
  }
+ const pipeBar=document.getElementById("pipeBar");
+ if(pipeBar){const kul2=dueToday+ready+replyPending+analysisDue;
+  pipeBar.style.width=(kul2>0?Math.round(ready/kul2*100):0)+"%";
+  const ph=document.getElementById("pipeHint");
+  if(ph)ph.textContent=ready>0?ready+" item Approval mein tumhara intezaar kar raha hai — post sirf final OK par.":"Media Approval mein aayega, post sirf tumhare final OK par.";}
  const heroCh=document.getElementById("heroChannels");
  if(heroCh) heroCh.innerHTML = Object.entries(CHANNELS).map(([k,c])=>{
  const inPipe=db.posts.filter(p=>p.channel===k && !["POSTED","ANALYSED","IMPROVE"].includes(p.status)).length;
@@ -6177,6 +6182,17 @@ function chotuUpdateLines(s){
   if(pInput)pInput.focus();
  }
  function closePalette(){ if(palette)palette.hidden=true; }
+ const segChat=document.getElementById("segChat");
+ if(segChat)segChat.addEventListener("click",()=>{const f=document.getElementById("chatFab");if(f)f.click();});
+ const v8Form=document.getElementById("v8Composer");
+ if(v8Form)v8Form.addEventListener("submit",e=>{e.preventDefault();
+  const inp=document.getElementById("v8ComposerInput");
+  const txt=(inp&&inp.value||"").trim(); if(inp)inp.value="";
+  if(/banao|generation|nayi reel/i.test(txt)){goTab("generate");return;}
+  const fab=document.getElementById("chatFab"); if(fab)fab.click();
+  if(txt){const ci=document.getElementById("chatInput");
+   if(ci){ci.value=txt;const cf=document.getElementById("chatForm");
+    if(cf)cf.dispatchEvent(new Event("submit",{cancelable:true}));}}});
  const paletteBtn=document.getElementById("paletteBtn");
  if(paletteBtn)paletteBtn.addEventListener("click",openPalette);
  if(palette)palette.addEventListener("click",e=>{ if(e.target===palette)closePalette(); });

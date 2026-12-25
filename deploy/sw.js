@@ -22,7 +22,7 @@
      postMessage REJECT: sunne wala client code hai hi nahi, dead code.
    - CACHE naam haath se badalna padta hai jab shell badle; koi
      /version.json hai hi nahi, auto-detect ka jhootha daava nahi. */
-const CACHE="mgmt-v23";
+const CACHE="mgmt-v24";
 const FILES=["/","index.html","styles.css","app.js","boot.js","manifest.webmanifest","icon.svg",
  "icons/icon-192.png","icons/icon-512.png","icons/icon-maskable-512.png","icons/apple-touch-icon.png"];
 const BASE=(self.registration&&self.registration.scope)||self.location.href||(self.location.origin+"/");

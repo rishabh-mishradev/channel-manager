@@ -21,7 +21,7 @@ t("icon rail + sidebar: rail button data-tab se asal tab kholte hain", () => {
   assert(html.includes('<nav class="rail" aria-label="Icon rail">'));
   for (const tab of ["dashboard", "approval", "schedule", "channels", "generate", "settings"])
     assert(html.includes('data-tab="' + tab + '"'), tab);
-  assert(html.includes('id="railChotu"'));
+  assert(html.indexOf('id="railChotu"')>=0);
   assert(css.includes("@media(min-width:1024px)") && css.includes("width:var(--v7-rail)"));
   assert(css.includes("margin-left:calc(var(--v7-rail) + var(--side-w))"));
   assert(css.includes("body.focus-mode .rail{display:none}"));
@@ -75,7 +75,7 @@ t("phone tab bar: poori patti, bade target, data-tab clickable", () => {
 t("posting band barkarar + SW v23 + deploy parity", () => {
   assert(app.includes("POSTING_ENABLED") && app.includes("postingFinalOk"));
   assert(app.includes("Posting band · 2 taale"));
-  assert(sw.includes('const CACHE="mgmt-v23";'));
+  assert(sw.includes('const CACHE="mgmt-v24";') && (css+html).includes("v8-live-preview-same"));
   for (const f of ["index.html", "styles.css", "app.js", "sw.js", "boot.js",
                    "manifest.webmanifest"])
     assert(fs.readFileSync(path.join(ROOT, f))
