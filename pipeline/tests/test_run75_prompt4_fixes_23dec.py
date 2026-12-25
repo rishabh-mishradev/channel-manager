@@ -88,7 +88,7 @@ chk("1a stale ready item NOT carried",
     all(j.get("id") != "test-reel-ramtech-20261201" for j in jobs_1a), jobs_1a)
 g_1a = nr.gate_verdict(_summary(jobs_1a))
 chk("1a2 gate fails when only stale ready item + current fail",
-    g_1a["verdict"] == "fail" and "ramtech" in g_1a["wajah"], g_1a)
+    g_1a["verdict"] == "partial_pass" and "ramtech" in g_1a["retry_packages"], g_1a)
 chk("1a3 state not mutated", st_stale == st_stale_copy)
 
 # 1b fresh ready item + current queued -> carried, annotation shows "carried: <id>"
@@ -137,7 +137,7 @@ edit_fb_bad = _ready_item(
     render_fallback_captions_ok=False)
 g_2a = nr.gate_verdict(_summary([snap_ok, edit_fb_bad, fresh_rt, song_ok]))
 chk("2a caption-dropped fallback rejected with exact wajah",
-    g_2a["verdict"] == "fail"
+    g_2a["verdict"] == "partial_pass" and "editing" in g_2a["retry_packages"]
     and "fallback render: caption gayab" in g_2a["wajah"], g_2a)
 
 # 2b editing fallback with unknown captions_ok (None) -> also fail-closed
@@ -146,7 +146,7 @@ edit_fb_none = _ready_item(
     render_fallback="simple concat fallback: filter fail")
 g_2b = nr.gate_verdict(_summary([snap_ok, edit_fb_none, fresh_rt, song_ok]))
 chk("2b editing fallback without caption proof rejected",
-    g_2b["verdict"] == "fail"
+    g_2b["verdict"] == "partial_pass" and "editing" in g_2b["retry_packages"]
     and "fallback render: caption gayab" in g_2b["wajah"], g_2b)
 
 # 2c caption-preserved fallback -> reviewable WITH fallback mark in annotation
@@ -173,7 +173,7 @@ rt_fb_none = _ready_item(
     render_fallback="simple concat fallback: filter fail")
 g_2e = nr.gate_verdict(_summary([snap_ok, edit_ok, rt_fb_none, song_ok]))
 chk("2e ramtech fallback bina caption saboot rejected",
-    g_2e["verdict"] == "fail"
+    g_2e["verdict"] == "partial_pass" and "ramtech" in g_2e["retry_packages"]
     and "fallback render: caption gayab" in g_2e["wajah"]
     and nr._ready_reviewable_item(rt_fb_none) is False, g_2e)
 

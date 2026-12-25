@@ -203,7 +203,8 @@ class ThirdRunRootFixTests(unittest.TestCase):
 
         summary["generation_jobs"] = jobs[:-1]
         verdict = nightly_run.gate_verdict(summary, event="workflow_dispatch")
-        self.assertEqual(verdict["exit_code"], 1, verdict)
+        self.assertEqual(verdict["exit_code"], 0, verdict)
+        self.assertEqual(verdict["verdict"], "partial_pass", verdict)
         self.assertIn("song video package", verdict["wajah"])
 
         # Editing bina real-photo proof gate pass nahi hoga.
@@ -211,7 +212,8 @@ class ThirdRunRootFixTests(unittest.TestCase):
         no_proof[1]["photo_proof"] = []
         summary["generation_jobs"] = no_proof
         verdict = nightly_run.gate_verdict(summary, event="workflow_dispatch")
-        self.assertEqual(verdict["exit_code"], 1, verdict)
+        self.assertEqual(verdict["exit_code"], 0, verdict)
+        self.assertEqual(verdict["verdict"], "partial_pass", verdict)
         self.assertIn("editing short missing verified real-photo proof",
                       verdict["wajah"])
 

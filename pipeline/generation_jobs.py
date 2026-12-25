@@ -2703,6 +2703,11 @@ def _run_reel(item, out_dir, env):
                 not isinstance(_prev_att, bool) and _prev_att >= 0 else 0
             if _item_try.get("vocal_attempts_lyrics_sha") != _lyr_sha:
                 _prev_att = 0
+            elif _prev_att >= 3:
+                # Pichhla cycle 3 fail par ruka tha — naya
+                # initiation = naya cycle, warna gaana hamesha
+                # ke liye band (run #82 jad). Total cap 9 barkarar.
+                _prev_att = 0
             _total = _item_try.get("vocal_attempts_total")
             _total = _total + 1 if isinstance(_total, int) and \
                 not isinstance(_total, bool) and _total >= 0 else 1
@@ -2729,9 +2734,12 @@ def _run_reel(item, out_dir, env):
             _att = job.get("vocal_attempts") or 3
             _blk = _blocked(
                 f"gaana {_att} baar vocal/lyric jaanch fail "
-                "(usi run mein escalation ke saath) — dobara "
-                "banana band, khud sun kar faisla karo: "
+                "(usi run mein escalation ke saath) — agle "
+                "initiation mein badli recipe se retry hoga, "
+                "ready package isse nahi rukenge: "
                 + str(_voc.get("reason") or "unknown")[:600])
+            _blk["generation_status"] = "WAITING_FOR_VOCAL_REVIEW"
+            _blk["song_wait_status"] = "WAITING_FOR_VOCAL_REVIEW"
             _blk["vocal_attempts"] = _att
             _blk["vocal_attempts_lyrics_sha"] = job.get(
                 "vocal_attempts_lyrics_sha")
@@ -5994,7 +6002,9 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 ready_blocked_wajah=result.get(
                     "ready_blocked_wajah") or "",
                 photo_proof=_photo_proof_summary(
-                    result.get("photo_manifest")),
+                    result.get("photo_manifest")
+                    or result.get("editing_photo_proof")
+                    or result.get("photo_proof")),
                 visual_reviews=result.get("visual_reviews"),
                 preview_upload_error=result.get(
                     "preview_upload_error") or "",

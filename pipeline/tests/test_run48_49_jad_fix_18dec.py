@@ -38,7 +38,7 @@ def test_editing_bina_proof_gate_fail():
                                   "media_url": "https://e.com/x"}
                               for k in ("teaser", "long", "mp3")}}]
     v = nr.gate_verdict(_summary(jobs))
-    assert v["verdict"] == "fail" and "editing" in v["wajah"], v
+    assert v["verdict"] == "partial_pass" and "editing" in v["retry_packages"], v
 
 def test_photo_post_short_ko_na_hataye():
     jobs = [_job("snap"), _job("editing"), _job("ramtech"),

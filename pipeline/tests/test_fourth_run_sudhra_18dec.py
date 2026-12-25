@@ -79,7 +79,8 @@ class FourthRunProofTests(unittest.TestCase):
         summary["generation_jobs"] = [
             snap_missing, editing, ramtech, song]
         verdict = nightly_run.gate_verdict(summary, event="workflow_dispatch")
-        self.assertEqual(verdict["exit_code"], 1, verdict)
+        self.assertEqual(verdict["exit_code"], 0, verdict)
+        self.assertEqual(verdict["verdict"], "partial_pass", verdict)
         self.assertIn("Snap short missing verified visual review",
                       verdict["wajah"])
 
@@ -87,7 +88,8 @@ class FourthRunProofTests(unittest.TestCase):
         song_missing["visual_reviews"] = []
         summary["generation_jobs"] = [snap, editing, ramtech, song_missing]
         verdict = nightly_run.gate_verdict(summary, event="workflow_dispatch")
-        self.assertEqual(verdict["exit_code"], 1, verdict)
+        self.assertEqual(verdict["exit_code"], 0, verdict)
+        self.assertEqual(verdict["verdict"], "partial_pass", verdict)
         self.assertIn("song missing verified visual review",
                       verdict["wajah"])
 

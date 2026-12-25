@@ -2073,7 +2073,19 @@ def _ready_row_from_state(item, note):
         "audio_url": item.get("audio_url"),
         "artifact": item.get("artifact") or "",
         "song_outputs": item.get("song_outputs"),
-        "photo_proof": item.get("photo_proof"),
+        "photo_proof": (item.get("photo_proof")
+                        if isinstance(item.get("photo_proof"), list)
+                        and item.get("photo_proof")
+                        else [{k: e.get(k) for k in (
+                            "line_id", "status", "provider", "model",
+                            "sha256", "prompt_sha256", "reason_code")}
+                            if isinstance(e, dict) else {}
+                            for e in (item.get("photo_manifest")
+                                      or item.get("editing_photo_proof")
+                                      or [])[:64]]
+                        if isinstance(item.get("photo_manifest")
+                                      or item.get("editing_photo_proof"),
+                                      list) else []),
         "visual_reviews": item.get("visual_reviews"),
         "quality": item.get("quality"),
         "probe": item.get("probe"),
@@ -2856,12 +2868,31 @@ def gate_verdict(summary, event="schedule"):
         _notes_tail = (
             " | " + "; ".join(_notes_extra) if _notes_extra else "")
         if missing:
+            # Rishabh 25 Dec: sab alag — jo READY hai woh Approval
+            # tak, jo atka sirf wahi retry wajah ke saath. Quality
+            # kasauti dheeli nahi: atka package ready nahi gina jayega.
+            # Kuch bhi ready nahi = fail barkarar (jhootha pass nahi).
+            _ready_pkgs = _pkg_extra["ready_packages"]
+            if _ready_pkgs and approval_ready > 0:
+                return {"exit_code": 0, "verdict": "partial_pass",
+                        "wajah": ("partial pass: ready "
+                                  + ",".join(_ready_pkgs)
+                                  + " Approval tak; atke retry: "
+                                  + "; ".join(missing) + _notes_tail),
+                        "mp4_required": bool(mp4_done),
+                        "song_waiting": song_waiting,
+                        "approval_ready": approval_ready,
+                        "preview_ready": preview_ready,
+                        "retry_packages": _pkg_extra["stuck_packages"],
+                        **_pkg_extra}
             return {"exit_code": 1, "verdict": "fail",
                     "wajah": "proof bundle incomplete: " + "; ".join(missing)
                              + _notes_tail,
                     "mp4_required": False, "song_waiting": song_waiting,
                     "approval_ready": approval_ready,
-                    "preview_ready": preview_ready, **_pkg_extra}
+                    "preview_ready": preview_ready,
+                    "retry_packages": _pkg_extra["stuck_packages"],
+                    **_pkg_extra}
         return {"exit_code": 0, "verdict": "pass",
                 "wajah": "four-item proof bundle: three channel shorts + "
                          "verified song teaser/long/MP3 and per-line photos; "
@@ -3880,7 +3911,9 @@ def _gate_annotation(gate):
     """Gate wajah GitHub annotation mein — run #57 jad summary/log
     auth ke peeche chhupi rahi, public annotations se wajah dikhe.
     Sirf wajah + ginati, koi URL/secret nahi (scrub pehle)."""
-    if not isinstance(gate, dict) or not gate.get("exit_code"):
+    if not isinstance(gate, dict) or (
+            not gate.get("exit_code")
+            and gate.get("verdict") != "partial_pass"):
         return ""
     # Run #78: 1500 cap par gaane ki wajah (aakhiri hissa) kat jati
     # thi. Har hissa alag cap, gaana pehle — koi wajah gayab nahi.
@@ -3891,7 +3924,10 @@ def _gate_annotation(gate):
     wajah = "; ".join(x[:520] for x in _parts)[:2800]
     wajah = (wajah.replace("%", "%25").replace("\r", "%0D")
              .replace("\n", "%0A"))
-    return ("::error title=Nightly gate fail::" + wajah
+    _lvl = ("::warning title=Nightly partial pass, retry baaki::"
+            if gate.get("verdict") == "partial_pass"
+            else "::error title=Nightly gate fail::")
+    return (_lvl + wajah
             + " | approval_ready=" + str(gate.get("approval_ready"))
             + " preview_ready=" + str(gate.get("preview_ready")))
 
@@ -3902,7 +3938,9 @@ def _gate_annotations(gate, chunk_limit=850):
     Ab har hissa alag annotation hai, seema ke andar, beech shabd
     nahi kata; sab hisse + ginati ek saath print hote hain.
     """
-    if not isinstance(gate, dict) or not gate.get("exit_code"):
+    if not isinstance(gate, dict) or (
+            not gate.get("exit_code")
+            and gate.get("verdict") != "partial_pass"):
         return []
     _raw = str(_scrub_recursive(gate.get("wajah") or "", max_len=12000))
     _parts = [x.strip() for x in _raw.split("; ") if x.strip()]
@@ -3951,7 +3989,9 @@ def _gate_annotations(gate, chunk_limit=850):
         _chunks.append(_counts.strip(" |"))
     else:
         _chunks[-1] = _chunks[-1] + _counts
-    _prefix = "::error title=Nightly gate fail::"
+    _prefix = ("::warning title=Nightly partial pass, retry baaki::"
+               if gate.get("verdict") == "partial_pass"
+               else "::error title=Nightly gate fail::")
     return [_prefix + c.replace("%", "%25").replace("\r", "%0D")
             .replace("\n", "%0A") for c in _chunks]
 

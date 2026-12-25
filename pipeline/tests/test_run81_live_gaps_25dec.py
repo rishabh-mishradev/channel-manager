@@ -396,8 +396,10 @@ def test_gate_packages_and_annotation():
         "generation_jobs": [_gate_job_ready(), _gate_job_song_stuck()],
     }
     gate = nr.gate_verdict(summary, event="workflow_dispatch")
-    ok("gate fail (song atki) par ready snap gina gaya",
-       gate["exit_code"] == 1 and gate["approval_ready"] == 1, gate)
+    ok("partial pass (song atki) par ready snap Approval tak",
+       gate["exit_code"] == 0 and gate["verdict"] == "partial_pass"
+       and gate["approval_ready"] == 1
+       and "song" in gate["retry_packages"], gate)
     ok("per-package verdict: snap READY, song STUCK",
        gate["packages"]["snap"]["status"] == "READY"
        and gate["packages"]["song"]["status"] == "STUCK"
