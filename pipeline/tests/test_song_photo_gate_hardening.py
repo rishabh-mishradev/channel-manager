@@ -98,6 +98,8 @@ class TestSongPhotoGate(unittest.TestCase):
             'route': route,
             'status': status,
             'prompt': prompt,
+            # Run #81: canonical prompt SHA proof lazmi hai gate mein.
+            'prompt_sha256': photo_gate.prompt_sha256(prompt),
             'path': path,
         }
         if sha256 is not None:

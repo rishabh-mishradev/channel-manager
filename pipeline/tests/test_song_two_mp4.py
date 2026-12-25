@@ -106,12 +106,17 @@ print("probe fail-closed PASS")
 # proof ke bina song package approval-ready nahi (khaali manifest PASS
 # band). Ye fixture asal render shape ke barabar hai.
 from real_photo_rules import REAL_LIFE_STYLE
+import hashlib
+import gen_images as _gi
+_psha = hashlib.sha256(
+    _gi.canonical_prompt(REAL_LIFE_STYLE).encode("utf-8")).hexdigest()
 _manifest = []
 for _i, _img in enumerate(bgs):
     _p = os.path.join(tmp, f"line{_i}.png")
     _img.save(_p)
     _manifest.append({"line_id": _i, "path": _p, "route": "cloudflare",
-                      "status": "ready", "prompt": REAL_LIFE_STYLE})
+                      "status": "ready", "prompt": REAL_LIFE_STYLE,
+                      "prompt_sha256": _psha})
 meta["photo_manifest"] = _manifest
 
 # --- queue wiring: song_reel job -> dono MP4, dono upload, dono asset

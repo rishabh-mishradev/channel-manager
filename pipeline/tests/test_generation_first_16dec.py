@@ -224,9 +224,14 @@ class TestSongRenderRetry(unittest.TestCase):
                                         _px[_xx, _yy] = (20, 30, 40)
                 _im.save(_p, format="JPEG", quality=90)
                 _photos.append(_p)
+            import gen_images as _gi
+            _prompt = _rpr.REAL_LIFE_STYLE
+            _psha = __import__("hashlib").sha256(
+                _gi.canonical_prompt(_prompt).encode("utf-8")).hexdigest()
             _manifest = [
                 {"line_id": _i, "path": _p, "route": "cloudflare",
-                 "status": "ready", "prompt": _rpr.REAL_LIFE_STYLE}
+                 "status": "ready", "prompt": _prompt,
+                 "prompt_sha256": _psha}
                 for _i, _p in enumerate(_photos)]
 
             def fake_render(*args, **kwargs):

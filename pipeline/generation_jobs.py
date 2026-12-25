@@ -182,6 +182,17 @@ def classify_reason(text, status=""):
               "WAITING_FOR_LYRIC_ALIGNMENT",
               "WAITING_FOR_MEDIA_REVIEW"):
         return st, True
+    # Run #81 P0-2/P0-3: asal wajah-code — dead model, dead vision,
+    # intra-reel duplicate alag dikhein, 'photo nahi mili' mein na ghulein.
+    if "intra-reel duplicate" in low:
+        return "INTRA_REEL_DUPLICATE", False
+    if ("vision model mara" in low or "vision_route_dead" in low
+            or "koi live vision route nahi" in low):
+        return "VISION_DEAD", False
+    if ("lane band" in low or "dead model" in low
+            or ("models-list" in low and "missing" in low)
+            or ("live models-list" in low and "missing" in low)):
+        return "MODEL_DEAD", False
     if "banned style" in low or "banned prompt" in low:
         return "BANNED_PROMPT", False
     if "duplicate" in low or "repeat" in low or "novelty" in low:
@@ -284,7 +295,9 @@ def _snap_wait_response(e, job):
              + ") — photo quota/route ka intezaar, drawn/hero "
                "fallback band")
     if reasons:
-        wajah += ": " + "; ".join(str(r) for r in reasons)[:400]
+        # Run #81 P0-3: har atki line ki asal wajah poori (pehle 400
+        # char par kat jaati thi — 'line2: generation fa' jaisa).
+        wajah += ": " + "; ".join(str(r) for r in reasons)[:2000]
     # Run #79: har missing photo ko WAITING_FOR_FREE_QUOTA kehna band.
     # Sirf asal quota/429/route-limit sandesh wait hai; banned-prompt,
     # dup, config ya code error blocked hai saaf wajah ke saath.
@@ -293,13 +306,17 @@ def _snap_wait_response(e, job):
         out = _blocked(
             "snap per-line asal photo nahi mili (line "
             + ", ".join(str(x) for x in missing)
-            + ") — quota sabit nahi, blocked: " + wajah[:500])
+            + ") — quota sabit nahi, blocked: " + wajah[:2000])
         out["missing_photo_lines"] = list(missing)
         out["quota_like"] = False
+        # Run #81 P0-3: per-line photo_manifest (status/reason_code)
+        # gate tak jaye taaki 'photo nahi mili' ki jagah asal wajah dikhe.
+        out["photo_manifest"] = list(job.get("photo_manifest") or [])
         return _with_snap_plan(out, job)
     out = _waiting("WAITING_FOR_FREE_QUOTA", wajah)
     out["missing_photo_lines"] = list(missing)
     out["quota_like"] = True
+    out["photo_manifest"] = list(job.get("photo_manifest") or [])
     return _with_snap_plan(out, job)
 
 
@@ -3380,6 +3397,22 @@ def _run_agnes_video(item, out_dir, env):
     Kahin-kahin use -- hero/hook clip; photo reel ki jagah
     har baar nahi. Fail = blocked saaf wajah ke saath."""
     env = env or {}
+    # Run #81 P0-2: dead model lane chup-chaap fail na kare aur quota
+    # na jale — preflight ne agnes-video-v2.0 ko missing bataya hai
+    # toh lane saaf 'band' ghoshit karo, backup (photo/song lane)
+    # par kaam rukna nahi chahiye.
+    try:
+        import agnes_video as _av_pre
+        import vision_models as _vm_pre
+        _vmodel = _av_pre.AGNES_VIDEO_MODEL
+        if _vm_pre.is_model_missing_in_preflight("agnes", _vmodel, env=env):
+            return _blocked(
+                f"agnes video lane band: model {_vmodel} live "
+                "models-list mein missing hai — backup route "
+                "chalao (dead model, quota nahi jala)",
+                reason_code="MODEL_DEAD")
+    except ImportError:
+        pass  # C49:OPTIONAL-IMPORT
     if not (env.get("AGNES_API_KEY") or "").strip():
         return _blocked("agnes video: AGNES_API_KEY GitHub "
                         "Secret chahiye (owner step)")
@@ -4664,10 +4697,12 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             proof.append({
                 "line_id": entry.get("line_id"),
                 "status": entry.get("status"),
+                "route": entry.get("route"),
                 "provider": entry.get("provider"),
                 "model": entry.get("model"),
                 "sha256": entry.get("sha256"),
                 "prompt_sha256": entry.get("prompt_sha256"),
+                "reason_code": entry.get("reason_code") or "",
             })
         return proof
 
@@ -4678,10 +4713,11 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
         for r in reviews[:64]:
             if not isinstance(r, dict):
                 continue
-            out.append({k: r.get(k) for k in (
+            out.append({**{k: r.get(k) for k in (
                 "line_id", "image_sha256", "route", "subject_match",
                 "photorealistic", "detail_ok", "natural_appearance",
-                "anatomy_ok", "text_free", "face_status")})
+                "anatomy_ok", "text_free", "face_status")},
+                "reason": str(r.get("reason") or "")[:240]})
         return out
 
     def _row(cid, container, kind, status, error="", channel=None,

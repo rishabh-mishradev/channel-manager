@@ -189,6 +189,11 @@ jobs:
           AGNES_API_KEY: ${{ secrets.AGNES_API_KEY }}
           ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          # Run #81 P0-2: preflight-summary mein ACE/Kaggle quota
+          # haal (sirf key hai/na — value kabhi print nahi hoti).
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: python3 pipeline/model_preflight.py
 
       # Run #73 jad (22 Dec): ek hi 8-min step mein pip (bina

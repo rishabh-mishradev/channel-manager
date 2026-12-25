@@ -1477,6 +1477,155 @@ def _cloudflare_quota_wajah(env):
     return None
 
 
+def _live_preflight_report(env):
+    """Run #81 P0-2: generation se pehle ek saaf sach — kaun sa photo
+    route chalega, vision zinda hai ya mara, kaun model missing hai.
+    model-preflight.json hi saboot hai; file na ho toh anjaan (block nahi).
+    """
+    env = env if isinstance(env, collections.abc.Mapping) else {}
+    path = _env_get(env, "MODEL_PREFLIGHT_PATH") or os.environ.get(
+        "MODEL_PREFLIGHT_PATH")
+    if not isinstance(path, str) or not path.strip():
+        path = os.path.join(os.getcwd(), "model-preflight.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except Exception:
+        return {"status": "unknown", "blocked": False,
+                "block_reason": "",
+                "wajah": "model-preflight saboot nahi mila — "
+                         "route haal anjaan",
+                "photo_routes": [], "vision_alive": None,
+                "vision_alive_routes": [], "dead_models": [],
+                "warnings": []}
+    rows = data.get("results") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        rows = []
+    rows = [r for r in rows if isinstance(r, dict)]
+    vision_providers = {"gemini", "zhipu", "nvidia", "openrouter",
+                        "cloudflare"}
+
+    def _prov(r):
+        return str(r.get("provider") or "").strip().lower()
+
+    def _mod(r):
+        return str(r.get("model") or "").strip()
+
+    def _st(r):
+        return str(r.get("status") or "").strip().lower()
+
+    def _low(r):
+        return (str(r.get("wajah") or "") + " "
+                + str(r.get("model") or "")).lower()
+
+    cf_key = bool(str(_env_get(env, "CLOUDFLARE_ACCOUNT_ID")
+                      or _env_get(env, "CF_ACCOUNT_ID") or "").strip()
+                  and str(_env_get(env, "CLOUDFLARE_API_TOKEN")
+                          or _env_get(env, "CF_API_TOKEN") or "").strip())
+    agnes_key = bool(str(_env_get(env, "AGNES_API_KEY") or "").strip())
+    cf_rows = [r for r in rows if _prov(r) == "cloudflare"
+               and ("flux" in _mod(r).lower()
+                    or "klein" in _mod(r).lower())]
+    agnes_photo_rows = [r for r in rows if _prov(r) == "agnes"
+                        and "image" in _mod(r).lower()]
+    if any(_st(r) in ("ok", "alive") for r in cf_rows):
+        cf_key = True
+    if any(_st(r) in ("ok", "alive") for r in agnes_photo_rows):
+        agnes_key = True
+    quota_wajah = _cloudflare_quota_wajah(env)
+    cf_bad = []
+    for r in cf_rows:
+        if (_st(r) in ("missing", "dead")
+                or r.get("http") in (401, 403, 404, 410)):
+            cf_bad.append(
+                f"{_mod(r)} {_st(r)}"
+                + (f" ({str(r.get('wajah') or '')[:120]})"
+                   if r.get("wajah") else ""))
+        elif _st(r) == "unverified" and "key nahi" in _low(r):
+            cf_bad.append(f"{_mod(r)} key nahi")
+    if not cf_key and not cf_rows and not quota_wajah:
+        cf_bad.append("CLOUDFLARE key nahi")
+    if quota_wajah:
+        cf_bad.append("quota: " + str(quota_wajah)[:200])
+    cf_ok = bool(cf_key and not cf_bad and not quota_wajah)
+    agnes_bad = []
+    for r in agnes_photo_rows:
+        if (_st(r) in ("missing", "dead")
+                or r.get("http") in (401, 403, 404, 410)):
+            agnes_bad.append(f"{_mod(r)} {_st(r)}")
+        elif _st(r) == "unverified" and "key nahi" in _low(r):
+            agnes_bad.append(f"{_mod(r)} key nahi")
+    if not agnes_key:
+        agnes_ok = False
+        if not any("key nahi" in x for x in agnes_bad):
+            agnes_bad.append("AGNES_API_KEY nahi")
+    elif agnes_photo_rows and len(agnes_bad) >= len(agnes_photo_rows):
+        agnes_ok = False
+    else:
+        agnes_ok = True
+    photo_routes = []
+    if cf_ok:
+        photo_routes.append("cloudflare FLUX")
+    if agnes_ok:
+        photo_routes.append("agnes image")
+    vision_alive_rows = sorted({
+        f"{_prov(r)}:{_mod(r)}" for r in rows
+        if _prov(r) in vision_providers and _st(r) == "alive"})
+    dead_models = sorted({
+        f"{_prov(r)}:{_mod(r)}" for r in rows if _st(r) == "missing"})
+    vision_flag = (data.get("vision_alive")
+                   if isinstance(data, dict) else None)
+    if not isinstance(vision_flag, bool):
+        vision_flag = None
+    vision_alive = (vision_flag if vision_flag is not None
+                    else bool(vision_alive_rows))
+    warnings = []
+    for m in dead_models:
+        warnings.append("dead/missing model: " + m)
+    if quota_wajah:
+        warnings.append("cloudflare quota: " + str(quota_wajah)[:200])
+    blocks = []
+    if vision_flag is False:
+        blocks.append(
+            "preflight fail: vision model mara hai — koi live vision "
+            "route nahi (model-preflight.json vision_alive=false); "
+            "visual review/Approval gate band rahega. Pehle vision "
+            "key/model theek karo.")
+    if not cf_ok and not agnes_ok:
+        blocks.append(
+            "preflight fail: koi photo route zinda nahi — Cloudflare: "
+            + ("; ".join(cf_bad) or "available nahi")
+            + "; Agnes: " + ("; ".join(agnes_bad) or "available nahi")
+            + ". Photo ke bina song/snap reel nahi banegi; "
+              "draft route band hai.")
+    return {"status": "blocked" if blocks else "ready",
+            "blocked": bool(blocks),
+            "block_reason": "; ".join(blocks),
+            "photo_routes": photo_routes,
+            "cloudflare_photo_ok": cf_ok,
+            "agnes_photo_ok": agnes_ok,
+            "vision_alive": vision_alive,
+            "vision_alive_routes": vision_alive_rows,
+            "dead_models": dead_models,
+            "warnings": warnings,
+            "quota_wajah": quota_wajah}
+
+
+def _preflight_block_reason(summary, env):
+    """Early stop ka ek kasauti: preflight fail ho toh generation se
+    pehle wajah ke saath ruko. CF quota wala case pehle se waiting
+    rows banata hai (quota + reset wajah ke saath) — wahan block nahi."""
+    if not isinstance(summary, dict):
+        return ""
+    rep = summary.get("live_preflight")
+    if not isinstance(rep, dict) or not rep.get("blocked"):
+        return ""
+    cq = summary.get("cloudflare_quota")
+    if isinstance(cq, dict) and cq.get("waiting"):
+        return ""
+    return str(rep.get("block_reason") or "preflight fail")
+
+
 def _photo_dependent(item):
     """Job ko asal FLUX photo chahiye kya. RamTech (local brand),
     template/thumbnail (local raasta) quota par bhi chal sakte
@@ -2331,6 +2480,91 @@ def gate_verdict(summary, event="schedule"):
 
         _carried_used = []
         _fallback_used = []
+        # Run #81 P0-3: har package ka alag verdict — ready item gayab
+        # na ho, atka item ready na dikhe; stuck ki asal per-line wajah
+        # saaf rahe.
+        packages = {}
+
+        def _mark_stuck(pkg, msg):
+            missing.append(msg)
+            cur = packages.get(pkg)
+            if isinstance(cur, dict) and cur.get("status") == "STUCK":
+                cur["wajah"] = (str(cur.get("wajah") or "") + "; "
+                                + msg)[:1500]
+            else:
+                packages[pkg] = {"status": "STUCK",
+                                 "wajah": str(msg)[:1500]}
+
+        def _photo_gap_details(job):
+            proof = job.get("photo_proof")
+            if not isinstance(proof, list) or not proof:
+                return ["photo_proof missing"]
+            gaps = []
+            for idx, item in enumerate(proof):
+                if not isinstance(item, dict):
+                    gaps.append(f"line {idx + 1}: photo_proof malformed")
+                    continue
+                lid = item.get("line_id")
+                ln = (lid + 1 if isinstance(lid, int)
+                      and not isinstance(lid, bool) else idx + 1)
+                probs = []
+                if item.get("status") != "ready":
+                    probs.append("status=" + str(
+                        item.get("status") or "missing"))
+                if item.get("reason_code"):
+                    probs.append("reason=" + str(item["reason_code"]))
+                if (item.get("provider"), item.get("model")) not in (
+                        _approved_pm()
+                        | {("asal-before-after", "asal-photo")}):
+                    probs.append("provider/model proof missing")
+                if not re.fullmatch(
+                        r"[a-fA-F0-9]{64}",
+                        str(item.get("sha256") or "")):
+                    probs.append("sha256 missing")
+                if not re.fullmatch(
+                        r"[a-fA-F0-9]{64}",
+                        str(item.get("prompt_sha256") or "")):
+                    probs.append("prompt_sha256 missing")
+                if probs:
+                    gaps.append(f"line {ln}: " + ", ".join(probs))
+            return gaps or ["photo proof incomplete"]
+
+        def _visual_gap_details(job):
+            reviews = job.get("visual_reviews")
+            proof = job.get("photo_proof")
+            n = (len(proof) if isinstance(proof, list) and proof else
+                 len(reviews) if isinstance(reviews, list) else 0)
+            by_line = {}
+            if isinstance(reviews, list):
+                for rv in reviews:
+                    if (isinstance(rv, dict)
+                            and isinstance(rv.get("line_id"), int)
+                            and not isinstance(rv.get("line_id"), bool)):
+                        by_line[rv["line_id"]] = rv
+            gaps = []
+            for idx in range(n):
+                rv = by_line.get(idx)
+                if not isinstance(rv, dict):
+                    gaps.append(f"line {idx + 1}: visual review missing")
+                    continue
+                bad = [f for f in (
+                    "subject_match", "photorealistic", "detail_ok",
+                    "natural_appearance", "anatomy_ok", "text_free")
+                    if rv.get(f) is not True]
+                if rv.get("face_status") not in ("not_present",
+                                                  "uncropped"):
+                    bad.append("face_status=" + str(
+                        rv.get("face_status") or "uncertain"))
+                if bad:
+                    why = str(rv.get("reason") or "").strip()[:160]
+                    gaps.append(f"line {idx + 1}: " + ",".join(bad)
+                                + (f" ({why})" if why else ""))
+            if (not gaps and isinstance(reviews, list)
+                    and isinstance(proof, list)
+                    and len(reviews) != len(proof)):
+                gaps.append(f"visual review count {len(reviews)} != "
+                            f"photo count {len(proof)}")
+            return gaps or ["visual review proof missing"]
 
         def _is_song_job(job):
             kind = str(job.get("kind") or "").lower()
@@ -2399,7 +2633,8 @@ def gate_verdict(summary, event="schedule"):
                 _fb_prob = (_fallback_caption_problem(reel)
                             if isinstance(reel, dict) else "")
                 if _fb_prob:
-                    missing.append(
+                    _mark_stuck(
+                        channel,
                         channel + " short not reviewable in Approval ["
                         + _fb_prob + "]")
                     continue
@@ -2457,49 +2692,61 @@ def gate_verdict(summary, event="schedule"):
                         + " preview_error="
                         + str(_cand.get("preview_upload_error")
                               or "-")[:200] + "]")
+                    if _cand.get("photo_proof"):
+                        _why += (" | photo_proof_gaps=" + "; ".join(
+                            _photo_gap_details(_cand)))
+                    if _cand.get("visual_reviews"):
+                        _why += (" | visual_gaps=" + "; ".join(
+                            _visual_gap_details(_cand)))
                 if not _why:
                     _why = (" [job chala hi nahi: is run mein "
                             + channel + " ki koi row nahi mili; "
                             "seed/carry bhi nahi hua]")
-                missing.append(channel
-                               + " short not reviewable in Approval"
-                               + _why)
+                _mark_stuck(channel, channel
+                            + " short not reviewable in Approval"
+                            + _why)
                 continue
             if (channel == "snap"
                     and not _verified_photo_proof(reel)):
-                missing.append(
-                    "Snap short missing verified per-line photo proof")
-                continue
+                _mark_stuck(
+                    "snap", "Snap short missing verified per-line photo "
+                    "proof [" + "; ".join(_photo_gap_details(reel))
+                    + "]")
             if (channel == "snap"
                     and not _verified_visual_review_proof(
                         reel, reel.get("photo_proof"))):
-                missing.append(
-                    "Snap short missing verified visual review")
+                _mark_stuck(
+                    "snap", "Snap short missing verified visual review ["
+                    + "; ".join(_visual_gap_details(reel)) + "]")
             if channel == "ramtech":
                 # A13: RamTech photo proof lazmi — bina proof gate
                 # pass ho jata tha.
                 if not _verified_photo_proof(reel):
-                    missing.append(
-                        "ramtech short missing verified "
-                        "real-photo proof")
+                    _mark_stuck(
+                        "ramtech", "ramtech short missing verified "
+                        "real-photo proof ["
+                        + "; ".join(_photo_gap_details(reel)) + "]")
                 elif not _verified_visual_review_proof(
                         reel, reel.get("photo_proof")):
-                    missing.append(
-                        "ramtech short missing verified "
-                        "visual review")
+                    _mark_stuck(
+                        "ramtech", "ramtech short missing verified "
+                        "visual review ["
+                        + "; ".join(_visual_gap_details(reel)) + "]")
             if channel == "editing":
                 # Run #48 jad: editing bina real-photo proof ke
                 # gate pass ho jata tha. Ek asal photo, usi ka
                 # proof + visual review lazmi.
                 if not _verified_photo_proof(reel):
-                    missing.append(
-                        "editing short missing verified "
-                        "real-photo proof")
+                    _mark_stuck(
+                        "editing", "editing short missing verified "
+                        "real-photo proof ["
+                        + "; ".join(_photo_gap_details(reel)) + "]")
                 elif not _verified_visual_review_proof(
                         reel, reel.get("photo_proof")):
-                    missing.append(
-                        "editing short missing verified "
-                        "visual review")
+                    _mark_stuck(
+                        "editing", "editing short missing verified "
+                        "visual review ["
+                        + "; ".join(_visual_gap_details(reel)) + "]")
 
         songs = [j for j in done if _is_song_job(j)]
         song = next((j for j in songs if _reviewable(j)), None)
@@ -2539,11 +2786,17 @@ def gate_verdict(summary, event="schedule"):
                     + " preview_error="
                     + str(_scand.get("preview_upload_error")
                           or "-")[:200] + "]")
+                if _scand.get("photo_proof"):
+                    _swhy += (" | photo_proof_gaps=" + "; ".join(
+                        _photo_gap_details(_scand)))
+                if _scand.get("visual_reviews"):
+                    _swhy += (" | visual_gaps=" + "; ".join(
+                        _visual_gap_details(_scand)))
             if not _swhy:
                 _swhy = " [gaana job chala hi nahi: koi song row nahi]"
-            missing.append(
-                "song video package not reviewable in Approval"
-                + _swhy)
+            _mark_stuck("song",
+                        "song video package not reviewable in Approval"
+                        + _swhy)
         else:
             if song.get("carried_forward") is True:
                 _carried_used.append(
@@ -2557,12 +2810,43 @@ def gate_verdict(summary, event="schedule"):
                         or asset.get("remote_verified") is not True
                         or not str(asset.get("media_url") or "").startswith(
                             "https://")):
-                    missing.append("song " + name + " missing verified upload")
+                    _mark_stuck(
+                        "song",
+                        "song " + name + " missing verified upload")
             if not _verified_photo_proof(song):
-                missing.append("song missing verified per-line photo proof")
+                _mark_stuck(
+                    "song", "song missing verified per-line photo proof ["
+                    + "; ".join(_photo_gap_details(song)) + "]")
             elif not _verified_visual_review_proof(
                     song, song.get("photo_proof")):
-                missing.append("song missing verified visual review")
+                _mark_stuck(
+                    "song", "song missing verified visual review ["
+                    + "; ".join(_visual_gap_details(song)) + "]")
+        # Har package ka ek verdict: jo missing nahi woh READY.
+        for _chk in ("snap", "editing", "ramtech"):
+            if _chk in packages:
+                continue
+            _rr = reels.get(_chk)
+            if isinstance(_rr, dict) and _reviewable(_rr):
+                packages[_chk] = {"status": "READY", "wajah": ""}
+            else:
+                packages[_chk] = {"status": "STUCK",
+                                 "wajah": "short not reviewable"}
+        if "song" not in packages:
+            packages["song"] = (
+                {"status": "READY", "wajah": ""}
+                if song is not None else
+                {"status": "STUCK",
+                 "wajah": "song package not reviewable"})
+        _pkg_extra = {
+            "packages": packages,
+            "ready_packages": [k for k, v in packages.items()
+                               if isinstance(v, dict)
+                               and v.get("status") == "READY"],
+            "stuck_packages": {
+                k: str(v.get("wajah") or "")[:1500]
+                for k, v in packages.items()
+                if isinstance(v, dict) and v.get("status") != "READY"}}
         _notes_extra = _carried_used + _fallback_used
         _notes_tail = (
             " | " + "; ".join(_notes_extra) if _notes_extra else "")
@@ -2572,7 +2856,7 @@ def gate_verdict(summary, event="schedule"):
                              + _notes_tail,
                     "mp4_required": False, "song_waiting": song_waiting,
                     "approval_ready": approval_ready,
-                    "preview_ready": preview_ready}
+                    "preview_ready": preview_ready, **_pkg_extra}
         return {"exit_code": 0, "verdict": "pass",
                 "wajah": "four-item proof bundle: three channel shorts + "
                          "verified song teaser/long/MP3 and per-line photos; "
@@ -2580,7 +2864,7 @@ def gate_verdict(summary, event="schedule"):
                          + _notes_tail,
                 "mp4_required": True, "song_waiting": False,
                 "approval_ready": approval_ready,
-                "preview_ready": preview_ready}
+                "preview_ready": preview_ready, **_pkg_extra}
     # 4th trial C5: schedule gate jhootha green deta tha — 1 photo
     # done + 2 channel blocked + Approval READY 0 par bhi pass.
     # Blocked asal fail hai; done par Approval/preview dono khaali
@@ -3076,6 +3360,23 @@ def run(env=None, pack=None, client=None, runners=None,
     _quota_waiting = summary["cloudflare_quota"].get("waiting") or []
     _quota_waiting_ids = {str(w.get("id") or "")
                           for w in _quota_waiting}
+    summary["live_preflight"] = _live_preflight_report(env)
+    _pre_block = _preflight_block_reason(summary, env)
+    if _pre_block:
+        # Run #81 P0-2: preflight fail = 24 minute jalane se pehle ruko,
+        # saaf wajah summary + gate annotation mein.
+        summary["generation_jobs"] = []
+        summary["proof_bundle_required"] = _env_flag(
+            env, "GENERATION_PROOF_BUNDLE")
+        summary["gate"] = {
+            "exit_code": 1, "verdict": "fail", "wajah": _pre_block,
+            "mp4_required": False, "song_waiting": False,
+            "approval_ready": 0, "preview_ready": 0}
+        try:
+            _write(summary_path, summary)
+        except Exception:
+            pass  # C49:BEST-EFFORT-WRITE
+        return summary
     _mark("generation_start_s")
     summary["prephase_timings_s"] = dict(_phase_marks)
     try:
@@ -3590,9 +3891,23 @@ def _gate_annotations(gate, chunk_limit=850):
     """
     if not isinstance(gate, dict) or not gate.get("exit_code"):
         return []
-    _raw = str(_scrub_recursive(gate.get("wajah") or "", max_len=4000))
+    _raw = str(_scrub_recursive(gate.get("wajah") or "", max_len=12000))
     _parts = [x.strip() for x in _raw.split("; ") if x.strip()]
     _parts.sort(key=lambda x: 0 if "song" in x[:40].lower() else 1)
+    _pkgs = gate.get("packages")
+    if isinstance(_pkgs, dict) and _pkgs:
+        _pbits = []
+        for _nm in ("snap", "editing", "ramtech", "song"):
+            _pv = _pkgs.get(_nm)
+            if not isinstance(_pv, dict):
+                continue
+            _stt = str(_pv.get("status") or "?")
+            _bit = _nm + "=" + _stt
+            if _stt != "READY" and _pv.get("wajah"):
+                _bit += " (" + str(_pv.get("wajah"))[:220] + ")"
+            _pbits.append(_bit)
+        if _pbits:
+            _parts.append("packages: " + "; ".join(_pbits))
     _counts = (" | approval_ready=" + str(gate.get("approval_ready"))
                + " preview_ready=" + str(gate.get("preview_ready")))
     _chunks, _cur = [], ""

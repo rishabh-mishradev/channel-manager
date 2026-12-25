@@ -67,6 +67,30 @@ def _load_real_photo_check() -> Optional[Tuple[Any, Any]]:
     return _REAL_PHOTO_CHECK
 
 
+def prompt_sha256(prompt: Any) -> str:
+    """Canonical prompt ka SHA-256 — wahi roop jo generate() sidecar
+    mein likhta hai (Run #81 jad: sanitize + subject-lock).
+
+    Song photo gate yahi hash maangta hai; alag roop se hash kabhi
+    match nahi karega (regen suffix ka trailing '.' sanitize strip
+    kar deta hai). canonical_prompt real-photo validate karta hai —
+    ghair-real prompt par sanitize fallback, taaki gate ka existing
+    real-photo problem hi asal wajah rahe.
+    """
+    text = prompt if isinstance(prompt, str) else ""
+    canonical = None
+    try:
+        from gen_images import canonical_prompt  # type: ignore
+        canonical = canonical_prompt(text)
+    except Exception:  # noqa: BLE001
+        try:
+            from real_photo_rules import sanitize_banned_style  # type: ignore
+            canonical = sanitize_banned_style(text)
+        except Exception:  # noqa: BLE001
+            canonical = text
+    return hashlib.sha256(str(canonical).encode("utf-8")).hexdigest()
+
+
 def _sha256_file(path: str) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as fh:
@@ -182,6 +206,18 @@ def validate_song_photos(manifest: List[Dict[str, Any]], lines: List[str]) -> Di
                     occ["problems"].append("banned style in prompt")
             except Exception:  # noqa: BLE001
                 occ["problems"].append("real-photo prompt validator error")
+
+        # prompt SHA proof (Run #81: canonical prompt hash lazmi —
+        # sidecar/generate jis roop ka hash banate hain, wahi).
+        if isinstance(prompt, str) and prompt.strip():
+            _psha = entry.get("prompt_sha256")
+            if (not isinstance(_psha, str)
+                    or len(_psha) != 64
+                    or any(c not in "0123456789abcdefABCDEF"
+                           for c in _psha)):
+                occ["problems"].append("prompt SHA-256 proof missing")
+            elif _psha.lower() != prompt_sha256(prompt):
+                occ["problems"].append("prompt SHA-256 mismatch")
 
         # path handling
         path = entry.get("path")

@@ -218,6 +218,21 @@ def active_vision_routes(env=None, preflight_results=None):
                              == "missing"
                              and str(r.get("provider") or "").strip().lower()
                              not in _live_tested))}
+            # Run #81 P0-2: models-list missing + live probe dead
+            # (transient 5xx/429-rate nahi) = MODEL_DEAD pakka —
+            # rescue mein wapas ghuskar route-call cap nahi khayega.
+            # Sirf missing (live saboot nahi) par purana rescue
+            # barkarar hai; live alive ho toh exact jeetega.
+            _dead_exact = {
+                (str(r.get("provider") or "").strip().lower(),
+                 str(r.get("model") or "").strip())
+                for r in results if isinstance(r, dict)
+                and str(r.get("status") or "").strip().lower()
+                == "dead"}
+            hard |= {pm for pm in (missing & _dead_exact)
+                     if pm not in alive_exact
+                     and pm not in transient_dead}
+            hard -= alive_exact
             rescue = [route for route, provider, model in routes
                       if route not in exact
                       and (provider, model) not in hard]
@@ -266,6 +281,51 @@ def is_model_missing_in_preflight(provider, model, preflight_results=None,
                 == "missing"):
             return True
     return False
+
+
+# Run #81 P0-2 (25 Dec 2026): ye model live models-list mein
+# nahi mile; replacement live verify nahi hua, isliye naam
+# andaze se badalna band hai. Lane tabhi chalegi jab preflight
+# live probe use alive sabit kare — warna MODEL_DEAD/VISION_DEAD
+# wajah ke saath band, backup route chalega, chup-chaap fail nahi.
+KNOWN_DEAD_MODELS = {
+    ("agnes", "agnes-video-v2.0"),
+    ("zhipu", ZHIPU_VISION_MODEL),
+}
+
+
+def model_dead(provider, model, preflight_results=None, env=None):
+    """MODEL_DEAD pakka hai kya (pure, preflight rows par).
+
+    Sach tabhi: (a) live probe dead + models-list missing, ya
+    (b) hard HTTP 401/403/404/410, ya (c) known-dead naam aur
+    preflight mein missing — aur koi live alive saboot na ho.
+    Sirf models-list missing akela dead nahi (live probe jeetega);
+    preflight saboot hi na ho toh known-dead naam bhi dead nahi
+    ghoshit hoga (anjaan ko mara bolna jhooth hoga)."""
+    p = str(provider or "").strip().lower()
+    m = str(model or "").strip()
+    if not p or not m:
+        return False
+    results = _load_preflight_results(preflight_results, env)
+    statuses = set()
+    hard_http = False
+    for row in results:
+        if not isinstance(row, dict):
+            continue
+        if (str(row.get("provider") or "").strip().lower() != p
+                or str(row.get("model") or "").strip() != m):
+            continue
+        statuses.add(str(row.get("status") or "").strip().lower())
+        if row.get("http") in (401, 403, 404, 410):
+            hard_http = True
+    if "alive" in statuses:
+        return False
+    if hard_http:
+        return True
+    if "missing" in statuses and "dead" in statuses:
+        return True
+    return (p, m) in KNOWN_DEAD_MODELS and "missing" in statuses
 
 
 def vision_chain_names(env=None):

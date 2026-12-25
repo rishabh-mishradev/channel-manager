@@ -3345,6 +3345,57 @@ def _looks_like_quota(text, http_code=None, exc=None):
         "neuron quota"))
 
 
+def _photo_missing_reason_code(text):
+    """Photo missing/atak ki wajah ka ek code (Run #81 P0-1/P0-3).
+
+    Gate/annotation mein 'photo nahi mili' jaisi aadhi baat band —
+    har line ke saath code aata hai: PROMPT_MISMATCH, PHOTO_SHA_MISMATCH,
+    SIDECAR_MISSING, VISION_DEAD, QUOTA_WAIT, INTRA_REEL_DUPLICATE,
+    PHOTO_ROUTES_FAILED, PREFETCH/MODEL_DEAD waghera.
+    """
+    low = str(text or "").lower()
+    if not low.strip():
+        return ""
+    if "intra-reel duplicate" in low:
+        return "INTRA_REEL_DUPLICATE"
+    if _looks_like_quota(text):
+        return "QUOTA_WAIT"
+    if "vision model mara" in low or "vision_route_dead" in low \
+            or "koi live vision route nahi" in low:
+        return "VISION_DEAD"
+    if "vision" in low and ("fail" in low or "nahi hua" in low
+                             or "missing" in low or "skipped" in low):
+        return "VISION_FAIL"
+    if any(x in low for x in ("models-list mein missing",
+                              "live models-list", "lane band",
+                              "dead model")):
+        return "MODEL_DEAD"
+    if "prompt mismatch" in low:
+        return "PROMPT_MISMATCH"
+    if "sha256 mismatch" in low:
+        return "PHOTO_SHA_MISMATCH"
+    if "sidecar missing" in low:
+        return "SIDECAR_MISSING"
+    if "sidecar" in low and ("malformed" in low or "symlink" in low):
+        return "SIDECAR_INVALID"
+    if "provider/model" in low:
+        return "PROVIDER_PROOF_INVALID"
+    if "route" in low and ("not photo-quality" in low or "draft" in low
+                           or "unknown" in low or "not allowed" in low):
+        return "ROUTE_INVALID"
+    if any(x in low for x in ("dims", "portrait", "bytes mismatch",
+                              "sidecar version", "sidecar source",
+                              "prompt proof missing")):
+        return "SIDECAR_MISMATCH"
+    if "all routes failed" in low:
+        return "PHOTO_ROUTES_FAILED"
+    if "generation fail" in low:
+        return "PHOTO_GEN_FAIL"
+    if "banned" in low:
+        return "BANNED_PROMPT"
+    return "PHOTO_UNAVAILABLE"
+
+
 def _read_provenance_sidecar(sidecar_path):
     import json as _json
     if not os.path.isfile(sidecar_path) or os.path.islink(sidecar_path):
@@ -3677,7 +3728,7 @@ def backgrounds(job, n_lines, out_dir, lines=None):
                     f"line{i + 1}: {type(e).__name__}: {e}")[:300])
                 if snap_mode:
                     missing_for_line = _scrub_secrets(
-                        f"generation fail: {type(e).__name__}: {e}")[:300]
+                        f"generation fail: {type(e).__name__}: {e}")[:600]
 
         if snap_mode and missing_for_line is None and src is None:
             missing_for_line = "photo unavailable"
@@ -3697,6 +3748,8 @@ def backgrounds(job, n_lines, out_dir, lines=None):
                 "prompt": prompt,
                 "cache_hit": bool(proof.get("cache_hit"))
                 if isinstance(proof, dict) else False,
+                "reason_code": (_photo_missing_reason_code(missing_for_line)
+                                if missing_for_line else ""),
                 "line": line_text or ""})
         if snap_mode and missing_for_line is not None:
             missing_lines.append(i + 1)
@@ -5889,7 +5942,13 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
     if first_negative is not None:
         first_negative["vision_opinions"] = list(_opinions)
         return first_negative, ""
-    return None, "; ".join(wajahs)
+    # Run #81 P0-2: review na bane toh wajah mein saaf likho ki vision
+    # model mara hai — pehle sirf 'visual review missing' aata tha aur
+    # jad andhere mein reh jaati thi. Har route ki asal wajah saath
+    # rehti hai.
+    _why_txt = "; ".join(wajahs) or "koi vision route active nahi tha"
+    return None, ("vision model mara hai — koi vision route verdict "
+                  "nahi de paya: " + _why_txt)
 
 
 def _vision_review_one(img, line, kind, env, opener):

@@ -829,6 +829,56 @@ def _write_preflight_json(results, vision_alive):
             pass  # C49:BEST-EFFORT-WRITE
 
 
+def _route_plan_line(results):
+    """Run #81 P0-2: preflight ka ek line summary — kaun sa photo route
+    chalega, vision zinda ya mara, kaun model missing hai."""
+    rows = [r for r in (results or []) if isinstance(r, dict)]
+
+    def _P(r):
+        return str(r.get("provider") or "").strip().lower()
+
+    def _M(r):
+        return str(r.get("model") or "").strip()
+
+    def _S(r):
+        return str(r.get("status") or "").strip().lower()
+
+    vision_providers = {"gemini", "zhipu", "nvidia", "openrouter",
+                        "cloudflare"}
+    alive = [f"{_P(r)}:{_M(r)}" for r in rows
+             if _P(r) in vision_providers and _S(r) == "alive"]
+    cf_photo = [r for r in rows if _P(r) == "cloudflare"
+                and ("flux" in _M(r).lower() or "klein" in _M(r).lower())]
+    ag_photo = [r for r in rows if _P(r) == "agnes"
+                and "image" in _M(r).lower()]
+    cf_ok = any(_S(r) in ("ok", "alive") for r in cf_photo)
+    ag_ok = any(_S(r) in ("ok", "alive") for r in ag_photo)
+    planned = ([("cloudflare")] if cf_ok else []) \
+        + (["agnes"] if ag_ok else [])
+    dead = [f"{_P(r)}:{_M(r)}" for r in rows if _S(r) == "missing"]
+    photo_txt = ", ".join(
+        f"{_P(r)}:{_M(r)}={_S(r)}" for r in (cf_photo + ag_photo))
+    # Quota haal bhi wahi line mein (provider_quota/gen_images cap
+    # ka aaina): CF pool 10,000 neuron/UTC-din, run budget
+    # 1200+1200=2400, reset 05:30 IST; Agnes photo cap 120/din.
+    # Kaggle/HF sirf key hai/na — value kabhi print nahi.
+    _kaggle = bool(str(os.environ.get("KAGGLE_USERNAME") or "").strip()
+                   and str(os.environ.get("KAGGLE_KEY") or "").strip())
+    _quota429 = sorted({f"{_P(r)}:{_M(r)}" for r in rows
+                        if r.get("http") == 429})
+    return ("preflight-summary: vision_alive="
+            + ("true" if alive else "false")
+            + " alive_routes=" + (",".join(alive) or "none")
+            + " | photo_routes=" + (photo_txt or "none")
+            + " | planned_photo="
+            + (",".join(planned) or "NONE (generation rukega)")
+            + " | dead_models=" + (",".join(sorted(set(dead))) or "none")
+            + " | quota cf_neurons=2400/10000 reset=05:30-IST"
+              " agnes_photo_cap=120 kaggle_key="
+            + ("hai" if _kaggle else "NAHI")
+            + " quota429=" + (",".join(_quota429) or "none"))
+
+
 def main():
     results = []
     vision_alive = False
@@ -873,6 +923,7 @@ def main():
                     f"status={row.get('status')} "
                     f"wajah={_scrub_main(row.get('wajah') or '')}",
                     flush=True)
+            print(_route_plan_line(results), flush=True)
             return 0
         for r in results:
             if not isinstance(r, dict):
@@ -888,6 +939,7 @@ def main():
                       f"gaya: {r.get('provider')} {r.get('model')} "
                       "models-list mein nahi hai — ye route "
                       "generation mein fail hoga, fallback chalega")
+        print(_route_plan_line(results), flush=True)
         return 0
     finally:
         _write_preflight_json(results, vision_alive)

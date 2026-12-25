@@ -70,17 +70,18 @@ def generate_video(prompt, seconds=5, width=720, height=1280,
         raise RuntimeError(
             f"agnes video quota cap {_vcap}/din khatm — "
             "WAITING_FOR_FREE_QUOTA")
-    _VIDEO_CALLS[0] += 1
-    # Run #74: preflight mein model missing ho toh call karne se pehle
-    # saaf fail taaki fallback seedha chal sake.
+    # Run #81 P0-2: dead model par quota mat jalao — preflight check
+    # pehle, phir cap badhao. Lane saaf band ghoshit hoti hai.
     try:
         import vision_models as _vm
         if _vm.is_model_missing_in_preflight("agnes", AGNES_VIDEO_MODEL):
             raise RuntimeError(
-                f"agnes video: model {AGNES_VIDEO_MODEL} preflight "
-                "models-list mein missing hai — fallback route chalao")
+                f"agnes video lane band: model {AGNES_VIDEO_MODEL} live "
+                "models-list mein missing hai — backup route chalao "
+                "(preflight, quota nahi jala)")
     except ImportError:
         pass  # C49:OPTIONAL-IMPORT
+    _VIDEO_CALLS[0] += 1
     tok = (os.environ.get("AGNES_API_KEY") or "").strip()
     if not tok:
         raise RuntimeError(
