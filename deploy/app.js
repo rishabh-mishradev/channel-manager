@@ -122,30 +122,7 @@ let selDate=new Date(); selDate.setHours(0,0,0,0);
 function weekDates(){const t=new Date();t.setHours(0,0,0,0);
  const mon=new Date(t); mon.setDate(t.getDate()-((t.getDay()+6)%7));
  return Array.from({length:7},(_,i)=>{const d=new Date(mon);d.setDate(mon.getDate()+i);return d})}
-function renderWeek(){
- const today=new Date();today.setHours(0,0,0,0);
- $('#week').innerHTML=weekDates().map(d=>{
-  const isToday=d.getTime()===today.getTime(), isSel=d.getTime()===selDate.getTime();
-  const dayItems=items.filter(()=>isToday);
-  return `<div class="card day ${isSel?'today':''}" role="button" tabindex="0" data-act="pickDayDate('${d.toISOString()}')">
-   <div class="dow">${DOW[d.getDay()]}${isToday?' · Aaj':''}</div><div class="dnum">${d.getDate()}</div>
-   <div class="dots">${isToday?[...new Set(items.map(i=>i.ch))].map(ch=>`<i data-ix="39" data-dv1="${CH[ch].color}"></i>`).join('')||'<i data-ix="40"></i>':'<i data-ix="40"></i>'}</div></div>`}).join('');
-}
-function renderToday(){
- const el=$('#today-list'); if(!el||typeof selDate==='undefined')return;
- const today=new Date();today.setHours(0,0,0,0);
- const isToday=selDate.getTime()===today.getTime();
- $('#day-title').textContent=(isToday?'Aaj — ':'')+DOW[selDate.getDay()]+'vaar, '+selDate.getDate()+' '+MON[selDate.getMonth()];
- const list=isToday?items:[];
- const ds=$('#day-status'); if(ds)ds.textContent=isToday?(list.length+' ready'):'Plan live data se aayega';
- el.innerHTML=list.length?list.slice(0,6).map(it=>{const c=CH[it.ch];return `<div class="tl-row">
-  <span class="thumb-s" data-ix="39" data-dv1="${it.grad}"><svg class="ic" viewBox="0 0 24 24" data-ix="41"><path d="M8 5.5v13l11-6.5z"/></svg></span>
-  <div><h3>${esc(it.title)}</h3><p>${c.name} · ${esc(it.kind)} · bana hua hai, upload nahi hua</p></div>
-  <div class="right"><span class="status st-ready">Created</span><button class="btn btn-white btn-sm" data-nav="approval">Dekho</button></div></div>`}).join('')
-  :`<div class="emptybox"><h3>${isToday?'Aaj koi ready item nahi hai':'Is din ka plan live data se aayega'}</h3>
-    <p>Jhootha plan nahi dikhayenge. Live sync karo ya Generation se naya banao.</p>
-    <button class="btn btn-green btn-sm" data-nav="generation">Naya banao</button></div>`;
-}
+/* renderWeek/renderToday v10 live-schedule roop file ke aakhir mein hai */
 function pickDayDate(iso){selDate=new Date(iso);selDate.setHours(0,0,0,0);renderWeek();renderToday();
  chotuSay('working',DOW[selDate.getDay()]+' '+selDate.getDate()+' '+MON[selDate.getMonth()]+' ka plan khul gaya bhai.')}
 renderWeek();
@@ -374,9 +351,7 @@ function send(){const v=input.value.trim();if(!v){askApproval();input.focus();re
  else if(/post/i.test(v)){chotuAsk('Posting band hai bhai, <b>final OK</b> doge tabhi hoga. Taala dekho ge?',
    [['Taala dekho',()=>{go('settings');setPanel('posting')}],['Samajh gaya',()=>chotuSay('happy','Bharosa rakho bhai.')]])}
  else if(/sync|live|data/i.test(v)){fetchLive(true)}
- else chotuAsk('Samajh gaya bhai — <b>“'+esc(v.slice(0,42))+'”</b> Is par kya karun?',
-   [['Generation mein banao',()=>{go('generation');const t=$('#gen-topic');if(t)t.value=v}],
-    ['Approval dekho',()=>go('approval')],['Rehne do',()=>chotuSay('happy','Theek hai bhai.')]]);
+ else askChotuWorker(v); /* asal Chotu worker; na chale toh local fallback andar hai */
  toast('Chotu ko mil gaya');}
 $('#send-btn').onclick=send;
 input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}});
@@ -499,14 +474,7 @@ $('#gen-btn').onclick=()=>{
    return}
   const cur=$('#gs-'+i);if(cur)cur.classList.add('doing');i++;setTimeout(next,1100)})()};
 
-function renderAnalysis(){
- const el=$('#analysis-card'); if(!el)return;
- el.innerHTML=['snap','ram','frame'].map(k=>{const c=CH[k];const mine=items.filter(i=>i.ch===k).length;
-  return `<div data-ix="57"><b>${c.name}</b> <span data-ix="58">· ${mine} approval-ready item</span>
-  <div class="qbar"><i data-ix="59" data-dv1="${mine?Math.min(100,20+mine*16):5}" data-dv2="${c.color}"></i></div></div>`}).join('')
- +'<p data-ix="60">Views/likes asal post ke baad live data se aayenge. Jhootha number nahi dikhayenge. Data haal: <b>'+esc(dataSource)+'</b></p>';
-}
-renderAnalysis();
+/* renderAnalysis v10 asal-data roop file ke aakhir mein hai */
 
 
 /* 34 animation player */
@@ -1722,3 +1690,225 @@ function renderFinalOkBtn(){
   row.querySelector("#final-ok-btn").onclick=togglePostingFinalOk;
   renderFinalOkBtn();
 })();
+
+/* ===== v10 (25 Dec): 6 chhoote point — asal live data wiring =====
+   Reply / Calendar / Analysis / Quota ab app_state (liveDb) se bante
+   hain; data na mile toh imaandaar khaali haalat, fixed number kabhi
+   nahi. Chotu composer asal worker se jawab leta hai, fallback local.
+   liveDb let hai aur ye function pehle render par bhi chalte hain,
+   isliye TDZ se bachne ke liye liveState() try/catch mein hai. */
+function liveState(){ try{ return (liveDb&&typeof liveDb==="object")?liveDb:null; }catch(e){ return null; } }
+const CHKEY={snap:"snap",ramtech:"ram",ram:"ram",editing:"frame",frame:"frame",framewala:"frame"};
+const chKeyOf=p=>CHKEY[String((p&&p.channel)||"").toLowerCase()]||"snap";
+const numOf=v=>(typeof v==="number"&&isFinite(v))?v:null;
+function istTodayStr(){ try{ return new Intl.DateTimeFormat("en-CA",
+  {timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date()); }
+  catch(e){ const d=new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); } }
+const dateKeyOf=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+
+/* --- 3. Calendar: posts.scheduleDate/scheduleTime asal plan hai --- */
+function planPosts(){
+  const db=liveState(); if(!db||!Array.isArray(db.posts))return null;
+  return db.posts.filter(p=>p&&typeof p.scheduleDate==="string"
+    &&/^\d{4}-\d{2}-\d{2}$/.test(p.scheduleDate.trim()))
+    .map(p=>({date:p.scheduleDate.trim(),
+      time:typeof p.scheduleTime==="string"?p.scheduleTime.trim():"",
+      ch:chKeyOf(p),title:String(p.title||p.caption||"Bina title"),
+      status:String(p.status||"").toUpperCase()||"—",
+      kind:String(p.generation_kind||p.format||p.kind||"Reel")}))
+    .sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+}
+function renderWeek(){
+  const today=new Date();today.setHours(0,0,0,0);
+  const plan=planPosts();
+  $('#week').innerHTML=weekDates().map(d=>{
+    const key=dateKeyOf(d);
+    const isToday=d.getTime()===today.getTime(), isSel=d.getTime()===selDate.getTime();
+    const dayPlan=plan?plan.filter(p=>p.date===key):[];
+    const chans=[...new Set(dayPlan.map(p=>p.ch))];
+    if(isToday&&!plan)chans.push(...[...new Set(items.map(i=>i.ch))].filter(c=>!chans.includes(c)));
+    return `<div class="card day ${isSel?'today':''}" role="button" tabindex="0" data-act="pickDayDate('${d.toISOString()}')">
+     <div class="dow">${DOW[d.getDay()]}${isToday?' · Aaj':''}</div><div class="dnum">${d.getDate()}</div>
+     <div class="dots">${chans.length?chans.map(ch=>`<i data-ix="39" data-dv1="${CH[ch].color}"></i>`).join(''):'<i data-ix="40"></i>'}</div>
+     ${dayPlan.length?`<div class="dow">${dayPlan.length} plan</div>`:''}</div>`}).join('');
+  const ss=$('#stat-sched');
+  if(ss)ss.textContent=plan?plan.filter(p=>p.date===istTodayStr()).length:'–';
+}
+function renderToday(){
+  const el=$('#today-list'); if(!el||typeof selDate==='undefined')return;
+  const today=new Date();today.setHours(0,0,0,0);
+  const isToday=selDate.getTime()===today.getTime();
+  const key=dateKeyOf(selDate);
+  $('#day-title').textContent=(isToday?'Aaj — ':'')+DOW[selDate.getDay()]+'vaar, '+selDate.getDate()+' '+MON[selDate.getMonth()];
+  const plan=planPosts();
+  const ds=$('#day-status');
+  if(plan){
+    const list=plan.filter(p=>p.date===key);
+    if(ds)ds.textContent=list.length?list.length+' schedule par':'Is din schedule khaali';
+    el.innerHTML=list.length?list.map(p=>{const c=CH[p.ch];return `<div class="tl-row">
+      <span class="thumb-s" data-ix="39" data-dv1="${gradFor(p.ch)}"><svg class="ic" viewBox="0 0 24 24" data-ix="41"><path d="M8 5.5v13l11-6.5z"/></svg></span>
+      <div><h3>${esc(p.title)}</h3><p>${c.name} · ${esc(p.kind)}${p.time?' · '+esc(p.time)+' IST':''} · asal schedule (live data)</p></div>
+      <div class="right"><span class="status ${p.status==='READY'||p.status==='APPROVED'?'st-ready':'st-wait'}">${esc(p.status)}</span></div></div>`}).join('')
+      :`<div class="emptybox"><h3>Is din asal schedule mein kuch nahi hai</h3>
+        <p>Live data mil gaya hai, par ${esc(key)} ke liye koi post schedule nahi hai. Jhootha plan nahi dikhayenge.</p>
+        <button class="btn btn-green btn-sm" data-nav="generation">Naya banao</button></div>`;
+    return;
+  }
+  const list=isToday?items:[];
+  if(ds)ds.textContent=isToday?(list.length+' ready'):'Plan live data se aayega';
+  el.innerHTML=list.length?list.slice(0,6).map(it=>{const c=CH[it.ch];return `<div class="tl-row">
+    <span class="thumb-s" data-ix="39" data-dv1="${it.grad}"><svg class="ic" viewBox="0 0 24 24" data-ix="41"><path d="M8 5.5v13l11-6.5z"/></svg></span>
+    <div><h3>${esc(it.title)}</h3><p>${c.name} · ${esc(it.kind)} · bana hua hai, upload nahi hua</p></div>
+    <div class="right"><span class="status st-ready">Created</span><button class="btn btn-white btn-sm" data-nav="approval">Dekho</button></div></div>`}).join('')
+    :`<div class="emptybox"><h3>${isToday?'Aaj koi ready item nahi hai':'Is din ka plan live data se aayega'}</h3>
+      <p>Asal schedule live login/sync ke baad dikhega. Jhootha plan nahi dikhayenge.</p>
+      <button class="btn btn-green btn-sm" data-nav="generation">Naya banao</button></div>`;
+}
+
+/* --- 1. Reply: app_state.replies (PENDING draft) asal queue hai --- */
+function pendingReplies(){
+  const db=liveState(); if(!db||!Array.isArray(db.replies))return null;
+  return db.replies.filter(r=>r&&typeof r==="object"
+    &&String(r.status||"PENDING").toUpperCase()!=="SENT"
+    &&String(r.status||"PENDING").toUpperCase()!=="REJECTED");
+}
+function renderReply(){
+  const card=$('#reply-card'), sub=$('#reply-sub'), side=$('#side-reply');
+  const list=pendingReplies();
+  if(side)side.textContent=list?list.length:'–';
+  if(!card)return;
+  if(!list){
+    if(sub)sub.textContent='Comment aur message ke jawab asal live data se yahan aayenge.';
+    card.innerHTML=`<div class="emptybox"><h3>Reply ka asal data abhi nahi mila</h3>
+      <p>Live login/sync ke baad asal reply queue yahan dikhegi. Bina data ke "0, sab saaf" nahi kahenge.</p>
+      <button class="btn btn-green btn-sm" data-act="fetchLive(true)">Live data parkho</button></div>`;
+    return;
+  }
+  if(sub)sub.textContent=list.length
+    ? list.length+' reply jawab ke liye baaki hain (asal live data). Bhejna tumhari haan ke baad hi hoga.'
+    : 'Asal live data mein abhi koi reply baaki nahi hai.';
+  card.innerHTML=list.length?list.slice(0,30).map(r=>{
+    const ch=chKeyOf(r), c=CH[ch];
+    return `<div class="tl-row">
+     <span class="thumb-s" data-ix="39" data-dv1="${gradFor(ch)}">${c.letter}</span>
+     <div><h3>${esc(r.author||'Bina naam')} · ${c.name}${r.platform?' · '+esc(r.platform):''}</h3>
+     <p>${esc(String(r.text||'').slice(0,220))}</p>
+     ${r.draft?`<p><b>Draft jawab:</b> ${esc(String(r.draft).slice(0,300))}</p>`:''}</div>
+     <div class="right"><span class="status st-wait">${esc(String(r.status||'PENDING'))}</span></div></div>`}).join('')
+    :`<div class="emptybox"><h3>Reply baaki nahi hai — ye asal live data se pakka hai</h3>
+      <p>Naya comment/message aate hi draft jawab yahan aayega. Bhejna tumhari haan bina kabhi nahi hoga.</p>
+      <button class="btn btn-white btn-sm" data-nav="channels">Channels dekho</button></div>`;
+}
+
+/* --- 5. Quota: provider_usage_ledger asal usage, cap provider_quota.py ke --- */
+const QUOTA_CAPS={cloudflare_flux:['Cloudflare photo',25],agnes:['Agnes photo backup',120],
+  kaggle:['Kaggle gaana',4],hf_zerogpu:['HF gaana backup',4],
+  gemini:['Gemini script',100],groq:['Groq script',100],nvidia:['NVIDIA script',100],
+  zhipu:['Zhipu',100],openrouter:['OpenRouter',50],local:['Local render',40],edge_tts:['Edge TTS awaaz',40]};
+function renderQuota(){
+  const body=$('#quota-body'); if(!body)return;
+  const db=liveState();
+  const led=db&&db.provider_usage_ledger;
+  const note='<p data-ix="21">Cap apna suraksha cap hai (free budget), provider ka daava nahi. Card kahin nahi laga hai — quota khatm ho toh kaam rukega, bill kabhi nahi aayega.</p>';
+  if(!led||typeof led!=="object"||!led.usage||typeof led.usage!=="object"){
+    body.innerHTML='<p data-ix="21">Quota ka asal hisaab abhi live data mein nahi mila'
+      +(db?' — provider_usage_ledger state mein nahi hai, matlab is hisaab se koi run abhi record nahi hua.'
+          :' — pehle live login/sync karo.')
+      +' Jhootha percent nahi dikhayenge.</p>'+note;
+    return;
+  }
+  if(led.corrupt){
+    body.innerHTML='<p data-ix="21">Quota ledger corrupt hai — fail-closed intezaar chal raha hai, isliye asal number nahi dikh sakta. Wajah: '
+      +esc(String(led.corrupt_wajah||'ledger kharab hai'))+'</p>'+note;
+    return;
+  }
+  const today=istTodayStr(), stale=led.date!==today;
+  const rows=Object.keys(QUOTA_CAPS).map(route=>{
+    const [label,cap]=QUOTA_CAPS[route];
+    const raw=led.usage[route];
+    const used=stale?0:(numOf(raw)!=null?raw:0);
+    const pct=cap?Math.min(100,Math.round(used*100/cap)):0;
+    return `<div data-ix="57"><b>${label}</b> <span data-ix="58">· ${used}/${cap} aaj istemal (${pct}%)${used>=cap?' · khatm — route switch/stop':pct>=90?' · 90% paar, savdhaan':''}</span>
+     <div class="qbar"><i data-ix="59" data-dv1="${pct}"></i></div></div>`;
+  }).join('');
+  body.innerHTML='<p data-ix="21">Asal usage live data se'
+    +(stale?' — ledger ki tareekh '+esc(String(led.date||'—'))+' hai, aaj ka hisaab agle run par reset hoga, isliye aaj 0 dikha rahe hain.'
+           :' — ledger tareekh '+esc(String(led.date))+' (aaj).')
+    +'</p>'+rows+note;
+}
+
+/* --- 4. Analysis: jo asal data mile wahi — status ginati + asal metrics --- */
+function renderAnalysis(){
+  const el=$('#analysis-card'); if(!el)return;
+  renderReply(); renderQuota();
+  const db=liveState();
+  const side=$('#side-analysis');
+  if(!db||!Array.isArray(db.posts)){
+    if(side)side.textContent='–';
+    el.innerHTML=['snap','ram','frame'].map(k=>{const c=CH[k];
+      const mine=items.filter(i=>i.ch===k).length;
+      return `<div data-ix="57"><b>${c.name}</b> <span data-ix="58">· ${mine} approval-ready item (preview haal)</span>
+      <div class="qbar"><i data-ix="59" data-dv1="${mine?Math.min(100,20+mine*16):5}" data-dv2="${c.color}"></i></div></div>`}).join('')
+      +'<p data-ix="60">Asal analysis live login/sync ke baad aayega. Views/likes jhoothe nahi dikhayenge. Data haal: <b>'+esc(dataSource)+'</b></p>';
+    return;
+  }
+  const posts=db.posts.filter(p=>p&&typeof p==="object");
+  const posted=posts.filter(p=>/POSTED|PUBLISHED/.test(String(p.status||"").toUpperCase()));
+  if(side)side.textContent=posted.length+' post';
+  const sum=(list,f)=>list.reduce((a,p)=>a+(numOf(p[f])||0),0);
+  const hasMetrics=posted.some(p=>['views','likes','comments','shares'].some(f=>numOf(p[f])!=null&&p[f]>0));
+  el.innerHTML=['snap','ram','frame'].map(k=>{
+    const c=CH[k], mine=posts.filter(p=>chKeyOf(p)===k);
+    const ready=mine.filter(p=>String(p.status||"").toUpperCase()==="READY").length;
+    const appr=mine.filter(p=>String(p.status||"").toUpperCase()==="APPROVED").length;
+    const minePosted=mine.filter(p=>/POSTED|PUBLISHED/.test(String(p.status||"").toUpperCase()));
+    const sched=mine.filter(p=>typeof p.scheduleDate==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(p.scheduleDate.trim())).length;
+    return `<div data-ix="57"><b>${c.name}</b> <span data-ix="58">· kul ${mine.length} post · ${ready} approval-ready · ${appr} approved · ${sched} schedule par · ${minePosted.length} post hue</span>
+    ${hasMetrics&&minePosted.length?`<span data-ix="58"> · views ${sum(minePosted,'views')} · likes ${sum(minePosted,'likes')} · comments ${sum(minePosted,'comments')}</span>`:''}
+    <div class="qbar"><i data-ix="59" data-dv1="${mine.length?Math.min(100,10+ready*18+appr*10):4}" data-dv2="${c.color}"></i></div></div>`;
+  }).join('')
+  +'<p data-ix="60">'+(posted.length
+      ? (hasMetrics?'Views/likes asal post data se hain (live sync '+esc(String(db.updatedAt||'—'))+').'
+                   :'Post hue hain par views/likes ka asal data state mein abhi nahi aaya — jhootha number nahi dikhayenge.')
+      : 'Abhi ek bhi post asal mein post nahi hua hai (posting band hai), isliye views/likes hai hi nahi — jhootha number nahi dikhayenge. Upar ki ginati asal live data se hai.')
+  +'</p>';
+}
+
+/* --- 2. Chotu composer: asal worker, fallback local rule-based --- */
+const CHOTU_WORKER="https://channel-manager-chotu.rishabhmishwork.workers.dev";
+async function askChotuWorker(v){
+  const localFallback=(wajah)=>{
+    chotuAsk('Samajh gaya bhai — <b>“'+esc(v.slice(0,42))+'”</b> '+(wajah?esc(wajah)+' ':'')+'Is par kya karun?',
+      [['Generation mein banao',()=>{go('generation');const t=$('#gen-topic');if(t)t.value=v}],
+       ['Approval dekho',()=>go('approval')],['Rehne do',()=>chotuSay('happy','Theek hai bhai.')]]);
+  };
+  let token=null;
+  try{ token=await ensureTokenLive(false); }catch(e){}
+  if(!token){ localFallback('Live jawab ke liye login chahiye.'); return; }
+  chotuSay('working','Soch raha hoon bhai, <b>live jawab la raha hoon…</b>',30000);
+  const plan=planPosts(), replies=pendingReplies();
+  const evidence={approval_ready:items.length,data_source:dataSource,
+    reply_pending:replies?replies.length:null,
+    scheduled_today:plan?plan.filter(p=>p.date===istTodayStr()).length:null,
+    posting:"band — final OK bina post nahi"};
+  const ctrl=new AbortController();
+  const timer=setTimeout(()=>ctrl.abort(),80000);
+  try{
+    const r=await fetch(CHOTU_WORKER,{method:"POST",signal:ctrl.signal,
+      headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
+      body:JSON.stringify({question:v,evidence})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok||!d.answer)throw new Error(d.error||("HTTP "+r.status));
+    const ans=String(d.answer);
+    chotuSay('happy','<b>Jawab aa gaya bhai!</b> Poora jawab khol diya hai.');
+    openModal('<div data-ix="modalbody"><h2>Chotu ka jawab</h2>'
+      +'<p data-ix="modalsub">Sawal: '+esc(v.slice(0,200))+'</p>'
+      +'<p data-ix="24">'+esc(ans).replace(/\n/g,'<br>')+'</p>'
+      +'<p data-ix="modalsub">Route: '+esc(String(d.provider||'Chotu worker'))+' · posting band hai, kuch post nahi hua.</p>'
+      +'<div data-ix="modalacts"><button class="btn btn-green" data-ix="modalbtn1" data-act="closeModal()">Samajh gaya</button>'
+      +'<button class="btn btn-white" data-ix="modalbtn" data-act="closeModal();go(\'approval\')">Approval dekho</button></div></div>');
+  }catch(e){
+    localFallback('Live Chotu jawab nahi mila ('+(e&&e.name==="AbortError"?'samay seema':esc(e.message||'net'))+').');
+  }finally{ clearTimeout(timer); }
+}
+renderReply(); renderQuota();

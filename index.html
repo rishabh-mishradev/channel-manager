@@ -44,8 +44,8 @@
   <button class="navitem" data-nav="approval"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>Approval baaki<span class="pill" id="side-appr">–</span></button>
   <button class="navitem" data-nav="calendar"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Calendar</button>
   <button class="navitem" data-nav="generation"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.4"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg>Generation<span class="count">yahan se banta hai</span></button>
-  <button class="navitem" data-nav="reply"><svg class="ic" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/></svg>Reply baaki<span class="count">0</span></button>
-  <button class="navitem" data-nav="analysis"><svg class="ic" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>Analysis<span class="count">0 baaki</span></button>
+  <button class="navitem" data-nav="reply"><svg class="ic" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/></svg>Reply baaki<span class="count" id="side-reply">–</span></button>
+  <button class="navitem" data-nav="analysis"><svg class="ic" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>Analysis<span class="count" id="side-analysis">–</span></button>
 
   <h4>Channels</h4>
   <button class="chan on" data-nav="channels"><span class="dot" data-ix="4"></span>SnapBakchod<small data-chan-count="snap">–</small></button>
@@ -92,7 +92,7 @@
     <p class="sub-lede">Teeno channel, ek jagah. Posting tumhare final OK tak band hai.</p><div class="srcbar" id="srcbar"><span class="dot2"></span><span id="srcbar-text">Live data parkh raha hoon…</span><button class="pill-btn" id="srcbar-sync" data-ix="9">Abhi sync karo</button></div>
     <div class="stats">
       <div class="card stat hot"><div class="num" id="stat-appr">–</div><div class="lbl">Approval ke liye ready</div><a class="go" data-nav="approval">Approval kholo →</a></div>
-      <div class="card stat"><div class="num">0</div><div class="lbl">Aaj post schedule par</div><a class="go" data-nav="calendar">Schedule dekho →</a></div>
+      <div class="card stat"><div class="num" id="stat-sched">–</div><div class="lbl">Aaj post schedule par</div><a class="go" data-nav="calendar">Schedule dekho →</a></div>
       <div class="card stat"><div class="num">3</div><div class="lbl">Channel pipeline mein</div><a class="go" data-nav="channels">Channels dekho →</a></div>
       <div class="card stat"><div class="num" id="stat-pipe">–</div><div class="lbl">Kul item pipeline mein</div><a class="go" data-nav="calendar">Calendar kholo →</a></div>
     </div>
@@ -184,7 +184,7 @@
     </div>
     <div class="sec-head"><h2>Free quota — bill kabhi nahi</h2></div>
     <div class="card" data-ix="10" id="quota-card">
-      <p data-ix="21">Quota ka asal hisaab live run ke baad yahan aayega — jhootha percent nahi dikhayenge. Route free hain: Cloudflare photo (reset subah 5:30), Agnes backup, Kaggle gaana. Card kahin nahi laga hai, quota khatm ho toh kaam rukega, bill kabhi nahi aayega.</p>
+      <div id="quota-body"><p data-ix="21">Quota ka asal hisaab live data se parkh raha hoon — jhootha percent nahi dikhayenge.</p></div>
       <div data-ix="14"><button class="pill-btn" id="quota-sync">Live haal parkho</button></div>
     </div>
   </section>
@@ -192,10 +192,8 @@
   <!-- REPLY -->
   <section class="view" id="view-reply">
     <h1>Reply <span class="grey">— jawab baaki.</span></h1>
-    <p class="sub-lede">Comment aur message ke jawab yahan aayenge. Abhi kuch baaki nahi hai.</p>
-    <div class="card" data-ix="22">
-      <div data-ix="23">0</div><p data-ix="24">Reply baaki hai — sab saaf hai</p>
-      <button class="btn btn-white btn-sm" data-nav="channels">Channels dekho</button></div>
+    <p class="sub-lede" id="reply-sub">Comment aur message ke jawab asal live data se yahan aayenge.</p>
+    <div class="card tl" id="reply-card"></div>
   </section>
 
   <!-- ANALYSIS -->

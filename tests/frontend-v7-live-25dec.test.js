@@ -55,7 +55,7 @@ t("deploy parity + SW naya cache", () => {
   for (const f of ["index.html", "app.js", "styles.css", "sw.js", "_headers", "boot.js"])
     assert(fs.readFileSync(path.join(ROOT, f))
       .equals(fs.readFileSync(path.join(DEPLOY, f))), f);
-  assert(sw.includes('const CACHE="mgmt-v25";'), "sw cache v25");
+  assert(sw.includes('const CACHE="mgmt-v26";'), "sw cache v26");
 });
 console.log(`frontend-v7-live-25dec.test: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
