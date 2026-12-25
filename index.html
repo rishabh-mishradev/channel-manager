@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f7f7f5">
 <meta name="description" content="3 channel, ek jagah.">
-<title>Channel Manager</title>
+<title>Channel Manager — Chotu</title>
 <link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -18,490 +18,305 @@
 <script src="boot.js"></script>
 </head>
 <body>
-<a class="skip-link" href="#main-content">Main content par jao</a>
-<noscript><p class="noscript-warn">Yeh app JavaScript ke bina nahi chalega. Kripya JavaScript chalu karo.</p></noscript>
-<nav class="rail" aria-label="Icon rail">
- <button type="button" class="rail-logo" data-tab="dashboard" title="Channel Manager — Aaj" aria-label="Channel Manager, Aaj kholo">C</button>
- <button type="button" data-tab="dashboard" class="active" title="Aaj" aria-label="Aaj"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg></button>
- <button type="button" data-tab="approval" title="Approval" aria-label="Approval"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9.5 5 2.5-5 2.5z"/></svg></button>
- <button type="button" data-tab="schedule" title="Calendar" aria-label="Calendar"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></button>
- <button type="button" data-tab="channels" title="Channels" aria-label="Channels"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.4 3.4-5 6.5-5s5.7 1.6 6.5 5"/><path d="M16 5.5a3.5 3.5 0 0 1 0 6M18.5 15.4c1.6.7 2.7 2.2 3 4.6"/></svg></button>
- <button type="button" data-tab="generate" title="Generation — naya banao" aria-label="Generation, naya banao"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.4"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg></button>
- <button type="button" id="railChotu" title="Chotu se poochho" aria-label="Chotu se poochho"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c1 1.3 2.2 2 3.5 2s2.5-.7 3.5-2"/><circle cx="9" cy="10" r=".6" fill="currentColor"/><circle cx="15" cy="10" r=".6" fill="currentColor"/></svg></button>
- <span class="rail-sp" aria-hidden="true"></span>
- <button type="button" data-tab="settings" title="Settings" aria-label="Settings"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg></button>
- <button type="button" class="rail-avatar" data-tab="settings" title="Rishabh — Account settings" aria-label="Rishabh, account settings">R</button>
-</nav>
-<header class="topbar">
- <div class="brand">
- <img class="brand-logo" src="icon.svg" alt="" width="46" height="46">
- <div>
- <h1>Channel Manager</h1>
- <p class="sub">3 channel · 3 page</p>
- </div>
- </div>
- <div class="seg" role="group" aria-label="Kaam ya Chat">
-  <button type="button" class="on" data-goto="dashboard">Kaam</button>
-  <button type="button" id="segChat">Chat</button>
- </div>
- <button type="button" class="side-new" data-goto="generate">＋ Nayi reel banao</button>
- <div class="top-actions">
- <span id="netStatus" class="pill" aria-live="polite">…</span>
- <button id="paletteBtn" class="btn ghost icon-btn" type="button" title="Khojo ( / ya Ctrl+K )" aria-label="Khojo — command palette kholo"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/></svg><kbd class="kbd">/</kbd></button>
- <button id="themeBtn" class="btn ghost icon-btn" type="button" title="Dark / light" aria-label="Dark ya light mode badlo" aria-pressed="false"><svg class="ic-svg ic-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></svg><svg class="ic-svg ic-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
- <button id="installBtn" class="btn ghost" type="button">App lagao</button>
- <button id="syncBtn" class="btn ghost sync-btn" type="button" title="Sync khud hota hai — abhi karna ho toh dabao" aria-label="Abhi sync karo"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg><span>Sync</span></button>
- </div>
-</header>
-
-<nav class="tabs" id="tabs" role="tablist" aria-label="Main tabs">
- <button type="button" role="tab" id="tab-btn-dashboard" data-tab="dashboard" class="active" aria-selected="true" aria-controls="tab-dashboard"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg>Aaj</button>
- <button type="button" role="tab" id="tab-btn-channels" data-tab="channels" aria-selected="false" aria-controls="tab-channels" tabindex="-1"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M9 3l3 3 3-3"/></svg>Channels</button>
- <button type="button" role="tab" id="tab-btn-schedule" data-tab="schedule" aria-selected="false" aria-controls="tab-schedule" tabindex="-1"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Calendar</button>
- <button type="button" role="tab" id="tab-btn-pipeline" data-tab="pipeline" aria-selected="false" aria-controls="tab-pipeline" tabindex="-1"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>Pipeline</button>
- <button type="button" role="tab" id="tab-btn-approval" data-tab="approval" aria-selected="false" aria-controls="tab-approval" tabindex="-1"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>Approval <span id="approvalCount" class="badge"></span></button>
- <button type="button" role="tab" id="tab-btn-replies" data-tab="replies" aria-selected="false" aria-controls="tab-replies" tabindex="-1"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>Reply <span id="replyCount" class="badge"></span></button>
- <button type="button" role="tab" id="tab-btn-analysis" data-tab="analysis" aria-selected="false" aria-controls="tab-analysis" tabindex="-1"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>Analysis</button>
- <button type="button" role="tab" id="tab-btn-trends" data-tab="trends" aria-selected="false" aria-controls="tab-trends" tabindex="-1"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>Trend</button>
- <button type="button" role="tab" id="tab-btn-shayari" data-tab="shayari" aria-selected="false" aria-controls="tab-shayari" tabindex="-1"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L9 18z"/><path d="M14.5 6.5l3 3"/></svg>Shayari</button>
- <button type="button" role="tab" id="tab-btn-generate" data-tab="generate" aria-selected="false" aria-controls="tab-generate" tabindex="-1"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>Generate</button>
- <button type="button" role="tab" id="tab-btn-ai" data-tab="ai" aria-selected="false" aria-controls="tab-ai" tabindex="-1"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>AI</button>
- <button type="button" role="tab" id="tab-btn-settings" data-tab="settings" aria-selected="false" aria-controls="tab-settings" tabindex="-1"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg>Settings</button>
+<!-- icon rail -->
+<nav class="rail">
+  <button class="logo" data-nav="aaj" title="Channel Manager — Aaj" data-ix="1">C</button>
+  <button class="on" data-nav="aaj" title="Aaj"><svg class="ic" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg></button>
+  <button data-nav="approval" title="Approval"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9.5 5 2.5-5 2.5z"/></svg></button>
+  <button data-nav="calendar" title="Calendar"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></button>
+  <button data-nav="channels" title="Channels"><svg class="ic" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.4 3.4-5 6.5-5s5.7 1.6 6.5 5"/><path d="M16 5.5a3.5 3.5 0 0 1 0 6M18.5 15.4c1.6.7 2.7 2.2 3 4.6"/></svg></button>
+  <button data-nav="generation" title="Generation — naya banao"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="3.4"/></svg></button>
+  <button data-nav="chotu" title="Chotu"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c1 1.3 2.2 2 3.5 2s2.5-.7 3.5-2"/><circle cx="9" cy="10" r=".6" fill="currentColor"/><circle cx="15" cy="10" r=".6" fill="currentColor"/></svg></button>
+  <div class="sp"></div>
+  <button data-nav="settings" title="Settings"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg></button>
+  <button class="avatar" data-nav="settings" title="Rishabh — Account settings" data-ix="2">R</button>
 </nav>
 
-<div class="side-foot" aria-label="Channel aur posting haal">
- <div class="gs-head">Aaj ka hisaab</div>
- <div class="side-channels">
-  <button type="button" data-goto="channels"><svg class="ch-logo snap" viewBox="0 0 40 40" aria-hidden="true"><rect x="2" y="2" width="36" height="36" rx="11" fill="#c2334f"/><circle cx="15" cy="17" r="2.4" fill="#fff"/><circle cx="25" cy="17" r="2.4" fill="#fff"/><path d="M13 24q7 6 14 0" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><path d="M20 4l-4-2.4v4.8zM20 4l4-2.4v4.8z" fill="#f08aa0"/></svg>SnapBakchod</button>
-  <button type="button" data-goto="channels"><svg class="ch-logo ramtech" viewBox="0 0 40 40" aria-hidden="true"><rect x="2" y="2" width="36" height="36" rx="11" fill="#17679e"/><path d="M13 14l7 6-7 6" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 27h7" stroke="#9fd4f5" stroke-width="3" stroke-linecap="round"/></svg>RamTech Labs</button>
-  <button type="button" data-goto="channels"><svg class="ch-logo editing" viewBox="0 0 40 40" aria-hidden="true"><rect x="2" y="2" width="36" height="36" rx="11" fill="#8f5c06"/><path d="M11 16V11h5M24 11h5v5M29 24v5h-5M16 29h-5v-5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><circle cx="20" cy="20" r="4" fill="none" stroke="#ffe1a8" stroke-width="2.6"/></svg>FrameWala</button>
- </div>
- <p class="side-lock" id="sideLock">Posting band · 2 taale</p>
- <p class="side-keys"><kbd class="kbd">1</kbd>–<kbd class="kbd">9</kbd> section · <kbd class="kbd">/</kbd> khojo · <kbd class="kbd">F</kbd> focus</p>
-</div>
-
-<div class="status-bar" id="statusBar" role="status" aria-label="Haal"></div>
-<main id="main-content" tabindex="-1">
- <section id="tab-dashboard" class="tab active" role="tabpanel" aria-labelledby="tab-btn-dashboard">
-  <div class="hero">
-   <h2 id="heroTitle">Namaste, Rishabh. <span class="grey">Aaj ka kaam taiyaar hai.</span></h2>
-   <p id="heroSub">Teeno channel, ek jagah. Posting tumhare final OK tak band hai.</p>
-   <div class="hero-ring" id="heroRing" aria-hidden="true" hidden></div>
-   <div class="hero-stats" id="heroStats"></div>
-   <div class="sec-head pipe-head"><h3>Aaj ka pipeline</h3><span class="status st-ready">Sab free route par</span></div>
-   <div class="card pipe-card">
-    <div class="pipe-steps"><span class="status st-ready">Script taiyaar</span>→<span class="status st-ready">Photo bani</span>→<span class="status st-ready">Reel bani</span>→<span class="status st-wait">Approval baaki</span>→<span class="status st-done">Post — final OK par</span></div>
-    <div class="bar pipe-bar"><i id="pipeBar"></i></div>
-    <p class="hint" id="pipeHint">Media Approval mein aayega, post sirf tumhare final OK par.</p>
-   </div>
-   <div class="hero-channels" id="heroChannels"></div>
+<!-- sidebar -->
+<aside class="side">
+  <div class="seg">
+    <button class="on" id="seg-kaam"><svg class="ic" data-ix="3" viewBox="0 0 24 24"><path d="m8 6-6 6 6 6M16 6l6 6-6 6"/></svg>Kaam</button>
+    <button id="seg-chat">Chat</button>
   </div>
-  <div id="todayLine" class="today"></div>
-  <div class="slider-wrap">
-   <div class="slider-head">
-    <h2><span class="sec-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M9 3l3 3 3-3"/></svg></span>Channels</h2>
-    <div class="slider-nav">
-     <button class="arrow" id="chPrev" type="button" aria-label="Pichhla channel">‹</button>
-     <button class="arrow" id="chNext" type="button" aria-label="Agla channel">›</button>
+  <button class="navitem" data-nav="generation"><svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Nayi reel banao</button>
+  <button class="navitem" data-nav="channels"><svg class="ic" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Naya project</button>
+  <button class="navitem" id="search-btn"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Search<span class="count">Ctrl K</span></button>
+  <button class="navitem" data-nav="approval"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>Approval baaki<span class="pill" id="side-appr">–</span></button>
+  <button class="navitem" data-nav="calendar"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Calendar</button>
+  <button class="navitem" data-nav="generation"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.4"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg>Generation<span class="count">yahan se banta hai</span></button>
+  <button class="navitem" data-nav="reply"><svg class="ic" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/></svg>Reply baaki<span class="count">0</span></button>
+  <button class="navitem" data-nav="analysis"><svg class="ic" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>Analysis<span class="count">0 baaki</span></button>
+
+  <h4>Channels</h4>
+  <button class="chan on" data-nav="channels"><span class="dot" data-ix="4"></span>SnapBakchod<small data-chan-count="snap">–</small></button>
+  <div class="sub">
+    <button class="on" data-nav="approval"><svg class="ic" data-ix="5" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>Aaj ki reel ready</button>
+    <button data-nav="calendar">Hafte ka plan</button>
+  </div>
+  <button class="chan" data-nav="channels"><span class="dot" data-ix="6"></span>RamTech Labs<small data-chan-count="ram">–</small></button>
+  <button class="chan" data-nav="channels"><span class="dot" data-ix="7"></span>FrameWala<small data-chan-count="frame">–</small></button>
+
+  <h4>Chotu</h4>
+  <button class="navitem" data-nav="chotu"><svg class="ic" viewBox="0 0 24 24"><path d="M12 21s-7.5-4.6-9.5-9C1 8.5 3 5 6.5 5c2 0 3.5 1.1 5.5 3.4C14 6.1 15.5 5 17.5 5 21 5 23 8.5 21.5 12c-2 4.4-9.5 9-9.5 9z"/></svg>Companion<span class="count">34 animation</span></button>
+  <button class="navitem" data-nav="settings"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg>Settings</button>
+
+  <div class="getstarted">
+    <div class="gs-head">Aaj ka hisaab <span id="gs-count">–</span></div>
+    <div class="bar"><i id="gs-bar" data-ix="8"></i></div>
+    <div class="check"><span class="box"><svg class="ic" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>Teeno channel jude</div>
+    <div class="check"><span class="box"><svg class="ic" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>Chotu taiyaar hai</div>
+    <div class="check"><span class="box"><svg class="ic" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>Posting band, surakshit</div>
+    <div class="check todo" id="gs-approval"><span class="box"><svg class="ic" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>Pehla approval do</div>
+    <button class="btn btn-green" data-nav="approval">Approval kholo</button>
+  </div>
+</aside>
+
+<!-- main -->
+<div class="main">
+  <header class="topbar">
+    <button class="title" id="title-btn" title="Page badlo"><span id="top-title">Namaste, Rishabh</span><svg class="ic" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+    <div class="sp"></div>
+    <span class="status st-ready" id="live-status">Online</span>
+    <button class="iconbtn" title="Sync" id="sync-btn"><svg class="ic" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4"/></svg></button>
+    <button class="iconbtn" title="Approval" data-nav="approval"><svg class="ic" viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8M10.3 21a2 2 0 0 0 3.4 0"/></svg><span class="badge" id="bell-badge">–</span></button>
+    <button class="btn btn-white btn-sm" data-nav="generation">+ Naya banao</button><button class="btn btn-green btn-sm" data-nav="approval">Approval dekho</button>
+    <button class="iconbtn m-gear" title="Settings" data-nav="settings"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg></button>
+  </header>
+
+  <div class="scroll" id="scroll">
+  <div class="wrap">
+
+  <!-- AAJ -->
+  <section class="view on" id="view-aaj">
+    <h1>Namaste, Rishabh. <span class="grey">Aaj ka kaam taiyaar hai.</span></h1>
+    <p class="sub-lede">Teeno channel, ek jagah. Posting tumhare final OK tak band hai.</p><div class="srcbar" id="srcbar"><span class="dot2"></span><span id="srcbar-text">Live data parkh raha hoon…</span><button class="pill-btn" id="srcbar-sync" data-ix="9">Abhi sync karo</button></div>
+    <div class="stats">
+      <div class="card stat hot"><div class="num" id="stat-appr">–</div><div class="lbl">Approval ke liye ready</div><a class="go" data-nav="approval">Approval kholo →</a></div>
+      <div class="card stat"><div class="num">0</div><div class="lbl">Aaj post schedule par</div><a class="go" data-nav="calendar">Schedule dekho →</a></div>
+      <div class="card stat"><div class="num">3</div><div class="lbl">Channel pipeline mein</div><a class="go" data-nav="channels">Channels dekho →</a></div>
+      <div class="card stat"><div class="num" id="stat-pipe">–</div><div class="lbl">Kul item pipeline mein</div><a class="go" data-nav="calendar">Calendar kholo →</a></div>
     </div>
-   </div>
-   <div class="slider" id="channelCards"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>
-   <div class="slider-dots" id="channelDots"></div>
+
+    <div class="sec-head"><h2>Aaj ka pipeline</h2><span class="status st-ready">Sab free route par</span></div>
+    <div class="card" data-ix="10">
+      <div data-ix="11">
+        <span class="status st-ready">Script taiyaar</span>→<span class="status st-ready">Photo bani</span>→<span class="status st-ready">Reel bani</span>→<span class="status st-wait">Approval baaki</span>→<span class="status st-done">Post — final OK par</span>
+      </div>
+      <div class="bar" data-ix="12"><i id="pipe-bar" data-ix="8"></i></div>
+      <p data-ix="13"><span id="pipe-ready-txt">Data parkh raha hoon…</span> Cloudflare photo quota, Agnes backup, Kaggle gaana — teeno free hain, card kahin nahi laga hai. Quota khatm ho toh kaam rukega, bill kabhi nahi aayega.</p>
+      <div data-ix="14">
+        <button class="pill-btn" data-nav="approval" title="Ready item dekho aur final OK do">Approval dekho</button>
+        <button class="pill-btn" data-nav="generation" title="Nayi reel/gaana/post yahan se banta hai">Generation kholo</button><button class="pill-btn" data-nav="calendar" title="Kab kya banega, status ke saath">Calendar</button>
+        <button class="pill-btn" data-nav="settings" title="Posting taala aur sync setting">Posting taala</button>
+      </div>
+    </div>
+    <div class="sec-head"><h2>Chotu kya keh raha hai</h2><a data-nav="chotu">Chotu se milo →</a></div>
+    <div class="thread">
+      <div class="msg-user">Chotu, aaj kya bana hai? Kuch post toh nahi hua na?</div>
+      <div class="msg-ai" id="thread-ai">Bhai, live data parkh raha hoon… <b>Kuch post nahi hua hai</b>, posting band hai.</div>
+      <div data-ix="15">
+        <button class="pill-btn" data-nav="approval">Approval kholo</button>
+        <button class="pill-btn" data-nav="calendar">Aaj ka calendar</button>
+        <button class="pill-btn" id="chotu-wave-btn">Chotu ko bulao</button>
+      </div>
+    </div>
+
+    <div class="sec-head"><h2>Sabse pehle ye dekho</h2><a data-nav="approval">Saare item →</a></div>
+    <div class="appr-grid" id="home-appr"></div>
+  </section>
+
+  <!-- APPROVAL -->
+  <section class="view" id="view-approval">
+    <h1>Approval <span class="grey">— tumhari haan, tabhi post.</span></h1>
+    <p class="sub-lede"><span id="appr-count">–</span> item ready hain. Dekho, suno, phir faisla karo.</p>
+    <div class="sec-head"><h2>Ready item</h2><span class="status st-wait">Posting band hai</span></div>
+    <div class="appr-grid" id="appr-grid"></div>
+  </section>
+
+  <!-- CALENDAR -->
+  <section class="view" id="view-calendar">
+    <h1>Calendar <span class="grey">— kab kya banega.</span></h1>
+    <p class="sub-lede">Har din ka plan, status ke saath.</p>
+    <div class="sec-head"><h2>Ye hafta</h2><a id="today-btn">Aaj par jao</a></div>
+    <div class="week" id="week"></div>
+    <div class="sec-head"><h2 id="day-title">Aaj</h2><span class="status st-ready" id="day-status">–</span></div>
+    <div class="card tl" id="today-list"></div>
+  </section>
+
+  <!-- CHANNELS -->
+  <section class="view" id="view-channels">
+    <h1>Channels <span class="grey">— teeno, ek nazar mein.</span></h1>
+    <p class="sub-lede">Har channel ka apna rang, apni pehchan.</p>
+    <div class="sec-head"><h2>Tumhare channel</h2></div>
+    <div class="chan-grid" id="chan-grid"></div>
+  </section>
+
+  <!-- CHOTU -->
+  <section class="view" id="view-chotu">
+    <h1>Chotu <span class="grey">— tumhara companion.</span></h1>
+    <p class="sub-lede">Woh kaam dekhta hai, update deta hai, kabhi khaali nahi baithta. Use pakad ke ghumao, phenko, chhuo — neeche right mein hai.</p>
+    <div class="sec-head"><h2>Apna Chotu roop chuno — sab free, koi XP nahi, koi taala nahi</h2><button class="toggle on" id="comp-toggle" aria-label="Companion on/off"></button></div>
+    <div class="comp-grid" id="comp-grid"></div>
+    <div class="sec-head"><h2>Animation try karo</h2><a id="anim-all-link">34 animation ek-ek chalao →</a></div>
+    <p data-ix="16">Har chip dabao — animation <b>neeche right wale asal Chotu</b> par chalegi. Wohi Chotu har page par rehta hai: chhuo toh khush, pakad ke ghumao toh chakkar, phenko toh physics, kaam par laptop.</p><div data-ix="17"><button class="btn btn-green btn-sm" id="chotu-home-btn">Chotu ko saamne lao</button><button class="btn btn-white btn-sm" id="chotu-all-btn">Saari 34 ek-ek karke chalao</button></div><div class="anim-grid" id="anim-chips"></div>
+  </section>
+
+
+  <!-- GENERATION -->
+  <section class="view" id="view-generation">
+    <h1>Generation <span class="grey">— naya yahan se banta hai.</span></h1>
+    <p class="sub-lede">Channel chuno, kya banana hai batao, Chotu bana kar Approval mein bhej dega. Post tumhare final OK bina nahi hoga.</p>
+    <div class="sec-head"><h2>Naya banao</h2><span class="status st-ready">Sab free route</span></div>
+    <div class="card" data-ix="18">
+      <div class="field"><label>Channel</label><div class="seg2" id="gen-chan">
+        <button class="on" data-ch="snap">SnapBakchod</button><button data-ch="ram">RamTech Labs</button><button data-ch="frame">FrameWala</button></div></div>
+      <div class="field"><label>Kya banana hai?</label><div class="seg2" id="gen-kind">
+        <button class="on" data-kind="Reel">Reel</button><button data-kind="Gaana">Gaana</button><button data-kind="Post">Post</button><button data-kind="Shayari">Shayari reel</button></div></div>
+      <div class="field"><label>Topic / script ki line</label>
+        <input id="gen-topic" placeholder="Jaise: ghar mein band ladka, result wala din…"></div>
+      <div class="field"><label>Style</label><select id="gen-style">
+        <option>Relatable comedy — asal scene, punchline aakhir mein</option>
+        <option>Shayari — dheere, dil se</option>
+        <option>Tech problem — seedha hal</option>
+        <option>Before / After editing</option></select></div>
+      <button class="btn btn-green" id="gen-btn" data-ix="19">Banao — Approval tak bhejo</button>
+      <div id="gen-steps" data-ix="20"></div>
+    </div>
+    <div class="sec-head"><h2>Free quota — bill kabhi nahi</h2></div>
+    <div class="card" data-ix="10" id="quota-card">
+      <p data-ix="21">Quota ka asal hisaab live run ke baad yahan aayega — jhootha percent nahi dikhayenge. Route free hain: Cloudflare photo (reset subah 5:30), Agnes backup, Kaggle gaana. Card kahin nahi laga hai, quota khatm ho toh kaam rukega, bill kabhi nahi aayega.</p>
+      <div data-ix="14"><button class="pill-btn" id="quota-sync">Live haal parkho</button></div>
+    </div>
+  </section>
+
+  <!-- REPLY -->
+  <section class="view" id="view-reply">
+    <h1>Reply <span class="grey">— jawab baaki.</span></h1>
+    <p class="sub-lede">Comment aur message ke jawab yahan aayenge. Abhi kuch baaki nahi hai.</p>
+    <div class="card" data-ix="22">
+      <div data-ix="23">0</div><p data-ix="24">Reply baaki hai — sab saaf hai</p>
+      <button class="btn btn-white btn-sm" data-nav="channels">Channels dekho</button></div>
+  </section>
+
+  <!-- ANALYSIS -->
+  <section class="view" id="view-analysis">
+    <h1>Analysis <span class="grey">— kya chala, kya nahi.</span></h1>
+    <p class="sub-lede">Post hone ke baad views, likes aur watch-time yahan dikhega.</p>
+    <div class="sec-head"><h2>Channel haal</h2></div>
+    <div class="card" data-ix="10" id="analysis-card"></div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section class="view" id="view-settings">
+    <h1>Settings</h1>
+    <p class="sub-lede">Saaf, seedha, bina faltu cheezon ke.</p>
+    <div data-ix="25"></div>
+    <div class="set-grid">
+      <div class="set-list">
+        <button class="on" data-set="general"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3"/></svg>General</button>
+        <button data-set="notifications"><svg class="ic" viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/></svg>Notifications</button>
+        <button data-set="account"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4.2-6 8-6s7 2 8 6"/></svg>Account</button>
+        <button data-set="companion"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c1 1.3 2.2 2 3.5 2s2.5-.7 3.5-2"/></svg>Companion</button>
+        <button data-set="posting"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9.5 5 2.5-5 2.5z"/></svg>Posting</button>
+        <button data-set="safety"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 7.7-8 9-4.6-1.3-8-4.5-8-9V6z"/></svg>Safety</button>
+      </div>
+      <div>
+        <h2 data-ix="26" id="set-title">General</h2><div class="set-panel on" data-panel="general">
+        <div class="card">
+          <div class="set-row"><div><h3>Posting</h3><p>Band hai. Tumhare final OK ke bina kuch post nahi hoga, kabhi nahi.</p></div><button class="toggle" data-locked="1" aria-label="Posting"></button></div>
+          <div class="set-row"><div><h3>Chotu companion</h3><p>Chotu screen par rahe, update de aur tumse baat kare.</p></div><button class="toggle on" id="set-companion" aria-label="Companion"></button></div>
+          <div class="set-row"><div><h3>Auto sync</h3><p>Naya media ready hote hi app mein dikhe, baar-baar scan na karna pade.</p></div><button class="toggle on" data-pref="autosync" aria-label="Auto sync"></button></div>
+          <div class="set-row"><div><h3>Sab free hai</h3><p>Ye tumhara apna app hai. Koi XP nahi, koi paid plan nahi, card kahin nahi laga. Free quota khatm ho toh kaam rukega, bill nahi aayega.</p></div><span class="status st-ready">Free</span></div>
+          <div class="set-row"><div><h3>Subah ki report</h3><p>Roz subah kal ka hisaab aur aaj ka plan, ek jagah.</p></div><button class="toggle on" data-pref="notif-report" aria-label="Report"></button></div>
+        </div>
+        </div>
+        <div class="set-panel" data-panel="companion">
+          <div class="card" data-ix="10">
+            <h3 data-ix="27">Chotu ka roop — yahin chuno, Settings band nahi hogi</h3>
+            <p data-ix="28">Sab roop free hain. Chunne par neeche right wala asal Chotu turant badal jayega.</p>
+            <div class="comp-grid" id="comp-grid-set" data-ix="29"></div>
+            <div class="set-row" data-ix="30"><div><h3>Chotu screen par rahe</h3><p>Band karne par Chotu chhup jayega, kaam chalta rahega.</p></div><button class="toggle on" id="set-companion2" aria-label="Companion on off"></button></div>
+            <div data-ix="31">
+              <button class="btn btn-white btn-sm" data-nav="chotu">34 animation dekho</button>
+              <button class="btn btn-ghost btn-sm" id="set-chotu-ask">Chotu se kuch poochho</button>
+            </div>
+          </div>
+        </div>
+        <div class="set-panel" data-panel="notifications"><div class="card">
+          <div class="set-row"><div><h3>Approval ready ho toh batao</h3><p>Naya item ready hote hi Chotu bubble mein update dega.</p></div><button class="toggle on" data-pref="notif-appr" aria-label="Approval notification"></button></div>
+          <div class="set-row"><div><h3>Run fail ho toh batao</h3><p>Generation atke toh wajah ke saath khabar milegi.</p></div><button class="toggle on" data-pref="notif-fail" aria-label="Fail notification"></button></div>
+          <div class="set-row"><div><h3>Subah ki report</h3><p>Roz subah kal ka hisaab, aaj ka plan.</p></div><button class="toggle on" data-pref="notif-report" aria-label="Report"></button></div>
+        </div></div>
+        <div class="set-panel" data-panel="account"><div class="card">
+          <div class="set-row"><div><h3>Rishabh</h3><p>Owner — teeno channel tumhare naam par hain, data tumhara hai.</p></div><span class="status st-ready">Owner</span></div>
+          <div class="set-row"><div><h3>SnapBakchod</h3><p>YouTube + Instagram juda hai.</p></div><button class="btn btn-white btn-sm" data-nav="channels">Dekho</button></div>
+          <div class="set-row"><div><h3>RamTech Labs</h3><p>Page + Instagram juda hai. Meta review baaki hai.</p></div><button class="btn btn-white btn-sm" data-nav="channels">Dekho</button></div>
+          <div class="set-row"><div><h3>FrameWala</h3><p>Instagram juda hai, YouTube channel banana baaki hai.</p></div><button class="btn btn-white btn-sm" data-nav="channels">Dekho</button></div>
+        </div></div>
+        <div class="set-panel" data-panel="posting"><div class="card">
+          <div class="set-row"><div><h3>Posting taala</h3><p>Band hai. App final OK aur system taala — dono khulein tabhi post hoga.</p></div><button class="toggle" data-locked="1" aria-label="Posting"></button></div>
+          <div class="set-row"><div><h3>Post ka samay</h3><p>Final OK ke baad kis samay post ho.</p></div><select class="mini" data-pref-sel="post-time"><option>Shaam 7 baje</option><option>Dopahar 1 baje</option><option>Raat 9 baje</option></select></div>
+          <div class="set-row"><div><h3>Approval bina post</h3><p>Kabhi nahi. Ye niyam band nahi hota.</p></div><span class="status st-wait">Band niyam</span></div>
+        </div></div>
+        <div class="set-panel" data-panel="safety"><div class="card">
+          <div class="set-row"><div><h3>Card / bill</h3><p>Koi card laga hi nahi hai. Free quota khatm ho toh kaam rukega, bill kabhi nahi.</p></div><span class="status st-ready">Surakshit</span></div>
+          <div class="set-row"><div><h3>Password</h3><p>Password chat mein kabhi nahi maanga jayega — sirf secure login card se.</p></div><span class="status st-ready">Niyam pakka</span></div>
+          <div class="set-row"><div><h3>Data</h3><p>Repo, account, media — sab tumhare naam par, kabhi bhi download kar sakte ho.</p></div><button class="btn btn-white btn-sm" id="data-btn">Hisaab dekho</button></div>
+        </div></div>
+      </div>
+    </div>
+  </section>
+
   </div>
-  <div class="grid">
-   <div class="card"><h2>Aaj / kal ke post</h2><div id="duePosts"></div></div>
-   <div class="card"><h2>Sudhaar</h2><div id="loopBox"></div></div>
   </div>
- </section>
 
- <section id="tab-channels" class="tab" role="tabpanel" aria-labelledby="tab-btn-channels">
-  <h2>Channels</h2>
-  <div id="channelDetail"></div>
- </section>
-
- <section id="tab-schedule" class="tab" role="tabpanel" aria-labelledby="tab-btn-schedule">
-  <h2><span class="sec-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></span>Calendar</h2>
-  <p class="hint">Code ke cadence se — aaj kya banega, kya ban gaya.</p>
-  <div class="cal-legend" aria-hidden="true">
-   <span><i class="cal-dot st-plan"></i>Banega</span>
-   <span><i class="cal-dot st-making"></i>Ban raha</span>
-   <span><i class="cal-dot st-approval"></i>Approval baaki</span>
-   <span><i class="cal-dot st-created"></i>Created · not uploaded</span>
-   <span><i class="cal-dot st-posted"></i>Posted</span>
-   <span><i class="cal-dot st-nodata"></i>Data nahi</span>
+  <!-- composer -->
+  <div class="composer-zone">
+    <div class="composer">
+      <textarea id="composer-input" rows="1" placeholder="Chotu se bolo…  / commands ke liye, @ channel ke liye"></textarea>
+      <div class="comp-row">
+        <button class="mode-pill" id="mode-btn" title="Chotu ka mode badlo"><span id="mode-chotu"></span>Chotu · Smart<svg class="ic" data-ix="5" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+        <button class="local-pill" id="posting-pill" title="Posting taala dekho"><svg class="ic" data-ix="32" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2.5"/><path d="M2 20h20"/></svg>Posting band</button>
+        <button class="iconbtn" title="File lagao" id="attach-btn"><svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button class="send" id="send-btn" title="Bhejo"><svg class="ic" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+      </div>
+    </div>
   </div>
-  <div id="scheduleList"></div>
- </section>
+</div>
+<input type="file" id="attach-file" hidden>
 
- <section id="tab-pipeline" class="tab" role="tabpanel" aria-labelledby="tab-btn-pipeline">
-  <h2><span class="sec-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16l-6 7v6l-4 2v-8z"/></svg></span>Pipeline</h2>
-  <form id="postForm" class="card form">
-   <h3>Naya content</h3>
-   <label>Channel
-    <select name="channel"><option value="snap">SnapBakchod</option><option value="ramtech">RamTech Labs</option><option value="editing">FrameWala</option></select>
-   </label>
-   <label>Platform
-    <select name="platform" required><option value="">Platform chuno</option><option value="both">YouTube + Instagram</option><option value="youtube">YouTube</option><option value="instagram">Instagram</option></select>
-   </label>
-   <label>Title <input name="title" required placeholder="Title"></label>
-   <label>Hook / Script <textarea name="script" rows="2" placeholder="Pehle 3 second…"></textarea></label>
-   <label>Description <textarea name="description" rows="2" placeholder="Description + hashtag"></textarea></label>
-   <label>Caption <input name="caption" placeholder="Caption + hashtag"></label>
-   <label>Source <input name="source" placeholder="Trend / apna kaam"></label>
-   <label>Music <input name="musicSource" placeholder="Pixabay / apni awaaz"></label>
-   <label>Rights
-    <select name="rights"><option value="green">Green — monetize pakka</option><option value="yellow">Yellow — jaanch baaki</option><option value="red">Red — monetize nahi</option></select>
-   </label>
-   <div class="form-2col">
-    <label>Tareekh <input name="scheduleDate" type="date"></label>
-    <label>Samay <input name="scheduleTime" type="time"></label>
-   </div>
-   <button class="btn" type="submit">Pipeline mein daalo</button>
-  </form>
-  <form id="humanVideoForm" class="card form human-upload">
-   <h3>Apni video daalo</h3>
-   <p class="hint"><b>File server par upload ya post nahi hoti</b> — sirf naam, size, SHA-256 save hota hai. Preview is session mein chalega; reload ke baad wahi file phir chunni hogi.</p>
-   <label>Channel
-    <select name="channel"><option value="snap">SnapBakchod</option><option value="ramtech">RamTech Labs</option><option value="editing">FrameWala</option></select>
-   </label>
-   <label>Platform
-    <select name="platform" required><option value="">Platform chuno</option><option value="both">YouTube + Instagram</option><option value="youtube">YouTube</option><option value="instagram">Instagram</option></select>
-   </label>
-   <label>Title <input name="title" required placeholder="Video ka title"></label>
-   <label>Description <textarea name="description" rows="2" placeholder="Description + hashtag"></textarea></label>
-   <label>Caption <input name="caption" placeholder="Caption + hashtag"></label>
-   <label>Rights
-    <select name="rights"><option value="yellow">Yellow — jaanch baaki</option><option value="green">Green — sab apna / monetize pakka</option><option value="red">Red — monetize nahi</option></select>
-   </label>
-   <div class="form-2col">
-    <label>Tareekh <input name="scheduleDate" type="date"></label>
-    <label>Samay <input name="scheduleTime" type="time"></label>
-   </div>
-   <label>Video file (.mp4 / .mov, zyada se zyada 512 MB)
-    <input id="humanVideoFile" name="video" type="file" accept=".mp4,.mov,video/mp4,video/quicktime" required>
-   </label>
-   <div id="humanVideoPreview" class="media-preview" aria-live="polite"></div>
-   <label class="check"><input name="humanPresence" type="checkbox" required> Ye meri apni video hai aur main khud ismein dikh raha hoon (human presence)</label>
-   <button class="btn" type="submit">Approval mein bhejo — post nahi hoga</button>
-  </form>
-  <div id="pipelineBoard"></div>
- </section>
-
- <section id="tab-approval" class="tab" role="tabpanel" aria-labelledby="tab-btn-approval">
-  <h2><span class="sec-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg></span>Approval</h2>
-  <p class="hint">Media dekho, phir haan ya na. Approve se post nahi hota.</p>
-  <div id="approvalList"></div>
- </section>
-
- <section id="tab-replies" class="tab" role="tabpanel" aria-labelledby="tab-btn-replies">
-  <h2><span class="sec-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 10h8M8 13h5"/></svg></span>Reply</h2>
-  <p class="hint">Draft taiyaar, bhejna tumse.</p>
-  <form id="replyForm" class="card form">
-   <h3>Naya comment / DM</h3>
-   <label>Channel
-    <select name="channel"><option value="snap">SnapBakchod</option><option value="ramtech">RamTech Labs</option><option value="editing">FrameWala</option></select>
-   </label>
-   <label>Platform
-    <select name="platform"><option value="youtube">YouTube</option><option value="instagram">Instagram</option></select>
-   </label>
-   <label>Kisne likha <input name="author" placeholder="Naam / handle"></label>
-   <label>Kya likha <textarea name="text" rows="2" required></textarea></label>
-   <label>Jawab draft <textarea name="draft" rows="2" placeholder="Draft yahan aayega"></textarea></label>
-   <button class="btn" type="submit">Queue mein daalo</button>
-  </form>
-  <div id="replyList"></div>
- </section>
-
- <section id="tab-analysis" class="tab" role="tabpanel" aria-labelledby="tab-btn-analysis">
-  <h2><span class="sec-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg></span>Analysis</h2>
-  <div class="card"><label class="btn ghost file">CSV / JSON import<input id="metricsFile" type="file" accept=".csv,application/json" class="visually-hidden"></label></div>
-  <div id="analysisList"></div>
- </section>
-
- <section id="tab-trends" class="tab" role="tabpanel" aria-labelledby="tab-btn-trends">
-  <h2><span class="sec-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg></span>Trend</h2>
-  <p class="hint">Score zyada = pehle.</p>
-  <form id="trendForm" class="card form">
-   <h3>Naya trend</h3>
-   <label>Channel
-    <select name="channel"><option value="snap">SnapBakchod</option><option value="ramtech">RamTech Labs</option><option value="editing">FrameWala</option></select>
-   </label>
-   <label>Topic <input name="topic" required placeholder="Kya chal raha hai?"></label>
-   <label>Kahan dekha <input name="source" placeholder="YouTube / Insta / Google Trends"></label>
-   <label>Score (1–10) <input name="score" type="number" min="1" max="10" value="5"></label>
-   <button class="btn" type="submit">Note karo</button>
-  </form>
-  <div id="trendList"></div>
- </section>
-
- <section id="tab-shayari" class="tab" role="tabpanel" aria-labelledby="tab-btn-shayari">
-  <h2><span class="sec-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L9 18z"/><path d="M14.5 6.5l3 3"/></svg></span>Shayari Bank</h2>
-  <form id="shayariForm" class="card form">
-   <h3>Nayi shayari</h3>
-   <label>Devanagari <textarea name="dev" rows="2" placeholder="देवनागरी में"></textarea></label>
-   <label>Hinglish <textarea name="hing" rows="2" placeholder="Hinglish mein"></textarea></label>
-   <label>Mood <input name="mood" placeholder="romantic / sad / funny"></label>
-   <button class="btn" type="submit">Bank mein rakho</button>
-  </form>
-  <div class="row"><input id="shayariFilter" placeholder="Mood se chhano…" aria-label="Shayari mood se chhano" autocomplete="off"></div>
-  <div id="shayariList"></div>
- </section>
-
- <section id="tab-generate" class="tab" role="tabpanel" aria-labelledby="tab-btn-generate">
-  <h2><span class="sec-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg></span>Generate + SEO</h2>
-  <div class="grid">
-   <div class="card mini ch-mini ch-snap"><svg class="ch-logo snap" viewBox="0 0 40 40" aria-hidden="true"><rect x="2" y="2" width="36" height="36" rx="11" fill="#c2334f"/><circle cx="15" cy="17" r="2.4" fill="#fff"/><circle cx="25" cy="17" r="2.4" fill="#fff"/><path d="M13 24q7 6 14 0" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><path d="M20 4l-4-2.4v4.8zM20 4l4-2.4v4.8z" fill="#f08aa0"/></svg><h3>SnapBakchod</h3><p class="meta">Comedy · gaana · shayari</p></div>
-   <div class="card mini ch-mini ch-ramtech"><svg class="ch-logo ramtech" viewBox="0 0 40 40" aria-hidden="true"><rect x="2" y="2" width="36" height="36" rx="11" fill="#17679e"/><path d="M13 14l7 6-7 6" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 27h7" stroke="#9fd4f5" stroke-width="3" stroke-linecap="round"/></svg><h3>RamTech</h3><p class="meta">Asal demo · explainer · live B-roll</p></div>
-   <div class="card mini ch-mini ch-editing"><svg class="ch-logo editing" viewBox="0 0 40 40" aria-hidden="true"><rect x="2" y="2" width="36" height="36" rx="11" fill="#8f5c06"/><path d="M11 16V11h5M24 11h5v5M29 24v5h-5M16 29h-5v-5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><circle cx="20" cy="20" r="4" fill="none" stroke="#ffe1a8" stroke-width="2.6"/></svg><h3>FrameWala</h3><p class="meta">Before / after · asal edit</p></div>
-  </div>
-  <form id="seoForm" class="card form">
-   <h3>SEO pack <span class="meta">(template draft — behtar SEO nightly AI se)</span></h3>
-   <label>Channel <select name="channel"><option value="snap">SnapBakchod</option><option value="ramtech">RamTech Labs</option><option value="editing">FrameWala</option></select></label>
-   <label>Topic <input name="topic" required placeholder="Reel kis baare mein hai?"></label>
-   <button class="btn" type="submit">Title + caption banao</button>
-  </form>
-  <div id="seoOut"></div>
- </section>
-
- <section id="tab-ai" class="tab" role="tabpanel" aria-labelledby="tab-btn-ai">
-  <h2><span class="sec-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.4"/><circle cx="18" cy="8" r="2.4"/><circle cx="9" cy="18" r="2.4"/><path d="M8.2 7l7.4.7M7.2 8.2l1.2 7.4M16.4 10.2l-5.2 5.6"/></svg></span>AI Routing</h2>
-  <p class="hint">Private data online nahi jata.</p>
-  <div id="aiTable"></div>
-  <div class="card"><h3>Chotu ka router</h3><div id="aiRouterBox"></div></div>
-  <div class="card"><h3>API ginati</h3><div id="quotaBox"></div></div>
- </section>
-
- <section id="tab-settings" class="tab" role="tabpanel" aria-labelledby="tab-btn-settings">
-  <h2><span class="sec-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg></span>Settings</h2>
-  <div class="card companion-card" id="companionCard">
-   <div class="companion-head">
-    <div><h3>Chotu companion</h3><p class="hint">Chotu screen par rahe, update de aur jawab ke option ke saath poochhe. Settings band nahi hogi — roop yahin badlega.</p></div>
-    <button type="button" class="toggle on" id="companionToggle" role="switch" aria-checked="true" aria-label="Chotu screen par rahe"><span class="visually-hidden">Chotu screen par rahe</span></button>
-   </div>
-   <h4 class="companion-sub">Roop chuno — sab free, koi taala nahi</h4>
-   <div class="roop-grid" id="companionRoops">
-    <button type="button" data-roop="leaf" class="roop sel" aria-pressed="true"><span class="roop-face roop-leaf" aria-hidden="true"></span>Hara Chotu<small>leaf-green, asal roop</small></button>
-    <button type="button" data-roop="rose" class="roop" aria-pressed="false"><span class="roop-face roop-rose" aria-hidden="true"></span>Gulabi Chotu<small>SnapBakchod rang</small></button>
-    <button type="button" data-roop="blue" class="roop" aria-pressed="false"><span class="roop-face roop-blue" aria-hidden="true"></span>Neela Chotu<small>RamTech rang</small></button>
-    <button type="button" data-roop="amber" class="roop" aria-pressed="false"><span class="roop-face roop-amber" aria-hidden="true"></span>Peela Chotu<small>FrameWala rang</small></button>
-   </div>
-   <h4 class="companion-sub">34 animation try karo — chip dabao, asal Chotu par chalegi</h4>
-   <div class="anim-chips" id="companionAnims"></div>
-   <div class="row">
-    <button type="button" class="btn ghost" id="companionAllBtn">Saari 34 ek-ek chalao</button>
-    <button type="button" class="btn ghost" id="companionAskBtn">Chotu se kuch poochho</button>
-   </div>
-  </div>
-  <div class="card">
-   <h3>Cloud sync</h3>
-   <p class="hint"><b>Phone-laptop ek hi data.</b> Sync khud hota hai; takraav par naya jeetega, purani copy backup mein rahegi.</p>
-   <form id="cloudLoginForm" class="form">
-    <label>Email <input name="email" type="email" autocomplete="username" placeholder="tumhara email"></label>
-    <label>Password <input name="password" type="password" autocomplete="current-password" placeholder="cloud password"></label>
-    <button class="btn" type="submit">Cloud login</button>
-   </form>
-   <p class="hint" id="loginState" aria-live="polite"></p>
-   <button id="cloudLogoutBtn" class="btn ghost" type="button" hidden>Logout (is device ka local data + cache saaf hoga)</button>
-   <p class="hint">Setting badalni ho tabhi bharo. <b>service_role key kabhi nahi.</b></p>
-   <form id="cloudForm" class="form">
-    <label>Supabase URL <input name="url" placeholder="https://xxxx.supabase.co"></label>
-    <label>Anon key <input name="anon" type="password" placeholder="publishable key" autocomplete="off"></label>
-    <button class="btn ghost" type="submit">Setting save karo</button>
-   </form>
-   <p class="hint" id="cloudState" aria-live="polite"></p>
-  </div>
-  <div class="card">
-   <h3>AI key</h3>
-   <p class="hint">Key sirf GitHub Secrets mein — browser mein kabhi nahi.</p>
-   <label class="btn ghost file">Nightly pack import<input id="nightlyPackFile" type="file" accept="application/json" class="visually-hidden"></label>
-   <p class="hint" id="aiKeyState" aria-live="polite"></p>
-  </div>
-  <div class="card">
-   <h3>AI backend</h3>
-   <p class="hint">Sirf HTTPS URL. Key yahan kabhi nahi.</p>
-   <form id="aiBackendForm" class="form">
-    <label>Backend URL <input name="url" placeholder="https://…"></label>
-    <button class="btn" type="submit">Save karo</button>
-   </form>
-   <p class="hint" id="aiBackendState" aria-live="polite"></p>
-  </div>
-  <div class="card">
-   <h3>Feature flags</h3>
-   <p class="hint">Badlaav tumhari haan se.</p>
-   <div id="featureBox"></div>
-  </div>
-  <div class="card">
-   <h3>Backup</h3>
-   <div class="row">
-    <button id="exportBtn" class="btn ghost" type="button">Export</button>
-    <label class="btn ghost file">Import<input id="importFile" type="file" accept="application/json" class="visually-hidden"></label>
-    <button id="resetBtn" class="btn danger" type="button">Demo reset</button>
-   </div>
-  </div>
- </section>
-</main>
-
-<footer aria-hidden="true"></footer>
-<div id="toast" role="status" aria-live="polite"></div>
-
-<button class="chat-fab" id="chatFab" type="button" aria-label="Chotu se baat karo" aria-expanded="false" aria-controls="chatPanel">
- <span class="sahayak-char" aria-hidden="true"><svg viewBox="0 0 100 100" focusable="false">
- <line class="ant-stem" x1="50" y1="16" x2="50" y2="6"/><circle class="ant-ball" cx="50" cy="6" r="5"/>
- <circle class="ear" cx="15" cy="54" r="8"/><circle class="ear" cx="85" cy="54" r="8"/>
- <circle class="face" cx="50" cy="55" r="36"/>
- <path class="tuft" d="M38 24 Q46 12 54 21 Q60 12 66 23 Q54 18 38 24Z"/>
- <ellipse class="blush" cx="30" cy="64" rx="7" ry="4.5"/><ellipse class="blush" cx="70" cy="64" rx="7" ry="4.5"/>
- <g class="eye"><ellipse cx="38" cy="52" rx="5" ry="7"/><circle class="spark" cx="39.8" cy="49" r="1.8"/></g>
- <g class="eye"><ellipse cx="62" cy="52" rx="5" ry="7"/><circle class="spark" cx="63.8" cy="49" r="1.8"/></g>
- <path class="mouth-smile" d="M41 66 Q50 74 59 66"/>
- <circle class="mouth-o" cx="50" cy="69" r="4"/>
- <circle class="wave-hand" cx="88" cy="78" r="7"/>
- </svg></span>
- <span class="fab-badge" id="chatFabBadge"></span>
-</button>
-<div class="chat-panel" id="chatPanel" role="dialog" aria-labelledby="chatTitle" aria-hidden="true" inert>
- <div class="chat-head">
-  <div class="chat-avatar"><span class="sahayak-char" aria-hidden="true"><svg viewBox="0 0 100 100" focusable="false">
-  <line class="ant-stem" x1="50" y1="16" x2="50" y2="6"/><circle class="ant-ball" cx="50" cy="6" r="5"/>
-  <circle class="ear" cx="15" cy="54" r="8"/><circle class="ear" cx="85" cy="54" r="8"/>
-  <circle class="face" cx="50" cy="55" r="36"/>
-  <path class="tuft" d="M38 24 Q46 12 54 21 Q60 12 66 23 Q54 18 38 24Z"/>
-  <ellipse class="blush" cx="30" cy="64" rx="7" ry="4.5"/><ellipse class="blush" cx="70" cy="64" rx="7" ry="4.5"/>
-  <g class="eye"><ellipse cx="38" cy="52" rx="5" ry="7"/><circle class="spark" cx="39.8" cy="49" r="1.8"/></g>
-  <g class="eye"><ellipse cx="62" cy="52" rx="5" ry="7"/><circle class="spark" cx="63.8" cy="49" r="1.8"/></g>
-  <path class="mouth-smile" d="M41 66 Q50 74 59 66"/>
-  <circle class="mouth-o" cx="50" cy="69" r="4"/>
-  <circle class="wave-hand" cx="88" cy="78" r="7"/>
-  </svg></span></div>
-  <div><h3 id="chatTitle">Chotu</h3><p>Sahayak</p></div>
-  <button class="chat-voice" id="chatVoiceToggle" type="button" aria-pressed="true" aria-label="Chotu ki awaaz band karo">Awaaz: chalu</button>
-  <button class="chat-close" id="chatClose" type="button" aria-label="Chat band karo">✕</button>
- </div>
- <div class="chat-msgs" id="chatMsgs"></div>
- <div class="chat-chips" id="chatChips">
-  <button type="button" data-q="Subah ki briefing do">Briefing</button>
-  <button type="button" data-q="Sabse zaroori kaam kya hai?">Sabse zaroori</button>
-  <button type="button" data-q="Aaj kya post hai?">Aaj ka post</button>
-  <button type="button" data-q="Approval kitne baaki hain, kaunsi reel ready hai?">Approval</button>
-  <button type="button" data-q="Teenon channel ka haal batao">Channel haal</button>
-  <button type="button" data-q="Agla post kab dalega?">Agla post</button>
-  <button type="button" data-q="Queue ka hisaab batao">Queue</button>
-  <button type="button" data-q="Health check karo, gadbad hai kya?">Health check</button>
-  <button type="button" data-q="AI router ka haal batao">AI router</button>
-  <button type="button" data-q="Feature list dikhao">Features</button>
-  <button type="button" data-q="Kya karna chahiye, salah do">Salah</button>
- </div>
- <div class="queue-box" id="queueBox"></div>
- <form class="chat-form" id="chatForm">
-  <input id="chatInput" autocomplete="off" placeholder="Puchho…" aria-label="Chotu se puchho">
-  <button class="chat-send" type="submit" aria-label="Bhejo">↑</button>
- </form>
+<!-- floating Chotu -->
+<div id="chotu-wrap">
+  <div id="bubble"></div><div id="prop"></div>
+  <div class="zzz">Z z</div>
+  <div id="chotu"></div>
+  <div id="chotu-shadow"></div>
 </div>
 
-<div id="chotuBuddy" class="chotu-buddy st-idle" role="button" tabindex="0" aria-label="Chotu — chhuo toh khush, do baar chhuo toh naachega, pakad ke phenk ya ghuma sakte ho" title="Chotu">
- <div class="buddy-bubble" id="buddyBubble" hidden>
-  <p id="buddyBubbleText"></p>
-  <div class="buddy-bubble-opts" id="buddyBubbleOpts" hidden></div>
-  <div class="buddy-bubble-btns"><button type="button" id="buddyBubbleGo">Dekho</button><button type="button" id="buddyBubbleClose" aria-label="Bubble band karo">✕</button></div>
- </div>
- <div class="buddy-prop" id="buddyProp" aria-hidden="true" hidden></div>
- <div class="buddy-lift"><div class="buddy-flip"><svg viewBox="0 0 120 132" aria-hidden="true" focusable="false">
-  <ellipse class="b-shadow" cx="60" cy="126" rx="26" ry="5"/>
-  <g class="b-leg b-leg-l"><rect x="46" y="102" width="10" height="18" rx="5"/><ellipse cx="49" cy="122" rx="9" ry="4.5"/></g>
-  <g class="b-leg b-leg-r"><rect x="64" y="102" width="10" height="18" rx="5"/><ellipse cx="71" cy="122" rx="9" ry="4.5"/></g>
-  <g class="b-body-all">
-   <path class="b-body" d="M38 78 Q60 68 82 78 L86 104 Q60 112 34 104 Z"/>
-   <path class="b-stripe" d="M36 94 Q60 101 84 94 L85 100 Q60 107 35 100 Z"/>
-   <g class="b-arm b-arm-l"><path d="M40 82 Q26 90 24 102"/><circle cx="24" cy="104" r="6"/></g>
-   <g class="b-arm b-arm-r"><path d="M80 82 Q94 90 96 102"/><circle cx="96" cy="104" r="6"/></g>
-   <g class="b-head">
-    <line class="b-ant-stem" x1="60" y1="22" x2="60" y2="10"/><circle class="b-ant-ball" cx="60" cy="8" r="5"/>
-    <circle class="b-ear" cx="27" cy="52" r="8"/><circle class="b-ear" cx="93" cy="52" r="8"/>
-    <circle class="b-face" cx="60" cy="54" r="34"/>
-    <path class="b-tuft" d="M47 26 Q55 14 63 23 Q69 14 75 25 Q63 20 47 26Z"/>
-    <ellipse class="b-blush" cx="41" cy="63" rx="7" ry="4.5"/><ellipse class="b-blush" cx="79" cy="63" rx="7" ry="4.5"/>
-    <path class="b-brow b-brow-l" d="M40 42 L52 47"/><path class="b-brow b-brow-r" d="M80 42 L68 47"/>
-    <g class="b-eye"><ellipse cx="48" cy="52" rx="5" ry="7"/><circle class="b-spark" cx="49.8" cy="49" r="1.8"/></g>
-    <g class="b-eye"><ellipse cx="72" cy="52" rx="5" ry="7"/><circle class="b-spark" cx="73.8" cy="49" r="1.8"/></g>
-    <path class="b-eye-closed" d="M42 52 Q48 56 54 52"/><path class="b-eye-closed" d="M66 52 Q72 56 78 52"/>
-    <path class="b-mouth-smile" d="M51 66 Q60 74 69 66"/>
-    <circle class="b-mouth-o" cx="60" cy="68" r="4"/>
-    <path class="b-mouth-frown" d="M51 71 Q60 64 69 71"/>
-    <path class="b-sweat" d="M92 34 q5 8 0 12 q-5-4 0-12"/>
-    <g class="b-cap"><path d="M34 40 Q36 16 60 15 Q84 16 86 40 Q60 31 34 40Z"/><rect x="30" y="37" width="60" height="7" rx="3.5"/><circle cx="60" cy="14" r="5"/></g>
-   </g>
-   <g class="b-scarf"><path d="M40 82 Q60 92 80 82 L82 92 Q60 101 38 92Z"/><path class="b-scarf-tail" d="M72 90 l4 16 l8-3 l-4-15z"/></g>
-  </g>
-  <g class="b-phone"><rect x="46" y="76" width="28" height="42" rx="6"/><rect class="b-phone-in" x="50" y="82" width="20" height="28" rx="3"/><circle cx="60" cy="114" r="2.4"/><path class="b-phone-line" d="M54 89h12M54 95h12M54 101h8"/></g>
-  <g class="b-chai"><path class="b-steam" d="M88 62 q3-6 0-11M96 62 q3-6 0-11"/><path d="M80 66h24l-3 20H83z"/><path d="M104 71 q9 2 6 9 q-2 5-8 4" fill="none"/><ellipse cx="92" cy="66" rx="12" ry="3"/></g>
-  <g class="b-camera"><rect x="38" y="80" width="44" height="30" rx="7"/><rect x="50" y="73" width="20" height="9" rx="3"/><circle cx="60" cy="95" r="10"/><circle class="b-lens" cx="60" cy="95" r="5.5"/><circle class="b-flash-dot" cx="76" cy="87" r="2.6"/><path class="b-flash" d="M92 66l3 8 8 1-7 5 2 8-7-5-7 5 2-8-7-5 8-1z"/></g>
-  <g class="b-umbrella"><path d="M18 44 Q60 2 102 44 Q90 36 79 44 Q68 36 60 44 Q51 36 41 44 Q30 36 18 44Z"/><path class="b-umb-stick" d="M60 22v62q0 8-8 7"/></g>
-  <g class="b-rain"><path d="M14 58l-3 9M30 66l-3 9M92 58l-3 9M106 66l-3 9M104 40l-3 9M16 40l-3 9"/></g>
-  <g class="b-ladder"><path d="M96 14v112M112 14v112M96 32h16M96 52h16M96 72h16M96 92h16M96 112h16"/></g>
-  <g class="b-weights"><g class="b-weight-l"><rect x="2" y="92" width="8" height="22" rx="3"/><rect x="12" y="96" width="7" height="14" rx="3"/></g><g class="b-weight-r"><rect x="110" y="92" width="8" height="22" rx="3"/><rect x="101" y="96" width="7" height="14" rx="3"/></g></g>
-  <text class="b-qmark" x="90" y="30">?</text>
-  <g class="b-laptop">
-   <rect class="b-table" x="22" y="108" width="76" height="6" rx="3"/>
-   <rect class="b-screen" x="42" y="82" width="36" height="26" rx="3"/>
-   <rect class="b-screen-in" x="46" y="86" width="28" height="18" rx="2"/>
-   <path class="b-code" d="M50 91h12M50 96h18M50 101h9"/>
-   <path class="b-keys" d="M38 108h44l4 5H34z"/>
-  </g>
-  <g class="b-hearts"><path d="M34 30c-4-6-14-2-12 5 1 6 8 9 12 13 4-4 11-7 12-13 2-7-8-11-12-5z"/><path d="M88 22c-3-5-11-2-10 4 1 5 6 7 10 10 4-3 9-5 10-10 1-6-7-9-10-4z"/><path d="M60 8c-3-4-9-1-8 3 0 4 5 6 8 8 3-2 8-4 8-8 1-4-5-7-8-3z"/></g>
-  <text class="b-zzz" x="88" y="26">Z z</text>
-  <g class="b-think"><circle cx="90" cy="34" r="3"/><circle cx="99" cy="26" r="4"/><circle cx="108" cy="16" r="5"/></g>
-  <text class="b-exclaim" x="94" y="30">!</text>
-  <g class="b-notes"><text x="14" y="34">&#9835;</text><text x="96" y="46">&#9834;</text></g>
-  <g class="b-stars"><path d="M30 22l2 5 5 1-4 3 1 5-4-3-4 3 1-5-4-3 5-1z"/><path d="M88 14l2 5 5 1-4 3 1 5-4-3-4 3 1-5-4-3 5-1z"/></g>
- </svg></div></div>
-</div>
 
-<form class="composer" id="v8Composer" aria-label="Chotu se bolo">
- <input id="v8ComposerInput" autocomplete="off" placeholder="Chotu se bolo…  / commands ke liye, @ channel ke liye" aria-label="Chotu se bolo">
- <div class="composer-row">
-  <button type="button" class="pill-btn" data-goto="settings">Chotu · Smart</button>
-  <button type="button" class="pill-btn" data-goto="settings">Posting band</button>
-  <span class="sp"></span>
-  <button type="submit" class="composer-send" aria-label="Bhejo">↑</button>
- </div>
-</form>
-<nav class="bottom-nav" id="bottomNav" aria-label="Mukhya navigation">
- <button type="button" data-tab="dashboard" class="active" aria-current="page"><span class="ic"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg></span>Aaj</button>
- <button type="button" data-tab="pipeline"><span class="ic"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 10h4M3 14h4M17 10h4M17 14h4"/></svg></span>Pipeline</button>
- <button type="button" data-tab="approval"><span class="ic"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg></span>Approval<span id="approvalCountNav" class="badge"></span></button>
- <button type="button" data-tab="replies"><span class="ic"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg></span>Reply<span id="replyCountNav" class="badge"></span></button>
- <button type="button" data-tab="analysis"><span class="ic"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg></span>Analysis</button>
- <button type="button" id="moreBtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="moreSheet"><span class="ic"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></span>More</button>
+<!-- phone bottom tab bar -->
+<nav class="mtabs" aria-label="Phone navigation">
+  <button class="mtab on" data-nav="aaj"><svg class="ic" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg>Aaj</button>
+  <button class="mtab" data-nav="approval"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9.5 5 2.5-5 2.5z"/></svg>Approval<span class="mbadge" id="m-badge">–</span></button>
+  <button class="mtab" data-nav="generation"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.4"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg>Banao</button>
+  <button class="mtab" data-nav="calendar"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Calendar</button>
+  <button class="mtab" data-nav="channels"><svg class="ic" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.4 3.4-5 6.5-5s5.7 1.6 6.5 5"/><path d="M16 5.5a3.5 3.5 0 0 1 0 6M18.5 15.4c1.6.7 2.7 2.2 3 4.6"/></svg>Channels</button>
+  <button class="mtab" data-nav="chotu"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c1 1.3 2.2 2 3.5 2s2.5-.7 3.5-2"/><circle cx="9" cy="10" r=".6" fill="currentColor"/><circle cx="15" cy="10" r=".6" fill="currentColor"/></svg>Chotu</button>
 </nav>
-<div class="more-sheet" id="moreSheet" role="dialog" aria-label="Sab kuch" hidden>
- <div class="more-card">
-  <h3>Sab kuch</h3>
-  <div class="more-grid">
-   <button type="button" data-tab="channels"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M9 3l3 3 3-3"/></svg><span>Channels</span></button>
-   <button type="button" data-tab="schedule"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span>Calendar</span></button>
-   <button type="button" data-tab="trends"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg><span>Trend</span></button>
-   <button type="button" data-tab="shayari"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L9 18z"/><path d="M14.5 6.5l3 3"/></svg><span>Shayari</span></button>
-   <button type="button" data-tab="generate"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg><span>Generate</span></button>
-   <button type="button" data-tab="ai"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg><span>AI</span></button>
-   <button type="button" data-tab="settings"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg><span>Settings</span></button>
-  </div>
-  <button type="button" class="more-close" id="moreClose">Band karo</button>
- </div>
-</div>
-<div class="scroll-progress" id="scrollProgress" aria-hidden="true"></div>
-<div class="offline-banner" id="offlineBanner" role="status" hidden>
- <svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="55" r="36" fill="#ffe3b3" stroke="#b45309" stroke-width="3"/><ellipse cx="38" cy="52" rx="5" ry="7" fill="#1f2937"/><ellipse cx="62" cy="52" rx="5" ry="7" fill="#1f2937"/><ellipse cx="30" cy="64" rx="7" ry="4.5" fill="#e0526e" opacity=".5"/><ellipse cx="70" cy="64" rx="7" ry="4.5" fill="#e0526e" opacity=".5"/><path d="M42 72 Q50 66 58 72" fill="none" stroke="#92400e" stroke-width="3.5" stroke-linecap="round"/><path d="M24 30 Q50 4 76 30 Q64 22 50 30 Q36 22 24 30Z" fill="#17679e"/></svg>
- <span>Net gaya — kaam jaari, sync baad mein.</span>
-</div>
-<div class="palette" id="palette" hidden>
- <div class="palette-card" role="dialog" aria-label="Khojo">
-  <input id="paletteInput" type="text" placeholder="Section ya kaam khojo…" autocomplete="off" aria-label="Khojo">
-  <div class="palette-list" id="paletteList" role="listbox"></div>
-  <p class="palette-hint"><kbd class="kbd">↑↓</kbd> chuno · <kbd class="kbd">Enter</kbd> kholo · <kbd class="kbd">Esc</kbd> band</p>
- </div>
-</div>
-<div class="chotu-menu" id="chotuMenu" hidden role="menu" aria-label="Chotu se kya karwayein"></div>
-<div class="confetti" id="confetti" aria-hidden="true"></div>
+<div id="palette"><div class="pal-card">
+  <input id="pal-input" placeholder="Kya dhoondh rahe ho, bhai?">
+  <div id="pal-list"></div>
+</div></div>
+<div id="toast"></div>
+<div class="modal-bg" id="modal-bg"><div class="modal-card" id="modal-card"></div></div>
+
+
+
+
+
+
+
+<!-- Chotu 34 distinct animations (v7) -->
 <script src="app.js"></script>
 </body>
 </html>

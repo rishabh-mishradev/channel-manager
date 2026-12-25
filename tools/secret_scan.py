@@ -183,14 +183,22 @@ def get_tracked_files(root):
     """
     root = Path(root).resolve()
     try:
+        # Push hook GIT_DIR set karta hai (khaas kar worktree mein) — woh
+        # scanner ko dusre repo ki tracked list de deta tha, asal root
+        # scan hi nahi hota tha. GIT_* saaf karke chalao.
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith("GIT_")}
         result = subprocess.run(
             ["git", "-C", str(root), "ls-files", "-z"],
-            capture_output=True, text=False, timeout=10,
+            capture_output=True, text=False, timeout=10, env=env,
         )
         if result.returncode == 0:
             names = result.stdout.decode("utf-8", errors="replace").split("\x00")
             names = [n for n in names if n]
-            return [root / n for n in names]
+            if names:
+                return [root / n for n in names]
+            # Khaali list = git repo asal nahi (nakli .git) — walk fallback,
+            # warna scanner khaali haath pass de deta hai (fail-open).
     except (subprocess.SubprocessError, FileNotFoundError):
         pass  # C49:FALLBACK
 

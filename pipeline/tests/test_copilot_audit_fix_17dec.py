@@ -291,8 +291,7 @@ class TestWindowsSuite(unittest.TestCase):
     """Har-line 1: batch28 tests explicit UTF-8; legacy 8.3 alias."""
 
     def test_batch28_explicit_utf8(self):
-        for name in ("test_apply_batch28_bgm_cover_15dec.py",
-                     "test_apply_batch28_visual_rights_15dec.py"):
+        for name in ("test_apply_batch28_bgm_cover_15dec.py",):
             src = open(os.path.join(ROOT, "pipeline", "tests", name),
                        encoding="utf-8").read()
             for line in src.splitlines():

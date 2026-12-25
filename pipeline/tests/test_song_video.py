@@ -12,7 +12,7 @@ assert rf.LYRICS[0] == "Abhi shok ke liye likhta hu"
 # Gaana video = reel job, sirf audio nahi
 assert gj.job_kind({"generation_kind": "song_reel"}) == "reel"
 app = open(os.path.join(os.path.dirname(__file__), "..", "..", "app.js"), encoding="utf-8").read()
-assert "Gaana video banao" in app and "song_reel" in app
+assert "song_reel" in app  # naya frontend: Gaana kind -> song_reel queue
 print("song-video PASS")
 
 # Run #10: song_reel seed system se + MP4 fallback

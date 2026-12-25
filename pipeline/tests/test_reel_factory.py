@@ -284,8 +284,8 @@ class AceIntegration14Dec(unittest.TestCase):
         root = os.path.join(os.path.dirname(__file__), "..", "..")
         with open(os.path.join(root, "app.js"), encoding="utf-8") as f:
             app = f.read()
-        self.assertIn("ACE-Step 1.5 Turbo", app)
-        self.assertIn("asal gaya gaana abhi ek bhi nahi bana", app)
+        # naya v7 frontend: Gaana generation queue song_reel kind se jata hai
+        self.assertIn("song_reel", app)
 
 
 class PerLinePhoto(unittest.TestCase):
