@@ -232,6 +232,13 @@ def active_vision_routes(env=None, preflight_results=None):
             hard |= {pm for pm in (missing & _dead_exact)
                      if pm not in alive_exact
                      and pm not in transient_dead}
+            # Run #81/#82: known-dead naam (glm-4.6v-flash) live
+            # list mein missing hai — rescue mein ghuskar har
+            # line par route-call cap khata tha, asal backup
+            # (cloudflare) tak pahunch hi nahi hoti thi. Live
+            # alive saboot aaye tabhi wapas aayega.
+            hard |= {pm for pm in (missing & KNOWN_DEAD_MODELS)
+                     if pm not in alive_exact}
             hard -= alive_exact
             rescue = [route for route, provider, model in routes
                       if route not in exact
@@ -326,6 +333,28 @@ def model_dead(provider, model, preflight_results=None, env=None):
     if "missing" in statuses and "dead" in statuses:
         return True
     return (p, m) in KNOWN_DEAD_MODELS and "missing" in statuses
+
+
+def lane_band(provider, model, preflight_results=None, env=None):
+    """Lane chalegi ya band (run #81/#82).
+
+    Known-dead naam par live alive saboot hi lane kholega —
+    preflight file na ho tab bhi mara model quota nahi khayega,
+    backup route chalega. Naya/anjaan model naam band nahi hoga
+    (env se verified replacement aate hi lane khul jayegi)."""
+    p = str(provider or "").strip().lower()
+    m = str(model or "").strip()
+    if (p, m) not in KNOWN_DEAD_MODELS:
+        return False
+    results = _load_preflight_results(preflight_results, env)
+    for row in results:
+        if (isinstance(row, dict)
+                and str(row.get("provider") or "").strip().lower() == p
+                and str(row.get("model") or "").strip() == m
+                and str(row.get("status") or "").strip().lower()
+                == "alive"):
+            return False
+    return True
 
 
 def vision_chain_names(env=None):

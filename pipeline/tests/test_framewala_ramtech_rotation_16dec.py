@@ -118,6 +118,9 @@ class TestEditFilterReal(unittest.TestCase):
                              gate)
 
     def test_ramtech_concept_demo_backgrounds(self):
+        # Run #81/#82: drawn concept-demo band — asal per-line
+        # photo chahiye, network band ho toh saaf missing wajah
+        # + manifest, nakli scene kabhi nahi.
         import reel_factory as rf
         with tempfile.TemporaryDirectory() as td:
             job = {"id": "rt-test", "kind": "ramtech",
@@ -126,14 +129,22 @@ class TestEditFilterReal(unittest.TestCase):
                    "concept_label": "concept demo",
                    "occupation": "cafe", "service": "QR ordering",
                    "problem": "rush mein order deri"}
-            imgs, src = rf.backgrounds(job, 4, td)
-            self.assertEqual(len(imgs), 4)
-            self.assertIn("concept demo label", src)
-            gate = rf.quality_gate(
-                imgs, ["line ek", "line do", "line teen", "line chaar"],
-                "ramtech", bg_source=src)
-            self.assertFalse(any("mockup" in r for r in gate["reasons"]),
-                             gate)
+            _old = os.environ.get("REEL_FACTORY_NO_NET")
+            os.environ["REEL_FACTORY_NO_NET"] = "1"
+            try:
+                with self.assertRaises(rf.SnapPhotoUnavailable):
+                    rf.backgrounds(job, 4, td,
+                                   lines=["line ek", "line do",
+                                          "line teen", "line chaar"])
+            finally:
+                if _old is None:
+                    os.environ.pop("REEL_FACTORY_NO_NET", None)
+                else:
+                    os.environ["REEL_FACTORY_NO_NET"] = _old
+            self.assertEqual(len(job.get("photo_manifest") or []), 4)
+            self.assertTrue(all(
+                m.get("status") != "ready"
+                for m in job["photo_manifest"]))
 
 
 if __name__ == "__main__":

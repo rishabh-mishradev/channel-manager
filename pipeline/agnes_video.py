@@ -74,11 +74,11 @@ def generate_video(prompt, seconds=5, width=720, height=1280,
     # pehle, phir cap badhao. Lane saaf band ghoshit hoti hai.
     try:
         import vision_models as _vm
-        if _vm.is_model_missing_in_preflight("agnes", AGNES_VIDEO_MODEL):
+        if _vm.lane_band("agnes", AGNES_VIDEO_MODEL):
             raise RuntimeError(
-                f"agnes video lane band: model {AGNES_VIDEO_MODEL} live "
-                "models-list mein missing hai — backup route chalao "
-                "(preflight, quota nahi jala)")
+                f"agnes video lane band: model {AGNES_VIDEO_MODEL} "
+                "dead hai, live alive saboot nahi — backup route "
+                "chalao (quota nahi jala)")
     except ImportError:
         pass  # C49:OPTIONAL-IMPORT
     _VIDEO_CALLS[0] += 1

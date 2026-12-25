@@ -86,8 +86,7 @@ class QualityBar(unittest.TestCase):
             gate = rf.quality_gate(
                 scenes, lines, kind, bg_source=(
                     "drawn-before-after MOCKUP" if kind == "editing" else None),
-                visual_reviews=(visual_reviews(scenes)
-                                if kind == "editing" else None))
+                visual_reviews=visual_reviews(scenes))
             if kind == "editing":
                 self.assertFalse(gate["ok"], gate["reasons"])
                 self.assertTrue(any("visual review" in r
@@ -111,16 +110,23 @@ class QualityBar(unittest.TestCase):
             self.assertNotIn("anime", p.lower())
             self.assertIn("absolutely no writing, text, letters, captions", p)
             self.assertIn("fully clothed in modest", p)
-        # RamTech painting BAN: backgrounds drawn scene hi de
+        # RamTech painting BAN (run #81/#82): drawn scene band,
+        # asal per-line photo chahiye — network band par saaf
+        # SnapPhotoUnavailable, nakli background kabhi nahi.
         import tempfile
         with tempfile.TemporaryDirectory() as d:
-            job = [j for j in rf.QUEUE if j["kind"] == "ramtech"][0]
-            scenes, src = rf.backgrounds(job, 4, d)
-            self.assertIn("concept demo label motion-graphics (asal screenshot nahi)",
-                          src)
-            gate = rf.quality_gate(scenes, ["line"] * 4, "ramtech",
-                                   bg_source=src)
-            self.assertTrue(gate["ok"], gate["reasons"])
+            job = dict([j for j in rf.QUEUE
+                        if j["kind"] == "ramtech"][0])
+            _old = os.environ.get("REEL_FACTORY_NO_NET")
+            os.environ["REEL_FACTORY_NO_NET"] = "1"
+            try:
+                with self.assertRaises(rf.SnapPhotoUnavailable):
+                    rf.backgrounds(job, 4, d, lines=["line"] * 4)
+            finally:
+                if _old is None:
+                    os.environ.pop("REEL_FACTORY_NO_NET", None)
+                else:
+                    os.environ["REEL_FACTORY_NO_NET"] = _old
 
     def test_music_bed_chord_progression_not_sine_drone(self):
         import tempfile, wave
@@ -210,9 +216,21 @@ class QualityBar(unittest.TestCase):
         if not shutil.which("ffmpeg"):
             self.skipTest("ffmpeg nahi")
         os.environ["REEL_FACTORY_NO_NET"] = "1"
-        job = [j for j in rf.QUEUE if j["id"] == "ramtech-reel"][0]
+        job = dict([j for j in rf.QUEUE if j["id"] == "ramtech-reel"][0])
         lines, _ = rf.script_lines(job)
         with tempfile.TemporaryDirectory() as d:
+            # Run #82: drawn scene band — asal screenshot photo
+            # + exact-image review ke saath render smoke.
+            from PIL import Image as _Img
+            _idir = os.path.join(d, "inputs", "ramtech")
+            os.makedirs(_idir, exist_ok=True)
+            for _i in range(2):
+                _sp = os.path.join(_idir, f"shot-{_i}.jpg")
+                _Img.effect_noise((720, 1280), 60).convert(
+                    "RGB").save(_sp, quality=92)
+            _bgs, _src = rf.backgrounds(job, 2, d, lines[:2])
+            job["visual_reviews"] = visual_reviews(
+                job.get("_raw_review_images") or _bgs)
             # 1.8s/line: kul ~3.3s, media probe ke 3s minimum se upar
             # (1.4 par file probe-fail hokar null ho jati thi).
             meta = rf.render_with_meta(job, lines[:2], d, line_seconds=1.8)

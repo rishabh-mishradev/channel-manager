@@ -27,7 +27,7 @@ from typing import Any, Dict, List, Optional
 
 _CANONICAL_ROUTES_BY_KIND: Dict[str, tuple] = {
     "song": ("kaggle", "hf_zerogpu"),
-    "image": ("cloudflare_flux", "agnes"),
+    "image": ("cloudflare_flux", "agnes", "pixabay"),
     "script": ("gemini", "groq", "nvidia", "local"),  # B27 TEXT_CHAIN kram
     "voice": ("edge_tts",),
     "agnes_video": ("agnes",),
@@ -439,6 +439,8 @@ def availability_from_env(env: Any) -> Dict[str, bool]:
             "hf_zerogpu": hf is True,
             "cloudflare_flux": cf is True,
             "agnes": _env_present(env, "AGNES_API_KEY") is True,
+            "pixabay": _env_present(
+                env, "PIXABAY_API_KEY") is True,
             "groq": _env_present(env, "GROQ_API_KEY") is True,
             "gemini": _env_present(env, "GEMINI_API_KEY") is True,
             "nvidia": _env_present(env, "NVIDIA_API_KEY") is True,
@@ -500,7 +502,7 @@ CF_NEURON_PER_PROCESS_BUDGET = 4500  # code-chhat, env sirf kam kare
 CAP_SOURCE = "self-imposed free-budget cap (env QUOTA_CAP_<ROUTE>)"
 DAILY_CAPS: Dict[str, int] = {
     "kaggle": 4, "hf_zerogpu": 4,
-    "cloudflare_flux": 25, "agnes": 120,
+    "cloudflare_flux": 25, "agnes": 120, "pixabay": 200,
     "groq": 100, "gemini": 100, "nvidia": 100,
     "zhipu": 100, "openrouter": 50,
     "local": 40, "edge_tts": 40,
@@ -511,9 +513,9 @@ DAILY_CAPS: Dict[str, int] = {
 # photo_post photo route; script LLM route.
 KIND_LEDGER_ROUTES: Dict[str, tuple] = {
     "song": ("kaggle", "hf_zerogpu"),
-    "image": ("cloudflare_flux", "agnes"),
-    "thumbnail": ("cloudflare_flux", "agnes", "local"),
-    "photo_post": ("cloudflare_flux", "agnes"),
+    "image": ("cloudflare_flux", "agnes", "pixabay"),
+    "thumbnail": ("cloudflare_flux", "agnes", "pixabay", "local"),
+    "photo_post": ("cloudflare_flux", "agnes", "pixabay"),
     "script": ("gemini", "groq", "nvidia"),  # B27: gemini-hard wahi gemini pool, local script ledger nahi
     "reel": ("local",),
     "template": ("local",),
@@ -717,6 +719,7 @@ _ACTUAL_ROUTE_MARKERS = (
                     "huggingface", "hf_zerogpu", "zerogpu")),
     ("kaggle", ("kaggle",)),
     ("agnes", ("agnes", "agnes-ai", "agnes-image")),
+    ("pixabay", ("pixabay",)),
     ("cloudflare_flux", ("cloudflare", "cloudflare_flux")),
     ("groq", ("groq",)),
     ("gemini", ("gemini",)),

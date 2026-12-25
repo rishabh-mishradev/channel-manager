@@ -22,7 +22,8 @@ _MAX_RESPONSE = 2 * 1024 * 1024
 _REQUEST_TIMEOUT = 10
 _MAX_NORMALIZE_ROWS = 10_000
 _MAX_YT_ROWS = 10_000
-ALLOWED_HOSTS = {"youtubeanalytics.googleapis.com", "graph.facebook.com"}
+ALLOWED_HOSTS = {"youtubeanalytics.googleapis.com", "graph.facebook.com",
+                 "www.googleapis.com"}
 CHANNELS = ("snap", "ramtech", "editing")
 _ALLOWED_YT_METRICS = {"views","estimatedMinutesWatched","likes","comments",
                        "shares","subscribersGained","averageViewPercentage"}
@@ -879,6 +880,69 @@ def apply_metrics_to_posts(state, metrics_by_post_id):
                 p["status"] = "ANALYSED"
             n += 1
     return n
+
+
+def own_channel_metrics(opener=None, token_opener=None):
+    """Kul subscriber/views/follower per channel — state.channel_metrics
+    ke liye. YT: channels.list?mine=true usi refresh token se jo
+    analytics use karta hai. IG: followers_count. Token/number na
+    mile toh woh channel chhod do — nakli zero kabhi nahi."""
+    out = {}
+    for ch in CHANNELS:
+        entry = {}
+        try:
+            import posting
+            tok = posting._yt_access_token(ch, opener=token_opener)
+            token = tok.get("access_token") if isinstance(tok, dict) else None
+        except Exception:
+            token = None
+        if isinstance(token, str) and token.strip() \
+                and not any(ord(c) < 32 for c in token):
+            url = ("https://www.googleapis.com/youtube/v3/channels"
+                   "?part=statistics,snippet&mine=true")
+            try:
+                d = opener(url, {"Authorization": f"Bearer {token}"}) \
+                    if opener else _get(url, {"Authorization": f"Bearer {token}"})
+                items = d.get("items") if isinstance(d, dict) else None
+                stats = (items[0].get("statistics") or {}) \
+                    if items and isinstance(items[0], dict) else {}
+                if not stats.get("hiddenSubscriberCount"):
+                    entry["subscribers"] = _num_or_none(
+                        stats.get("subscriberCount"))
+                entry["views"] = _num_or_none(stats.get("viewCount"))
+                entry["videos"] = _num_or_none(stats.get("videoCount"))
+                if items and isinstance(items[0], dict):
+                    entry["channel_id"] = _clean_text(items[0].get("id"))
+            except Exception:
+                pass  # C49:OPTIONAL-FEATURE
+        ig_token = _env_token(f"IG_TOKEN_{ch.upper()}")
+        if ig_token:
+            try:
+                import posting
+                uid = str(posting.IG_USER_ID[ch])
+            except Exception:
+                uid = ""
+            if _good_id(uid):
+                q = urllib.parse.urlencode(
+                    {"fields": "followers_count,media_count",
+                     "access_token": ig_token})
+                try:
+                    d = opener(f"https://graph.facebook.com/v21.0/{uid}?{q}") \
+                        if opener else _get(
+                            f"https://graph.facebook.com/v21.0/{uid}?{q}")
+                    if isinstance(d, dict):
+                        entry["ig_followers"] = _num_or_none(
+                            d.get("followers_count"))
+                        entry["ig_media"] = _num_or_none(d.get("media_count"))
+                except Exception:
+                    pass  # C49:OPTIONAL-FEATURE
+        entry = {k: v for k, v in entry.items() if v is not None and v != ""}
+        if entry:
+            entry["updated_at"] = datetime.datetime.now(
+                datetime.timezone.utc).isoformat()
+            entry["source"] = "youtube-channels-list+instagram-graph"
+            out[ch] = entry
+    return out
 
 
 def pull_all_channels(days=14, posts=None, opener=None, token_opener=None):

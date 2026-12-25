@@ -186,8 +186,7 @@ def test_dead_model_and_vision_wajah():
                 av.generate_video("test scene", _post=_must_not_call)
             except RuntimeError as exc:
                 msg = str(exc)
-                blocked = ("lane band" in msg and "missing" in msg
-                           and "models-list" in msg)
+                blocked = ("lane band" in msg and "dead" in msg)
             ok("agnes video dead model: preflight par saaf lane band",
                blocked)
             ok("dead model par video quota nahi jala",

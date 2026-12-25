@@ -45,14 +45,16 @@ def zhipu_resp(verdict):
 chk("zhipu image fn gaya", not hasattr(gen_images, "zhipu"))
 chk("routes mein zhipu nahi",
     "zhipu" not in [n for n, _ in gen_images.ROUTES])
-chk("quality route cloudflare+agnes backup",
-    gen_images.PHOTO_QUALITY_ROUTES == {"cloudflare", "agnes"})
+chk("quality route cloudflare+agnes+pixabay backup",
+    gen_images.PHOTO_QUALITY_ROUTES
+    == {"cloudflare", "agnes", "pixabay"})
 _src = open(os.path.join(os.path.dirname(__file__), "..",
                          "gen_images.py"), encoding="utf-8").read()
 chk("cogview/bigmodel code gaya",
     "cogview" not in _src.lower() and "bigmodel" not in _src.lower())
-chk("quota image cloudflare+agnes, zhipu nahi",
-    pq.KIND_LEDGER_ROUTES["image"] == ("cloudflare_flux", "agnes")
+chk("quota image cloudflare+agnes+pixabay, zhipu nahi",
+    pq.KIND_LEDGER_ROUTES["image"]
+    == ("cloudflare_flux", "agnes", "pixabay")
     and pq.quota_gate("image", {"ZHIPU_API_KEY": "k"})["status"]
     == "WAITING_FOR_FREE_QUOTA")
 

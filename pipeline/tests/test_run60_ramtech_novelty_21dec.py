@@ -280,40 +280,38 @@ chk("36 done scene wahi ka wahi rok",
     mn.check_media(_done_state, dict(_fps[_seed_a], sha256="b" * 64),
                    NEW, "ramtech", "per_line").get("ok") is not True)
 
-# ---- backgrounds seed wiring: id+novelty_variation+topic ----
+# ---- backgrounds: run #81/#82 drawn scene band, asal photo ----
+# Network band par saaf SnapPhotoUnavailable + per-line manifest
+# missing wajah; drawn concept-demo background kabhi nahi.
 _saved_env = os.environ.pop("RAMTECH_SCREENSHOTS_DIR", None)
+_saved_net = os.environ.get("REEL_FACTORY_NO_NET")
+os.environ["REEL_FACTORY_NO_NET"] = "1"
 try:
     with tempfile.TemporaryDirectory() as _td:
         _out = os.path.join(_td, "out")
         _job_a = {"id": "ramtech-cafe-1", "kind": "ramtech",
                   "channel": "ramtech", "topic": "cafe website",
                   "novelty_variation": 0}
-        _bgs_a, _src_a = rf.backgrounds(dict(_job_a), 2, _out)
-        chk("37 backgrounds concept demo source + label",
-            _src_a == _CONCEPT_SRC)
-        chk("38 backgrounds seed id|novelty|topic wiring",
-            _bgs_a[1].tobytes() == rf.ramtech_scene(
-                1, 2, concept_demo=True, seed=_seed_a).tobytes())
-        _bgs_a2, _ = rf.backgrounds(dict(_job_a), 2, _out)
-        chk("39 backgrounds wahi job wahi scene",
-            _bgs_a2[1].tobytes() == _bgs_a[1].tobytes())
-        _bgs_b, _ = rf.backgrounds(
-            dict(_job_a, id="ramtech-salon-2",
-                 topic="salon website"), 2, _out)
-        chk("40 backgrounds naya job/topic alag scene",
-            _bgs_b[1].tobytes() != _bgs_a[1].tobytes())
-        _bgs_c, _ = rf.backgrounds(
-            dict(_job_a, novelty_variation=1), 2, _out)
-        chk("41 backgrounds novelty_variation alag scene",
-            _bgs_c[1].tobytes() != _bgs_a[1].tobytes())
-        _bgs_d, _ = rf.backgrounds(
-            {"kind": "ramtech", "channel": "ramtech"}, 2, _out)
-        chk("42 backgrounds id/topic khaali toh legacy",
-            _bgs_d[1].tobytes() == rf.ramtech_scene(
-                1, 2, concept_demo=True).tobytes())
+        try:
+            rf.backgrounds(_job_a, 2, _out,
+                           lines=["line ek", "line do"])
+            chk("37 backgrounds drawn scene band", False)
+        except rf.SnapPhotoUnavailable as _e:
+            chk("37 backgrounds drawn scene band, missing saaf "
+                + str(_e.missing), _e.missing == [1, 2])
+        chk("38 photo_manifest per-line missing wajah",
+            len(_job_a.get("photo_manifest") or []) == 2
+            and all(m.get("status") != "ready"
+                    for m in _job_a["photo_manifest"]))
+        chk("39 concept label sach barkarar",
+            _job_a.get("concept_label") == "concept demo")
 finally:
     if _saved_env is not None:
         os.environ["RAMTECH_SCREENSHOTS_DIR"] = _saved_env
+    if _saved_net is None:
+        os.environ.pop("REEL_FACTORY_NO_NET", None)
+    else:
+        os.environ["REEL_FACTORY_NO_NET"] = _saved_net
 
 print("CHECKS:", checks)
 print("FAILURES:", len(fails), fails)

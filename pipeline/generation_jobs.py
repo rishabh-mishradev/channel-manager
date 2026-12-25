@@ -1291,7 +1291,8 @@ def _run_image(item, out_dir, env):
     has_cf = bool((env.get("CLOUDFLARE_ACCOUNT_ID") or env.get("CF_ACCOUNT_ID"))
                   and (env.get("CLOUDFLARE_API_TOKEN") or env.get("CF_API_TOKEN")))
     has_agnes = bool((env.get("AGNES_API_KEY") or "").strip())
-    if not has_cf and not has_agnes:
+    has_pixabay = bool((env.get("PIXABAY_API_KEY") or "").strip())
+    if not has_cf and not has_agnes and not has_pixabay:
         return _blocked("photo-quality image key nahi hai "
                         "(CLOUDFLARE_API_TOKEN+ACCOUNT_ID ya "
                         "AGNES_API_KEY GitHub Secret chahiye) — "
@@ -1361,6 +1362,8 @@ def _run_image(item, out_dir, env):
         if name == "cloudflare" and not has_cf:
             continue
         if name == "agnes" and not has_agnes:
+            continue
+        if name == "pixabay" and not has_pixabay:
             continue
         # Retry transient quality-provider failures; never use draft image routes.
         for _try in range(3):
@@ -2036,7 +2039,8 @@ def _flux_bg(prompt, out_dir, env, seed=42):
                   and (env.get("CLOUDFLARE_API_TOKEN")
                        or env.get("CF_API_TOKEN")))
     has_agnes = bool((env.get("AGNES_API_KEY") or "").strip())
-    if not has_cf and not has_agnes:
+    has_pixabay = bool((env.get("PIXABAY_API_KEY") or "").strip())
+    if not has_cf and not has_agnes and not has_pixabay:
         return None, ("photo key nahi hai (CLOUDFLARE ya "
                       "AGNES_API_KEY GitHub Secret)")
 
@@ -2058,6 +2062,8 @@ def _flux_bg(prompt, out_dir, env, seed=42):
         if name == "cloudflare" and not has_cf:
             continue
         if name == "agnes" and not has_agnes:
+            continue
+        if name == "pixabay" and not has_pixabay:
             continue
         try:
             if name == "cloudflare":
@@ -2631,117 +2637,113 @@ def _run_reel(item, out_dir, env):
     audio_path = None
 
     if kind == "song":
-        try:
-            song = _run_song(item, out_dir, env)
-        except Exception as e:
-            return _with_snap_plan(
-                _blocked("song runner crash: " + _safe_err(e)), job)
-
-        if not isinstance(song, dict) or "generation_status" not in song:
-            return _with_snap_plan(_blocked(
-                "song runner returned non-dict / no status"), job)
-        if song["generation_status"] != "done":
-            return _with_snap_plan(song, job)
-
-        f = song.get("file")
-        if not isinstance(f, str) or not os.path.isfile(f) or os.path.getsize(f) == 0:
-            return _with_snap_plan(
-                _blocked("song done par file missing/empty"), job)
-        audio_path = f
-
-        if not lines:
-            lines = _lines(item, limit=None)  # long video = har line (Defect 5)
-        if song.get("chorus_repeat") is True:
-            # C11: chorus doosri baar bhi caption/photo ke saath —
-            # expected lines dugni, alignment/render/photo sab usi par.
-            import song_factory as _sf11
-            lines = _sf11.sung_lines(lines, chorus_repeat=True)
-        job["lines"] = lines
-
-        # Phase5: ek vocal jaanch (audio_report pass) + alignment;
-        # fail = WAITING_FOR_VOCAL_REVIEW / WAITING_FOR_LYRIC_ALIGNMENT
-        # / QA_FAILED (flag-off purana safe status, asal naam field mein)
-        _voc = _verify_song_vocals(audio_path, lines, env,
-                                   audio_report=song.get("audio_report"))
-        # Run #48/49: vocal QA pass/wait log mein dikhta hi
-        # nahi tha. Har haal mein ek saaf line.
-        try:
-            _vr = _voc.get("vocal_report") or {}
-            _al = _voc.get("alignment") or {}
-            print("[song-qa] status=" + str(_voc.get("status"))
-                  + " vocal=" + str(_vr.get("status"))
-                  + " alignment=" + str(_al.get("status"))
-                  + " wajah=" + str(_voc.get("reason") or "-")[:200],
-                  flush=True)
-        except Exception:
-            pass  # C49:PARSE-GUARD
-        job["voice"] = _voc.get("voice") is True
-        job["vocal_verified"] = _voc.get("vocal_verified") is True
-        job["lyric_alignment_verified"] = \
-            _voc.get("lyric_alignment_verified") is True
-        if not (job["vocal_verified"]
-                and job["lyric_alignment_verified"]):
-            # Dobara banane ka raasta seemit: har fail par
-            # vocal_attempts badhega, agla nightly naya gaana
-            # banayega (seed random hai). 3 baar fail = blocked,
-            # Rishabh khud dekhe — Kaggle quota behisab nahi jalegi.
+        # Run #81 jad: vocal fail par koshish 1/3 par hi run ruk
+        # jata tha, baaki koshish agle nightly par dhakel di
+        # jaati thi — generation usi run mein kabhi poora nahi
+        # hota tha. Ab 3 koshish USI run mein, har fail par
+        # escalation recipe (chorus/sparse/duration/seed) asal
+        # mein badal kar. Kul seema wahi 3 (+ kul 9), gate wahi.
+        _base_lines = list(lines)
+        _item_try = dict(item)
+        _voc = None
+        song = None
+        for _song_try in range(3):
+            lines = list(_base_lines)
+            try:
+                song = _run_song(_item_try, out_dir, env)
+            except Exception as e:
+                return _with_snap_plan(
+                    _blocked("song runner crash: " + _safe_err(e)), job)
+            if not isinstance(song, dict) or "generation_status" not in song:
+                return _with_snap_plan(_blocked(
+                    "song runner returned non-dict / no status"), job)
+            if song["generation_status"] != "done":
+                return _with_snap_plan(song, job)
+            f = song.get("file")
+            if not isinstance(f, str) or not os.path.isfile(f) or os.path.getsize(f) == 0:
+                return _with_snap_plan(
+                    _blocked("song done par file missing/empty"), job)
+            audio_path = f
+            if not lines:
+                lines = _lines(item, limit=None)
+            if song.get("chorus_repeat") is True:
+                import song_factory as _sf11
+                lines = _sf11.sung_lines(lines, chorus_repeat=True)
+            job["lines"] = lines
+            _voc = _verify_song_vocals(
+                audio_path, lines, env,
+                audio_report=song.get("audio_report"))
+            try:
+                _vr = _voc.get("vocal_report") or {}
+                _al = _voc.get("alignment") or {}
+                print("[song-qa] koshish=" + str(_song_try + 1)
+                      + " status=" + str(_voc.get("status"))
+                      + " vocal=" + str(_vr.get("status"))
+                      + " alignment=" + str(_al.get("status"))
+                      + " wajah=" + str(_voc.get("reason") or "-")[:200],
+                      flush=True)
+            except Exception:
+                pass  # C49:PARSE-GUARD
+            job["voice"] = _voc.get("voice") is True
+            job["vocal_verified"] = _voc.get("vocal_verified") is True
+            job["lyric_alignment_verified"] = \
+                _voc.get("lyric_alignment_verified") is True
+            if job["vocal_verified"] and \
+                    job["lyric_alignment_verified"]:
+                break
+            # Fail: attempt ginati + escalation, phir usi run
+            # mein agli koshish (neeche wala purana wait/block
+            # raasta sirf aakhiri koshish par chalega).
             import hashlib as _hl12
             _lyr_sha = _hl12.sha256(
-                "\n".join(lines).encode("utf-8")).hexdigest()
-            _prev_att = item.get("vocal_attempts")
+                "\n".join(_base_lines or lines).encode(
+                    "utf-8")).hexdigest()
+            _prev_att = _item_try.get("vocal_attempts")
             _prev_att = _prev_att if isinstance(_prev_att, int) and \
                 not isinstance(_prev_att, bool) and _prev_att >= 0 else 0
-            # C12: lyrics badli toh attempt reset (naya gaana, nayi
-            # koshish); wahi lyrics par blocked barkarar. Kul seema
-            # 9 — lyrics badal-badal kar quota behisab nahi jalegi.
-            if item.get("vocal_attempts_lyrics_sha") != _lyr_sha:
+            if _item_try.get("vocal_attempts_lyrics_sha") != _lyr_sha:
                 _prev_att = 0
-            _total = item.get("vocal_attempts_total")
+            _total = _item_try.get("vocal_attempts_total")
             _total = _total + 1 if isinstance(_total, int) and \
                 not isinstance(_total, bool) and _total >= 0 else 1
             _att = _prev_att + 1
             if _total > 9:
-                _att = 3  # kul seema paar = blocked raasta
+                _att = 3
             job["vocal_attempts"] = _att
             job["vocal_attempts_lyrics_sha"] = _lyr_sha
             job["vocal_attempts_total"] = _total
             _imp = _song_improvement_from_vocal(_voc, attempt=_att)
             job["song_improvement"] = _imp
-            if _att >= 3:
-                _blk = _blocked(
-                    "gaana 3 baar vocal/lyric jaanch fail — "
-                    "dobara banana band, khud sun kar faisla karo: "
-                    + str(_voc.get("reason") or "unknown")[:600])
-                _blk["vocal_attempts"] = _att
-                _blk["vocal_attempts_lyrics_sha"] = _lyr_sha
-                _blk["vocal_attempts_total"] = _total
-                _blk["song_improvement"] = _imp
-                _blk["file"] = audio_path
-                _blk["audio_file"] = audio_path
-                _blk["artifact"] = os.path.basename(audio_path)
-                _blk["vocal_report"] = _voc.get("vocal_report")
-                _blk["alignment"] = _voc.get("alignment")
-                return _with_snap_plan(_blk, job)
-            wait = _song_wait(
-                _voc.get("status") or "WAITING_FOR_VOCAL_REVIEW",
-                f"gaana vocal/alignment jaanch pass nahi "
-                f"(koshish {_att}/3, agla nightly naya gaana "
-                f"banega): "
-                + str(_voc.get("reason") or "unknown")[:900], env)
-            wait["vocal_attempts"] = _att
-            wait["vocal_attempts_lyrics_sha"] = _lyr_sha
-            wait["vocal_attempts_total"] = _total
-            wait["song_improvement"] = _imp
-            wait["file"] = audio_path
-            wait["audio_file"] = audio_path
-            wait["artifact"] = os.path.basename(audio_path)
-            wait["vocal_verified"] = job["vocal_verified"]
-            wait["lyric_alignment_verified"] = \
-                job["lyric_alignment_verified"]
-            wait["vocal_report"] = _voc.get("vocal_report")
-            wait["alignment"] = _voc.get("alignment")
-            wait["audio_report"] = song.get("audio_report")
-            return _with_snap_plan(wait, job)
+            if _att < 3:
+                _item_try = dict(_item_try)
+                _item_try["vocal_attempts"] = _att
+                _item_try["vocal_attempts_lyrics_sha"] = _lyr_sha
+                _item_try["vocal_attempts_total"] = _total
+                _item_try["song_improvement"] = _imp
+                continue
+            break
+        if not (job["vocal_verified"]
+                and job["lyric_alignment_verified"]):
+            # 3 koshish usi run mein ho chuki — ab blocked, sach
+            # ke saath (attempt/improvement job par record hai).
+            _att = job.get("vocal_attempts") or 3
+            _blk = _blocked(
+                f"gaana {_att} baar vocal/lyric jaanch fail "
+                "(usi run mein escalation ke saath) — dobara "
+                "banana band, khud sun kar faisla karo: "
+                + str(_voc.get("reason") or "unknown")[:600])
+            _blk["vocal_attempts"] = _att
+            _blk["vocal_attempts_lyrics_sha"] = job.get(
+                "vocal_attempts_lyrics_sha")
+            _blk["vocal_attempts_total"] = job.get(
+                "vocal_attempts_total")
+            _blk["song_improvement"] = job.get("song_improvement")
+            _blk["file"] = audio_path
+            _blk["audio_file"] = audio_path
+            _blk["artifact"] = os.path.basename(audio_path)
+            _blk["vocal_report"] = _voc.get("vocal_report")
+            _blk["alignment"] = _voc.get("alignment")
+            return _with_snap_plan(_blk, job)
 
         # Chain audit: MP3 audio-ready par hi banao — visual gate
         # roke toh bhi MP3 haath mein rahe (#39/#40 mein MP3 bana hi nahi).
@@ -3197,8 +3199,7 @@ def _run_reel(item, out_dir, env):
                     break
                 _n_lines = len(lines)
                 if (0 < len(_fail_ids) <= _n_lines
-                        and job.get("kind") not in
-                        ("editing", "ramtech")):
+                        and job.get("kind") != "editing"):
                     # B25: saari line fail par bhi per-line regen,
                     # review saaf NAHI — nayi photo par purana
                     # review sha-mel na khaakar khud stale hoga,
@@ -3405,10 +3406,10 @@ def _run_agnes_video(item, out_dir, env):
         import agnes_video as _av_pre
         import vision_models as _vm_pre
         _vmodel = _av_pre.AGNES_VIDEO_MODEL
-        if _vm_pre.is_model_missing_in_preflight("agnes", _vmodel, env=env):
+        if _vm_pre.lane_band("agnes", _vmodel, env=env):
             return _blocked(
-                f"agnes video lane band: model {_vmodel} live "
-                "models-list mein missing hai — backup route "
+                f"agnes video lane band: model {_vmodel} dead "
+                "hai, live alive saboot nahi — backup route "
                 "chalao (dead model, quota nahi jala)",
                 reason_code="MODEL_DEAD")
     except ImportError:

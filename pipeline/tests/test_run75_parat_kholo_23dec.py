@@ -567,9 +567,9 @@ _pf_hard = [
      "status": "missing"},
 ]
 _rescue = vm.active_vision_routes(preflight_results=_pf_hard, env={})
-chk("G ek alive provider + transient/missing dusra route rescue",
+chk("G ek alive provider + known-dead missing rescue nahi",
     len({_provider_of(r) for r in _rescue}) >= 2
-    and "zhipu-vision" in _rescue, _rescue)
+    and "zhipu-vision" not in _rescue, _rescue)
 
 print(f"\n{PASS} PASS, {len(FAIL)} FAIL")
 sys.exit(1 if FAIL else 0)

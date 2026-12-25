@@ -390,6 +390,25 @@ LINE_SCENES = {
         "building in bright morning daylight, medium shot, hands out "
         "of frame",
     ],
+    # Run #81/#82 jad: RamTech ke paas asal photo raasta tha hi
+    # nahi — sirf drawn concept-demo scene, photo_proof hamesha
+    # missing, gate kabhi pass ho hi nahi sakta tha. Ab RamTech
+    # bhi per-line asal photo (snap jaisa proof + vision gate).
+    "ramtech": [
+        "ordinary Indian shop owner in a plain shirt standing "
+        "behind his small shop counter in daytime, shelves of "
+        "goods behind him, looking at his phone with a worried "
+        "expression, hands out of frame",
+        "ordinary Indian customer in everyday clothes holding a "
+        "phone outside a small Indian shop in daytime, looking "
+        "at the screen, shop shutter and street behind",
+        "ordinary Indian shop owner smiling at his shop counter "
+        "in daytime, phone in hand showing a blank screen, "
+        "happy customer beside the counter, shelves behind",
+        "small Indian shop front in bright daylight with a "
+        "customer walking in, plain signboard without any "
+        "writing, street and parked scooter beside, no close faces",
+    ],
 }
 
 
@@ -410,6 +429,9 @@ def line_prompt(kind, idx, line=None, diversity=None):
         "bakchodi": ("same adult Indian college student whenever he appears: "
                      "medium-brown skin, short black hair, consistent face "
                      "and clothing"),
+        "ramtech": ("same adult Indian shop owner whenever he appears: "
+                    "medium-brown skin, short black hair, consistent "
+                    "face and clothing"),
     }
     locks["snap"] = locks["bakchodi"]
     # WP2c: scene cycle ke saath deterministic composition/camera/light
@@ -486,6 +508,7 @@ def line_prompt(kind, idx, line=None, diversity=None):
                 "shayari": "ordinary young Indian man",
                 "bakchodi": "ordinary Indian college student",
                 "snap": "ordinary Indian college student",
+                "ramtech": "ordinary Indian shop owner",
             }
             _poses = {
                 "song": ("writing in a notebook, absorbed in thought",
@@ -504,6 +527,14 @@ def line_prompt(kind, idx, line=None, diversity=None):
                              "laughing, hands out of frame"),
             }
             _poses["snap"] = _poses["bakchodi"]
+            _poses["ramtech"] = (
+                "standing behind his shop counter looking at his "
+                "phone, worried expression",
+                "holding a phone outside his shop, looking at "
+                "the screen",
+                "smiling at the counter, phone in hand",
+                "welcoming a customer into his shop, hopeful "
+                "expression")
             scene = (f"{_subjects[kind]} "
                      f"{_poses[kind][idx % len(_poses[kind])]}")
             # variation ka composition/light framing se takrayega;
@@ -629,10 +660,16 @@ def ace_payload(lyrics_lines, bpm=None, duration=None, style=None,
     if duration is None:
         duration = env.get("ACE_DURATION")
         if duration is None:
-            # Final jaanch: 25+ line bhi 60s mein thunsi jaati
-            # thi -- shabd kate/tez, alignment fail. Line ke
-            # hisaab se duration, 60 se 300 ke beech.
-            duration = max(60, min(300, len(sung) * 4))
+            # Run #81 jad: 42 shabd 60s mein phaila — beech mein
+            # humming/mumbling, lyric match 0.50, confidence
+            # 0.47. Duration shabd-ginati se bandho: ~2 shabd/
+            # second gaya hua + har line par saans, chorus
+            # repeat dugna. 30 se 300 ke beech.
+            _words = sum(len(_ln.split()) for _ln in sung)
+            if chorus_repeat is True:
+                _words *= 2
+            duration = max(30, min(300, round(
+                _words / 2.0 + len(sung) * 2 + 6)))
         else:
             duration = _strict_int(duration, "ACE_DURATION", 5, 300)
     else:
@@ -1507,23 +1544,30 @@ def script_lines(job, history=None, hook=None):
                         f"{pick['reference']}, song {pick['song_mood']}")
     try:
         from dynamic_prompt_engine import generate
+        # Run #81 jad: kind engine tak jata hi nahi tha, prompt
+        # Hinglish maangta tha, Roman shayari par yahan crash
+        # hokar poori snap reel ruk jaati thi. Ab kind jata hai
+        # (Devanagari prompt + correction retry engine mein) aur
+        # phir bhi Roman/repeat aaye toh crash nahi — wajah
+        # record karke varied Devanagari fallback (history-aware,
+        # repeat band) chalega. Gate dheela nahi: Roman line
+        # aage kabhi nahi jayegi.
         g = generate(job.get("channel"), job.get("topic") or "",
-                     history=history, hook=hook)
+                     history=history, hook=hook, kind=kind)
         if g.get("repeat_90d"):
+            job["script_fallback_reason"] = (
+                "prompt 90-din repeat — varied local fallback")
             raise _ScriptBlocked("prompt 90-din repeat hai")
         text = g.get("script") or ""
         lines = clean_script_lines(text)[:6]
         if kind == "shayari" and len(lines) >= 3 and not all(
                 any("\u0900" <= c <= "\u097f" for c in _x)
                 for _x in lines):
-            # B29: Roman shayari chup-chaap pool se nahi badlegi —
-            # saaf blocked wajah, Devanagari maango.
             job["script_fallback_reason"] = (
                 "roman-shayari: LLM ne Roman shayari di, "
-                "pronunciation gate fail karegi")
+                "Devanagari fallback chalega")
             raise _ScriptBlocked(
-                "shayari blocked: Roman shayari mili, Devanagari "
-                "chahiye — pool line chup-chaap nahi chalegi")
+                "shayari Roman mili — Devanagari fallback")
         if len(lines) >= 3:
             if g.get("llm_error"):
                 job["script_fallback_reason"] = str(
@@ -1533,8 +1577,13 @@ def script_lines(job, history=None, hook=None):
                 g.get("source", "dynamic-engine")
         job["script_fallback_reason"] = (
             f"dynamic-engine se {len(lines)} line mili, 3 chahiye")
-    except _ScriptBlocked:
-        raise
+    except _ScriptBlocked as _sb:
+        # Run #81: blocked script = generation crash tha. Ab
+        # wajah record hai, neeche wala varied fallback chalega
+        # (shayari pool history-aware hai, repeat phir bhi band;
+        # pool khatm ho toh wahan saaf blocked milega).
+        if not job.get("script_fallback_reason"):
+            job["script_fallback_reason"] = str(_sb)[:300]
     except Exception as _se:
         job["script_fallback_reason"] = (
             f"{type(_se).__name__}: {_se}")[:300]
@@ -3541,34 +3590,30 @@ def backgrounds(job, n_lines, out_dir, lines=None):
             job.pop("concept_label", None)
             job.pop("concept_only", None)
             job["visual_source"] = "asal-screenshot"
+            # Run #81/#82: asal screenshot ka bhi per-line proof
+            # (sha bandha) — bina proof gate pass nahi hoga.
+            job["photo_manifest"] = [{
+                "line_id": _i, "route": "asal-screenshot",
+                "status": "ready", "provider": "asal-before-after",
+                "model": "asal-photo",
+                "sha256": _file_sha256_hex(shots[_i % len(shots)]),
+                "prompt_sha256": _file_sha256_hex(
+                    shots[_i % len(shots)]),
+                "line": (lines[_i] if isinstance(lines, list)
+                         and _i < len(lines) else "")}
+                for _i in range(n_lines)]
             return [_cover_image(shots[i % len(shots)])
                     for i in range(n_lines)], \
                 f"asal software screenshot x{len(shots)} (painting BAN)"
-        # Rishabh 16 Dec 11:45: asal screenshot na ho toh service/
-        # occupation/problem video saaf "concept demo" label ke
-        # saath chalega; bina label wala mockup gate par rukega.
-        # ChatGPT Generation Fix: asal screenshot na ho toh label
-        # pakka — bina label mockup kabhi nahi, job par label likh
-        # bhi do taaki aage ke gate mein sach dikhe.
+        # Run #81/#82 jad: screenshot na ho toh drawn concept-demo
+        # scene banta tha, photo_proof kabhi banta hi nahi tha aur
+        # nightly gate par RamTech hamesha STUCK rehta tha. Ab
+        # concept label sach ke saath rahega, par background
+        # per-line ASAL photo hoga (neeche snap wala hi raasta:
+        # proof manifest + vision review + regen). Drawn scene
+        # generation raaste se hata.
         job["visual_source"] = "concept_demo"
         job["concept_label"] = "concept demo"
-        # Run #60: scene seed job-id + novelty_variation + topic
-        # se — naya job/topic ya regen variation par scene alag,
-        # wahi job retry par wahi scene. Teeno khaali hon toh
-        # khaali seed = legacy scene.
-        _seed_id = str(job.get("id") or "").strip()
-        _seed_topic = str(job.get("topic") or "").strip()
-        _scene_seed = ("|".join([_seed_id,
-                                 str(job.get("novelty_variation")
-                                     or 0),
-                                 str(job.get("scene_signature")
-                                     or ""),
-                                 _seed_topic])
-                       if (_seed_id or _seed_topic) else "")
-        return [ramtech_scene(i, n_lines, concept_demo=True,
-                              seed=_scene_seed)
-                for i in range(n_lines)], \
-            "concept demo label motion-graphics (asal screenshot nahi)"
 
     if kind == "editing":
         imgs = _real_input_images(
@@ -3617,7 +3662,8 @@ def backgrounds(job, n_lines, out_dir, lines=None):
 
     imgs, counts, errs = [], {}, []
     photo_manifest = []
-    snap_mode = kind in SNAP_KINDS
+    # RamTech bhi per-line asal photo + proof (run #81/#82 jad).
+    snap_mode = kind in SNAP_KINDS or kind == "ramtech"
     missing_lines, missing_reasons = [], []
     allowed_routes = set()
     if snap_mode:
@@ -3630,6 +3676,17 @@ def backgrounds(job, n_lines, out_dir, lines=None):
         line_text = lines[i] if isinstance(lines, list) and i < len(lines) else None
         try:
             prompt = line_prompt(kind, i, line_text, diversity=job.get("scene_diversity")) if kind in LINE_SCENES else None
+            if prompt and kind == "ramtech":
+                # Occupation/service/problem photo mein dikhe —
+                # har RamTech reel ek jaisi dukaan na lage.
+                _ctx = [str(job.get(_k) or "").strip()
+                        for _k in ("occupation", "service",
+                                   "problem")]
+                _ctx = [sanitize_banned_style(_c)[:80]
+                        for _c in _ctx if _c]
+                if _ctx:
+                    prompt += (". Business context: "
+                               + ", ".join(_ctx))
         except Exception as _lp_e:
             # B7: line_prompt fail traceback nahi, saaf wajah missing.
             prompt = None
@@ -4670,7 +4727,8 @@ def photo_review_key(img):
 def _visual_review_gate(bg_images, lines, kind, visual_reviews):
     required = []
     reasons = []
-    if kind not in ("song", "shayari", "bakchodi", "editing", "snap"):
+    if kind not in ("song", "shayari", "bakchodi", "editing", "snap",
+                    "ramtech"):
         return required, reasons
 
     by_line = {}
@@ -4763,7 +4821,7 @@ def _visual_review_gate(bg_images, lines, kind, visual_reviews):
 # code bandhta hai. Ek image = ek call per route, retry nahi
 # (quota guard); jo route ek baar HTTP/auth/quota par mare, baaki
 # lineon par woh route dobara nahi jalaya jata.
-_VISUAL_REVIEW_KINDS = ("song", "shayari", "bakchodi", "editing", "snap")
+_VISUAL_REVIEW_KINDS = ("song", "shayari", "bakchodi", "editing", "snap", "ramtech")
 # B19 pakka niyam: pehli raay negative ho toh dusre PROVIDER se
 # ek dusri raay (negative cap); koi provider poora pass bole toh
 # pass, warna pehli negative. Saari raay vision_opinions mein
@@ -4907,6 +4965,19 @@ def _vision_prompt(line, kind, scene=None):
             "editor overlays is never a reason to answer false.")
     _scene = scene or _VISION_SCENE_BY_LINE.get(str(line or ""))
     _scene_txt = ""
+    if kind == "ramtech":
+        # RamTech frame asal dukaan/business photo ya asal
+        # software screenshot hota hai, concept-demo label ke
+        # saath. Screenshot ki asal UI / dukaan ka asal mahaul
+        # generated text nahi hai; photo ke andar ka nakli
+        # generated shabd/logo/watermark ab bhi false hoga.
+        _scene_txt = (
+            " This is a RamTech business frame: a real shop/"
+            "business photograph or a real software screenshot "
+            "shown as a labelled concept demo. Judge the "
+            "underlying real scene; a real screenshot UI is not "
+            "generated text, but invented words, logos or "
+            "watermarks inside a photograph are still a defect.")
     if isinstance(_scene, str) and _scene.strip():
         _scene_txt = (
             " The photo was generated from this scene prompt, which "
@@ -6002,8 +6073,7 @@ def produce_visual_reviews_detailed(bg_images, lines, kind, env=None,
 
 
 def produce_visual_reviews(bg_images, lines, kind, env=None, opener=None):
-    """Saari imageon ke exact-image review, ya None (all-or-nothing).
-    RamTech par gate review maangta hi nahi — wahan None."""
+    """Saari imageon ke exact-image review, ya None (all-or-nothing)."""
     reviews, _wajah = produce_visual_reviews_detailed(
         bg_images, lines, kind, env=env, opener=opener)
     return reviews
@@ -6023,9 +6093,8 @@ def ensure_visual_reviews(job, bg_images, lines, env=None, opener=None):
     closed barkarar — nakli review kabhi nahi banta."""
     if not isinstance(job, dict):
         return False
-    if job.get("kind") == "ramtech":
-        job.pop("visual_review_error", None)
-        return False
+    # Run #81/#82: RamTech visual review producer se bahar tha,
+    # gate review maangta tha — review kabhi banta hi nahi tha.
     kind = job.get("kind")
     if kind not in _VISUAL_REVIEW_KINDS or \
             not isinstance(bg_images, list) or \
@@ -6036,10 +6105,6 @@ def ensure_visual_reviews(job, bg_images, lines, env=None, opener=None):
             "review nahi chalega")[:400]
         return False
     env_d = _env_dict(env)
-    if env_d.get("REEL_FACTORY_NO_NET") == "1":
-        job["visual_review_error"] = (
-            "REEL_FACTORY_NO_NET=1 — vision review band hai")
-        return False
     kept = {}
     existing = job.get("visual_reviews")
     if isinstance(existing, list):
@@ -6067,6 +6132,17 @@ def ensure_visual_reviews(job, bg_images, lines, env=None, opener=None):
                              "natural_appearance", "anatomy_ok", "text_free"))
                     and review.get("face_status") in _FACE_STATUSES):
                 kept[lid] = {**review, "line": lines[lid]}
+    if len(kept) == len(bg_images):
+        # Exact-image review pehle se hai toh network chahiye hi
+        # nahi (NO_NET par bhi pass) — purana kram yahan pakka
+        # fail karta tha.
+        job["visual_reviews"] = [kept[i] for i in sorted(kept)]
+        job.pop("visual_review_error", None)
+        return True
+    if env_d.get("REEL_FACTORY_NO_NET") == "1":
+        job["visual_review_error"] = (
+            "REEL_FACTORY_NO_NET=1 — vision review band hai")
+        return False
     wajahs = []
     dead_routes = set()
     # B18: photo_manifest ka asal scene prompt vision tak.
@@ -6141,6 +6217,18 @@ def _photo_manifest_problems(photo_manifest, lines):
         if entry.get("status") != "ready":
             reasons.append(f"line {i}: photo generation is not ready")
         route = entry.get("route")
+        # Asal screenshot/before-after: prompt hai hi nahi, proof
+        # file sha hai — generated-photo wale prompt niyam yahan
+        # lagana pakka fail tha (run #82 audit).
+        if route in ("asal-screenshot", "asal-before-after") \
+                and (entry.get("provider"), entry.get("model")) \
+                == ("asal-before-after", "asal-photo"):
+            _sha = entry.get("sha256")
+            if not isinstance(_sha, str) or not re.fullmatch(
+                    r"[a-fA-F0-9]{64}", _sha):
+                reasons.append(
+                    f"line {i}: photo SHA-256 proof missing")
+            continue
         if not isinstance(route, str) or route not in PHOTO_QUALITY_ROUTES:
             reasons.append(f"line {i}: non-approved photo route")
         if (entry.get("provider"), entry.get("model")) \

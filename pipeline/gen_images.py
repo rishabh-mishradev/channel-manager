@@ -843,6 +843,117 @@ def agnes(prompt, w=736, h=1312, seed=42):
 agnes._provenance_model = AGNES_PHOTO_MODEL
 
 
+# Run #81/#82 jad: photo route sirf do the (Cloudflare quota +
+# Agnes raftaar) — dono atke toh poori generation photo par ruk
+# jaati thi, teesra route tha hi nahi. Teesra route Pixabay asal
+# stock photo hai: free, no-card, key pehle se workflow secret
+# mein hai (B-roll wali hi), photo asal camera ki hoti hai.
+# Gate bilkul wahi: real-photo image gate yahan, exact-image
+# vision review aage — subject mel na khaye toh regen/route
+# fail, nakli pass kabhi nahi. Kram aakhiri hai: pehle dono
+# generated route, ye sirf rescue hai.
+PIXABAY_PHOTO_MODEL = "pixabay-photo"
+_PIXABAY_CALLS = [0]
+_PIXABAY_STOP = {
+    "the", "a", "an", "in", "on", "at", "of", "with", "and",
+    "or", "to", "for", "his", "her", "he", "she", "same",
+    "adult", "indian", "ordinary", "young", "man", "woman",
+    "real", "life", "photograph", "exact", "subject", "scene",
+    "meaning", "never", "write", "any", "words", "into",
+    "photo", "main", "described", "do", "not", "substitute",
+    "different", "place", "activity", "consistent", "face",
+    "clothing", "wearing", "medium", "shot", "close", "eye",
+    "level", "centred", "centered", "slightly", "high",
+    "angle", "wide", "left", "frame", "camera", "phone",
+    "dslr", "compact", "film", "soft", "bright", "warm",
+    "even", "overcast", "light", "morning", "midday",
+    "afternoon", "daylight", "hands", "out", "variation",
+}
+
+
+def _pixabay_query(prompt):
+    """Scene prompt -> Pixabay search shabd (boilerplate hata kar)."""
+    text = str(prompt or "")
+    text = text.replace(REAL_LIFE_STYLE, " ")
+    # Subject-lock dohra hissa aur scene-meaning line query nahi.
+    text = re.split(r"main subject exactly as described:",
+                    text, flags=re.IGNORECASE)[0]
+    text = re.split(r"scene meaning:", text,
+                    flags=re.IGNORECASE)[0]
+    words = []
+    for w in re.findall(r"[A-Za-z]+", text.lower()):
+        if w in _PIXABAY_STOP or len(w) < 3 or w in words:
+            continue
+        words.append(w)
+        if len(words) >= 6:
+            break
+    return " ".join(words) or "india street"
+
+
+def pixabay(prompt, w=576, h=1024, seed=42):
+    """Teesra photo route: Pixabay asal photo (rescue, aakhiri)."""
+    prompt = _validate_common(prompt, w, h, seed)
+    tok = (os.environ.get("PIXABAY_API_KEY") or "").strip()
+    if not tok:
+        raise _ConfigError(
+            "pixabay: PIXABAY_API_KEY missing -- teesra photo "
+            "route band, Cloudflare/Agnes chalenge")
+    try:
+        cap = max(1, int(os.environ.get(
+            "PIXABAY_PHOTO_DAILY_CAP", "200")))
+    except Exception:
+        cap = 200
+    if _PIXABAY_CALLS[0] >= cap:
+        raise RuntimeError(
+            f"pixabay quota cap {cap}/din khatm -- "
+            "WAITING_FOR_FREE_QUOTA")
+    _PIXABAY_CALLS[0] += 1
+    orient = ("vertical" if h > w else
+              "horizontal" if w > h else "all")
+    q = urllib.parse.urlencode({
+        "key": tok, "q": _pixabay_query(prompt),
+        "image_type": "photo", "orientation": orient,
+        "safesearch": "true", "per_page": 40,
+        "min_width": 640, "min_height": 640})
+    data = _urlopen("https://pixabay.com/api/?" + q,
+                    timeout=60, max_bytes=MAX_JSON_BYTES)
+    obj = _parse_json_object(data)
+    hits = obj.get("hits")
+    if not isinstance(hits, list) or not hits:
+        raise RuntimeError(
+            "pixabay: is scene par asal photo nahi mili")
+    usable = []
+    for hit in hits:
+        if not isinstance(hit, dict):
+            continue
+        url = hit.get("largeImageURL") or hit.get("webformatURL")
+        iw, ih = hit.get("imageWidth"), hit.get("imageHeight")
+        if not isinstance(url, str) or not url.startswith("https://"):
+            continue
+        if isinstance(iw, int) and isinstance(ih, int) \
+                and iw > 0 and ih > 0:
+            if h > w and ih <= iw:
+                continue
+            if w > h and iw <= ih:
+                continue
+        usable.append(url)
+    if not usable:
+        raise RuntimeError(
+            "pixabay: sahi orientation ki asal photo nahi mili")
+    # Seed se chunaav: har line/job alag photo, wahi seed wahi
+    # photo (cache/novelty sach barkarar).
+    url = usable[seed % len(usable)]
+    _verify_url(url)
+    img = _urlopen(url, timeout=120, max_bytes=MAX_IMAGE_BYTES)
+    _check_image(img)
+    img = _crop_to_aspect(img, w, h)
+    _check_geometry(img, w, h)
+    _check_real_photo_image(img, prompt)
+    return img
+
+
+pixabay._provenance_model = PIXABAY_PHOTO_MODEL
+
 
 def _is_permanent(exc):
     # Walk the cause chain: cloudflare() wraps the fallback HTTPError in a
@@ -863,7 +974,7 @@ def _is_permanent(exc):
 # Zhipu image band (international par free image model hai hi
 # nahi, balance $0, paid kabhi nahi) — Zhipu ab sirf free
 # vision checker backup hai (reel_factory), photo route nahi.
-PHOTO_QUALITY_ROUTES = {"cloudflare", "agnes"}
+PHOTO_QUALITY_ROUTES = {"cloudflare", "agnes", "pixabay"}
 
 # Approved photo proof (route, provider, model) -- ek hi suchi,
 # saare gate yahi parkhenge. Backup photo bhi wahi quality +
@@ -872,6 +983,7 @@ APPROVED_PHOTO_PROOFS = {
     ("cloudflare", "cloudflare-workers-ai", "flux-2-klein-4b"),
     ("agnes", "agnes-ai", "agnes-image-2.5-flash"),
     ("agnes", "agnes-ai", "agnes-image-2.1-flash"),
+    ("pixabay", "pixabay", "pixabay-photo"),
 }
 APPROVED_PROVIDER_MODELS = {(p, m) for _r, p, m in
                             APPROVED_PHOTO_PROOFS}
@@ -919,11 +1031,13 @@ def _route_provenance_model(name, fn):
 _KNOWN_ROUTE_FNS = {
     "cloudflare": cloudflare,
     "agnes": agnes,
+    "pixabay": pixabay,
 }
 
 _ROUTE_DEFAULTS = {
     "cloudflare": (576, 1024),
     "agnes": (736, 1312),
+    "pixabay": (576, 1024),
 }
 
 
@@ -1054,6 +1168,7 @@ def generate(prompt, out_path, seed=42, prefer_route=None):
                 "provider": ("cloudflare-workers-ai"
                              if name == "cloudflare"
                              else "agnes-ai" if name == "agnes"
+                             else "pixabay" if name == "pixabay"
                              else name),
                 "width": _w, "height": _h,
                 "sha256": _hl.sha256(data).hexdigest(),
@@ -1062,6 +1177,7 @@ def generate(prompt, out_path, seed=42, prefer_route=None):
                     prompt.encode("utf-8")).hexdigest(),
                 "seed": seed,
                 "seed_mode": ("prompt-salt" if name == "agnes"
+                              else "stock-pick" if name == "pixabay"
                               else "api-seed"),
                 "cache_hit": bool(
                     getattr(cloudflare, "_last_cache_hit", False)
@@ -1124,7 +1240,8 @@ def generate(prompt, out_path, seed=42, prefer_route=None):
     raise RuntimeError("all routes failed: " + " | ".join(errors))
 
 
-ROUTES = [("cloudflare", cloudflare), ("agnes", agnes)]
+ROUTES = [("cloudflare", cloudflare), ("agnes", agnes),
+          ("pixabay", pixabay)]
 
 PHOTO_STYLE = REAL_LIFE_STYLE
 

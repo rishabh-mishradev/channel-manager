@@ -68,8 +68,8 @@ chk("2a missing+live-dead zhipu rescue mein nahi",
         preflight_results=_rows_dead),
     vm.active_vision_routes(preflight_results=_rows_dead))
 _rows_missing_only = _rows_dead[:2]
-chk("2b sirf missing par rescue barkarar",
-    "zhipu-vision" in vm.active_vision_routes(
+chk("2b known-dead missing rescue mein nahi (run82)",
+    "zhipu-vision" not in vm.active_vision_routes(
         preflight_results=_rows_missing_only))
 _rows_alive = _rows_dead + [
     {"provider": "zhipu", "model": vm.ZHIPU_VISION_MODEL,

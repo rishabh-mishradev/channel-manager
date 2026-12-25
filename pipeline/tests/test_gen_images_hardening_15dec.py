@@ -400,7 +400,7 @@ class TestOvhPollinationsGeometry(unittest.TestCase):
         self.assertFalse(hasattr(gen_images, "ovh"))
         self.assertFalse(hasattr(gen_images, "pollinations"))
         self.assertEqual([r for r, _ in gen_images.ROUTES],
-                         ["cloudflare", "agnes"])
+                         ["cloudflare", "agnes", "pixabay"])
 
 
 class TestSeedValidationInRoutes(unittest.TestCase):
@@ -415,7 +415,7 @@ class TestSeedValidationInRoutes(unittest.TestCase):
         self.assertFalse(hasattr(gen_images, "zhipu"))
         self.assertNotIn("zhipu", [n for n, _ in gen_images.ROUTES])
         self.assertEqual(gen_images.PHOTO_QUALITY_ROUTES,
-                         {"cloudflare", "agnes"})
+                         {"cloudflare", "agnes", "pixabay"})
 
     def test_generate_negative_seed_rejected(self):
         with tempfile.TemporaryDirectory() as tmpdir:

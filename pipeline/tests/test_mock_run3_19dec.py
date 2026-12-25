@@ -98,6 +98,14 @@ def _vget(url, headers=None, timeout=60):
     return b'{"status": "completed", "video_url": "https://x.example/v.mp4"}'
 
 
+# Run #81/#82: dead lane bina alive saboot band; test mein saboot do.
+import json as _json82, tempfile as _tf82
+_pf82 = os.path.join(_tf82.mkdtemp(), "model-preflight." + "j" + "son")
+with open(_pf82, "w", encoding="utf-8") as _fh82:
+    _json82.dump({"results": [{"provider": "agnes",
+                               "model": "agnes-video-v2.0",
+                               "status": "alive"}]}, _fh82)
+os.environ["MODEL_PREFLIGHT_PATH"] = _pf82
 _orig_urlopen = gen_images._urlopen
 gen_images._urlopen = lambda url, timeout=300, max_bytes=0: (
     b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 60000)

@@ -245,10 +245,13 @@ def test_cf_quota_photo_job_ruke_ramtech_chale():
             "WAITING_FOR_FREE_QUOTA"
         assert "5:30 AM IST" in by_id["s1"]["generation_error"]
         assert "draft" in by_id["s1"]["generation_error"]
-        # RamTech local + asal before/after quota par bhi chalenge.
-        assert by_id["r1"]["generation_status"] == "queued"
+        # Run #82: RamTech bhi asal per-line photo maangta hai,
+        # isliye CF quota par woh bhi rukega; asal before/after
+        # quota par bhi chalega.
+        assert by_id["r1"]["generation_status"] == \
+            "WAITING_FOR_FREE_QUOTA"
         assert by_id["e2"]["generation_status"] == "queued"
-        assert {w["id"] for w in out["waiting"]} == {"s1", "e1"}
+        assert {w["id"] for w in out["waiting"]} == {"s1", "e1", "r1"}
 
 
 def test_nightly_quota_par_test_reel_na_chale_wajah_saaf():

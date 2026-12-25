@@ -59,7 +59,7 @@ ok("hostel" in rf.line_prompt("snap", 0), "B7 kind=snap chale")
 ok(rf.quality_gate([], [], "snap")["reasons"], "B7 quality_gate snap pehchane")
 
 # B8/B9/B10/B11/B12 provider
-ok([r for r, _ in gi.ROUTES] == ["cloudflare", "agnes"], "B12 route sirf CF+Agnes")
+ok([r for r, _ in gi.ROUTES] == ["cloudflare", "agnes", "pixabay"], "B12 route CF+Agnes+Pixabay")
 ok(not hasattr(gi, "pollinations") and not hasattr(gi, "ovh"),
    "B12 mare route code gayab")
 calls = []

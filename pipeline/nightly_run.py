@@ -1649,7 +1649,7 @@ def _photo_dependent(item):
     if kind != "reel" and not _is_song:
         return False
     channel = str(item.get("channel") or "").strip().lower()
-    if channel not in ("snap", "editing"):
+    if channel not in ("snap", "editing", "ramtech"):
         return False
     if "asal" in str(item.get("visual_source") or "").lower():
         return False
@@ -1678,15 +1678,20 @@ def _apply_cloudflare_quota_stop(state, env):
     # na chale toh Agnes photo backup chalega -- quota stop ab
     # sirf tab jab Agnes key bhi na ho. Job _run_image/generate
     # mein CF fail hokar Agnes par giregi.
-    if str(_env_get(env, "AGNES_API_KEY") or "").strip() and \
-            str(_env_get(env, "AGNES_HEALTH_OK") or "").strip() \
-            .lower() not in ("false", "0", "no"):
+    _agnes_ok = bool(
+        str(_env_get(env, "AGNES_API_KEY") or "").strip()
+        and str(_env_get(env, "AGNES_HEALTH_OK") or "").strip()
+        .lower() not in ("false", "0", "no"))
+    _pixabay_ok = bool(
+        str(_env_get(env, "PIXABAY_API_KEY") or "").strip())
+    if _agnes_ok or _pixabay_ok:
+        _backup = "agnes" if _agnes_ok else "pixabay"
         return {"exhausted": True, "waiting": [],
-                "backup_route": "agnes",
-                "note": ("Cloudflare quota khatm, par Agnes photo "
-                         "backup chalu hai -- job ruki nahi, "
-                         "photo Agnes se banegi. Preflight: "
-                         + wajah)}
+                "backup_route": _backup,
+                "note": ("Cloudflare quota khatm, par "
+                         + _backup + " photo backup chalu hai -- "
+                         "job ruki nahi, photo backup route se "
+                         "banegi. Preflight: " + wajah)}
     reset = _cf_quota_reset_text()
     error = (
         "Cloudflare roz quota khatm (10,000 neurons/day) -- FLUX "
@@ -3281,6 +3286,14 @@ def run(env=None, pack=None, client=None, runners=None,
             days=14, posts=state.get("posts"))
         _applied = _ana.apply_metrics_to_posts(
             state, _pulled.get("metrics_by_post_id") or {})
+        # Kul subscriber/views (25 Dec): channel_metrics pehle sirf
+        # padha jata tha, likhta koi nahi tha. Naya number mile toh
+        # badlo, na mile toh purana bacha — nakli zero kabhi nahi.
+        _cm = _ana.own_channel_metrics()
+        if _cm:
+            _old_cm = state.get("channel_metrics")
+            state["channel_metrics"] = {
+                **(_old_cm if isinstance(_old_cm, dict) else {}), **_cm}
         _directives = _learn.learning_directives(state.get("posts"))
         state["learningDirectives"] = _directives
         summary["analytics"] = {

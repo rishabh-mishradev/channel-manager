@@ -1,5 +1,18 @@
 
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+/* Boot guard (25 Dec permanent): nav-state sabse pehle taaki script
+   beech mein mare toh bhi Analysis/nav zinda rahe; error aaye toh
+   "parkh raha hoon" par atka nahi, wajah srcbar mein dikhe. */
+const titles={aaj:'Namaste, Rishabh',approval:'Approval ready',calendar:'Calendar',channels:'Channels',chotu:'Chotu companion',settings:'Settings',generation:'Generation — naya banao',reply:'Reply baaki',analysis:'Analysis'};
+let curView='aaj';
+window.addEventListener('error',e=>{const t=$('#srcbar-text');
+ if(t&&/parkh raha/.test(t.textContent))
+  t.textContent='App mein gadbad mili ('+String(e.message||'error').slice(0,90)+') — page dobara kholo, posting band hai, kuch post nahi hua.';});
+async function fetchT(url,opts,ms){const c=new AbortController();
+ const t=setTimeout(()=>c.abort(),ms||15000);
+ try{return await fetch(url,Object.assign({},opts,{signal:c.signal}));}
+ catch(e){if(e&&e.name==='AbortError')throw new Error('samay seema (15s) — net/server atka hai');throw e;}
+ finally{clearTimeout(t);}}
 
 /* ---------- Chotu SVG (apna mascot, Freebuff-level polish) ---------- */
 function chotuSVG(c1='#8fbf6d',c2='#5d8f3e',band='#f6ead2',id=Math.random().toString(36).slice(2,7)){
@@ -201,8 +214,7 @@ $('#anim-chips').innerHTML=ANIMS.map(([n,w,prop],i)=>`<button class="chip" title
 
 
 /* ---------- navigation ---------- */
-const titles={aaj:'Namaste, Rishabh',approval:'Approval ready',calendar:'Calendar',channels:'Channels',chotu:'Chotu companion',settings:'Settings',generation:'Generation — naya banao',reply:'Reply baaki',analysis:'Analysis'};
-let curView='aaj';
+/* titles/curView boot guard mein upar hain (25 Dec) */
 function go(v){
  if(v===curView){const sc=$('#scroll');if(sc)sc.scrollTo({top:0,behavior:'smooth'});toast((titles[v]||v)+' — yahin ho bhai');return}
  curView=v;
@@ -535,7 +547,7 @@ async function fetchLive(manual){
    return false;
  }
  try{
-   const r=await fetch(CLOUD.url+'/rest/v1/app_state?id=eq.'+encodeURIComponent(uid)+'&select=data,updated_at',
+   const r=await fetchT(CLOUD.url+'/rest/v1/app_state?id=eq.'+encodeURIComponent(uid)+'&select=data,updated_at',
      {headers:{apikey:CLOUD.anon,Authorization:'Bearer '+token}});
    if(!r.ok)throw new Error('HTTP '+r.status);
    const rows=await r.json();
@@ -1360,7 +1372,7 @@ function refreshAuthLive(force){
   refreshPromiseLive=(async()=>{const a=readAuth();
     if(!a||!a.refresh_token)return null;
     if(!force&&a.expiresAt&&a.expiresAt>Date.now()+60000)return a.access_token;
-    try{const r=await fetch(CLOUD.url+"/auth/v1/token?grant_type=refresh_token",
+    try{const r=await fetchT(CLOUD.url+"/auth/v1/token?grant_type=refresh_token",
       {method:"POST",headers:{apikey:CLOUD.anon,"Content-Type":"application/json"},
        body:JSON.stringify({refresh_token:a.refresh_token})});
       if(!r.ok){if(r.status===400||r.status===401){
@@ -1399,7 +1411,7 @@ function showLogin(){
       const err=$("#login-err");err.textContent="";
       if(!email||!pass){err.textContent="Email aur password dono bharo bhai.";return;}
       $("#login-btn").disabled=true;$("#login-btn").textContent="Login ho raha hai…";
-      try{const r=await fetch(CLOUD.url+"/auth/v1/token?grant_type=password",
+      try{const r=await fetchT(CLOUD.url+"/auth/v1/token?grant_type=password",
         {method:"POST",headers:{apikey:CLOUD.anon,"Content-Type":"application/json"},
          body:JSON.stringify({email,password:pass})});
         const d=await r.json().catch(()=>({}));
@@ -1434,7 +1446,7 @@ async function casWrite(){
   if(!token||!liveUid)return{ok:false,why:"login"};
   const next=new Date(Math.max(Date.now(),(Date.parse(liveUpdatedAt)||0)+1)).toISOString();
   liveDb.updatedAt=next;
-  const r=await fetch(CLOUD.url+"/rest/v1/app_state?id=eq."+encodeURIComponent(liveUid)
+  const r=await fetchT(CLOUD.url+"/rest/v1/app_state?id=eq."+encodeURIComponent(liveUid)
     +"&updated_at=eq."+encodeURIComponent(liveUpdatedAt),
     {method:"PATCH",headers:{apikey:CLOUD.anon,Authorization:"Bearer "+token,
       "Content-Type":"application/json",Prefer:"return=representation"},
@@ -1449,7 +1461,7 @@ async function casWrite(){
   return{ok:true};
 }
 async function casWriteRetry(token,next){
-  const r=await fetch(CLOUD.url+"/rest/v1/app_state?id=eq."+encodeURIComponent(liveUid)
+  const r=await fetchT(CLOUD.url+"/rest/v1/app_state?id=eq."+encodeURIComponent(liveUid)
     +"&updated_at=eq."+encodeURIComponent(liveUpdatedAt),
     {method:"PATCH",headers:{apikey:CLOUD.anon,Authorization:"Bearer "+token,
       "Content-Type":"application/json",Prefer:"return=representation"},
@@ -1476,11 +1488,11 @@ async function fetchLive(manual){
   }
   liveUid=uid;
   try{
-    let r=await fetch(CLOUD.url+"/rest/v1/app_state?id=eq."+encodeURIComponent(uid)
+    let r=await fetchT(CLOUD.url+"/rest/v1/app_state?id=eq."+encodeURIComponent(uid)
       +"&select=data,updated_at",
       {headers:{apikey:CLOUD.anon,Authorization:"Bearer "+token}});
     if(r.status===401){const t2=await ensureTokenLive(true);
-      if(t2)r=await fetch(CLOUD.url+"/rest/v1/app_state?id=eq."+encodeURIComponent(uid)
+      if(t2)r=await fetchT(CLOUD.url+"/rest/v1/app_state?id=eq."+encodeURIComponent(uid)
         +"&select=data,updated_at",
         {headers:{apikey:CLOUD.anon,Authorization:"Bearer "+t2}});}
     if(!r.ok)throw new Error("HTTP "+r.status);
@@ -1855,17 +1867,31 @@ function channelStats(db){
         if(Array.isArray(rr))rows=rows.concat(rr);}}}
   const out={};
   for(const k of ["snap","ram","frame"])
-    out[k]={views:null,likes:null,comments:null,subs:null,rows:0};
+    out[k]={views:null,likes:null,comments:null,subs:null,rows:0,
+            totalSubs:null,totalViews:null,igFollowers:null};
+  const cm=(db&&db.channel_metrics&&typeof db.channel_metrics==="object")
+    ?db.channel_metrics:{};
+  for(const [src,k] of [["snap","snap"],["ramtech","ram"],["editing","frame"]]){
+    const m=cm[src]||cm[k]; if(!m||typeof m!=="object")continue;
+    out[k].totalSubs=numOf(m.subscribers);
+    out[k].totalViews=numOf(m.views);
+    out[k].igFollowers=numOf(m.ig_followers);
+  }
+  const seenRow=new Set();
   for(const r of rows){
+    const rid=r&&typeof r==="object"
+      ?String(r.platform||"")+"|"+String(r.external_id||r.id||""):"";
+    if(rid&&rid!=="|"){if(seenRow.has(rid))continue;seenRow.add(rid);}
     if(!r||typeof r!=="object")continue;
     const k=chKeyOf(r), o=out[k]; o.rows++;
     const add=(f,v)=>{const n=numOf(v); if(n!=null)o[f]=(o[f]||0)+n;};
     add("views",r.views); add("likes",r.likes); add("comments",r.comments);
     add("subs",r.subscribers!=null?r.subscribers:r.subscribersGained);
   }
-  /* posts par lage asal metrics bhi jodo (apply_metrics_to_posts) */
+  /* posts metrics rows ki hi copy hai — sirf rows na hon tab jodo,
+     warna views dugne gin jayenge (25 Dec double-count jad) */
   const posts=db&&Array.isArray(db.posts)?db.posts:[];
-  for(const p of posts){
+  for(const p of (rows.length?[]:posts)){
     if(!p||typeof p!=="object")continue;
     const o=out[chKeyOf(p)];
     const add=(f,v)=>{const n=numOf(v); if(n!=null&&n>0)o[f]=(o[f]||0)+n;};
@@ -1873,7 +1899,8 @@ function channelStats(db){
     add("subs",p.subscribers);
   }
   return {stats:out,range:(na&&Array.isArray(na.range))?na.range:null,
-          has:rows.length>0||posts.some(p=>p&&numOf(p.views)>0)};
+          has:rows.length>0||posts.some(p=>p&&numOf(p.views)>0)
+            ||Object.values(out).some(o=>o.totalSubs!=null||o.totalViews!=null)};
 }
 function channelStatsHTML(db){
   const {stats,range,has}=channelStats(db);
@@ -1887,7 +1914,11 @@ function channelStatsHTML(db){
     +'asal number dikhega. Jhootha number nahi dikhayenge.</p>';
   return head+["snap","ram","frame"].map(k=>{
     const c=CH[k],o=stats[k];
-    return `<div data-ix="57"><b>${c.name}</b> <span data-ix="58">· views ${fmt(o.views)}`
+    return `<div data-ix="57"><b>${c.name}</b> <span data-ix="58">`
+      +(o.totalSubs!=null?`· kul subscriber ${fmt(o.totalSubs)} `:'')
+      +(o.totalViews!=null?`· kul views ${fmt(o.totalViews)} `:'')
+      +(o.igFollowers!=null?`· Instagram follower ${fmt(o.igFollowers)} `:'')
+      +`· haal ke views ${fmt(o.views)}`
       +` · subscriber badhe ${fmt(o.subs)} · likes ${fmt(o.likes)}`
       +` · comments ${fmt(o.comments)}</span>`
       +`<div class="qbar"><i data-ix="59" data-dv1="${o.views?Math.min(100,8+Math.log10(o.views+1)*22):4}" data-dv2="${c.color}"></i></div></div>`;

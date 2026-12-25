@@ -802,8 +802,14 @@ def _llm(prompt):
                           or "GROQ/GEMINI/NVIDIA key env mein nahi"))
 
 
-def _validate_llm_script(script, channel):
-    """LLM script validate karo. Returns (valid, reason)."""
+def _validate_llm_script(script, channel, kind=None):
+    """LLM script validate karo. Returns (valid, reason).
+
+    Run #81 jad: generate() ko kind milta hi nahi tha, prompt
+    'Hinglish script do' bolta tha, LLM Roman shayari deta tha
+    aur script_lines crash karke poori snap reel rok deta tha.
+    Shayari ki script Devanagari hi chalegi (pronunciation gate)
+    — ye jaanch yahin hai taaki correction retry yahin ho."""
     if not isinstance(script, str) or not script.strip():
         return False, "empty script"
     if len(script) > 20000:
@@ -814,6 +820,14 @@ def _validate_llm_script(script, channel):
         w = _canonicalize(word).lower()
         if w and w in script_lower:
             return False, f"forbidden content: {word}"
+    if kind == "shayari":
+        lines = [ln.strip(" -*#`") for ln in script.splitlines()
+                 if ln.strip(" -*#`")]
+        deva = [ln for ln in lines
+                if any("\u0900" <= c <= "\u097f" for c in ln)]
+        if len(deva) < 3:
+            return False, ("roman-shayari: Devanagari line "
+                           f"{len(deva)} mili, 3 chahiye")
     return True, ""
 
 
@@ -838,7 +852,8 @@ def _find_unseen_combo(channel, topic, history, hook_line, segment=""):
 
 
 def generate(channel, topic, analytics=None, history=None, seed=None,
-             use_llm=True, hook=None, max_attempts=40, research=None):
+             use_llm=True, hook=None, max_attempts=40, research=None,
+             kind=None):
     """Dedupe asal mein: hash history mein ho toh seed badal-badal kar
     naya combo dhoondho (LLM call se PEHLE, quota ek hi baar jale).
     Pehle repeat par wahi prompt warning ke saath wapas jata tha aur
@@ -898,11 +913,35 @@ def generate(channel, topic, analytics=None, history=None, seed=None,
             return base
 
     if use_llm:
+        # Run #81: kind ke hisaab se script bhasha pakki. Shayari
+        # = sirf Devanagari (Roman = pronunciation gate fail);
+        # baaki Hinglish chalegi.
+        if kind == "shayari":
+            _ask = ("\nIs par 30 second ki shayari script do: "
+                    "4-6 line, HAR line sirf Devanagari lipi mein "
+                    "(जैसे: दिल कुछ कहना चाहता है), Roman/Hinglish "
+                    "ek shabd bhi nahi, numbering/label/quote nahi. "
+                    "Visual niyam aur BAN list ka palan pakka.")
+        else:
+            _ask = ("\nIs par 30 second ki Hinglish reel script do: "
+                    "hook, beech, CTA. "
+                    "Visual niyam aur BAN list ka palan pakka.")
         try:
-            src, text = _llm(base["prompt"] +
-                             "\nIs par 30 second ki Hinglish reel script do: hook, beech, CTA. "
-                             "Visual niyam aur BAN list ka palan pakka.")
-            valid, reason = _validate_llm_script(text, channel)
+            src, text = _llm(base["prompt"] + _ask)
+            valid, reason = _validate_llm_script(text, channel,
+                                                 kind=kind)
+            if not valid and kind == "shayari":
+                # Ek correction retry (hadd bandhi): wahi script
+                # Devanagari mein maango; phir bhi Roman toh
+                # llm_error ke saath local Devanagari fallback
+                # chalega, crash kabhi nahi.
+                src, text = _llm(
+                    "Neeche wali shayari ko waisi ki waisi sirf "
+                    "Devanagari lipi mein likho, 4-6 line, Roman "
+                    "ek shabd bhi nahi, label/numbering nahi:\n"
+                    + str(text)[:2000])
+                valid, reason = _validate_llm_script(
+                    text, channel, kind=kind)
             if not valid:
                 base.update(source="local-dynamic-engine",
                             llm_error=f"script invalid: {reason}")

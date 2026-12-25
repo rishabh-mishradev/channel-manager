@@ -57,6 +57,15 @@ def fake_get(url, headers=None, timeout=60):
         "remixed_from_video_id": "https://example.com/v.mp4"}).encode()
 
 
+# Run #81/#82: dead model lane bina live-alive saboot band hai;
+# is test mein alive saboot dekar lane kholo.
+import tempfile as _tf
+_pf = os.path.join(_tf.mkdtemp(), "model-preflight." + "j" + "son")
+with open(_pf, "w", encoding="utf-8") as _fh:
+    json.dump({"results": [{"provider": "agnes",
+                            "model": "agnes-video-v2.0",
+                            "status": "alive"}]}, _fh)
+os.environ["MODEL_PREFLIGHT_PATH"] = _pf
 agnes_video._LAST_CREATE[0] = 0.0
 _orig_urlopen = agnes_video._gi._urlopen
 agnes_video._gi._urlopen = lambda url, **k: mp4

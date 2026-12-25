@@ -296,8 +296,8 @@ _pf_hard = [
     {"provider": "zhipu", "model": vm.ZHIPU_VISION_MODEL, "status": "missing"},
 ]
 _routes_rescue = vm.active_vision_routes(preflight_results=_pf_hard)
-chk("6b2 gemini alive + zhipu models-list missing keeps 2+ providers",
-    "gemini" in _routes_rescue and "zhipu-vision" in _routes_rescue,
+chk("6b2 gemini alive + known-dead zhipu missing rescue nahi",
+    "gemini" in _routes_rescue and "zhipu-vision" not in _routes_rescue,
     _routes_rescue)
 _pf_dead = [
     {"provider": "gemini", "model": vm.gemini_review_models()[0], "status": "alive"},
@@ -317,7 +317,7 @@ with tempfile.TemporaryDirectory() as td:
             chk("6c agnes_video fails fast when missing", False, "did not raise")
         except RuntimeError as exc:
             chk("6c agnes_video fails fast when missing",
-                "missing" in str(exc).lower(), str(exc))
+                "lane band" in str(exc).lower(), str(exc))
     finally:
         if _old_env is None:
             os.environ.pop("MODEL_PREFLIGHT_PATH", None)

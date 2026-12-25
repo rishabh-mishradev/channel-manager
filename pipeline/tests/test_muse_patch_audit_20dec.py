@@ -57,10 +57,10 @@ try:
 finally:
     _dpe.generate = _orig_gen
 
-# Roman shayari LLM rejected. 24 Dec B29 sakhti: pool fallback
-# chup-chaap nahi chalega (wahi purani shayari nayi bankar jaati
-# thi) — saaf blocked wajah ke saath RuntimeError, wajah job par
-# bhi likhi. Purana test Devanagari pool fallback maangta tha.
+# Roman shayari LLM rejected. Run #81 jad: crash se poori snap
+# reel ruk jaati thi. Ab Roman line aage kabhi nahi jayegi, par
+# crash bhi nahi — wajah record karke varied Devanagari fallback
+# (history-aware) chalega, saari line Devanagari hongi.
 _orig_gen = _dpe.generate
 try:
     _dpe.generate = lambda *a, **k: {
@@ -68,11 +68,10 @@ try:
         "source": "test"}
     _job = {"id": "s1", "channel": "snap", "kind": "shayari",
             "topic": "mohabbat"}
-    try:
-        rf.script_lines(_job, history=[])
-        raise AssertionError("Roman shayari blocked honi chahiye thi")
-    except RuntimeError as _e:
-        assert "Roman shayari" in str(_e), _e
+    _lines, _src = rf.script_lines(_job, history=[])
+    assert len(_lines) >= 3, _lines
+    assert all(any("\u0900" <= c <= "\u097f" for c in x)
+               for x in _lines), _lines
     assert "roman-shayari" in str(
         _job.get("script_fallback_reason") or ""), _job
 finally:
