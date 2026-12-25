@@ -125,7 +125,6 @@ function weekDates(){const t=new Date();t.setHours(0,0,0,0);
 /* renderWeek/renderToday v10 live-schedule roop file ke aakhir mein hai */
 function pickDayDate(iso){selDate=new Date(iso);selDate.setHours(0,0,0,0);renderWeek();renderToday();
  chotuSay('working',DOW[selDate.getDay()]+' '+selDate.getDate()+' '+MON[selDate.getMonth()]+' ka plan khul gaya bhai.')}
-renderWeek();
 
 /* channels */
 function renderChannels(){
@@ -563,7 +562,10 @@ const qs=$('#quota-sync'); if(qs)qs.onclick=()=>fetchLive(true);
 const sca=$('#set-chotu-ask'); if(sca)sca.onclick=()=>askApproval();
 window.addEventListener('online',()=>fetchLive(false));
 window.addEventListener('offline',()=>setSource('offline','Net band hai — asal data nahi aa raha, jhootha nahi dikhayenge.'));
-renderAppr();renderWeek();fetchLive(false);
+/* Init yahan NAHI: renderWeek/renderAnalysis neeche ke const
+   (dateKeyOf, QUOTA_CAPS) use karte hain — pehle chalane par TDZ
+   error se poora script mar jata tha (25 Dec live bug: data loading
+   par atka, Analysis khula hi nahi). Init file ke ant mein hai. */
 
 
 /* ==========================================================================
@@ -1838,26 +1840,81 @@ function renderQuota(){
 }
 
 /* --- 4. Analysis: jo asal data mile wahi — status ginati + asal metrics --- */
+/* Channel ke asal views/subscriber: nightly run app_state.nightlyAnalytics
+   mein YouTube/Instagram se kheench kar rakhta hai (analytics_api).
+   Wahi number yahan channel-wise judta hai; data na ho toh saaf
+   wajah, jhootha number kabhi nahi. */
+function channelStats(db){
+  const na=db&&db.nightlyAnalytics;
+  let rows=[];
+  if(na&&Array.isArray(na.rows))rows=na.rows;
+  else if(na&&na.channels&&typeof na.channels==="object"){
+    for(const k in na.channels){const c=na.channels[k]||{};
+      for(const plat of ["youtube","instagram"]){
+        const rr=c[plat]&&c[plat].rows;
+        if(Array.isArray(rr))rows=rows.concat(rr);}}}
+  const out={};
+  for(const k of ["snap","ram","frame"])
+    out[k]={views:null,likes:null,comments:null,subs:null,rows:0};
+  for(const r of rows){
+    if(!r||typeof r!=="object")continue;
+    const k=chKeyOf(r), o=out[k]; o.rows++;
+    const add=(f,v)=>{const n=numOf(v); if(n!=null)o[f]=(o[f]||0)+n;};
+    add("views",r.views); add("likes",r.likes); add("comments",r.comments);
+    add("subs",r.subscribers!=null?r.subscribers:r.subscribersGained);
+  }
+  /* posts par lage asal metrics bhi jodo (apply_metrics_to_posts) */
+  const posts=db&&Array.isArray(db.posts)?db.posts:[];
+  for(const p of posts){
+    if(!p||typeof p!=="object")continue;
+    const o=out[chKeyOf(p)];
+    const add=(f,v)=>{const n=numOf(v); if(n!=null&&n>0)o[f]=(o[f]||0)+n;};
+    add("views",p.views); add("likes",p.likes); add("comments",p.comments);
+    add("subs",p.subscribers);
+  }
+  return {stats:out,range:(na&&Array.isArray(na.range))?na.range:null,
+          has:rows.length>0||posts.some(p=>p&&numOf(p.views)>0)};
+}
+function channelStatsHTML(db){
+  const {stats,range,has}=channelStats(db);
+  const fmt=n=>n==null?"—":Math.round(n).toLocaleString("en-IN");
+  const head='<h3 data-ix="57">Channel ke asal views aur subscriber</h3>'
+    +(range&&range.length===2?'<p data-ix="58">Pichhle hisaab ki tareekh: '
+      +esc(String(range[0]))+' se '+esc(String(range[1]))
+      +' (YouTube/Instagram se asal kheenchha hua)</p>':'');
+  if(!has)return head+'<p data-ix="60">Abhi channel views/subscriber ka asal data '
+    +'state mein nahi aaya hai — nightly run analytics kheenchega tab yahan '
+    +'asal number dikhega. Jhootha number nahi dikhayenge.</p>';
+  return head+["snap","ram","frame"].map(k=>{
+    const c=CH[k],o=stats[k];
+    return `<div data-ix="57"><b>${c.name}</b> <span data-ix="58">· views ${fmt(o.views)}`
+      +` · subscriber badhe ${fmt(o.subs)} · likes ${fmt(o.likes)}`
+      +` · comments ${fmt(o.comments)}</span>`
+      +`<div class="qbar"><i data-ix="59" data-dv1="${o.views?Math.min(100,8+Math.log10(o.views+1)*22):4}" data-dv2="${c.color}"></i></div></div>`;
+  }).join('');
+}
 function renderAnalysis(){
   const el=$('#analysis-card'); if(!el)return;
   renderReply(); renderQuota();
   const db=liveState();
   const side=$('#side-analysis');
-  if(!db||!Array.isArray(db.posts)){
+  if(!db){
     if(side)side.textContent='–';
-    el.innerHTML=['snap','ram','frame'].map(k=>{const c=CH[k];
+    el.innerHTML=channelStatsHTML(null)
+      +['snap','ram','frame'].map(k=>{const c=CH[k];
       const mine=items.filter(i=>i.ch===k).length;
       return `<div data-ix="57"><b>${c.name}</b> <span data-ix="58">· ${mine} approval-ready item (preview haal)</span>
       <div class="qbar"><i data-ix="59" data-dv1="${mine?Math.min(100,20+mine*16):5}" data-dv2="${c.color}"></i></div></div>`}).join('')
       +'<p data-ix="60">Asal analysis live login/sync ke baad aayega. Views/likes jhoothe nahi dikhayenge. Data haal: <b>'+esc(dataSource)+'</b></p>';
     return;
   }
-  const posts=db.posts.filter(p=>p&&typeof p==="object");
+  const posts=(Array.isArray(db.posts)?db.posts:[]).filter(p=>p&&typeof p==="object");
   const posted=posts.filter(p=>/POSTED|PUBLISHED/.test(String(p.status||"").toUpperCase()));
   if(side)side.textContent=posted.length+' post';
   const sum=(list,f)=>list.reduce((a,p)=>a+(numOf(p[f])||0),0);
   const hasMetrics=posted.some(p=>['views','likes','comments','shares'].some(f=>numOf(p[f])!=null&&p[f]>0));
-  el.innerHTML=['snap','ram','frame'].map(k=>{
+  el.innerHTML=channelStatsHTML(db)
+  +['snap','ram','frame'].map(k=>{
     const c=CH[k], mine=posts.filter(p=>chKeyOf(p)===k);
     const ready=mine.filter(p=>String(p.status||"").toUpperCase()==="READY").length;
     const appr=mine.filter(p=>String(p.status||"").toUpperCase()==="APPROVED").length;
@@ -1912,3 +1969,7 @@ async function askChotuWorker(v){
   }finally{ clearTimeout(timer); }
 }
 renderReply(); renderQuota();
+/* Init sabse ant mein — saare const/function taiyaar hone ke baad
+   (25 Dec TDZ bug ka jad-fix: pehle init beech mein tha, script
+   mar jata tha, data loading par atka rehta tha) */
+renderAppr(); renderWeek(); fetchLive(false);

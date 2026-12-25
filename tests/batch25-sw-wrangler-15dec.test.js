@@ -143,7 +143,7 @@ const tick = () => new Promise(r => setImmediate(r));
 
   await t("sw static: v20, deploy copy same, reject hisse code mein nahi", () => {
     const sw = read("sw.js"), code = stripComments(sw);
-    assert(code.includes('const CACHE="mgmt-v26";'));
+    assert(code.includes('const CACHE="mgmt-v27";'));
     assert.strictEqual(read("deploy/sw.js"), sw, "deploy/sw.js root se alag");
     /* Draft REJECT pin: dead update-message, version.json auto-detect,
        sab-par no-store. Wajah sw.js ke upar wale comment mein hai. */
