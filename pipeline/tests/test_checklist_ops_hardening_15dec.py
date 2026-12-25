@@ -170,7 +170,7 @@ class OpsTest(unittest.TestCase):
     def test_meta_refresh_per_channel_guard(self):
         # monkeypatch _meta_channels to return malformed rows
         orig = ops._meta_channels
-        ops._meta_channels = lambda env: {
+        ops._meta_channels = lambda env, now=None: {
             "ok": True,
             "channels": {"snap": {"due": True, "expired": False},
                          "ramtech": "garbage"},
