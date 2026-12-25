@@ -3193,7 +3193,7 @@ function goTab(name){
  document.querySelectorAll("[data-tab]").forEach(x=>{const on=x.dataset.tab===name;x.classList.toggle("active",on);
   /* Batch24: ARIA state class ke saath sync — stale aria-selected/current nahi */
   if(x.getAttribute&&x.getAttribute("role")==="tab"){x.setAttribute("aria-selected",on?"true":"false");x.tabIndex=on?0:-1;}
-  else if(x.closest&&x.closest(".bottom-nav")){if(on)x.setAttribute("aria-current","page");else x.removeAttribute("aria-current");}});
+  else if(x.closest&&x.closest(".bottom-nav,.rail")){if(on)x.setAttribute("aria-current","page");else x.removeAttribute("aria-current");}});
  document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active",x.id==="tab-"+name));
  const activeBtn=document.querySelector('.tabs button[data-tab="'+name+'"]');
  if(activeBtn) activeBtn.scrollIntoView({behavior:reducedMotion()?"auto":"smooth",block:"nearest",inline:"center"});
@@ -5552,19 +5552,58 @@ function chotuUpdateLines(s){
  const bubbleText=document.getElementById("buddyBubbleText");
  const bubbleGo=document.getElementById("buddyBubbleGo");
  const bubbleClose=document.getElementById("buddyBubbleClose");
+ const bubbleOpts=document.getElementById("buddyBubbleOpts");
+ const buddyProp=document.getElementById("buddyProp");
  const menu=document.getElementById("chotuMenu");
  const calm=()=>{ try{ return reducedMotion()||document.body.classList.contains("ff-no-anim"); }catch{ return true; } };
  const STATES=["idle","walk","wave","happy","angry","laptop","sleep","think","dance","fall",
   "clap","heart","dizzy","alert","sit","stretch","sad","spin","fly","bounce","climb","hang",
   "phone","chai","camera","rain","namaste","exercise","sitswing","sneeze","curious","nod",
   "hiccup","thinkq"];
+ /* v7 ke 34 animation: [key,naam,kab,live-state,prop,bubble line].
+    Live state purane 34 hi hain; prop+bubble har ek ko alag pehchan dete hain. */
+ const V7_ANIMS=[
+  ["breathe","Saans lena","idle mein","idle","◌","Main yahin hoon bhai, shaant saans le raha hoon."],
+  ["eyes","Aankhein daudna","padhte samay","curious","◎","Idhar-udhar dekh raha hoon bhai."],
+  ["namaste","Namaste","app khulte hi","namaste","☀","Namaste bhai! Aaj ka kaam dekhein?"],
+  ["wave","Haath hilana","Chotu ko bulao","wave","⚑","Main yahin hoon bhai!"],
+  ["think","Sochna","sawal par","think","?","Soch raha hoon… idea aa raha hai."],
+  ["idea","Idea chamka","idea ready","happy","★","Idea aa gaya bhai!"],
+  ["work","Laptop typing","generation chale","laptop","⚙","Laptop khul gaya, kaam chal raha hai…"],
+  ["ring","Progress ring","generation %","nod","◍","Ban raha hai bhai, ring bhar raha hai…"],
+  ["sync","Sync ghumna","sync dabao","spin","↻","Sync kar raha hoon, sab taaza hoga."],
+  ["scan","Khojna — scan","analysis par","curious","⌕","Khoj raha hoon bhai, dhyaan se…"],
+  ["check","Checklist tick","quality check","nod","✓","Ek-ek karke check ho gaya."],
+  ["bell","Ghanti — ready","naya item ready","alert","!","Naya item ready hai bhai, dekho ge?"],
+  ["stamp","Final OK stamp","final OK mile","clap","✦","Final OK mil gaya! Thappa lag gaya."],
+  ["lock","Posting taala","post ki baat ho","angry","⚷","Posting band hai bhai, taala tumhare paas hai."],
+  ["cal","Calendar palatna","calendar/plan","phone","▦","Calendar dekh raha hoon, plan pakka."],
+  ["play","Preview dekhna","reel preview","phone","▶","Preview chal raha hai, caption dekho."],
+  ["music","Gaana sunna","gaana ready","dance","♪","Gaana sun raha hoon bhai, kya dhun hai!"],
+  ["cam","Photo khinchna","photo ready","camera","◎","Photo ready bhai, flash!"],
+  ["chart","Chart badhna","views badhe","bounce","↗","Views badh rahe hain bhai, upar ja raha hai!"],
+  ["gauge","Quota gauge","quota check","curious","◐","Quota dekh raha hoon bhai, sui bata rahi hai."],
+  ["warn","Rukawat warning","error/quota kam","alert","⚠","Ruko bhai! Kuch rukawat hai, dekhta hoon."],
+  ["fail","Fail — baadal","run fail","sad","☁","Ye wala nahi bana bhai, dobara koshish karenge."],
+  ["fix","Theek karna","retry/fix chale","exercise","⚙","Theek kar raha hoon bhai, gear kas raha hai."],
+  ["sweep","Safai jhaadu","reject/saaf","walk","≋","Saaf kar diya bhai, purana gaya."],
+  ["plane","Reply bhejna","reply/share","fly","➤","Bhej diya bhai, jahaz ud gaya!"],
+  ["box","Save dabba","save/export","sit","▣","Save ho gaya bhai, dabbe mein band."],
+  ["sleep","Neend","raat/lambi idle","sleep","☾","Thodi der so lu bhai? Nazar kaam par hai…"],
+  ["wake","Jagna","wapas aao","stretch","☀","Jaag gaya bhai! Kaam shuru karein?"],
+  ["heart","Dil bhejna","chhuo/pasand","heart","♥","Dil tumhare liye bhai."],
+  ["dance","Dance","milestone","dance","♪","Milestone ho gaya! Thoda dance!"],
+  ["listen","Sunna — mic","voice command","curious","●","Sun raha hoon bhai, bolo…"],
+  ["dizzy","Chakkar","pakad ke ghumao","dizzy","◎","Sir ghoom gaya! Gir jaunga bhai…"],
+  ["fall","Girna bounce","drag chhodo","fall","↓","Arre! Gir ke uchhal gaya."],
+  ["walk","Chalna","patrol/update","walk","→","Idhar-udhar dekh ke update deta hoon."]];
  let state="idle", busyUntil=0, heldState="", x=null, y=0, rot=0, dir=1, walking=false;
  let alertWanted=false, lastTouch=Date.now(), drag=null, tapAt=0, walkTimer=null;
  let phys=null, bubbleTimer=null, bubbleHideT=null, lastBubbleAt=0, lastBubbleText="";
  let nearCooldown=0, activityTimer=null, lastActivity="";
  function bounds(){
   const w=el.offsetWidth||92, vw=(typeof innerWidth==="number"?innerWidth:1024);
-  const left=vw>=1024?264:vw>760?100:8;
+  const left=vw>=1024?322:vw>760?100:8;
   return {min:left,max:Math.max(left,vw-w-118)};
  }
  function applyLift(){
@@ -5715,12 +5754,60 @@ function chotuUpdateLines(s){
  }
  function showBubble(line){
   if(!bubble||!bubbleText)return;
+  if(bubbleOpts){ bubbleOpts.hidden=true; bubbleOpts.innerHTML=""; }
+  if(bubbleGo) bubbleGo.hidden=false;
   bubbleText.textContent=line.text;
   if(bubbleGo){ bubbleGo.textContent=line.label||"Dekho";
    bubbleGo.dataset.tab=line.tab||""; }
   bubble.hidden=false; lastBubbleAt=Date.now(); lastBubbleText=line.text;
   clearTimeout(bubbleHideT);
   bubbleHideT=setTimeout(()=>{ bubble.hidden=true; },12000);
+ }
+ /* v7 chotuAsk: sawal ke saath jawab ke option — click par wohi follow */
+ function chotuAsk(text,options){
+  if(!bubble||!bubbleText||!bubbleOpts){ showBubble({text:text,tab:"",label:"Theek hai"}); return; }
+  bubbleText.textContent=text;
+  if(bubbleGo) bubbleGo.hidden=true;
+  bubbleOpts.innerHTML="";
+  (options||[]).forEach(o=>{
+   const b=document.createElement("button"); b.type="button"; b.textContent=o[0];
+   b.addEventListener("click",e=>{ e.stopPropagation(); bubble.hidden=true;
+    lastBubbleAt=Date.now(); if(o[1]) o[1](); });
+   bubbleOpts.appendChild(b); });
+  bubbleOpts.hidden=false;
+  bubble.hidden=false; lastBubbleAt=Date.now(); lastBubbleText=text;
+  clearTimeout(bubbleHideT);
+  bubbleHideT=setTimeout(()=>{ bubble.hidden=true; },20000);
+ }
+ let propTimer=null;
+ function showProp(sym){
+  if(!buddyProp) return;
+  buddyProp.textContent=sym; buddyProp.hidden=false;
+  buddyProp.classList.remove("show"); void buddyProp.offsetWidth;
+  buddyProp.classList.add("show");
+  clearTimeout(propTimer);
+  propTimer=setTimeout(()=>{ buddyProp.hidden=true; },2400);
+ }
+ function playV7(key){
+  const a=V7_ANIMS.find(v=>v[0]===key); if(!a) return false;
+  lastTouch=Date.now(); heldState=""; walking=false; phys=null;
+  y=0; rot=0; applyLift(); place(x===null?bounds().min+40:x,false,0);
+  if(!calm()) setState(a[3],2600);
+  showProp(a[4]);
+  showBubble({text:a[5],tab:"",label:"Theek hai"});
+  return true;
+ }
+ function askApproval(){
+  const st=bubbleStats();
+  if(st.ready>0) chotuAsk("Approval mein "+st.ready+" ready hain bhai, dekho ge?",
+   [["Haan, dikhao",()=>goTab("approval")],
+    ["Naya banao",()=>goTab("generate")],
+    ["Baad mein",()=>{ setState("happy",1400); }]]);
+  else chotuAsk("Abhi koi ready item nahi hai bhai. Kya karun?",
+   [["Calendar dekho",()=>goTab("schedule")],
+    ["Naya banao",()=>goTab("generate")],
+    ["Baad mein",()=>{ setState("happy",1400); }]]);
+  setState("thinkq",2600);
  }
  function maybeBubble(force){
   try{
@@ -5733,7 +5820,12 @@ function chotuUpdateLines(s){
    const lines=chotuUpdateLines(bubbleStats())
     .filter(l=>l.text!==lastBubbleText);
    if(!lines.length) return;
-   showBubble(lines[Math.floor(Math.random()*lines.length)]);
+   const line=lines[Math.floor(Math.random()*lines.length)];
+   if(line.tab==="approval") chotuAsk(line.text+" Dekho ge?",
+    [["Haan, dikhao",()=>goTab("approval")],
+     ["Naya banao",()=>goTab("generate")],
+     ["Baad mein",()=>{ setState("happy",1400); }]]);
+   else showBubble(line);
   }catch{}
  }
  if(bubbleGo) bubbleGo.addEventListener("click",e=>{
@@ -5768,6 +5860,10 @@ function chotuUpdateLines(s){
   nudge(){ if(calm()||heldState||drag||phys||Date.now()<busyUntil||state==="walk") return;
    setState("wave",2200); },
   say(text,tab,label){ showBubble({text:text,tab:tab||"",label:label||"Dekho"}); },
+  ask(text,options){ chotuAsk(text,options); },
+  askApproval(){ askApproval(); },
+  playV7(key){ return playV7(key); },
+  anims:V7_ANIMS.map(a=>({key:a[0],label:a[1],when:a[2]})),
   play(next){ if(STATES.includes(next)&&!calm()) setState(next,3200); }
  };
  /* Chhota menu: long-press / right-click */
@@ -5912,6 +6008,71 @@ function chotuUpdateLines(s){
   walking=false; phys=null; y=0; rot=0; applyLift();
   place(x===null?bounds().min:x,false,0);
   if(!heldState&&!drag) resume(); });
+ /* v7 settings companion: toggle + roop + 34 chip, Settings ke andar hi.
+    Pasand localStorage mein; galti par default (chalu, hara) hi rahega. */
+ (function companionSettings(){
+  try{
+   const ROOPS=["leaf","rose","blue","amber"];
+   let roop="leaf", on=true;
+   try{ const r=localStorage.getItem("mgmtChotuRoop"); if(ROOPS.includes(r)) roop=r;
+    on=localStorage.getItem("mgmtChotuOn")!=="0"; }catch{}
+   function applyRoop(){
+    ROOPS.forEach(r=>el.classList.toggle("roop-"+r,r===roop));
+    document.querySelectorAll("#companionRoops [data-roop]").forEach(b=>{
+     const sel=b.dataset.roop===roop;
+     b.classList.toggle("sel",sel); b.setAttribute("aria-pressed",sel?"true":"false"); });
+   }
+   function applyOn(){
+    el.style.display=on?"":"none";
+    const t=document.getElementById("companionToggle");
+    if(t){ t.classList.toggle("on",on); t.setAttribute("aria-checked",on?"true":"false"); }
+   }
+   applyRoop(); applyOn();
+   const tog=document.getElementById("companionToggle");
+   if(tog) tog.addEventListener("click",()=>{
+    on=!on;
+    try{ localStorage.setItem("mgmtChotuOn",on?"1":"0"); }catch{}
+    applyOn();
+    if(on){ setState("happy",1400);
+     showBubble({text:"Wapas aa gaya bhai!",tab:"",label:"Theek hai"}); }
+   });
+   document.querySelectorAll("#companionRoops [data-roop]").forEach(b=>
+    b.addEventListener("click",()=>{
+     roop=b.dataset.roop;
+     try{ localStorage.setItem("mgmtChotuRoop",roop); }catch{}
+     applyRoop(); if(on){ setState("spin",1150); showProp("♛"); }
+    }));
+   const chips=document.getElementById("companionAnims");
+   if(chips) V7_ANIMS.forEach((a,i)=>{
+    const b=document.createElement("button"); b.type="button"; b.className="chip";
+    b.title=a[1]+" — "+a[2];
+    b.textContent=a[4]+" "+(i+1)+". "+a[1];
+    const sm=document.createElement("small"); sm.textContent=a[2];
+    b.appendChild(sm);
+    b.addEventListener("click",()=>{ if(!on){ on=true; applyOn(); } playV7(a[0]); });
+    chips.appendChild(b);
+   });
+   let allTimer=null;
+   const allBtn=document.getElementById("companionAllBtn");
+   if(allBtn) allBtn.addEventListener("click",()=>{
+    if(allTimer){ clearInterval(allTimer); allTimer=null;
+     allBtn.textContent="Saari 34 ek-ek chalao"; return; }
+    if(!on){ on=true; applyOn(); }
+    let i=0; playV7(V7_ANIMS[0][0]); i=1;
+    allBtn.textContent="Roko — animation chal rahi hain";
+    allTimer=setInterval(()=>{
+     if(i>=V7_ANIMS.length){ clearInterval(allTimer); allTimer=null;
+      allBtn.textContent="Saari 34 ek-ek chalao"; return; }
+     playV7(V7_ANIMS[i][0]); i++;
+    },1700);
+    if(allTimer&&allTimer.unref) allTimer.unref();
+   });
+   const askBtn=document.getElementById("companionAskBtn");
+   if(askBtn) askBtn.addEventListener("click",()=>{ if(!on){ on=true; applyOn(); } askApproval(); });
+   const rail=document.getElementById("railChotu");
+   if(rail) rail.addEventListener("click",()=>{ if(!on){ on=true; applyOn(); } askApproval(); });
+  }catch{}
+ })();
  /* Shuruaat: samay ke hisaab se salaam, phir jeevan */
  outfit();
  place(bounds().min+40,false,0); applyLift();

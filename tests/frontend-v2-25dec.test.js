@@ -128,9 +128,9 @@ t("wow: aankh-tracking, confetti, din-ring, title badge, menu", () => {
   assert(app.includes('document.title=(ready>0?"("+ready+") ":"")'));
   assert(html.includes('id="chotuMenu"'));
 });
-t("posting taale chhue nahi + SW v22 + deploy parity", () => {
+t("posting taale chhue nahi + SW v23 + deploy parity", () => {
   assert(app.includes("POSTING_ENABLED") && app.includes("postingFinalOk"));
-  assert(sw.includes('const CACHE="mgmt-v22";'));
+  assert(sw.includes('const CACHE="mgmt-v23";'));
   for (const f of ["index.html", "styles.css", "app.js", "sw.js", "boot.js"])
     assert(fs.readFileSync(path.join(ROOT, f))
       .equals(fs.readFileSync(path.join(ROOT, "deploy", f))), f);

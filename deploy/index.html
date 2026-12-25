@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://liwfvgotjqzpjeuttdhg.supabase.co data: blob:; media-src 'self' https://liwfvgotjqzpjeuttdhg.supabase.co blob:; connect-src 'self' https://liwfvgotjqzpjeuttdhg.supabase.co https://channel-manager-chotu.rishabhmishwork.workers.dev; font-src 'self' data:; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#faf6f1">
+<meta name="theme-color" content="#f7f7f5">
 <meta name="description" content="3 channel, ek jagah.">
 <title>Channel Manager</title>
 <link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
@@ -20,6 +20,18 @@
 <body>
 <a class="skip-link" href="#main-content">Main content par jao</a>
 <noscript><p class="noscript-warn">Yeh app JavaScript ke bina nahi chalega. Kripya JavaScript chalu karo.</p></noscript>
+<nav class="rail" aria-label="Icon rail">
+ <button type="button" class="rail-logo" data-tab="dashboard" title="Channel Manager — Aaj" aria-label="Channel Manager, Aaj kholo">C</button>
+ <button type="button" data-tab="dashboard" class="active" title="Aaj" aria-label="Aaj"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg></button>
+ <button type="button" data-tab="approval" title="Approval" aria-label="Approval"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9.5 5 2.5-5 2.5z"/></svg></button>
+ <button type="button" data-tab="schedule" title="Calendar" aria-label="Calendar"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></button>
+ <button type="button" data-tab="channels" title="Channels" aria-label="Channels"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.4 3.4-5 6.5-5s5.7 1.6 6.5 5"/><path d="M16 5.5a3.5 3.5 0 0 1 0 6M18.5 15.4c1.6.7 2.7 2.2 3 4.6"/></svg></button>
+ <button type="button" data-tab="generate" title="Generation — naya banao" aria-label="Generation, naya banao"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.4"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg></button>
+ <button type="button" id="railChotu" title="Chotu se poochho" aria-label="Chotu se poochho"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c1 1.3 2.2 2 3.5 2s2.5-.7 3.5-2"/><circle cx="9" cy="10" r=".6" fill="currentColor"/><circle cx="15" cy="10" r=".6" fill="currentColor"/></svg></button>
+ <span class="rail-sp" aria-hidden="true"></span>
+ <button type="button" data-tab="settings" title="Settings" aria-label="Settings"><svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg></button>
+ <button type="button" class="rail-avatar" data-tab="settings" title="Rishabh — Account settings" aria-label="Rishabh, account settings">R</button>
+</nav>
 <header class="topbar">
  <div class="brand">
  <img class="brand-logo" src="icon.svg" alt="" width="46" height="46">
@@ -250,6 +262,25 @@
 
  <section id="tab-settings" class="tab" role="tabpanel" aria-labelledby="tab-btn-settings">
   <h2><span class="sec-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg></span>Settings</h2>
+  <div class="card companion-card" id="companionCard">
+   <div class="companion-head">
+    <div><h3>Chotu companion</h3><p class="hint">Chotu screen par rahe, update de aur jawab ke option ke saath poochhe. Settings band nahi hogi — roop yahin badlega.</p></div>
+    <button type="button" class="toggle on" id="companionToggle" role="switch" aria-checked="true" aria-label="Chotu screen par rahe"><span class="visually-hidden">Chotu screen par rahe</span></button>
+   </div>
+   <h4 class="companion-sub">Roop chuno — sab free, koi taala nahi</h4>
+   <div class="roop-grid" id="companionRoops">
+    <button type="button" data-roop="leaf" class="roop sel" aria-pressed="true"><span class="roop-face roop-leaf" aria-hidden="true"></span>Hara Chotu<small>leaf-green, asal roop</small></button>
+    <button type="button" data-roop="rose" class="roop" aria-pressed="false"><span class="roop-face roop-rose" aria-hidden="true"></span>Gulabi Chotu<small>SnapBakchod rang</small></button>
+    <button type="button" data-roop="blue" class="roop" aria-pressed="false"><span class="roop-face roop-blue" aria-hidden="true"></span>Neela Chotu<small>RamTech rang</small></button>
+    <button type="button" data-roop="amber" class="roop" aria-pressed="false"><span class="roop-face roop-amber" aria-hidden="true"></span>Peela Chotu<small>FrameWala rang</small></button>
+   </div>
+   <h4 class="companion-sub">34 animation try karo — chip dabao, asal Chotu par chalegi</h4>
+   <div class="anim-chips" id="companionAnims"></div>
+   <div class="row">
+    <button type="button" class="btn ghost" id="companionAllBtn">Saari 34 ek-ek chalao</button>
+    <button type="button" class="btn ghost" id="companionAskBtn">Chotu se kuch poochho</button>
+   </div>
+  </div>
   <div class="card">
    <h3>Cloud sync</h3>
    <p class="hint"><b>Phone-laptop ek hi data.</b> Sync khud hota hai; takraav par naya jeetega, purani copy backup mein rahegi.</p>
@@ -359,8 +390,10 @@
 <div id="chotuBuddy" class="chotu-buddy st-idle" role="button" tabindex="0" aria-label="Chotu — chhuo toh khush, do baar chhuo toh naachega, pakad ke phenk ya ghuma sakte ho" title="Chotu">
  <div class="buddy-bubble" id="buddyBubble" hidden>
   <p id="buddyBubbleText"></p>
+  <div class="buddy-bubble-opts" id="buddyBubbleOpts" hidden></div>
   <div class="buddy-bubble-btns"><button type="button" id="buddyBubbleGo">Dekho</button><button type="button" id="buddyBubbleClose" aria-label="Bubble band karo">✕</button></div>
  </div>
+ <div class="buddy-prop" id="buddyProp" aria-hidden="true" hidden></div>
  <div class="buddy-lift"><div class="buddy-flip"><svg viewBox="0 0 120 132" aria-hidden="true" focusable="false">
   <ellipse class="b-shadow" cx="60" cy="126" rx="26" ry="5"/>
   <g class="b-leg b-leg-l"><rect x="46" y="102" width="10" height="18" rx="5"/><ellipse cx="49" cy="122" rx="9" ry="4.5"/></g>

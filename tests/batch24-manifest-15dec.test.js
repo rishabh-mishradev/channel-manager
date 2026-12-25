@@ -19,7 +19,7 @@ for (const f of ["manifest.webmanifest", "deploy/manifest.webmanifest"]) {
      f + " related_applications khaali");
   ok(m.prefer_related_applications === false, f + " prefer_related false");
   ok(m.id === "/" && m.start_url === "/" && m.scope === "/", f + " id/start/scope barkarar");
-  ok(m.background_color === "#faf6f1" && m.theme_color === "#faf6f1", f + " rang barkarar");
+  ok(m.background_color === "#f7f7f5" && m.theme_color === "#f7f7f5", f + " rang barkarar");
   for (const icon of m.icons) {
     const p = icon.src.replace(/^\//, "");
     ok(fs.existsSync(path.join(root, p)), f + " icon maujud: " + p);
@@ -34,10 +34,10 @@ for (const f of ["index.html", "deploy/index.html"]) {
   ok(s.includes('<html lang="hi-Latn" dir="ltr">'), f + " html dir=ltr");
   ok(s.includes('<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">'),
      f + " manifest link + crossorigin barkarar (reject wala hissa nahi juda)");
-  ok(s.includes('<meta name="theme-color" content="#faf6f1">'), f + " theme-color mel");
+  ok(s.includes('<meta name="theme-color" content="#f7f7f5">'), f + " theme-color mel");
 }
 for (const f of ["styles.css", "deploy/styles.css"])
-  ok(read(f).includes("--bg:#faf6f1"), f + " --bg manifest rang se mel");
+  ok(read(f).includes("--bg:#f7f7f5"), f + " --bg manifest rang se mel");
 for (const f of ["_headers", "deploy/_headers"]) {
   const s = read(f);
   ok(s.includes("/manifest.webmanifest") && s.includes("Content-Type: application/manifest+json"),
