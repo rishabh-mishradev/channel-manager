@@ -31,7 +31,7 @@ check("failed lines line_matches se", imp1["failed_lines"] == LINES)
 check("style mein bakwaas nahi",
       "lyric match too low" not in imp1["style_addition"])
 check("asal line style mein", LINES[0] in imp1["style_addition"])
-check("esc1 chorus+sparse", imp1["escalation"]["chorus_repeat"] is True
+check("esc1 chorus band+sparse (run83 saboot)", imp1["escalation"]["chorus_repeat"] is False
       and "sparse" in imp1["style_addition"])
 imp2 = gj._song_improvement_from_vocal(voc, attempt=2)
 check("esc2 aur sakht", imp2["escalation"]["duration_cap"] < imp1["escalation"]["duration_cap"]

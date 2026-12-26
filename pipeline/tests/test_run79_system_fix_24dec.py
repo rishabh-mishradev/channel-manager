@@ -54,6 +54,12 @@ st = {"posts": [{"id": "reel-ready-1", "channel": "snap",
       "generation_jobs": []}
 res = {
     "generation_status": "done", "kind": "reel",
+    "photo_manifest": [{"line_id": i, "status": "ready",
+                        "provider": "cloudflare-workers-ai",
+                        "model": "flux-2-klein-4b",
+                        "sha256": "a" * 64,
+                        "prompt_sha256": "a" * 64}
+                       for i in range(4)],
     "media_url": "https://x.example/reel.mp4",
     "video_url": "https://x.example/reel.mp4",
     "media_sha256": "sha256-" + "a" * 64,

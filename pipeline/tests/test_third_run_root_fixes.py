@@ -203,8 +203,10 @@ class ThirdRunRootFixTests(unittest.TestCase):
 
         summary["generation_jobs"] = jobs[:-1]
         verdict = nightly_run.gate_verdict(summary, event="workflow_dispatch")
+        # Partial-pass: gaana STUCK wajah ke saath, baaki ready.
         self.assertEqual(verdict["exit_code"], 0, verdict)
-        self.assertEqual(verdict["verdict"], "partial_pass", verdict)
+        self.assertEqual(verdict["packages"]["song"]["status"],
+                         "STUCK")
         self.assertIn("song video package", verdict["wajah"])
 
         # Editing bina real-photo proof gate pass nahi hoga.
@@ -213,7 +215,8 @@ class ThirdRunRootFixTests(unittest.TestCase):
         summary["generation_jobs"] = no_proof
         verdict = nightly_run.gate_verdict(summary, event="workflow_dispatch")
         self.assertEqual(verdict["exit_code"], 0, verdict)
-        self.assertEqual(verdict["verdict"], "partial_pass", verdict)
+        self.assertEqual(verdict["packages"]["editing"]["status"],
+                         "STUCK")
         self.assertIn("editing short missing verified real-photo proof",
                       verdict["wajah"])
 

@@ -857,14 +857,18 @@ def _song_improvement_from_vocal(voc, attempt=1):
                     "no reverb, no backing vocals, sing each Hindi "
                     "word slowly and distinctly, short pauses "
                     "between lines, no mumbling, no humming")
-        escalation = {"chorus_repeat": True, "duration_cap": 40,
+        # Run #83 saboot: chorus repeat par ACE ek baar saaf
+        # gaata hai, gate dugna (42 shabd) maangta hai — wahi
+        # transcript single par 0.90 PASS, double par 0.50 FAIL.
+        # Repeat band; duration ek pass ke hisaab se chhoti.
+        escalation = {"chorus_repeat": False, "duration_cap": 32,
                       "bpm": 76, "seed": 7703}
     else:
         addition = ("sparse acoustic arrangement, lead vocal loud "
                     "and upfront, soft guitar only, clear Hindi "
                     "enunciation, sing every word slowly and "
                     "distinctly, no mumbling, no humming")
-        escalation = {"chorus_repeat": True, "duration_cap": 45,
+        escalation = {"chorus_repeat": False, "duration_cap": 35,
                       "bpm": 80, "seed": 7702}
     if failed:
         addition += ("; pay special attention to clearly singing: "
@@ -2647,6 +2651,10 @@ def _run_reel(item, out_dir, env):
         _item_try = dict(item)
         _voc = None
         song = None
+        # Best-of-3: escalation kabhi pehli koshish se bura bhi
+        # kar sakta hai (run #83) — sabse achha lyric score wala
+        # attempt hi aakhiri wajah/file hoga, aakhiri wala nahi.
+        _best = {"score": -1.0, "voc": None, "file": None}
         for _song_try in range(3):
             lines = list(_base_lines)
             try:
@@ -2684,6 +2692,16 @@ def _run_reel(item, out_dir, env):
                       flush=True)
             except Exception:
                 pass  # C49:PARSE-GUARD
+            _vr_best = _voc.get("vocal_report")
+            _lm_best = (_vr_best.get("lyric_match")
+                        if isinstance(_vr_best, dict) else None)
+            _bs = (_lm_best.get("score")
+                   if isinstance(_lm_best, dict) else None)
+            if isinstance(_bs, (int, float)) and \
+                    not isinstance(_bs, bool) and \
+                    float(_bs) > _best["score"]:
+                _best = {"score": float(_bs), "voc": _voc,
+                         "file": audio_path}
             job["voice"] = _voc.get("voice") is True
             job["vocal_verified"] = _voc.get("vocal_verified") is True
             job["lyric_alignment_verified"] = \
@@ -2732,6 +2750,10 @@ def _run_reel(item, out_dir, env):
             # 3 koshish usi run mein ho chuki — ab blocked, sach
             # ke saath (attempt/improvement job par record hai).
             _att = job.get("vocal_attempts") or 3
+            if isinstance(_best.get("voc"), dict):
+                _voc = _best["voc"]
+                if _best.get("file"):
+                    audio_path = _best["file"]
             _blk = _blocked(
                 f"gaana {_att} baar vocal/lyric jaanch fail "
                 "(usi run mein escalation ke saath) — agle "

@@ -3298,7 +3298,9 @@ def apply_job_result(state, job_id, result, now=None):
                      if k in r}
                     for r in result["visual_reviews"][:60]
                     if isinstance(r, dict)]
-            if isinstance(result.get("photo_manifest"), list):
+            if isinstance(result.get("photo_manifest"), list) \
+                    and result["photo_manifest"]:
+                # Khaali list purana proof na mite (run #83 jaanch).
                 item["photo_manifest"] = copy.deepcopy(
                     result["photo_manifest"][:60])
             if isinstance(result.get("photo_report"), list):
@@ -3307,12 +3309,14 @@ def apply_job_result(state, job_id, result, now=None):
             # 20 Dec approval-render audit: asal lekhak
             # (_photo_proof_summary) LIST likhta hai, dict jaanch se
             # photo_proof state mein kabhi pahuncha hi nahi.
-            if isinstance(result.get("photo_proof"), list):
+            if isinstance(result.get("photo_proof"), list) \
+                    and result["photo_proof"]:
                 item["photo_proof"] = [
                     copy.deepcopy(e)
                     for e in result["photo_proof"][:64]
                     if isinstance(e, dict)]
-            elif isinstance(result.get("photo_manifest"), list):
+            elif isinstance(result.get("photo_manifest"), list) \
+                    and result["photo_manifest"]:
                 # run_job photo_proof set nahi karta, sirf manifest;
                 # saboot manifest se banao warna Approval khaali.
                 item["photo_proof"] = [

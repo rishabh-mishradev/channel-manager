@@ -67,7 +67,9 @@ def test_gate_wajah_asal_karan_dikhe():
             "approval_pending": False, "media_url": ""}
     jobs = [snap, _job("editing", n=4), _job("ramtech"), _song()]
     v = nr.gate_verdict(_summary(jobs))
-    assert v["verdict"] == "partial_pass" and "snap" in v["retry_packages"], v
+    # Partial-pass: snap STUCK asal wajah ke saath, baaki ready.
+    assert v["verdict"] == "partial_pass", v
+    assert v["packages"]["snap"]["status"] == "STUCK", v
     assert "subject_match fail" in v["wajah"], v
 
 def test_editing_prompt_overlay_cta_sach():

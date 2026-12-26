@@ -5,16 +5,23 @@ ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 SHA = "sha256-" + "a" * 64
 NOW = datetime.datetime.now(datetime.timezone.utc)
 
+PROOF = [{"line_id": i, "status": "ready",
+          "provider": "cloudflare-workers-ai",
+          "model": "flux-2-klein-4b", "sha256": "a" * 64,
+          "prompt_sha256": "a" * 64} for i in range(4)]
+
 def done_row(**kw):
     r = {"id": "r1", "channel": "snap", "kind": "reel",
          "generation_status": "done", "package_ready": True,
          "remote_verified": True, "approval_pending": True,
          "media_url": "https://cdn.example/v.mp4",
+         "photo_proof": [dict(e) for e in PROOF],
          "generated_at": NOW.isoformat()}
     r.update(kw); return r
 
 def done_result(**kw):
     r = {"generation_status": "done", "kind": "reel",
+         "photo_manifest": [dict(e) for e in PROOF],
          "media_url": "https://cdn.example/v.mp4",
          "media_sha256": SHA, "media_bytes": 12345,
          "remote_verified": True,
@@ -205,7 +212,8 @@ class T(unittest.TestCase):
         import nightly_run as n
         rows = [done_row(id="s1", channel="snap"),
                 done_row(id="e1", channel="editing"),
-                done_row(id="r9", channel="ramtech")]
+                done_row(id="r9", channel="ramtech",
+                         photo_proof=[])]
         g = n.gate_verdict({"generation_jobs": rows,
                             "proof_bundle_required": True})
         self.assertEqual(g["exit_code"], 1)

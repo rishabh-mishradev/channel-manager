@@ -241,9 +241,17 @@ class TestEnsureReelJob(unittest.TestCase):
         self.assertEqual(state["posts"][0]["title"], "old")
 
     def test_existing_done_not_reseeded_even_force(self):
+        # Proof verified wala done dobara nahi chalega; proof-less
+        # done run #83 niyam se dobara queue hoga (alag test).
+        _proof = [{"line_id": i, "status": "ready",
+                   "provider": "cloudflare-workers-ai",
+                   "model": "flux-2-klein-4b",
+                   "sha256": "a" * 64,
+                   "prompt_sha256": "a" * 64} for i in range(4)]
         state = {"posts": [{
             "id": "test-reel-20260101", "generation_status": "done",
-            "channel": "snap", "title": "old"}]}
+            "channel": "snap", "title": "old",
+            "photo_proof": _proof}]}
         env = {"ENSURE_REEL_JOB": "true"}
         with patch("datetime.datetime") as mock_dt:
             mock_dt.now.return_value.date.return_value.isoformat.return_value = "2026-01-01"

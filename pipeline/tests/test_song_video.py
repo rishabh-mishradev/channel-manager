@@ -35,7 +35,12 @@ st2={"posts":[{"id":"x","generation_status":"done"}],"generation_jobs":[]}
 import datetime
 _ist=datetime.timezone(datetime.timedelta(hours=5,minutes=30))
 tid="test-reel-"+datetime.datetime.now(_ist).strftime("%Y%m%d")
-st2["posts"]=[{"id":tid,"generation_status":"done"}]
+_proof=[{"line_id":i,"status":"ready",
+         "provider":"cloudflare-workers-ai",
+         "model":"flux-2-klein-4b","sha256":"a"*64,
+         "prompt_sha256":"a"*64} for i in range(4)]
+st2["posts"]=[{"id":tid,"generation_status":"done",
+               "photo_proof":_proof}]
 assert nr.ensure_reel_job(st2,{"ENSURE_REEL_JOB":"true"})["seeded"] is False
 assert nr.ensure_reel_job(st2,{"ENSURE_REEL_JOB":"true"},force=True)["seeded"] is False
 st2["posts"]=[{"id":tid,"generation_status":"blocked"}]

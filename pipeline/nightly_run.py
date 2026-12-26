@@ -72,6 +72,40 @@ def _approved_pm():
     except Exception:
         return {("cloudflare-workers-ai", "flux-2-klein-4b")}
 
+def _proof_list_verified(proof):
+    """Gate wali hi kasauti, ek jagah: per-line ready proof,
+    approved provider/model, sha256 + prompt_sha256 bandhe."""
+    if not isinstance(proof, list) or not proof:
+        return False
+    for index, item in enumerate(proof):
+        if (not isinstance(item, dict)
+                or isinstance(item.get("line_id"), bool)
+                or item.get("line_id") != index
+                or item.get("status") != "ready"
+                or (item.get("provider"), item.get("model")) not in (
+                    _approved_pm()
+                    | {("asal-before-after", "asal-photo")})
+                or not re.fullmatch(r"[a-fA-F0-9]{64}",
+                                    str(item.get("sha256") or ""))
+                or not re.fullmatch(r"[a-fA-F0-9]{64}",
+                                    str(item.get("prompt_sha256")
+                                        or ""))):
+            return False
+    return True
+
+
+def _item_photo_proof_verified(item):
+    """State item ka proof: photo_proof, warna manifest/editing
+    proof se wahi kasauti (carry/seed ke liye)."""
+    if not isinstance(item, dict):
+        return False
+    for key in ("photo_proof", "photo_manifest",
+                "editing_photo_proof"):
+        if _proof_list_verified(item.get(key)):
+            return True
+    return False
+
+
 def _env_flag(env, key):
     """Ek flag parser (A54): 1/true/yes/on sab jagah ek matlab.
     Pehle seed 'on' nahi manta tha, gate manta tha — pakka fail."""
@@ -1173,6 +1207,23 @@ def ensure_reel_job(state, env, force=False, skip_ids=None):
             if not isinstance(item, dict) or item.get("id") != job_id:
                 continue
             status = item.get("generation_status")
+            if (str(status or "").strip().lower() in
+                    ("done", "rendered")
+                    and not _item_photo_proof_verified(item)):
+                # Run #83 jad: aaj ki test-reel done hai par photo
+                # proof verified nahi — asal mein ready nahi hai.
+                # Wahi item dobara queue karo taaki fresh photo +
+                # proof bane; purani tareekh ki reel chhui nahi
+                # jati (seed sirf aaj ki id dekhta hai).
+                item["generation_status"] = "queued"
+                item["status"] = "MAKING"
+                item.pop("approval_pending", None)
+                item.pop("package_ready", None)
+                item.pop("remote_verified", None)
+                item["seed_placeholder"] = True
+                return {"seeded": True, "id": job_id,
+                        "wajah": "done par photo_proof verified "
+                                 "nahi — dobara queue"}
             if status in ("blocked", "failed"):
                 if not force:
                     return {"seeded": False,
@@ -2186,6 +2237,19 @@ def _carry_forward_ready_items(jobs, state, now=None, report=None):
                             "wajah": "carry expire: ready item "
                                      "7 din se purana, summary se hata"})
                     continue
+                if not _item_photo_proof_verified(item):
+                    # Run #83 jad: proof-less done item carry hokar
+                    # gate par hamesha STUCK rehta tha, fresh
+                    # generation kabhi hota hi nahi tha. Carry
+                    # sirf verified proof wale ko.
+                    if isinstance(report, list):
+                        report.append({
+                            "id": str(item.get("id") or ""),
+                            "channel": channel,
+                            "wajah": "carry band: photo_proof "
+                                     "verified nahi, fresh "
+                                     "generation chahiye"})
+                    continue
                 if str(item.get("kind") or "").lower() in (
                         "photo_post", "photo-post", "thumbnail", "image"):
                     continue
@@ -2435,27 +2499,7 @@ def gate_verdict(summary, event="schedule"):
         missing = []
 
         def _verified_photo_proof(job):
-            proof = job.get("photo_proof")
-            if not isinstance(proof, list) or not proof:
-                return False
-            for index, item in enumerate(proof):
-                if (not isinstance(item, dict)
-                        or isinstance(item.get("line_id"), bool)
-                        or item.get("line_id") != index
-                        or item.get("status") != "ready"
-                        or (item.get("provider"),
-                            item.get("model")) not in (
-                            _approved_pm()
-                            | {("asal-before-after",
-                                "asal-photo")})
-                        or not re.fullmatch(
-                            r"[a-fA-F0-9]{64}",
-                            str(item.get("sha256") or ""))
-                        or not re.fullmatch(
-                            r"[a-fA-F0-9]{64}",
-                            str(item.get("prompt_sha256") or ""))):
-                    return False
-            return True
+            return _proof_list_verified(job.get("photo_proof"))
 
         def _verified_visual_review_proof(job, photo_proof):
             reviews = job.get("visual_reviews")
