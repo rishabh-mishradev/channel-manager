@@ -60,12 +60,14 @@ al = align_reference_lyrics(LINES, words(
 check(f"alignment 1 chhuta shabd ALIGNED ({al['status']})",
       al["status"] == "ALIGNED")
 
-# Alignment: 2 shabd chhute ek line mein -> fail hi rahe
+# Alignment: 26 Dec line_is_sung calibration ke baad 6-shabd
+# line mein 3/6 gayi hui hai (run #86), par 2/6 asal chhooti
+# line hai -> fail hi rahe.
 al2 = align_reference_lyrics(LINES, words(
     "abhi shok ke liye likhta hu kabhi jarurat ban jayegi "
-    "aaj bayaan karta kal yehi mohabbat ban jayegi",
+    "aaj karta kal yehi mohabbat ban jayegi",
     step=1.0), 30.0)
-check("alignment 2 chhute shabd fail",
+check("alignment line 2/6 fail",
       al2["status"] == "WAITING_FOR_LYRIC_ALIGNMENT")
 
 # Whisper prompt seemit + saaf

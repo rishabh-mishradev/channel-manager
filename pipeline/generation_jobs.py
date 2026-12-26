@@ -807,7 +807,9 @@ def _song_improvement_from_vocal(voc, attempt=1):
     chorus repeat (shabd do baar, ASR ko do mauke), sparse
     arrangement (awaaz aage, music peeche), chhoti duration
     (4 line 60s mein phail kar mumbling banti thi), dheema bpm,
-    pakka alag seed. Gate (0.85 + per-line 2/3) bilkul waisa hi.
+    pakka alag seed. Gate (0.85 + shared line_is_sung)
+    bilkul waisa hi; failed-line chunav 2/3 se neeche wali
+    line par dhyaan dilata hai, woh gate nahi hai.
     """
     voc = voc if isinstance(voc, dict) else {}
     failed = []
@@ -2672,10 +2674,14 @@ def _run_reel(item, out_dir, env):
         _item_try = dict(item)
         _voc = None
         song = None
-        # Best-of-3: escalation kabhi pehli koshish se bura bhi
-        # kar sakta hai (run #83) — sabse achha lyric score wala
-        # attempt hi aakhiri wajah/file hoga, aakhiri wala nahi.
-        _best = {"score": -1.0, "voc": None, "file": None}
+        # Best-of-3 ranking (26 Dec, run #86 ke baad): pehle
+        # pass, phir kam missing line, phir lyric score.
+        # Sirf score dekhne se woh koshish jeet jati thi jo
+        # coverage se sabse door thi; escalation pehli koshish
+        # se bura bhi kar sakta hai (run #83), isliye best hi
+        # aakhiri wajah/file hoga, aakhiri wala nahi.
+        _best = {"rank": None, "score": -1.0, "voc": None,
+                 "file": None}
         for _song_try in range(3):
             lines = list(_base_lines)
             try:
@@ -2718,10 +2724,19 @@ def _run_reel(item, out_dir, env):
                         if isinstance(_vr_best, dict) else None)
             _bs = (_lm_best.get("score")
                    if isinstance(_lm_best, dict) else None)
-            if isinstance(_bs, (int, float)) and \
-                    not isinstance(_bs, bool) and \
-                    float(_bs) > _best["score"]:
-                _best = {"score": float(_bs), "voc": _voc,
+            _bs = float(_bs) if isinstance(_bs, (int, float)) \
+                and not isinstance(_bs, bool) else -1.0
+            _missing_best = (_lm_best.get("missing_lines")
+                             if isinstance(_lm_best, dict)
+                             else None)
+            _missing_n = len(_missing_best) \
+                if isinstance(_missing_best, list) else 999
+            _passed_best = (_voc.get("vocal_verified") is True
+                            and _voc.get(
+                                "lyric_alignment_verified") is True)
+            _rank = (1 if _passed_best else 0, -_missing_n, _bs)
+            if _best["rank"] is None or _rank > _best["rank"]:
+                _best = {"rank": _rank, "score": _bs, "voc": _voc,
                          "file": audio_path}
             job["voice"] = _voc.get("voice") is True
             job["vocal_verified"] = _voc.get("vocal_verified") is True
@@ -2756,7 +2771,12 @@ def _run_reel(item, out_dir, env):
             job["vocal_attempts"] = _att
             job["vocal_attempts_lyrics_sha"] = _lyr_sha
             job["vocal_attempts_total"] = _total
-            _imp = _song_improvement_from_vocal(_voc, attempt=_att)
+            # Improvement best koshish se bane, aakhiri se nahi —
+            # escalation bigdi koshish ki kamzori par nahi,
+            # sabse kareeb wali koshish ki kamzori par lage.
+            _imp = _song_improvement_from_vocal(
+                _best["voc"] if isinstance(_best.get("voc"), dict)
+                else _voc, attempt=_att)
             job["song_improvement"] = _imp
             if _att < 3:
                 _item_try = dict(_item_try)

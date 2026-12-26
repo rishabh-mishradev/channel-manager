@@ -110,16 +110,24 @@ class TestValidateSongVocals(unittest.TestCase):
             "frame_count": 1500, "avg_jitter_st": 1.0,
             "movement_ratio": 0.5,
         }
+        # 26 Dec line_is_sung calibration: 3/6 wali line ab gayi
+        # hui mani jati hai (run #86), isliye asal chhooti line
+        # 2/6 se parkho — global score phir bhi 0.85 se upar hai,
+        # par missing line gaana rokegi. Kasauti barkarar.
         lines = [
             "Abhi shok ke liye likhta hu",
             "Kabhi jarurat ban jayegi",
             "Aaj lafzon mein bayaan karta hoon",
             "Kal yehi mohabbat ban jayegi",
+            "Dil mera tera saath chale raat",
+            "Subah nayi roshni laaye geet",
         ]
         transcript = (
-            "shok liye likhta kabhi jarurat ban jayegi "
+            "likhta hu kabhi jarurat ban jayegi "
             "aaj lafzon mein bayaan karta hoon "
-            "kal yehi mohabbat ban jayegi"
+            "kal yehi mohabbat ban jayegi "
+            "dil mera tera saath chale raat "
+            "subah nayi roshni laaye geet"
         )
         words = [{"word": token} for token in transcript.split()]
         with patch("song_vocal_quality._analyze_pitch", return_value=pitch), \
@@ -131,13 +139,13 @@ class TestValidateSongVocals(unittest.TestCase):
                 transcriber=lambda _: {"words": words},
                 audio_report=self._make_audio_report())
 
-        self.assertAlmostEqual(result["lyric_match"]["score"], 18 / 21)
+        self.assertAlmostEqual(result["lyric_match"]["score"], 28 / 32)
         self.assertEqual(result["lyric_match"]["missing_lines"], [lines[0]])
         self.assertEqual(
             result["lyric_match"]["line_matches"][0],
-            {"line": lines[0], "matched_words": 3, "expected_words": 6})
+            {"line": lines[0], "matched_words": 2, "expected_words": 6})
         self.assertEqual(result["status"], "WAITING_FOR_VOCAL_REVIEW")
-        self.assertTrue(any("line coverage below 2/3" in reason
+        self.assertTrue(any("line coverage kam" in reason
                             for reason in result["reasons"]))
 
     def test_waiting_song_summary_includes_vocal_qa(self):

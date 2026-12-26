@@ -34,6 +34,31 @@ def _bad(reason: str) -> Dict[str, Any]:
     }
 
 
+def line_is_sung(matched: int, count: int) -> bool:
+    """Ek shared line-sung niyam — vocal gate aur alignment gate dono.
+
+    Run #86 jad (26 Dec 2026): gaana lyric 0.90 (35/39) +
+    confidence 0.55 pass tha, par ek 5-shabd line mein 3 mile
+    (2 ASR galti) toh purana per-line 2/3 niyam poora gaana
+    WAITING kar gaya, song video bani hi nahi. Density fix ke
+    baad linein 4-6 shabd ki hain; 2/3 niyam par 5-shabd line
+    mein 2 galti = fail, aur aam ~10% ASR shabd-galti par
+    8 lineon mein kam se kam ek ke atakne ki sambhavna lagbhag
+    aadhi hai — achha gaana bhi aadhe run mein marta tha.
+    Naya niyam asal ASR vyavhaar se calibrated hai: line tabhi
+    missing jab mile shabd max(2, ceil(count/2)) se kam hon
+    (5 mein 3 = gayi hui, 2 = missing; 1-shabd line mein 1).
+    Asal chhooti line (0-1 shabd) ab bhi pakdi jati hai, aur
+    global lyric >=0.85 + extra-shabd gate barkarar hai —
+    bina shabd pass ke gaana Approval mein nahi jayega.
+    """
+    if not isinstance(matched, int) or isinstance(matched, bool):
+        return False
+    if not isinstance(count, int) or isinstance(count, bool) or count <= 0:
+        return False
+    needed = min(count, max(2, -(-count // 2)))
+    return matched >= needed
+
 def normalize_alignment_text(text: str) -> str:
     """Normalize text for comparison only (keeps author spelling untouched)."""
     if not isinstance(text, str):
@@ -148,8 +173,8 @@ def _dp_assign(expected, observed):
     Ek hi gaana, do alag sach. Ab dono ek hi DP milan karte hain:
     kram bana rehta hai, har observed shabd ek hi baar banta hai,
     jude/tute shabd (banjayegi / banja yegi) bhi milte hain.
-    Galat gaana phir bhi rukta hai — per-line 2/3 niyam aur
-    vocal score 0.85 gate dono barkarar hain.
+    Galat gaana phir bhi rukta hai — shared line_is_sung niyam
+    aur vocal score 0.85 gate dono barkarar hain.
     -> [(exp_idx, consume_exp, obs_idx, consume_obs), ...]
     """
     from functools import lru_cache
@@ -348,16 +373,16 @@ def align_reference_lyrics(
                 token_assign[_ti] = (_os, _oe, True, _conf)
         missing_count = len(missing_tokens)
 
-        # Line tabhi chalegi jab kam se kam 2/3 shabd asal mein
-        # mile hon (6 shabd line mein 2 chhoot chalegi, 4 milein
-        # toh pass; 4 shabd line mein 1 chhoot). Isse kam mile
-        # toh line asal mein gayi hi nahi — WAITING, galat gaana
-        # vocal score 0.85 gate ke saath yahan bhi rukta hai.
+        # Shared line_is_sung niyam (run #86 calibration, upar
+        # dekho) — vocal gate wala hi niyam, copy nahi, warna
+        # agli parat yahin khulti thi. Isse kam mile toh line
+        # asal mein gayi hi nahi — WAITING, galat gaana vocal
+        # score 0.85 gate ke saath yahan bhi rukta hai.
         # line_hits observed shabdon ki ginati hai; jude shabd
         # (banjayegi) mein 1 observed = 2 expected, isliye mile
         # expected shabd = tokens - missing_count se naapo.
         _matched_tokens = len(tokens) - missing_count
-        if _matched_tokens * 3 < len(tokens) * 2:
+        if not line_is_sung(_matched_tokens, len(tokens)):
             missing_in_line = True
             saw_missing = True
             problems.append(
@@ -398,7 +423,7 @@ def align_reference_lyrics(
         # Missing token ko jhoothi timing nahi: pichhle mile
         # shabd ke ant aur agle mile shabd ke shuru ke beech
         # bandha hua antar (kinare par shunya-antar), matched
-        # =False saaf. Verified ka faisla 2/3 mile-shabd niyam
+        # =False saaf. Verified ka faisla line_is_sung niyam
         # hi karta hai, ye antar saboot nahi banta.
         _display_tokens = display_text.split()
         assigned_words = []

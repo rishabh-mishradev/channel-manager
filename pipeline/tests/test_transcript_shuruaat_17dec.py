@@ -11,7 +11,8 @@ transcript mein jaati thi — garbled shuruaat par shabd aage ki
 repeat se uthkar chain derail kar sakta tha.
 
 Fix: missing par break nahi, line ke kam se kam 2/3 shabd milein
-toh pass, talaash seemit window mein. Galat/khaali gaana phir bhi
+toh pass (26 Dec se shared line_is_sung niyam), talaash seemit
+window mein. Galat/khaali gaana phir bhi
 WAITING (vocal score 0.85 gate alag se bhi hai).
 """
 import os
@@ -108,14 +109,16 @@ def main():
     a = align_reference_lyrics(LINES, [], 120.0)
     assert a["status"] == "WAITING_FOR_LYRIC_ALIGNMENT", a
 
-    # Chhoti line (4 shabd) mein 2 chhoot = aadhi line gayab,
-    # WAITING. 6 shabd wali line mein 2 chhoot chalti hai,
-    # 4 wali mein nahi — 2/3 niyam dono par ek jaisa.
+    # Chhoti line (4 shabd) mein 2 chhoot: 26 Dec line_is_sung
+    # calibration ke baad 2/4 gayi hui line mani jati hai
+    # (run #86: 3/5 par achha gaana ruk gaya tha), global score
+    # 19/21 bhi pass hai — ALIGNED. Asal chhooti line (0-1
+    # shabd) upar wale case mein ab bhi WAITING hai.
     _check("chhoti-line-2-chhoot",
            "abhi shok ke liye likhta hu jarurat jayegi aaj "
            "lafzon mein bayaan karta hoon kal yehi mohabbat ban "
            "jayegi",
-           "WAITING_FOR_LYRIC_ALIGNMENT")
+           "ALIGNED")
 
     # Aam shabd (ban) ek line mein gayab ho toh agli line wala
     # ban uthakar chain derail na kare — baaki line sahi milein.

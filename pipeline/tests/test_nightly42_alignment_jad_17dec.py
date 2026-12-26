@@ -13,8 +13,9 @@ bolkar gaana blocked. Jad do hisso mein thi:
    ginati phool jaati thi.
 
 Fix: alignment bhi wahi DP milan karta hai, jude/tute milan
-sakht hai (fold barabar + lambai lagbhag wahi). Per-line 2/3
-niyam aur vocal score 0.85 gate barkarar — galat gaana rukta hai.
+sakht hai (fold barabar + lambai lagbhag wahi). Shared
+line_is_sung niyam (26 Dec calibration) aur vocal score 0.85
+gate barkarar — galat gaana rukta hai.
 """
 import os
 import sys
@@ -67,7 +68,9 @@ def main():
     # Har line ki timing asal mile shabdon se bandhi hai.
     assert a["lines"][1]["start"] is not None
     assert a["lines"][3]["end"] is not None
-    assert all(item["matched_words"] * 3 >= item["expected_words"] * 2
+    from song_lyric_alignment import line_is_sung
+    assert all(line_is_sung(item["matched_words"],
+                            item["expected_words"])
                for item in m["line_matches"])
 
     # Lamba intro (filler shabd) phir poora gaana — ALIGNED.
@@ -99,22 +102,27 @@ def main():
 
     # Ek observed shabd do expected shabd nahi niglega:
     # shok+ke == shok wala phula hua milan band. Ginati ek sach —
-    # vocal 18/21, alignment line 0 mein 3/6, baaki linein poori
-    # mili (cascade nahi), phir bhi WAITING kyunki line aadhi
-    # gayab hai. Gate kamzor nahi hua.
+    # vocal 18/21 (phuli hui nahi), alignment line 0 mein 3/6,
+    # baaki linein poori mili (cascade nahi). 26 Dec line_is_sung
+    # calibration ke baad 3/6 gayi hui line hai (run #86 mein
+    # 3/5 par achha gaana ruk gaya tha) — ALIGNED.
     a, m = _check(
         "nigalna-band",
         "shok liye likhta " + "la " * 10 +
         "kabhi jarurat ban jayegi aaj lafzon mein bayaan karta "
         "hoon kal yehi mohabbat ban jayegi",
-        "WAITING_FOR_LYRIC_ALIGNMENT")
+        "ALIGNED")
     assert m["matched_words"] == 18, m
+    assert m["missing_lines"] == [], m
+    assert m["line_matches"][0]["matched_words"] == 3, m
+    # Asal chhooti line (2/6) ab bhi WAITING — gate kamzor nahi.
+    a, m = _check(
+        "line-2-of-6",
+        "likhta hu kabhi jarurat ban jayegi aaj lafzon mein "
+        "bayaan karta hoon kal yehi mohabbat ban jayegi",
+        "WAITING_FOR_LYRIC_ALIGNMENT")
     assert m["missing_lines"] == [LINES[0]], m
-    assert any("line 0" in p and "3/6" in p for p in a["problems"])
-    assert not any("line 1" in p and "mile shabd" in p
-                   for p in a["problems"])
-    assert not any("line 3" in p and "mile shabd" in p
-                   for p in a["problems"])
+    assert any("line 0" in p and "2/6" in p for p in a["problems"])
 
     # Galat gaana — WAITING, score kam.
     a, m = _check(

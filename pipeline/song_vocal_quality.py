@@ -658,7 +658,7 @@ def _lyric_match(expected_lines: List[str], words: List[Dict[str, Any]]) -> Dict
 
     # One assignment is the source of truth for both global score and the
     # timestamped alignment gate; do not let separate DP tie-breaks disagree.
-    from song_lyric_alignment import _dp_assign
+    from song_lyric_alignment import _dp_assign, line_is_sung
     matched_expected_indices = set()
     _assignments = _dp_assign(expected_words, observed_words)
     for expected_index, consumed_expected, _, _ in _assignments:
@@ -697,7 +697,10 @@ def _lyric_match(expected_lines: List[str], words: List[Dict[str, Any]]) -> Dict
             "matched_words": line_matched,
             "expected_words": count,
         })
-        if line_matched * 3 < count * 2:
+        # Shared line_is_sung (alignment gate wala hi niyam,
+        # run #86 calibration) — copy wala 2/3 yahan tha, wahi
+        # partein kholta tha.
+        if not line_is_sung(line_matched, count):
             missing_lines.append(line)
         idx += count
 
@@ -918,7 +921,7 @@ def validate_song_vocals(
                            f"{lyric_result.get('expected_words')} shabd)")
         if lyric_result.get("missing_lines"):
             reasons.append(
-                "lyric line coverage below 2/3: "
+                "lyric line coverage kam (line gayi nahi lagi): "
                 + ", ".join(lyric_result["missing_lines"][:4]))
     elif expected_lines is not None and not lyric_injected:
         reasons.append("lyric match not verified")

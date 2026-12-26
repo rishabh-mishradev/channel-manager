@@ -73,12 +73,15 @@ check("galat gaana WAITING",
       r["status"] == "WAITING_FOR_LYRIC_ALIGNMENT")
 check("galat gaana score kam", _lyric_match(LINES, words(GIB))["score"] < 0.35)
 
-# Ek line mein do shabd chhute toh WAITING hi rahe
+# 26 Dec line_is_sung calibration: 4-shabd line mein 2 chhute
+# (2/4) ab gayi hui line hai (run #86), par 3 chhute (1/4)
+# asal chhooti line hai — WAITING hi rahe.
 w = words(DEV)
 del w[7]
-del w[7]  # ज़रूरत + बन dono chhute
+del w[7]
+del w[7]  # ज़रूरत + बन + जाएगी teeno chhute, sirf कभी bacha
 r = align_reference_lyrics(LINES, w, 60.0)
-check("do chhute WAITING",
+check("teen chhute WAITING",
       r["status"] == "WAITING_FOR_LYRIC_ALIGNMENT")
 
 print("SAB PASS")
