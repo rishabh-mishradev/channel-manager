@@ -111,7 +111,7 @@ import dynamic_prompt_engine as dpe
 ok(dpe.TEXT_CHAIN == ("gemini", "groq", "nvidia", "gemini-hard"),
    "B27 TEXT_CHAIN mel")
 src = open(os.path.join(os.path.dirname(__file__), "..",
-                        "dynamic_prompt_engine.py")).read()
+                        "dynamic_prompt_engine.py"), encoding="utf-8").read()
 ok("tukde-jod band" in src, "B28 groq chunk jod band")
 ok('os.environ["GEMINI_MODEL"]' not in src, "B27 env global nahi badalta")
 

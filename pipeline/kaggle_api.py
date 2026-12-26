@@ -201,7 +201,14 @@ def build_notebook(job, env=None):
     """Repo notebook ki copy, jobs cell is job ke lyrics se badla hua.
     Configured model-cache dataset ko mount path se jodo; baaki cells
     (script, generation, zip, AUTO-BAND) waisi ki waisi."""
-    _sane_job(job)
+    _batch = job.get("batch_jobs") if isinstance(job, dict) else None
+    if isinstance(_batch, list) and _batch:
+        for _j in _batch:
+            _sane_job(_j)
+        _all_jobs = list(_batch)
+    else:
+        _sane_job(job)
+        _all_jobs = [job]
     try:
         with open(NOTEBOOK, encoding="utf-8") as f:
             nb = json.load(f)
@@ -214,7 +221,7 @@ def build_notebook(job, env=None):
         raise ValueError(f"notebook padhne mein problem: {_cap_text(e)}")
 
     jobs_src = "%%writefile jobs.json\n" + json.dumps(
-        {"jobs": [job]}, ensure_ascii=False, allow_nan=False)
+        {"jobs": _all_jobs}, ensure_ascii=False, allow_nan=False)
     replaced = False
     for cell in cells:
         if not isinstance(cell, dict):
@@ -1358,6 +1365,34 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
     except ValueError as e:
         return {"status": "error", "error": _cap_text(str(e))}
 
+    # Best-of-N seeds (run #87 jad): ek hi Kaggle job mein 2-8 alag
+    # seed, ek hi recipe; output se har take alag extract hota hai.
+    batch_jobs = None
+    _raw_seeds = job.get("batch_seeds") if isinstance(job, dict) else None
+    if _raw_seeds is not None:
+        if (not isinstance(_raw_seeds, list)
+                or not (2 <= len(_raw_seeds) <= 8)
+                or any(isinstance(s, bool) or not isinstance(s, int)
+                       or not (0 <= s <= 2147483647) for s in _raw_seeds)
+                or len(set(_raw_seeds)) != len(_raw_seeds)):
+            return {"status": "error",
+                    "error": "batch_seeds 2-8 alag valid int seeds "
+                             "hone chahiye"}
+        base_id = _cap_text(str(job.get("id") or "ace-song"), 50)
+        base = {k: v for k, v in job.items() if k != "batch_seeds"}
+        batch_jobs = []
+        for _i, _s in enumerate(_raw_seeds):
+            _bj = dict(base)
+            _bj["id"] = f"{base_id}-s{_i + 1}"
+            _bj["seed"] = _s
+            try:
+                _sane_job(_bj)
+            except ValueError as e:
+                return {"status": "error", "error": _cap_text(str(e))}
+            batch_jobs.append(_bj)
+        job = dict(base, id=base_id, seed=_raw_seeds[0],
+                   batch_jobs=batch_jobs)
+
     # validate numeric parameters with hard caps
     def _positive_finite(x):
         return isinstance(x, (int, float)) and not isinstance(x, bool) \
@@ -1521,15 +1556,55 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
             waited += sleep_amount
         print(f"[kaggle] job={job_id} complete — output download "
               f"({waited:.0f}s poll ke baad)", flush=True)
+        zip_bytes = _retry_readonly(
+            lambda: download_output(
+                env, opener=opener, version=kernel_version),
+            sleep, "output-download")
+        _lyr_sha = __import__("hashlib").sha256(
+            str(job.get("lyrics") or "").encode("utf-8")
+        ).hexdigest() if job.get("lyrics") else None
+        if batch_jobs:
+            takes = []
+            for _bj in batch_jobs:
+                try:
+                    _t = extract_audio(
+                        zip_bytes, out_dir, job_id=_bj["id"],
+                        expected_lyrics_sha256=_lyr_sha,
+                        expected_seed=_bj.get("seed"))
+                except Exception as e2:
+                    _t = {"status": "error",
+                          "error": _redact(_cap_text(str(e2)), env),
+                          "job_id": _bj["id"]}
+                if isinstance(_t, dict):
+                    _t = dict(_t)
+                    _t["seed"] = _bj.get("seed")
+                    _t["kernel_version"] = kernel_version
+                takes.append(_t)
+            ok_takes = [t for t in takes
+                        if isinstance(t, dict)
+                        and t.get("status") == "audio-ready"]
+            if not ok_takes:
+                return {"status": "error", "job_id": job_id,
+                        "takes": takes,
+                        "kernel_version": kernel_version,
+                        "error": "batch ki koi take audio-ready "
+                                 "nahi: " + "; ".join(
+                                     _cap_text(str(
+                                         t.get("error")
+                                         if isinstance(t, dict) else t),
+                                         160)
+                                     for t in takes)[:400]}
+            return {"status": "audio-ready",
+                    "job_id": job_id,
+                    "audio_file": ok_takes[0].get("audio_file"),
+                    "audio_bytes": ok_takes[0].get("audio_bytes"),
+                    "seed": ok_takes[0].get("seed"),
+                    "takes": takes, "ok_count": len(ok_takes),
+                    "kernel_version": kernel_version}
         result = extract_audio(
-            _retry_readonly(
-                lambda: download_output(
-                    env, opener=opener, version=kernel_version),
-                sleep, "output-download"),
+            zip_bytes,
             out_dir, job_id=job.get("id"),
-            expected_lyrics_sha256=__import__("hashlib").sha256(
-                str(job.get("lyrics") or "").encode("utf-8")
-            ).hexdigest() if job.get("lyrics") else None,
+            expected_lyrics_sha256=_lyr_sha,
             expected_seed=job.get("seed"))
         result["kernel_version"] = kernel_version
         return result

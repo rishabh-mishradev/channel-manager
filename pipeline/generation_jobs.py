@@ -465,8 +465,43 @@ def _verify_song_vocals(audio_path, lines, env, audio_report=None):
             vocal["whisper_" + _k] = _v[:80]
     if captured.get("local_fallback") is True:
         vocal["whisper_local_fallback"] = True
+    for _k, _kk in (("transcript_snippet", "whisper_transcript_snippet"),
+                    ("transcript_words", "whisper_transcript_words"),
+                    ("whisper_language", "whisper_language")):
+        _v = captured.get(_k)
+        if isinstance(_v, str) and _v:
+            vocal[_kk] = _v[:340]
+        elif isinstance(_v, int) and not isinstance(_v, bool):
+            vocal[_kk] = _v
     vstatus = vocal.get("status")
     reasons = "; ".join(str(r) for r in vocal.get("reasons") or [])
+    # ASR imaandaari (run #87 jad): local base/small Whisper fallback
+    # Hindi gayaki par bakwaas transcript deta hai — woh gate ka
+    # saboot nahi. Quota/route wait, vocal fail nahi; attempt bhi
+    # nahi jalega.
+    _asr_local = (captured.get("local_fallback") is True
+                  or captured.get("route") == "faster-whisper-local"
+                  or vocal.get("whisper_local_fallback") is True)
+    _asr_err_low = str(captured.get("error") or "").lower()
+    _asr_quota = any(s in _asr_err_low for s in (
+        "429", "quota", "rate limit", "too many requests",
+        "daily limit", "exceeded"))
+    _v_reasons_low = " ".join(
+        str(x) for x in (vocal.get("reasons") or [])).lower()
+    _audio_reject = (vstatus == "REJECT" and any(
+        s in _v_reasons_low for s in (
+            "silent", "no voiced frames", "pure tone", "test tone",
+            "insufficient singing")))
+    if (_asr_local or _asr_quota) and not _audio_reject:
+        return {"voice": False, "vocal_verified": False,
+                "lyric_alignment_verified": False,
+                "status": "WAITING_FOR_FREE_QUOTA",
+                "vocal_report": vocal,
+                "asr_local_fallback": _asr_local,
+                "reason_code": "QUOTA_WAIT",
+                "reason": ("ASR free quota/route wait — local base "
+                           "transcript gate ke liye istemal nahi "
+                           "hoga: " + reasons)[:600]}
     if vstatus == "REJECT":
         return {**fail, "status": "QA_FAILED", "vocal_report": vocal,
                 "reason": reasons or "vocal reject"}
@@ -682,6 +717,13 @@ def _compact_vocal_qa(report, alignment=None):
             compact[key] = value[:80]
     if report.get("whisper_local_fallback") is True:
         compact["whisper_local_fallback"] = True
+    for key in ("whisper_language", "whisper_transcript_snippet"):
+        value = report.get(key)
+        if isinstance(value, str) and value:
+            compact[key] = value[:200]
+    if isinstance(report.get("whisper_transcript_words"), int) \
+            and not isinstance(report.get("whisper_transcript_words"), bool):
+        compact["whisper_transcript_words"] = report["whisper_transcript_words"]
     if isinstance(alignment, dict):
         compact["alignment_status"] = str(alignment.get("status") or "")[:40]
     return compact
@@ -794,7 +836,16 @@ def _kaggle_jobs_file(item, payload, out_dir):
         return ""
 
 
-def _song_improvement_from_vocal(voc, attempt=1):
+SONG_VOCAL_STYLE_ADDITION = (
+    "sparse acoustic piano and soft guitar only, dry upfront male lead "
+    "vocal, no reverb, no backing vocals, no heavy drums, sing each "
+    "Hindi word slowly and distinctly, short pauses between lines, "
+    "clear Hindi enunciation, no mumbling, no humming"
+)
+
+
+def _song_improvement_from_vocal(voc, attempt=1, *, lyrics_sha256="",
+                                 attempt_total=1, winner_seed=None):
     """Vocal/alignment fail -> agli koshish ka asal escalation.
 
     Run #77 jad: vocal fail par alignment hota hi nahi, failed
@@ -854,41 +905,57 @@ def _song_improvement_from_vocal(voc, attempt=1):
                 failed.append(line.strip())
     att = attempt if isinstance(attempt, int) and \
         not isinstance(attempt, bool) and attempt >= 1 else 1
+    # Caption freeze (run #87 jad): failed lines ya attempt-wise
+    # badla caption ACE ke liye naya random draw tha. Har koshish
+    # mein wahi ek vocal-forward recipe; failed lines sirf report
+    # mein. Run #83 saboot: chorus repeat band, duration ek pass
+    # ke hisaab se chhoti.
+    addition = SONG_VOCAL_STYLE_ADDITION
     if att >= 2:
-        addition = ("minimal solo piano only, dry upfront lead vocal, "
-                    "no reverb, no backing vocals, sing each Hindi "
-                    "word slowly and distinctly, short pauses "
-                    "between lines, no mumbling, no humming")
-        # Run #83 saboot: chorus repeat par ACE ek baar saaf
-        # gaata hai, gate dugna (42 shabd) maangta hai — wahi
-        # transcript single par 0.90 PASS, double par 0.50 FAIL.
-        # Repeat band; duration ek pass ke hisaab se chhoti.
         escalation = {"chorus_repeat": False, "duration_cap": 32,
-                      "bpm": 76, "seed": 7703}
+                      "bpm": 76}
     else:
-        addition = ("sparse acoustic arrangement, lead vocal loud "
-                    "and upfront, soft guitar only, clear Hindi "
-                    "enunciation, sing every word slowly and "
-                    "distinctly, no mumbling, no humming")
         escalation = {"chorus_repeat": False, "duration_cap": 35,
-                      "bpm": 80, "seed": 7702}
-    if failed:
-        addition += ("; pay special attention to clearly singing: "
-                     + " / ".join(failed[:2]))
+                      "bpm": 80}
+    # Best-of-N seed: pehle jeeta hua seed (winner), warna lyrics
+    # hash + kul attempt se naya pakka seed — purane 7702/7703
+    # hamesha wahi do seed the (run #87 jad).
+    _seed = None
+    if att == 1 and isinstance(winner_seed, int) \
+            and not isinstance(winner_seed, bool) \
+            and 0 <= winner_seed <= 2147483647:
+        _seed = winner_seed
+    else:
+        try:
+            import song_factory as _sf
+            _total = attempt_total if isinstance(
+                attempt_total, int) and not isinstance(
+                    attempt_total, bool) and attempt_total >= 1 else 1
+            _seed = _sf.deterministic_seed(
+                str(lyrics_sha256 or ""), "song-seed-v2",
+                str(_total), str(att))
+        except Exception:
+            _seed = 7702 + att
+    escalation["seed"] = _seed
     return {"failed_lines": failed,
             "style_addition": addition,
+            "style_sha256": hashlib.sha256(
+                addition.encode("utf-8")).hexdigest(),
             "attempt": att,
             "escalation": escalation,
+            "seed": _seed,
             "reason": str(voc.get("reason") or "")[:300]}
 
 
 def _song_style_with_improvement(style, improvement):
+    """Style freeze: purani persisted failed-line addition kabhi
+    dobara caption mein nahi jaati — sirf ek vocal-forward recipe."""
     base = str(style or "").strip()
-    addition = ""
-    if isinstance(improvement, dict):
-        addition = str(improvement.get("style_addition") or "").strip()
-    if not addition or addition in base:
+    if not isinstance(improvement, dict):
         return base or None
+    addition = SONG_VOCAL_STYLE_ADDITION
+    if addition in base:
+        return base
     return f"{base}, {addition}" if base else addition
 
 def _align_singing_lines(item, lines):
@@ -966,8 +1033,12 @@ def _run_song(item, out_dir, env):
         item.get("song_improvement"), dict) else {}
     _esc = _imp.get("escalation") if isinstance(
         _imp.get("escalation"), dict) else {}
+    _base_style = (item.get("style") or item.get("ace_style")
+                   or str(env.get("ACE_STYLE") or "").strip()
+                   or rf.ACE_STYLE)
+    # Caption freeze: pehli koshish se hi wahi vocal-forward recipe.
     _style = _song_style_with_improvement(
-        item.get("style") or item.get("ace_style"), _imp)
+        _base_style, _imp if _imp else {"frozen": True})
     _dur = item.get("duration")
     if isinstance(_esc.get("duration_cap"), int):
         # 4 line ke liye 60s phaila hua tha; escalation par cap
@@ -986,14 +1057,28 @@ def _run_song(item, out_dir, env):
         _floor = min(180, round(_words / 1.5
                                 + len(_singing or lines) * 2 + 6))
         _dur = max(_dur, _floor)
+    _seed_in = _esc.get("seed") if isinstance(
+        _esc.get("seed"), int) and not isinstance(
+        _esc.get("seed"), bool) else None
+    if _seed_in is None:
+        # Jeeta hua seed persist hota hai; agli run wahi seed se
+        # shuru hoti hai (run #87 jad: har run wahi 7702/7703).
+        _win = item.get("song_winner") if isinstance(
+            item.get("song_winner"), dict) else {}
+        _wseed = _win.get("seed")
+        _wsha = _win.get("lyrics_sha256")
+        if (isinstance(_wseed, int) and not isinstance(_wseed, bool)
+                and 0 <= _wseed <= 2147483647
+                and isinstance(_wsha, str) and _wsha
+                and _wsha == record.get("singing_lyrics_sha256")):
+            _seed_in = _wseed
     payload = rf.ace_payload(
         _singing or lines,
         bpm=item.get("bpm") or _esc.get("bpm"),
         duration=_dur,
         style=_style, env=env,
         chorus_repeat=_esc.get("chorus_repeat") is True,
-        seed=_esc.get("seed") if isinstance(
-            _esc.get("seed"), int) else -1)
+        seed=_seed_in if _seed_in is not None else -1)
     # Kaggle is primary. Legacy "auto" means Kaggle first; a configured
     # HF Spaces backup is attempted only after Kaggle is unavailable.
     # Explicit direct HF routes remain blocked.
@@ -1053,6 +1138,9 @@ def _run_song(item, out_dir, env):
                       "lyrics_id": record.get("lyrics_id"),
                       "chorus_repeat": payload.get("chorus_repeat") is True,
                       "seed": payload.get("seed"),
+                      "style_sha256": hashlib.sha256(
+                          str(payload.get("style") or "").encode(
+                              "utf-8")).hexdigest(),
                       "lyrics_sha256": record.get(
                           "singing_lyrics_sha256"),
                       "attempts": attempts})
@@ -1094,6 +1182,29 @@ def _run_song(item, out_dir, env):
                 "bpm": payload["bpm"], "duration": payload["duration"],
                 "vocal_language": payload.get("vocal_language", "hi"),
                 "seed": payload.get("seed", -1)}
+        # Best-of-N seeds (run #87 jad): 6-8 alag seed ek hi Kaggle
+        # job mein, wahi recipe; best take _run_reel mein chuna jata hai.
+        try:
+            _best_of = int(str(env.get("ACE_BEST_OF") or "6").strip())
+        except (TypeError, ValueError):
+            _best_of = 6
+        _best_of = max(1, min(8, _best_of))
+        if _best_of > 1:
+            _base_seed = payload.get("seed")
+            if not isinstance(_base_seed, int) \
+                    or isinstance(_base_seed, bool):
+                _base_seed = 0
+            _seeds = [_base_seed]
+            _bi = 1
+            while len(_seeds) < _best_of:
+                _bs = song_factory.deterministic_seed(
+                    payload.get("lyrics"), payload.get("style"),
+                    payload.get("bpm"), payload.get("duration"),
+                    "bestof", str(_bi))
+                _bi += 1
+                if _bs not in _seeds:
+                    _seeds.append(_bs)
+            kjob["batch_seeds"] = _seeds
         _kenv = dict(env)
         _kver = item.get("kaggle_kernel_version")
         if isinstance(_kver, int) and not isinstance(_kver, bool) and _kver > 0:
@@ -1125,24 +1236,54 @@ def _run_song(item, out_dir, env):
         line = "kaggle: " + status + ((" — " + detail) if detail else "")
         attempts.append(line[:420])
         print("[ace-step] " + attempts[-1], flush=True)
-        if status == "audio-ready" and _nonempty_audio_artifact(
-                kres.get("audio_file")):
+        if status == "audio-ready":
             # Provider status/file presence is not acceptance. Always pass
             # bytes through ffprobe/PCM QA so malformed audio becomes QA_FAILED.
-            done_res = _audio_done(
-                kres["audio_file"], "ace-step-kaggle-api",
-                f"Kaggle API gaana (primary), {len(lines)} line")
-            if done_res.get("generation_status") == "done":
-                return done_res, ""
-            # Audio QA fail = provider fail (17 Dec har-line 3):
-            # HF backup ek baar try hoga, QA gate wahan bhi waisa
-            # hi sakht. Kaggle QA wajah bacha ke rakho.
-            kaggle_qa_fail.clear()
-            kaggle_qa_fail.update(done_res)
-            attempts.append(
-                "kaggle audio QA fail — HF backup try hoga: "
-                + str(done_res.get("generation_error") or "")[:300])
-            return None, _kaggle_jobs_file(item, payload, out_dir) or ""
+            _takes = kres.get("takes") if isinstance(
+                kres.get("takes"), list) else None
+            _cands = []
+            if _takes:
+                for _t in _takes:
+                    if (isinstance(_t, dict)
+                            and _t.get("status") == "audio-ready"
+                            and _nonempty_audio_artifact(
+                                _t.get("audio_file"))):
+                        _cands.append(_t)
+            elif _nonempty_audio_artifact(kres.get("audio_file")):
+                _cands.append(kres)
+            _done_takes = []
+            _last_qa = None
+            for _t in _cands:
+                _d = _audio_done(
+                    _t["audio_file"], "ace-step-kaggle-api",
+                    f"Kaggle API gaana (best-of-{len(_cands)}), "
+                    f"{len(lines)} line")
+                if _d.get("generation_status") == "done":
+                    _d = dict(_d)
+                    if isinstance(_t.get("seed"), int) and not isinstance(
+                            _t.get("seed"), bool):
+                        _d["seed"] = _t.get("seed")
+                    _d["take_id"] = _t.get("job_id") or _t.get("id")
+                    _done_takes.append(_d)
+                else:
+                    _last_qa = _d
+            if _done_takes:
+                _best_take = dict(_done_takes[0])
+                if len(_done_takes) > 1:
+                    _best_take["takes"] = _done_takes
+                    _best_take["batch_of"] = len(_cands)
+                _best_take["attempts"] = list(attempts)
+                return _best_take, ""
+            if _last_qa is not None:
+                # Audio QA fail = provider fail (17 Dec har-line 3):
+                # HF backup ek baar try hoga, QA gate wahan bhi waisa
+                # hi sakht. Kaggle QA wajah bacha ke rakho.
+                kaggle_qa_fail.clear()
+                kaggle_qa_fail.update(_last_qa)
+                attempts.append(
+                    "kaggle audio QA fail — HF backup try hoga: "
+                    + str(_last_qa.get("generation_error") or "")[:300])
+                return None, _kaggle_jobs_file(item, payload, out_dir) or ""
         return None, _kaggle_jobs_file(item, payload, out_dir) or ""
 
     # Exactly one Kaggle attempt. On provider failure, only an explicitly
@@ -2674,6 +2815,10 @@ def _run_reel(item, out_dir, env):
         _item_try = dict(item)
         _voc = None
         song = None
+        _song_attempt_log = []
+        _lyr_sha_base = hashlib.sha256(
+            "\n".join(str(x) for x in _base_lines).encode(
+                "utf-8")).hexdigest()
         # Best-of-3 ranking (26 Dec, run #86 ke baad): pehle
         # pass, phir kam missing line, phir lyric score.
         # Sirf score dekhne se woh koshish jeet jati thi jo
@@ -2694,47 +2839,135 @@ def _run_reel(item, out_dir, env):
                     "song runner returned non-dict / no status"), job)
             if song["generation_status"] != "done":
                 return _with_snap_plan(song, job)
+            _takes_in = song.get("takes") if isinstance(
+                song.get("takes"), list) else None
+            _cands = []
+            if _takes_in:
+                for _t in _takes_in:
+                    if (isinstance(_t, dict)
+                            and isinstance(_t.get("file"), str)
+                            and os.path.isfile(_t["file"])
+                            and os.path.getsize(_t["file"]) > 0):
+                        _cands.append(_t)
             f = song.get("file")
-            if not isinstance(f, str) or not os.path.isfile(f) or os.path.getsize(f) == 0:
+            if not _cands and isinstance(f, str) \
+                    and os.path.isfile(f) and os.path.getsize(f) > 0:
+                _cands = [song]
+            if not _cands:
                 return _with_snap_plan(
                     _blocked("song done par file missing/empty"), job)
-            audio_path = f
+            audio_path = _cands[0].get("file")
             if not lines:
                 lines = _lines(item, limit=None)
             if song.get("chorus_repeat") is True:
                 import song_factory as _sf11
                 lines = _sf11.sung_lines(lines, chorus_repeat=True)
             job["lines"] = lines
-            _voc = _verify_song_vocals(
-                audio_path, lines, env,
-                audio_report=song.get("audio_report"))
-            try:
-                _vr = _voc.get("vocal_report") or {}
-                _al = _voc.get("alignment") or {}
-                print("[song-qa] koshish=" + str(_song_try + 1)
-                      + " status=" + str(_voc.get("status"))
-                      + " vocal=" + str(_vr.get("status"))
-                      + " alignment=" + str(_al.get("status"))
-                      + " wajah=" + str(_voc.get("reason") or "-")[:200],
-                      flush=True)
-            except Exception:
-                pass  # C49:PARSE-GUARD
-            _vr_best = _voc.get("vocal_report")
-            _lm_best = (_vr_best.get("lyric_match")
-                        if isinstance(_vr_best, dict) else None)
-            _bs = (_lm_best.get("score")
-                   if isinstance(_lm_best, dict) else None)
-            _bs = float(_bs) if isinstance(_bs, (int, float)) \
-                and not isinstance(_bs, bool) else -1.0
-            _missing_best = (_lm_best.get("missing_lines")
-                             if isinstance(_lm_best, dict)
-                             else None)
-            _missing_n = len(_missing_best) \
-                if isinstance(_missing_best, list) else 999
-            _passed_best = (_voc.get("vocal_verified") is True
-                            and _voc.get(
-                                "lyric_alignment_verified") is True)
-            _rank = (1 if _passed_best else 0, -_missing_n, _bs)
+            _round = {"rank": None, "voc": None, "file": None,
+                      "song": song, "score": -1.0, "missing_n": 999}
+            _asr_wait = None
+            for _ci, _cand in enumerate(_cands):
+                _cand_f = _cand.get("file")
+                _voc = _verify_song_vocals(
+                    _cand_f, lines, env,
+                    audio_report=_cand.get("audio_report"))
+                try:
+                    _vr = _voc.get("vocal_report") or {}
+                    _al = _voc.get("alignment") or {}
+                    print("[song-qa] koshish=" + str(_song_try + 1)
+                          + ((" take=" + str(_ci + 1))
+                             if len(_cands) > 1 else "")
+                          + " status=" + str(_voc.get("status"))
+                          + " vocal=" + str(_vr.get("status"))
+                          + " alignment=" + str(_al.get("status"))
+                          + " wajah=" + str(
+                              _voc.get("reason") or "-")[:200],
+                          flush=True)
+                except Exception:
+                    pass  # C49:PARSE-GUARD
+                _vr_best = _voc.get("vocal_report")
+                _lm_best = (_vr_best.get("lyric_match")
+                            if isinstance(_vr_best, dict) else None)
+                _bs = (_lm_best.get("score")
+                       if isinstance(_lm_best, dict) else None)
+                _bs = float(_bs) if isinstance(_bs, (int, float)) \
+                    and not isinstance(_bs, bool) else -1.0
+                _missing_best = (_lm_best.get("missing_lines")
+                                 if isinstance(_lm_best, dict)
+                                 else None)
+                _missing_n = len(_missing_best) \
+                    if isinstance(_missing_best, list) else 999
+                # Har koshish ka sach log/annotation mein: seed,
+                # style-hash, lyrics-hash, whisper route, transcript,
+                # duration.
+                _vr_log = _vr_best if isinstance(_vr_best, dict) else {}
+                _ar_log = _cand.get("audio_report") if isinstance(
+                    _cand.get("audio_report"), dict) else {}
+                _song_attempt_log.append({
+                    "attempt": _song_try + 1,
+                    "take": _ci + 1 if len(_cands) > 1 else None,
+                    "status": str(_voc.get("status") or "")[:40],
+                    "seed": _cand.get("seed"),
+                    "style_sha256": _cand.get("style_sha256") or "",
+                    "lyrics_sha256": _cand.get("lyrics_sha256")
+                                     or _lyr_sha_base,
+                    "score": round(_bs, 4) if _bs >= 0 else None,
+                    "missing_lines": _missing_n
+                                     if _missing_n < 999 else None,
+                    "whisper_route": str(
+                        _vr_log.get("whisper_route") or "")[:60],
+                    "whisper_model": str(
+                        _vr_log.get("whisper_model") or "")[:60],
+                    "whisper_local_fallback": _vr_log.get(
+                        "whisper_local_fallback") is True,
+                    "transcript_snippet": str(
+                        _vr_log.get("whisper_transcript_snippet")
+                        or _vr_log.get("transcript_snippet")
+                        or "")[:200],
+                    "duration_sec": _ar_log.get("duration_seconds"),
+                    "reason": str(_voc.get("reason") or "")[:300],
+                })
+                if _voc.get("status") == "WAITING_FOR_FREE_QUOTA":
+                    # ASR quota/route wait infra hai, gaane ki koshish
+                    # nahi — attempt nahi jalta, agli run dobara.
+                    _asr_wait = (_voc, _cand_f)
+                    break
+                _passed_cand = (_voc.get("vocal_verified") is True
+                                and _voc.get(
+                                    "lyric_alignment_verified") is True)
+                _rank = (1 if _passed_cand else 0, -_missing_n, _bs)
+                if _round["rank"] is None or _rank > _round["rank"]:
+                    _round = {"rank": _rank, "voc": _voc,
+                              "file": _cand_f, "song": _cand,
+                              "score": _bs, "missing_n": _missing_n}
+                if _passed_cand:
+                    break
+            if _asr_wait is not None:
+                _voc, audio_path = _asr_wait
+                _waiting_res = _waiting(
+                    "WAITING_FOR_FREE_QUOTA",
+                    "ASR free quota/route wait — local base "
+                    "transcript vocal gate ke liye istemal nahi: "
+                    + str(_voc.get("reason") or "")[:500])
+                _waiting_res["file"] = audio_path
+                _waiting_res["audio_file"] = audio_path
+                _waiting_res["artifact"] = os.path.basename(audio_path)
+                _waiting_res["vocal_report"] = _voc.get("vocal_report")
+                _waiting_res["asr_local_fallback"] = (
+                    _voc.get("asr_local_fallback") is True)
+                _waiting_res["song_attempt_log"] = _song_attempt_log
+                _prev = _item_try.get("vocal_attempts")
+                _waiting_res["vocal_attempts"] = (
+                    _prev if isinstance(_prev, int)
+                    and not isinstance(_prev, bool) else 0)
+                return _with_snap_plan(_waiting_res, job)
+            _voc = _round["voc"]
+            audio_path = _round["file"]
+            _song_best = _round["song"] if isinstance(
+                _round.get("song"), dict) else song
+            _bs = _round["score"]
+            _missing_n = _round["missing_n"]
+            _rank = _round["rank"]
             if _best["rank"] is None or _rank > _best["rank"]:
                 _best = {"rank": _rank, "score": _bs, "voc": _voc,
                          "file": audio_path}
@@ -2744,14 +2977,22 @@ def _run_reel(item, out_dir, env):
                 _voc.get("lyric_alignment_verified") is True
             if job["vocal_verified"] and \
                     job["lyric_alignment_verified"]:
+                # Jeeta hua seed + style + lyrics hash persist — agli
+                # run wahi seed sabse pehle try karegi.
+                job["song_winner"] = {
+                    "seed": _song_best.get("seed"),
+                    "style_sha256": _song_best.get(
+                        "style_sha256") or "",
+                    "lyrics_sha256": _lyr_sha_base,
+                    "attempt": _song_try + 1,
+                    "score": round(_bs, 4) if _bs >= 0 else None,
+                }
+                job["song_attempt_log"] = _song_attempt_log
                 break
             # Fail: attempt ginati + escalation, phir usi run
             # mein agli koshish (neeche wala purana wait/block
             # raasta sirf aakhiri koshish par chalega).
-            import hashlib as _hl12
-            _lyr_sha = _hl12.sha256(
-                "\n".join(_base_lines or lines).encode(
-                    "utf-8")).hexdigest()
+            _lyr_sha = _lyr_sha_base
             _prev_att = _item_try.get("vocal_attempts")
             _prev_att = _prev_att if isinstance(_prev_att, int) and \
                 not isinstance(_prev_att, bool) and _prev_att >= 0 else 0
@@ -2766,6 +3007,11 @@ def _run_reel(item, out_dir, env):
             _total = _total + 1 if isinstance(_total, int) and \
                 not isinstance(_total, bool) and _total >= 0 else 1
             _att = _prev_att + 1
+            if len(_cands) > 1:
+                # Ek batch (best-of-N) hi is run ki koshish hai —
+                # 18 takes nahi; sab fail = WAITING_FOR_VOCAL_REVIEW.
+                _total = min(9, _total + len(_cands) - 1)
+                _att = 3
             if _total > 9:
                 _att = 3
             job["vocal_attempts"] = _att
@@ -2774,10 +3020,16 @@ def _run_reel(item, out_dir, env):
             # Improvement best koshish se bane, aakhiri se nahi —
             # escalation bigdi koshish ki kamzori par nahi,
             # sabse kareeb wali koshish ki kamzori par lage.
+            _win_seed = None
+            if isinstance(job.get("song_winner"), dict):
+                _win_seed = job["song_winner"].get("seed")
             _imp = _song_improvement_from_vocal(
                 _best["voc"] if isinstance(_best.get("voc"), dict)
-                else _voc, attempt=_att)
+                else _voc, attempt=_att,
+                lyrics_sha256=_lyr_sha, attempt_total=_total,
+                winner_seed=_win_seed)
             job["song_improvement"] = _imp
+            job["song_attempt_log"] = _song_attempt_log
             if _att < 3:
                 _item_try = dict(_item_try)
                 _item_try["vocal_attempts"] = _att
@@ -2809,6 +3061,8 @@ def _run_reel(item, out_dir, env):
             _blk["vocal_attempts_total"] = job.get(
                 "vocal_attempts_total")
             _blk["song_improvement"] = job.get("song_improvement")
+            _blk["song_winner"] = job.get("song_winner")
+            _blk["song_attempt_log"] = _song_attempt_log
             _blk["file"] = audio_path
             _blk["audio_file"] = audio_path
             _blk["artifact"] = os.path.basename(audio_path)
@@ -3086,6 +3340,8 @@ def _run_reel(item, out_dir, env):
                       # fail hota tha.
                       "visual_reviews": job.get("visual_reviews") or [],
                       "timing_source": meta.get("timing_source"),
+                      "song_winner": job.get("song_winner"),
+                      "song_attempt_log": _song_attempt_log,
                       "snap_plan": job.get("snap_plan")})
 
     # non-song

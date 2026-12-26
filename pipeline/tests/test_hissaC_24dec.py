@@ -432,12 +432,17 @@ class WhisperRouteC10(unittest.TestCase):
                 voc = gj._verify_song_vocals(
                     audio, ["aaj dil hai"], {},
                     audio_report={"duration_seconds": 10})
-            self.assertEqual(voc["status"], "VOCAL_OK", voc.get("reason"))
+            # Run #88 ASR imaandaari: local base fallback gate ka
+            # saboot nahi — WAITING_FOR_FREE_QUOTA, vocal fail nahi.
+            self.assertEqual(voc["status"], "WAITING_FOR_FREE_QUOTA",
+                             voc.get("reason"))
+            self.assertEqual(voc.get("reason_code"), "QUOTA_WAIT")
+            self.assertFalse(voc.get("vocal_verified"))
             vr = voc["vocal_report"]
             self.assertEqual(vr["whisper_route"], "faster-whisper-local")
             self.assertEqual(vr["whisper_model"], "tiny")
             self.assertTrue(vr["whisper_local_fallback"])
-            compact = gj._compact_vocal_qa(vr, voc["alignment"])
+            compact = gj._compact_vocal_qa(vr, voc.get("alignment"))
             self.assertEqual(compact["whisper_route"],
                              "faster-whisper-local")
             self.assertEqual(compact["whisper_fallback_model"], "tiny")

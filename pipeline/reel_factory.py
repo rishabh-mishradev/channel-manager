@@ -312,9 +312,10 @@ def font_check():
     return out
 
 
-ACE_STYLE = ("Emotional Indian Punjabi-Hindi romantic sad acoustic ballad, "
-             "soulful male vocal, soft acoustic guitar, warm piano, subtle "
-             "tabla, mellow strings, intimate studio mix")
+ACE_STYLE = ("Emotional Indian Hindi romantic sad acoustic ballad, "
+             "dry upfront male lead vocal, sparse acoustic piano and soft "
+             "guitar, light subtle tabla, no reverb, no backing vocals, "
+             "no heavy drums, slow gentle tempo, intimate studio recording")
 
 # Snap photo prompts — HAR LINE ki alag photo-realistic photo generate
 # hoti hai (Rishabh, 14 Dec: stock band, painting band, photos chahiye,

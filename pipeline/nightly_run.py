@@ -943,6 +943,39 @@ def ensure_weekly_song_buffer(state, env, moment=None):
                 "attempts": record_attempts,
                 "wajah": "3 lyric-generation attempts reached; owner review required"}
 
+    # Lyrics freeze (run #87 jad): is hafte ke lyrics pehle se tay
+    # hon (asal lines maujood) toh LLM se nayi lyrics bana kar
+    # overwrite bilkul band — input badla = score ki tulna bekaar.
+    _frozen_items = []
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        _real = [str(x).strip()
+                 for x in song_factory._existing_lyric_lines(item)
+                 if isinstance(x, str) and x.strip()
+                 and not x.strip().upper().startswith("SEED PENDING")]
+        if _real:
+            _frozen_items.append((item, _real))
+    if _frozen_items:
+        _fsha = ""
+        for item, _real in _frozen_items:
+            item["lyrics_frozen"] = True
+            if not isinstance(item.get("lyrics_sha256"), str):
+                try:
+                    _frec = song_factory.canonical_lyrics_record(
+                        _real, str(item.get("title") or "Gaana"))
+                    _fsha = str(
+                        _frec.get("display_lyrics_sha256") or "")
+                except Exception:
+                    _fsha = __import__("hashlib").sha256(
+                        "\n".join(_real).encode("utf-8")).hexdigest()
+                item["lyrics_sha256"] = _fsha
+        return {"seeded": False, "id": target_week_id,
+                "status": "WAITING_FOR_LYRICS", "lyrics_frozen": True,
+                "lyrics_sha256": _fsha,
+                "wajah": "is hafte ke lyrics pehle se tay hain — "
+                         "LLM overwrite band"}
+
     def _failed(reason):
         count = record_attempts + 1
         attempts_map[target_week_id] = count
@@ -1052,6 +1085,8 @@ def ensure_weekly_song_buffer(state, env, moment=None):
                 "lines": display, "lyrics": "\n".join(display),
                 "lyrics_record": record, "lyrics_id":
                     record["display_lyrics_sha256"],
+                "lyrics_frozen": True,
+                "lyrics_sha256": record["display_lyrics_sha256"],
                 "generation_kind": "song_reel", "reel_kind": "song",
                 "kind": "song_master", "seed_placeholder": False,
                 "generation_status": "queued", "status": "queued",
@@ -1075,6 +1110,8 @@ def ensure_weekly_song_buffer(state, env, moment=None):
                 "requested_at": target_date, "scheduled_weekday": 5,
                 "song_buffer": True, "song_buffer_attempts": 1,
                 "lyrics_provider": provider,
+                "lyrics_frozen": True,
+                "lyrics_sha256": record["display_lyrics_sha256"],
             })
         result = {"seeded": bool(result.get("seeded")),
                   "status": result.get("status") or "BUFFERED"}

@@ -693,6 +693,14 @@ def ensure_weekly_song_job(state, lyrics_record=None, moment=None) -> dict:
             _exist = _norm_lyric_lines(_existing_lyric_lines(existing))
             _same = bool(_prov) and _prov == _exist
             _retryable = st in ("blocked", "waiting", "failed", "qa_failed")
+            # Lyrics freeze (run #87 jad): ek hafte ke lyrics tay hone
+            # ke baad koi doosri lyrics overwrite nahi kar sakti.
+            if not _same and existing.get("lyrics_frozen") is True:
+                return {"id": week_id, "seeded": False,
+                        "status": "CONFLICT",
+                        "wajah": "existing frozen lyrics — overwrite band",
+                        "existing_job": existing,
+                        "provided_lyrics_id": provided_sha}
             if not _same and not _retryable:
                 # Done/queued/running gaana alag lyrics se kabhi
                 # overwrite nahi. Blocked/waiting (kabhi bana hi nahi)
@@ -735,6 +743,8 @@ def ensure_weekly_song_job(state, lyrics_record=None, moment=None) -> dict:
                              "lyrics_id": provided_sha, "lines": display,
                              "lyrics": "\n".join(display),
                              "script": "\n".join(display),
+                             "lyrics_frozen": True,
+                             "lyrics_sha256": provided_sha,
                              "status": "MAKING", "generation_status": "queued",
                              "generation_kind": "song_reel", "reel_kind": "song",
                              "platform": item.get("platform", "")})
@@ -764,7 +774,9 @@ def ensure_weekly_song_job(state, lyrics_record=None, moment=None) -> dict:
             "title": lyrics_record.get("title") or "Gaana — Rishabh ke shabd",
             "script": "\n".join(display), "lines": display,
             "lyrics": "\n".join(display), "lyrics_record": lyrics_record,
-            "lyrics_id": provided_sha, "description": "", "caption": "",
+            "lyrics_id": provided_sha, "lyrics_frozen": True,
+            "lyrics_sha256": provided_sha,
+            "description": "", "caption": "",
             "source": "weekly song factory", "rights": "green",
             "status": "MAKING", "generation_status": "queued",
             "generation_kind": "song_reel", "reel_kind": "song",

@@ -30,13 +30,18 @@ imp1 = gj._song_improvement_from_vocal(voc, attempt=1)
 check("failed lines line_matches se", imp1["failed_lines"] == LINES)
 check("style mein bakwaas nahi",
       "lyric match too low" not in imp1["style_addition"])
-check("asal line style mein", LINES[0] in imp1["style_addition"])
+# Run #87 jad fix: failed line caption mein NAHI jaati (caption freeze).
+check("failed line style mein nahi (caption freeze)",
+      LINES[0] not in imp1["style_addition"]
+      and "pay special attention" not in imp1["style_addition"])
 check("esc1 chorus band+sparse (run83 saboot)", imp1["escalation"]["chorus_repeat"] is False
       and "sparse" in imp1["style_addition"])
 imp2 = gj._song_improvement_from_vocal(voc, attempt=2)
-check("esc2 aur sakht", imp2["escalation"]["duration_cap"] < imp1["escalation"]["duration_cap"]
+check("esc2 aur sakht, wahi caption frozen",
+      imp2["escalation"]["duration_cap"] < imp1["escalation"]["duration_cap"]
       and imp2["escalation"]["seed"] != imp1["escalation"]["seed"]
-      and "minimal solo piano" in imp2["style_addition"])
+      and imp2["style_addition"] == imp1["style_addition"]
+      and imp2["style_sha256"] == imp1["style_sha256"])
 p = rf.ace_payload(["अभी शौक के लिए लिखता हूँ", "कभी ज़रूरत बन जाएगी",
                     "आज लफ़्ज़ों में बयान करता हूँ", "कल यही मोहब्बत बन जाएगी"],
                    env={}, chorus_repeat=True, seed=7703, duration=40, bpm=76)

@@ -3345,6 +3345,42 @@ def apply_job_result(state, job_id, result, now=None):
             if isinstance(result.get("song_improvement"), dict):
                 item["song_improvement"] = copy.deepcopy(
                     result["song_improvement"])
+            if isinstance(result.get("song_winner"), dict):
+                _sw = result["song_winner"]
+                _sw_seed = _sw.get("seed")
+                if isinstance(_sw_seed, int) and not isinstance(
+                        _sw_seed, bool) and 0 <= _sw_seed <= 2147483647:
+                    item["song_winner"] = {
+                        "seed": _sw_seed,
+                        "style_sha256": str(_sw.get("style_sha256") or "")[:64],
+                        "lyrics_sha256": str(_sw.get("lyrics_sha256") or "")[:64],
+                        "attempt": _sw.get("attempt"),
+                        "score": _sw.get("score"),
+                    }
+            if isinstance(result.get("song_attempt_log"), list):
+                _sal = []
+                for _a in result["song_attempt_log"][:12]:
+                    if not isinstance(_a, dict):
+                        continue
+                    _sal.append({
+                        "attempt": _a.get("attempt"),
+                        "status": str(_a.get("status") or "")[:40],
+                        "seed": _a.get("seed"),
+                        "style_sha256": str(_a.get("style_sha256") or "")[:64],
+                        "lyrics_sha256": str(_a.get("lyrics_sha256") or "")[:64],
+                        "score": _a.get("score"),
+                        "missing_lines": _a.get("missing_lines"),
+                        "whisper_route": str(_a.get("whisper_route") or "")[:60],
+                        "whisper_model": str(_a.get("whisper_model") or "")[:60],
+                        "whisper_local_fallback":
+                            _a.get("whisper_local_fallback") is True,
+                        "transcript_snippet": str(
+                            _a.get("transcript_snippet") or "")[:200],
+                        "duration_sec": _a.get("duration_sec"),
+                        "reason": str(_a.get("reason") or "")[:300],
+                    })
+                if _sal:
+                    item["song_attempt_log"] = _sal
             if _va is not None and not result.get(
                     "kaggle_kernel_version"):
                 item.pop("kaggle_kernel_version", None)
