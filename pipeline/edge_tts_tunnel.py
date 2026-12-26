@@ -338,6 +338,10 @@ async def synth(text, voice, out, rate="+0%", pitch="+0Hz",
         kwargs.update(sock=sock, server_hostname="speech.platform.bing.com")
 
     audio = bytearray()
+    # WordBoundary metadata: caption ki asal timing yahin se aati hai
+    # (27 Dec jad — pehle ye phenk diya jata tha, caption andaze par
+    # chalta tha). Metadata gadbad ho toh awaaz phir bhi bachegi.
+    boundary_words = []
     try:
         async with websockets.connect(url, **kwargs) as ws:
             await ws.send(
@@ -383,9 +387,20 @@ async def synth(text, voice, out, rate="+0%", pitch="+0Hz",
                     else:
                         # Exact Path line check.
                         if isinstance(msg, str):
-                            for line in msg.split("\r\n"):
+                            head, _, body = msg.partition("\r\n\r\n")
+                            for line in head.split("\r\n"):
                                 if line == "Path:turn.end":
                                     return
+                                if line == "Path:audio.metadata" and body:
+                                    try:
+                                        from caption_timing import (
+                                            parse_boundary_payload)
+                                        boundary_words.extend(
+                                            parse_boundary_payload(body))
+                                    except Exception as _bexc:
+                                        print("word-boundary parse fail: "
+                                              + type(_bexc).__name__,
+                                              file=sys.stderr)
 
             await asyncio.wait_for(recv_loop(), timeout=120)
     finally:
@@ -418,6 +433,28 @@ async def synth(text, voice, out, rate="+0%", pitch="+0Hz",
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
         raise
+
+    # Asal word timing sidecar (caption_timing.load_sidecar padhta
+    # hai). Likhnna fail ho toh awaaz phir bhi safal — caption
+    # estimate par jayega aur source mein woh saaf dikhega.
+    if boundary_words:
+        try:
+            import json as _json
+            _side = out_abs + ".words.json"
+            _fd, _tmp = tempfile.mkstemp(dir=out_dir, suffix=".tmp")
+            try:
+                with os.fdopen(_fd, "w", encoding="utf-8") as _f:
+                    _json.dump({"source": "edge-word-boundary",
+                                "words": boundary_words[:200]}, _f,
+                               ensure_ascii=False)
+                os.replace(_tmp, _side)
+            except Exception:
+                if os.path.exists(_tmp):
+                    os.unlink(_tmp)
+                raise
+        except Exception as _sexc:
+            print("word-boundary sidecar fail: "
+                  + type(_sexc).__name__, file=sys.stderr)
 
     print(out_abs, len(audio))
 

@@ -4650,8 +4650,10 @@ def synth_voice(lines, kind, assets_dir):
 
         x = _read_wav_mono(wav)
         idx = np.where(np.abs(x) > 0.012)[0]      # kinare ki khamoshi kaato
+        _trim_start = 0
         if len(idx):
-            x = x[max(0, idx[0] - 900):idx[-1] + 1600]
+            _trim_start = max(0, idx[0] - 900)
+            x = x[_trim_start:idx[-1] + 1600]
         f = int(0.02 * 44100)                     # click na aaye
         if len(x) > 2 * f:
             x[:f] *= np.linspace(0, 1, f)
@@ -4662,6 +4664,25 @@ def synth_voice(lines, kind, assets_dir):
         part = {"samples": x, "duration": round(len(x) / 44100, 3),
                 "peak": round(float(np.abs(x).max()), 3),
                 "spoken": spoken}
+        # Asal caption timing Edge WordBoundary sidecar se (27 Dec
+        # jad: pehle caption shabd-lambai andaze par chalta tha).
+        # Trim offset ghata kar timings katai hui awaaz se milti
+        # hain. Sidecar na mile (purana cache/Kokoro) toh source
+        # "estimate" saaf record hota hai, jhootha asal daava nahi.
+        part["caption_timing_source"] = "estimate"
+        try:
+            from caption_timing import align_to_line, load_sidecar
+            _bounds = load_sidecar(mp3)
+            if _bounds:
+                _timings, _src = align_to_line(
+                    line, _bounds,
+                    trim_offset=_trim_start / 44100,
+                    voice_duration=part["duration"])
+                if _timings:
+                    part["word_timings"] = _timings
+                    part["caption_timing_source"] = _src
+        except Exception as _cexc:
+            part["caption_timing_error"] = type(_cexc).__name__
         _bad = validate_voice_part(part, line)
         if _bad:
             raise RuntimeError("voice validation fail: " + "; ".join(_bad))
@@ -6966,6 +6987,9 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
                     "voice_profile": VOICE_PROFILES[job["kind"]],
                     "voice_line_durations": [p["duration"]
                                              for p in voice_parts],
+                    "caption_timing_sources": [
+                        p.get("caption_timing_source", "estimate")
+                        for p in voice_parts],
                     "voice_offsets": offsets,
                     "misra_pause_sec": MISRA_PAUSE,
                     "mix_peak": mix_voice_and_bed(voice_parts, offsets,
@@ -7070,9 +7094,19 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
                 job, i, len(lines))
             pill.save(pill_png)
             seg = os.path.join(tmp, f"seg{i}.mp4")
-            timings = (word_timings(line, dur, VOICE_LEAD,
-                                    voice_parts[i]["duration"])
-                       if voice_parts else None)
+            # Asal Edge WordBoundary timing pehle; na ho toh purana
+            # andaza (source audio_meta mein record hai).
+            _asal = (voice_parts[i].get("word_timings")
+                     if voice_parts else None)
+            if _asal:
+                timings = [{"word": t["word"],
+                            "start": round(VOICE_LEAD + t["start"], 3),
+                            "end": round(VOICE_LEAD + t["end"], 3)}
+                           for t in _asal]
+            else:
+                timings = (word_timings(line, dur, VOICE_LEAD,
+                                        voice_parts[i]["duration"])
+                           if voice_parts else None)
             if framewala_post_transition_captions:
                 caption_segments.append((
                     line, dur, timings or word_timings(line, dur)))

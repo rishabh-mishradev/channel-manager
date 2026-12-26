@@ -1080,6 +1080,9 @@ def generate(prompt, out_path, seed=42, prefer_route=None):
                 key=lambda e: 0 if e[0] == prefer_route else 1)
     except Exception as exc:
         raise RuntimeError("all routes failed: ROUTES tampered") from exc
+    # Quality-gate regenerate ka kul budget: saare route milakar
+    # sirf EK extra generation (quota double na ho, Mercury review).
+    _quality_regen_budget = [1]
     for entry in route_entries:
         try:
             name, fn = entry
@@ -1127,8 +1130,45 @@ def generate(prompt, out_path, seed=42, prefer_route=None):
                 "— quota bachaya, draft pass nahi hoga")
             continue
         try:
-            data = fn(prompt, seed=seed)
-            _check_image(data)
+            # Image quality gate (27 Dec): hard fail (khaali/jali/
+            # ek-rang dhundhli) par ek regenerate badle seed se,
+            # phir agla route. Soft flag par quota nahi jalega —
+            # sirf sidecar mein record hoga (Mercury AND-logic).
+            data = None
+            quality_gate = None
+            _gate_attempts = []
+            for _attempt in range(2):
+                _seed_try = (seed if _attempt == 0
+                             else (seed + 1) % (MAX_SEED + 1))
+                data = fn(prompt, seed=_seed_try)
+                _check_image(data)
+                # Real-photo gate pehle: flat cartoon ki wajah wahi
+                # rahegi jo pehle thi, quality gate uske baad.
+                image_gate = _check_real_photo_image(data, prompt)
+                try:
+                    from image_quality_gate import assess_image
+                    quality_gate = assess_image(data)
+                except Exception as _qexc:
+                    # Gate khud toote toh "ok" jhooth nahi — unknown
+                    # record hoga, photo real-photo gate se guzregi.
+                    quality_gate = {
+                        "verdict": "unknown",
+                        "reasons": ["quality gate chala nahi: "
+                                    + type(_qexc).__name__],
+                        "metrics": {}}
+                _gate_attempts.append({
+                    "seed": _seed_try,
+                    "verdict": quality_gate.get("verdict"),
+                    "reasons": list(quality_gate.get("reasons") or []),
+                })
+                if quality_gate.get("verdict") != "hard":
+                    break
+                if _attempt == 0 and _quality_regen_budget[0] > 0:
+                    _quality_regen_budget[0] -= 1
+                    continue
+                raise ValueError(
+                    "image quality gate hard fail: " + "; ".join(
+                        quality_gate.get("reasons") or []))
             dw, dh = _ROUTE_DEFAULTS.get(name, (768, 1344))
             try:
                 _check_geometry(data, dw, dh)
@@ -1141,10 +1181,7 @@ def generate(prompt, out_path, seed=42, prefer_route=None):
                     _check_geometry(data, 768, 1024)
                 except ValueError:
                     _check_geometry(data, 1024, 1024)
-            # Route ke andar bhi gate hai; yahan dobara isliye ki
-            # koi route function gate bhool jaye to bhi flat
-            # cartoon/solid save na ho, agla route try ho.
-            image_gate = _check_real_photo_image(data, prompt)
+            # Real-photo gate upar loop mein ho chuka hai.
 
             try:
                 from PIL import Image
@@ -1183,6 +1220,8 @@ def generate(prompt, out_path, seed=42, prefer_route=None):
                     getattr(cloudflare, "_last_cache_hit", False)
                     if name == "cloudflare" else False),
                 "image_gate": image_gate,
+                "quality_gate": quality_gate,
+                "quality_gate_attempts": _gate_attempts,
                 "created_at": _dt.now(_tz.utc).isoformat(
                     timespec="seconds"),
                 "source": "generated",
