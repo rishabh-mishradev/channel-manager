@@ -668,8 +668,12 @@ def ace_payload(lyrics_lines, bpm=None, duration=None, style=None,
             _words = sum(len(_ln.split()) for _ln in sung)
             if chorus_repeat is True:
                 _words *= 2
+            # 26 Dec jad: 2 shabd/second Hindi ballad ke liye tez
+            # tha — 80 shabd 62s mein bhi ACE aadhe shabd kha
+            # gaya (run #84 score 0.34). 1.5 shabd/second + har
+            # line saans + intro/outro jagah.
             duration = max(30, min(300, round(
-                _words / 2.0 + len(sung) * 2 + 6)))
+                _words / 1.5 + len(sung) * 2 + 6)))
         else:
             duration = _strict_int(duration, "ACE_DURATION", 5, 300)
     else:

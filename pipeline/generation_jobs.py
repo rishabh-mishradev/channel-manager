@@ -948,6 +948,18 @@ def _run_song(item, out_dir, env):
                  record.get("pronunciation_suggestions") or {}})
     _singing = [r.get("singing_text") for r in record.get("lines") or []
                 if isinstance(r, dict) and r.get("singing_text")]
+    # 26 Dec (Rishabh shak, parkha): ACE ko shabd pure Devanagari
+    # jaane chahiye — Hinglish/Roman leak par quota jalana band.
+    # Canonical raasta Devanagari deta hai, par supplied
+    # singing_lines Roman ho sakti hain; wahi chhed band.
+    if _singing and any(re.search(r"[A-Za-z]", _ln)
+                        for _ln in _singing):
+        return _song_wait(
+            "WAITING_FOR_LYRICS",
+            "singing lyrics mein Roman/Hinglish shabd hain — ACE ko "
+            "pure Devanagari hi jayenge; pronunciation_approved se "
+            "Devanagari roop do, quota nahi jalega", env,
+            {"lyrics_record": record})
     _imp = item.get("song_improvement") if isinstance(
         item.get("song_improvement"), dict) else {}
     _esc = _imp.get("escalation") if isinstance(
@@ -963,6 +975,15 @@ def _run_song(item, out_dir, env):
                            len(_singing or lines) * 10))
         _dur = min(_dur, _cap) if isinstance(_dur, int) \
             and not isinstance(_dur, bool) else _cap
+        # 26 Dec jad: 35/32s cap 4-line (21 shabd) gaane ke liye
+        # tha; weekly 8-line 58-80 shabd par wahi cap shabd
+        # thoons deta tha — escalation koshish hamesha mumbling.
+        # Duration shabd-ginati ke floor se neeche kabhi nahi.
+        _words = sum(len(str(_ln).split())
+                     for _ln in (_singing or lines))
+        _floor = min(180, round(_words / 1.5
+                                + len(_singing or lines) * 2 + 6))
+        _dur = max(_dur, _floor)
     payload = rf.ace_payload(
         _singing or lines,
         bpm=item.get("bpm") or _esc.get("bpm"),

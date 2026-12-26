@@ -971,7 +971,9 @@ def ensure_weekly_song_buffer(state, env, moment=None):
         "Write an original Hindi song for a new Indian creator channel. "
         "Return ONLY JSON with keys title and lines. title must be a short "
         "original Hindi title. lines must contain exactly 8 distinct lyric "
-        "lines in Devanagari, no numbering, section labels, quotes, or "
+        "lines in Devanagari, each line only 4 to 6 words (6 to 10 "
+        "syllables, singable in one breath), total under 50 words, "
+        "no numbering, section labels, quotes, or "
         "English words. Make the lines singable, emotionally coherent, and "
         "new; do not imitate any artist or existing song. Do not reuse any "
         "of these earlier lyric lines: "
@@ -999,7 +1001,12 @@ def ensure_weekly_song_buffer(state, env, moment=None):
                                   for char in line)
                        or any(("A" <= char <= "Z")
                               or ("a" <= char <= "z") for char in line)
-                       for line in lines)):
+                       # 26 Dec: ghani line ACE saaf nahi ga pata
+                       # (run #84: 80 shabd, score 0.34) — har
+                       # line max 7 shabd, kul max 52.
+                       or len(line.split()) > 7
+                       for line in lines)
+                or sum(len(line.split()) for line in lines) > 52):
             _llm_error = "LLM lyrics JSON/line format invalid"
         else:
             record_lines = [line.strip() for line in lines]
