@@ -67,7 +67,7 @@ def fake_transcribe(path, env=None, opener=None):
     return {"words": words(GIBBERISH), "text": GIBBERISH, "route": "fake"}
 
 
-def fake_pitch(_samples):
+def fake_pitch(_samples, channels=1):
     return {"voiced_ratio": 0.95, "median_f0_hz": 220.0,
             "f0_std_semitones": 2.0, "sustained_note_ratio": 0.9,
             "frame_count": 100, "avg_jitter_st": 0.2,

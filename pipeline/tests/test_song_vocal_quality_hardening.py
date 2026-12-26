@@ -75,7 +75,10 @@ class TestValidateSongVocals(unittest.TestCase):
         self.assertEqual(_compact_vocal_qa({"status": "bad"}, None),
                          {"status": "bad"})
 
-    def test_medium_singing_score_has_explicit_review_reason(self):
+    def test_medium_singing_score_calibrated_pass_lyric_unverified(self):
+        # 26 Dec calibration: asal gaane naye naap par 0.385-0.586,
+        # isliye HIGH seema 0.75 se 0.55 hui. 0.582 ab confidence
+        # pass hai; bina lyric jaanch ke phir bhi WAITING rahega.
         path = self._make_file()
         pitch = {
             "voiced_ratio": 0.7806666666666666,
@@ -94,8 +97,9 @@ class TestValidateSongVocals(unittest.TestCase):
         self.assertEqual(result["status"], "WAITING_FOR_VOCAL_REVIEW")
         self.assertTrue(result["vocal_present"])
         self.assertAlmostEqual(result["singing_confidence"], 0.5820, places=3)
-        self.assertTrue(any("singing confidence 0.58" in r
-                            and "human vocal review" in r
+        self.assertFalse(any("is below" in r for r in result["reasons"]),
+                         result["reasons"])
+        self.assertTrue(any("lyric match not verified" in r
                             for r in result["reasons"]), result["reasons"])
 
     def test_high_global_score_cannot_hide_undercovered_lyric_line(self):

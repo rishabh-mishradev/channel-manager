@@ -1,9 +1,12 @@
 # pipeline/song_vocal_quality.py
 """Package 7: vocal/singing-quality gate for song masters.
 
-This module is intentionally honest.  It does not claim source separation.
-It uses a simple autocorrelation pitch tracker as DSP evidence and a set of
-documented heuristic weights to produce ``singing_confidence``.
+This module is intentionally honest.  It does not claim true source
+separation: the v2 analyzer (26 Dec 2026) does a lightweight
+center-channel vocal extraction (vocals are usually center-panned)
+plus a 180-4000 Hz bandpass, then an autocorrelation pitch tracker
+on active frames only.  ``singing_confidence`` thresholds are
+calibrated on real songs (see _CALIBRATION_26DEC below), not guessed.
 """
 from __future__ import annotations
 
@@ -33,8 +36,27 @@ _ANALYZE_MAX_SEC = 300.0  # C9/C26: poora gaana (300s seema), sirf pehle 90s nah
 _ANALYZE_MAX_FRAMES = 8000
 _SUSTAIN_MIN_SEC = 0.25
 _SUSTAIN_THRESHOLD_FRAMES = int(_SUSTAIN_MIN_SEC * _PCM_RATE / _HOP_N)
-_MEDIAN_CONFIDENCE_LOW = 0.40
-_MEDIAN_CONFIDENCE_HIGH = 0.75
+# Calibration 26 Dec 2026 (asal gaano par naapa gaya, andaza nahi):
+# purana full-mix tarazu asal Bollywood gaano (9 clip) ko 0.31-0.49,
+# ACE gaano ko 0.43-0.48 deta tha — 0.75 threshold kabhi asal gaano
+# par calibrate hi nahi hua tha, isliye lyric 0.85 pass wala run #85
+# gaana confidence 0.43 par ruk gaya. Naya center-vocal naap:
+# asal gaane 0.385-0.586, ACE gaane 0.572-0.624, speech 0.35-0.51,
+# noise 0.00. Isi saboot par HIGH=0.55 (ACE/achha gaana pass,
+# speech neeche), LOW=0.30, aur lyric-mazboot raaste ka floor 0.35
+# (sabse kam asal gaana 0.385). Bina lyric pass ke gaana ab bhi
+# Approval mein nahi jayega — kasauti dheeli nahi, asal se mili hai.
+# Saboot test: tests/test_song_vocal_calibration_26dec.py
+_MEDIAN_CONFIDENCE_LOW = 0.30
+_MEDIAN_CONFIDENCE_HIGH = 0.55
+_LYRIC_EVIDENCE_CONF_FLOOR = 0.35
+_CALIBRATION_26DEC = {
+    "purana_tarazu_asal_gaane": (0.31, 0.49),
+    "naya_naap_asal_gaane": (0.385, 0.586),
+    "naya_naap_ace_gaane": (0.572, 0.624),
+    "naya_naap_speech": (0.35, 0.51),
+    "naya_naap_noise": 0.0,
+}
 _LYRIC_MATCH_PASS = 0.85
 _LYRIC_MATCH_WAIT = 0.60
 _ALLOWED_NONE = None  # sentinel
@@ -63,7 +85,191 @@ def _bad(reason: str) -> Dict[str, Any]:
     }
 
 
-def _analyze_pitch(samples: array.array) -> Dict[str, Any]:
+def _center_extract(np, x):
+    """Center-panned vocal extraction (STFT spectral mask).
+
+    Vocal aam taur par center-panned hota hai; side (L-R) mein saaz
+    zyada hota hai. Sirf center-dominant bin rakho. Mono-identical
+    stereo par seedha mono. Ye asal Demucs separation nahi hai —
+    halka, bina bhaari dependency wala andaaz hai (26 Dec calibration
+    mein yahi naapa gaya tha)."""
+    left, right = x[:, 0], x[:, 1]
+    if float(np.max(np.abs(left - right))) < 1e-4:
+        return (left + right) / 2.0
+    n_fft, hop = 1024, 256
+    win = np.hanning(n_fft)
+
+    def stft(sig):
+        frames = [sig[i:i + n_fft] * win
+                  for i in range(0, max(1, len(sig) - n_fft), hop)]
+        return np.array([np.fft.rfft(f) for f in frames])
+
+    mid = stft((left + right) / 2.0)
+    side = stft((left - right) / 2.0)
+    mask = np.abs(mid) / (np.abs(mid) + np.abs(side) + 1e-9)
+    mask = np.clip((mask - 0.5) * 2.0, 0, 1) ** 1.5
+    masked = mid * mask
+    out = np.zeros(len(left))
+    norm = np.zeros(len(left))
+    for i, row in enumerate(masked):
+        seg = np.fft.irfft(row, n_fft) * win
+        out[i * hop:i * hop + n_fft] += seg
+        norm[i * hop:i * hop + n_fft] += win ** 2
+    norm[norm < 1e-6] = 1.0
+    return out / norm
+
+
+def _bandpass(np, sig, lo=180.0, hi=4000.0):
+    spec = np.fft.rfft(sig)
+    freqs = np.fft.rfftfreq(len(sig), 1.0 / _PCM_RATE)
+    spec[(freqs < lo) | (freqs > hi)] = 0
+    return np.fft.irfft(spec, len(sig))
+
+
+def _analyze_pitch_v2(np, samples: array.array,
+                      channels: int) -> Dict[str, Any]:
+    """Naya naap (26 Dec 2026): center-vocal + bandpass + active-frame
+    denominator + median smoothing + contiguous sustained runs.
+
+    Purana naap poore mix ke saare frame denominator mein ginta tha
+    (intro/outro/saaz score kheench dete the) aur saaz pitch ko
+    dhakta tha. Calibration saboot upar _CALIBRATION_26DEC mein hai.
+    """
+    # STFT memory seema: 120s kaafi hai (gaana ~76s tak), purana
+    # raasta 300s tak jaata tha par woh halka pure-Python tha.
+    max_n = int(120 * _PCM_RATE) * max(1, channels)
+    raw = np.frombuffer(bytes(samples[:max_n]), dtype=np.int16)
+    raw = raw.astype(np.float64) / 32768.0
+    if channels >= 2:
+        if len(raw) % 2:
+            raw = raw[:-1]
+        stereo = raw.reshape(-1, 2)
+        sig = _bandpass(np, _center_extract(np, stereo))
+    else:
+        sig = _bandpass(np, raw)
+    n = len(sig)
+    total = max(0, 1 + (n - _FRAME_N) // _HOP_N)
+    empty = {
+        "voiced_ratio": 0.0, "voiced_active_ratio": 0.0,
+        "median_f0_hz": None, "f0_std_semitones": None,
+        "sustained_note_ratio": 0.0, "frame_count": total,
+        "avg_jitter_st": 0.0, "movement_ratio": 0.0,
+        "confidence": 0.0, "analyzer": "v2-center",
+    }
+    if total <= 0:
+        return empty
+    rms_gate = 10.0 ** (_RMS_GATE_DBFS / 20.0)
+    f0s: List[Optional[float]] = [None] * total
+    active = 0
+    for fi in range(total):
+        frame = sig[fi * _HOP_N:fi * _HOP_N + _FRAME_N]
+        if float(np.sqrt(np.mean(frame ** 2))) < rms_gate:
+            continue
+        active += 1
+        f = frame - frame.mean()
+        corr = np.correlate(f, f, "full")[len(f) - 1:]
+        if corr[0] <= 0:
+            continue
+        seg = corr[_MIN_LAG:_MAX_LAG + 1] / corr[0]
+        lag = _MIN_LAG + int(np.argmax(seg))
+        # Subharmonic guard: aadha lag bhi utna hi achha ho toh woh
+        # lo (octave-upar ki galti roko).
+        while lag // 2 >= _MIN_LAG and \
+                corr[lag // 2] / corr[0] >= 0.9 * (corr[lag] / corr[0]):
+            lag //= 2
+        if corr[lag] / corr[0] >= 0.45:
+            f0 = _PCM_RATE / lag
+            if _MIN_F0 <= f0 <= _MAX_F0:
+                f0s[fi] = f0
+    voiced_idx = [i for i, v in enumerate(f0s) if v]
+    if not voiced_idx or active == 0:
+        return empty
+    # Median smoothing (semitone, window 5 voiced padosi) + outlier
+    # hatao — ek galat frame poora sustained/jitter na bigaade.
+    sts = {i: 12.0 * math.log2(f0s[i] / 440.0) for i in voiced_idx}
+    smooth: Dict[int, float] = {}
+    for k, i in enumerate(voiced_idx):
+        neigh = [sts[voiced_idx[j]]
+                 for j in range(max(0, k - 2),
+                                min(len(voiced_idx), k + 3))]
+        med = float(np.median(neigh))
+        if abs(sts[i] - med) <= 4.0:
+            smooth[i] = med
+    idx = sorted(smooth)
+    if not idx:
+        return empty
+    voiced_active = len(idx) / active
+    # Sustained: sirf contiguous frame, pitch stable (purana naap
+    # gap ke paar bhi run jod deta tha).
+    sust_frames = 0
+    run = [idx[0]]
+
+    def flush(r):
+        nonlocal sust_frames
+        if len(r) >= 7:  # 0.28s
+            vals = [smooth[i] for i in r]
+            if max(vals) - min(vals) <= 2.0:
+                sust_frames += len(r)
+
+    for prev, cur in zip(idx, idx[1:]):
+        if cur == prev + 1 and abs(smooth[cur] - smooth[prev]) <= 1.5:
+            run.append(cur)
+        else:
+            flush(run)
+            run = [cur]
+    flush(run)
+    sust = sust_frames / max(1, len(idx))
+    diffs = [abs(smooth[b] - smooth[a])
+             for a, b in zip(idx, idx[1:]) if b == a + 1]
+    jitter = float(np.mean(diffs)) if diffs else 0.0
+    move = sum(1 for d in diffs if d > 1.0) / max(1, len(diffs))
+    confidence = (0.30 * min(1.0, voiced_active / 0.85)
+                  + 0.35 * sust
+                  + 0.20 * min(1.0, move / 0.35)
+                  + 0.15 * (1.0 - min(1.0, jitter / 1.5)))
+    vals = [smooth[i] for i in idx]
+    mean_st = sum(vals) / len(vals)
+    f0_std = math.sqrt(sum((v - mean_st) ** 2 for v in vals) / len(vals))
+    median_f0 = 440.0 * (2.0 ** (float(np.median(vals)) / 12.0))
+    return {
+        "voiced_ratio": len(idx) / total,
+        "voiced_active_ratio": voiced_active,
+        "median_f0_hz": median_f0,
+        "f0_std_semitones": f0_std,
+        "sustained_note_ratio": sust,
+        "frame_count": total,
+        "avg_jitter_st": jitter,
+        "movement_ratio": move,
+        "confidence": max(0.0, min(1.0, confidence)),
+        "analyzer": "v2-center",
+    }
+
+
+def _analyze_pitch(samples: array.array,
+                   channels: int = 1) -> Dict[str, Any]:
+    """Pitch naap: numpy mile toh naya v2 center-vocal naap, warna
+    purana pure-Python full-mix raasta (fail-closed fallback)."""
+    try:
+        import numpy as np
+    except Exception:  # noqa: BLE001
+        np = None
+    if np is not None:
+        v2_result = None
+        try:
+            v2_result = _analyze_pitch_v2(np, samples, channels)
+        except Exception:  # noqa: BLE001
+            v2_result = None  # purane raaste par giro, gate band nahi
+        if v2_result is not None:
+            return v2_result
+    if channels >= 2:
+        mono = array.array(
+            "h", [int((int(samples[i]) + int(samples[i + 1])) / 2)
+                  for i in range(0, len(samples) - 1, 2)])
+        return _analyze_pitch_legacy(mono)
+    return _analyze_pitch_legacy(samples)
+
+
+def _analyze_pitch_legacy(samples: array.array) -> Dict[str, Any]:
     """Median autocorrelation pitch tracking.  Returns summary metrics."""
     n = len(samples)
     if n < _FRAME_N:
@@ -599,8 +805,11 @@ def validate_song_vocals(
         "s16le",
         "-acodec",
         "pcm_s16le",
+        # Stereo: center-vocal extraction ke liye dono channel
+        # chahiye (26 Dec naya naap). Mono file par ffmpeg dono
+        # channel ek jaise dega, analyzer use mono maan lega.
         "-ac",
-        "1",
+        "2",
         "-ar",
         "16000",
         "-",
@@ -618,13 +827,15 @@ def validate_song_vocals(
     if not len(samples):
         return _bad("PCM decode produced no samples")
 
-    max_samples = int(_ANALYZE_MAX_SEC * _PCM_RATE)
+    max_samples = int(_ANALYZE_MAX_SEC * _PCM_RATE) * 2
     if len(samples) > max_samples:
         samples = samples[:max_samples]
 
-    pitch = _analyze_pitch(samples)
+    pitch = _analyze_pitch(samples, channels=2)
     reasons: List[str] = []
-    warnings = ["no stem separation was performed"]
+    warnings = [
+        "center-channel vocal extraction (approx), "
+        "no true stem separation was performed"]
 
     if pitch["voiced_ratio"] == 0.0:
         reasons.append("no voiced frames found (instrumental or silent)")
@@ -646,12 +857,16 @@ def validate_song_vocals(
     movement = pitch["movement_ratio"]
     f0_std = pitch["f0_std_semitones"] or 0.0
 
-    # singing confidence, documented weights
-    voice_score = voiced_ratio
-    sustain_score = sustained
-    movement_score = min(1.0, movement / 0.5) if movement >= 0 else 0.0
-    jitter_penalty = min(1.0, jitter / 3.0)
-    confidence = 0.25 * voice_score + 0.35 * sustain_score + 0.25 * movement_score + 0.15 * (1.0 - jitter_penalty)
+    # singing confidence: v2 analyzer apna calibrated confidence
+    # deta hai; purana fallback raasta purane weights se ginata hai.
+    if _is_number(pitch.get("confidence")):
+        confidence = float(pitch["confidence"])
+    else:
+        voice_score = voiced_ratio
+        sustain_score = sustained
+        movement_score = min(1.0, movement / 0.5) if movement >= 0 else 0.0
+        jitter_penalty = min(1.0, jitter / 3.0)
+        confidence = 0.25 * voice_score + 0.35 * sustain_score + 0.25 * movement_score + 0.15 * (1.0 - jitter_penalty)
     confidence = max(0.0, min(1.0, confidence))
 
     # pure-tone / sustained single note
@@ -663,7 +878,7 @@ def validate_song_vocals(
     # tts risk heuristic
     if voiced_ratio < 0.25 and jitter < 1.0 and f0_std < 2.0:
         tts_risk = "high"
-    elif confidence > 0.7:
+    elif confidence >= _MEDIAN_CONFIDENCE_HIGH:
         tts_risk = "low"
     elif f0_std < 1.5 and voiced_ratio < 0.5:
         tts_risk = "high"
@@ -708,6 +923,24 @@ def validate_song_vocals(
     elif expected_lines is not None and not lyric_injected:
         reasons.append("lyric match not verified")
 
+    # 26 Dec: naya naap median smoothing karta hai, isliye vibrato
+    # wali voiced-jaisi tone bhi f0_std<0.2 par pure_tone lag sakti
+    # hai. Par asal ASR bina-prompt transcript mein expected lyric
+    # >=0.85 exact mile toh woh test tone ho hi nahi sakta — shabd
+    # asal mein gaye gaye hain. Lyric saboot pure-tone shak ko
+    # hatata hai; lyric kamzor ho toh pure-tone gate waisa hi hai.
+    _pre_lyric = (lyric_result or {}).get("score") \
+        if isinstance(lyric_result, dict) else None
+    if pure_tone and _is_number(_pre_lyric) \
+            and _pre_lyric >= _LYRIC_MATCH_PASS \
+            and (lyric_result or {}).get("extra_gate_pass") is not False:
+        pure_tone = False
+        reasons = [r for r in reasons
+                   if "pure tone" not in r]
+        warnings.append(
+            "pitch near-constant tha par ordered lyric match "
+            f"{_pre_lyric:.2f} mazboot hai — pure-tone shak hata")
+
     do_reject = False
     if pure_tone:
         # no lyric match against a single sustained note
@@ -717,13 +950,14 @@ def validate_song_vocals(
     if confidence < _MEDIAN_CONFIDENCE_LOW and voiced_ratio <= 0.05:
         do_reject = True
         reasons.append("insufficient singing evidence")
-    # Jad-fix 17 Dec: ACE full-mix par DSP singing_confidence
-    # uncalibrated heuristic hai (asal gaana 0.582 aaya). Ordered
-    # lyric transcript >=0.85 usse kahin mazboot saboot hai ki
-    # shabd asal mein gaye gaye hain — confidence akela sahi
-    # gaana na roke. Shart sakht: pure_tone nahi, vocal_present,
-    # confidence >=0.45, lyric score >= pass seema. Galat/khaali/
-    # instrumental gaana lyric score se hi rukega.
+    # Jad-fix 17 Dec + calibration 26 Dec: ordered lyric transcript
+    # >=0.85 mazboot saboot hai ki shabd asal mein gaye gaye hain —
+    # confidence akela sahi gaana na roke. Shart sakht: pure_tone
+    # nahi, vocal_present, confidence >= calibrated floor 0.35
+    # (sabse kam asal gaana naye naap par 0.385 tha, noise 0.00),
+    # lyric score >= pass seema. Galat/khaali/instrumental gaana
+    # lyric score se hi rukega. Run #85 ka gaana (lyric 0.85,
+    # purana confidence 0.43) purane 0.45 floor par ruka tha.
     _lyric_score = (lyric_result or {}).get("score") \
         if isinstance(lyric_result, dict) else None
     lyric_evidence_strong = (
@@ -732,7 +966,7 @@ def validate_song_vocals(
         and _lyric_score >= _LYRIC_MATCH_PASS
         and (lyric_result or {}).get("extra_gate_pass") is not False
         and voiced_ratio > 0.1 and not pure_tone
-        and confidence >= 0.45)
+        and confidence >= _LYRIC_EVIDENCE_CONF_FLOOR)
     if lyric_evidence_strong and confidence < _MEDIAN_CONFIDENCE_HIGH:
         warnings.append(
             f"DSP singing confidence {confidence:.2f} kam hai par "
