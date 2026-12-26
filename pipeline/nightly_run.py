@@ -3158,6 +3158,14 @@ def run(env=None, pack=None, client=None, runners=None,
                 _write(summary_path, summary)
                 return summary
             supabase_sync.cleanup_stale_approval(state)
+            # 26 Dec quality learning: pack se pehle state se ledger
+            # (pichhli galtiyan/owner reject/winner) taaki aaj ke prompts
+            # pehle se seekhi hui baat lein.
+            try:
+                import quality_learning as _ql0
+                _ql0.update_state(state)
+            except Exception:
+                pass  # C49:OPTIONAL-FEATURE
             hashes, hooks = supabase_sync.extract_histories(state)
             # Chotu queue state se (app db.aiQueue sync) — pending
             # sawal nightly jawab payenge, pack merge answered wapas
@@ -3425,6 +3433,14 @@ def run(env=None, pack=None, client=None, runners=None,
         summary["analytics"] = {**_err_wajah(e),
                                 "publishing_permission": False}
     _mark("analytics_done_s")
+    try:
+        import quality_learning as _ql_a
+        _ql_a_ledger = _ql_a.update_state(state)
+        summary["quality_learning_pre_generation"] = _ql_a.summary_view(
+            _ql_a_ledger)
+    except Exception as e:  # noqa: BLE001
+        summary["quality_learning_pre_generation"] = {
+            "present": False, **_err_wajah(e)}
     summary["prephase_timings_s"] = dict(_phase_marks)
     try:
         summary["song_reel_seed"] = ensure_song_reel_job(state, env)
@@ -3653,6 +3669,21 @@ def run(env=None, pack=None, client=None, runners=None,
         {"id": j.get("id"),
          "error": _scrub_secrets(str(j.get("on_status_error")))[:200]}
         for j in jobs if j.get("on_status_error")]
+    # 26 Dec quality learning: is run ke jobs + asal analytics rows
+    # state mein, final upsert se pehle (app Analysis isi ko padhta hai).
+    try:
+        import quality_learning as _ql_f
+        _ql_rows = None
+        _na = state.get("nightlyAnalytics") if isinstance(state, dict) else None
+        if isinstance(_na, dict) and isinstance(_na.get("rows"), list):
+            _ql_rows = _na["rows"]
+        _ql_f_ledger = _ql_f.update_state(
+            state, extra_jobs=jobs if isinstance(jobs, list) else None,
+            analytics_rows=_ql_rows)
+        summary["quality_learning"] = _ql_f.summary_view(_ql_f_ledger)
+    except Exception as e:  # noqa: BLE001
+        summary["quality_learning"] = {
+            "present": False, **_err_wajah(e)}
     # Phase-6 nightly_report wiring — flag exact "true" par hi,
     # scrubbed text summary mein; OFF par kuch nahi judta.
     # Router quotas/conflicts generation_jobs state mein rakhta hai

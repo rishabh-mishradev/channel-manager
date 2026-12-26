@@ -582,6 +582,22 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
     prompts = []
     hooks = {}
     usage = {}
+    # 26 Dec quality learning: pichhli galtiyan/owner reject (aur asal
+    # views mile toh woh) agle prompts tak. Data na mile toh directive
+    # khaali — nakli number nahi.
+    _quality_ledger = None
+    _quality_mod = None
+    _quality_dirs = {}
+    try:
+        import quality_learning as _ql
+        _quality_mod = _ql
+        _quality_ledger = _ql.build_learning(state, analytics_rows=rows)
+        for _q_ch in _KNOWN_CHANNELS:
+            _quality_dirs[_q_ch] = list(
+                (_quality_ledger.get("directives") or {}).get(_q_ch) or [])
+    except Exception:
+        _quality_ledger = None
+        _quality_dirs = {}
 
     for channel, topic in topics.items():
         blocked = False
@@ -613,9 +629,13 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
         hooks[channel] = hook
 
         try:
-            result = generate(channel, topic, analytics=rows, history=history,
-                              seed=f"{today}:{channel}:{topic}", hook=hook,
-                              use_llm=use_llm)
+            _g_kw = dict(analytics=rows, history=history,
+                         seed=f"{today}:{channel}:{topic}", hook=hook,
+                         use_llm=use_llm)
+            if _quality_dirs.get(channel):
+                _g_kw["research"] = {
+                    "directives": _quality_dirs[channel]}
+            result = generate(channel, topic, **_g_kw)
         except Exception:
             result = None
 
@@ -795,6 +815,10 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
         "analytics": analytics,
         "winnerFlop": wf,
         "analyticsLearning": learning,
+        "qualityLearning": (
+            _quality_mod.summary_view(_quality_ledger)
+            if _quality_ledger is not None and _quality_mod is not None
+            else {"present": False}),
         "researchBriefs": research_briefs,
         "usage": usage,
         "checklistOps": ops,

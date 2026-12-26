@@ -1,0 +1,664 @@
+{
+  "date": "2026-12-26",
+  "branch": "run88-quality",
+  "base_commit": "e1f9459",
+  "proof_type": "local_code_path_only",
+  "media_audit": {
+    "status": "NOT MEASURED — koi asal generated MP4/MP3/image local nahi mila",
+    "output_dir_exists": false,
+    "generated_media_found": 0,
+    "playable_generated_media": 0,
+    "generated_media": [],
+    "test_fixtures_note": "pipeline/tests/*.mp4 sirf probe-fail fixtures hain (10-11 byte), asal video nahi",
+    "test_fixtures": [
+      {
+        "file": "cycle70_reel.mp4",
+        "bytes": 10,
+        "real_media": false
+      },
+      {
+        "file": "cycle71_reel.mp4",
+        "bytes": 10,
+        "real_media": false
+      },
+      {
+        "file": "cycle72_reel.mp4",
+        "bytes": 10,
+        "real_media": false
+      },
+      {
+        "file": "cycle73_reel.mp4",
+        "bytes": 10,
+        "real_media": false
+      },
+      {
+        "file": "cycle75_reel.mp4",
+        "bytes": 10,
+        "real_media": false
+      },
+      {
+        "file": "cycle76_reel.mp4",
+        "bytes": 10,
+        "real_media": false
+      },
+      {
+        "file": "cycle77_reel.mp4",
+        "bytes": 10,
+        "real_media": false
+      },
+      {
+        "file": "cycle80_video.mp4",
+        "bytes": 11,
+        "real_media": false
+      },
+      {
+        "file": "cycle81_video.mp4",
+        "bytes": 11,
+        "real_media": false
+      },
+      {
+        "file": "x.mp4",
+        "bytes": 11,
+        "real_media": false
+      }
+    ],
+    "local_nightly_summary": {
+      "exists": true,
+      "mock_markers": true,
+      "pack_built": false,
+      "jobs": 1,
+      "note": "local nightly-summary.json mock test run ka hai; asal run ka saboot nahi"
+    },
+    "quality_score_before": null,
+    "quality_score_after": null,
+    "why_no_score": "Bina asal media/Approval package dekhe 100 mein number andaza hogi — isliye number nahi; run #88 live media par owner/GitHub Actions se audit hoga"
+  },
+  "references": {
+    "total_links": 6,
+    "opened_text_only": 6,
+    "videos_watched": 0,
+    "note": "Public page text mila; video/frames player mein nahi dekhe. Visual-only details owner brief se hain.",
+    "links": [
+      {
+        "id": "DfaSdEHTgqp",
+        "channel": "snap",
+        "format": "song_long",
+        "opened_text_only": true,
+        "video_watched": false,
+        "page_note": "Public page text mila: 'living Indian miniature painting', per-frame Gemini, clips Google Flow, Hindi lyrics, paper flowers/blue house/letter story.",
+        "owner_brief": "Khat song reel: har lyric line ki apni painting-style image, haath-likhe style ke lyrics painting ke andar.",
+        "lessons": [
+          "per-line painting image",
+          "lyrics image ke andar hand-lettered",
+          "story motif recurring (paper flower/letter/blue house)",
+          "word-by-word lyric timing"
+        ],
+        "applied_to": "SONG_PAINTING_PLAN + song_painting_prompt (recipe ready; default photo route live proof pending)"
+      },
+      {
+        "id": "DgdQoFKO7HN",
+        "channel": "snap",
+        "format": "song_long",
+        "opened_text_only": true,
+        "video_watched": false,
+        "page_note": "Public page text mila: hand-drawn lyric video, 2 characters, red poppy, 8 shot prompts, AI image -> 5-second clip, word-by-word Hindi lyrics, light leaks at cuts, stars in opening sky.",
+        "owner_brief": "Anime-style love-story song: AI images se short clips, consistent characters, word-by-word lyrics.",
+        "lessons": [
+          "character sheet lock",
+          "per-shot 5-second clip movement",
+          "light leak/hold transitions on cuts",
+          "teaser sabse mazboot shot se"
+        ],
+        "applied_to": "SONG_PAINTING_PLAN + recipe channels (clip/movement target, live route pending)"
+      },
+      {
+        "id": "DcxSO0sBUcF",
+        "channel": "snap",
+        "format": "kinetic_comedy",
+        "opened_text_only": true,
+        "video_watched": false,
+        "page_note": "Page khula par text/caption 'Good things take time. Don't rush the process. Patience...' mila; owner ke bataye layout se match nahi kiya — frames/video nahi dekhe.",
+        "owner_brief": "17.6s: saadi garam deewar, speaker ek taraf, dusri taraf bade word-by-word kinetic text, beech mein full-screen laal/cream graphic card, aakhir mein vishaal ek shabd, sticker nahi, sound sirf voiceover.",
+        "lessons": [
+          "one-side speaker, one-side kinetic text",
+          "red/cream full-screen card at midpoint",
+          "giant final word",
+          "voiceover only, no stickers"
+        ],
+        "applied_to": "SNAP_KINETIC_POSTER recipe (render layout switch live proof pending)"
+      },
+      {
+        "id": "Dg1UBFjIu_f",
+        "channel": "ramtech",
+        "format": "explainer",
+        "opened_text_only": true,
+        "video_watched": false,
+        "page_note": "Page khula (Small Creator Community); text mein sirf 'Original audio', alt text illustration/clipboard/poster; video frames nahi dekhe.",
+        "owner_brief": "Simple animated explainer, lovely/polite voice: saaf background, mostly static sticker character, popping prop cards, Roman-Hindi captions highlighted shabdon ke saath, soft polite Hinglish voice.",
+        "lessons": [
+          "clean background",
+          "prop cards pop on beat",
+          "highlighted Roman-Hindi captions",
+          "soft polite Hinglish voice"
+        ],
+        "applied_to": "RamTech recipe: clean workplace photo composition + polite voice rule + single keyword caption"
+      },
+      {
+        "id": "Dfzyvg6Mkxf",
+        "channel": "ramtech",
+        "format": "faceless_demo",
+        "opened_text_only": true,
+        "video_watched": false,
+        "page_note": "Page khula (princegupta.ai): text mein Paper Billions cartoon money channel, faceless, 3-step Claude workflow; video frames nahi dekhe.",
+        "owner_brief": "Faceless motion-graphics, word-by-word captions, template/design quality hi farak hai. RamTech system-demo format ke liye, Snap ke liye nahi.",
+        "lessons": [
+          "motion-graphics demo polish",
+          "word-by-word captions",
+          "system demo only, not Snap comedy"
+        ],
+        "applied_to": "RamTech recipe: system/demo proof rule + clean background/negative list"
+      },
+      {
+        "id": "DgFmaSWCdC9",
+        "channel": "ramtech",
+        "format": "system_map_demo",
+        "opened_text_only": true,
+        "video_watched": false,
+        "page_note": "Page khula (skilltreeos): text 'YouTube channel run by 41 AI agents, on one page', groups ideas/scripts/thumbnails/editing/shorts/publishing/sponsors; alt graphic poster/map; video frames nahi dekhe.",
+        "owner_brief": "Animated map/infographic, AI agents system demo — RamTech demo format ke liye, Snap ke liye nahi.",
+        "lessons": [
+          "one-page system map clarity",
+          "grouped labels on a single clean diagram",
+          "no fake claims; concept demo label"
+        ],
+        "applied_to": "RamTech recipe: system/demo proof + clean composition (map visual renderer live proof pending)"
+      }
+    ],
+    "owner_references": [
+      {
+        "id": "pucchi",
+        "channel": "snap",
+        "source": "owner brief 26 Dec",
+        "rules": [
+          "asal character bolta-hilta dikhe, photo-zoom nahi",
+          "natural comedy tone",
+          "word-by-word glow captions ek jagah sthir",
+          "meme sounds",
+          "alag professional transitions",
+          "chhota gol logo top-left (pink bow + neon ring), @SnapBakchod",
+          "formula: asli scene, natural tone, last mein sawal; 1000+ views"
+        ]
+      },
+      {
+        "id": "kuch_nahi_hua",
+        "channel": "snap",
+        "source": "owner brief 26 Dec",
+        "rules": [
+          "ek hi natural ladke ki awaaz throughout, do awaazein nahi"
+        ]
+      },
+      {
+        "id": "owner_song_lyrics",
+        "channel": "snap",
+        "source": "owner brief 26 Dec",
+        "exact_lyrics": [
+          "Abhi shok ke liye likhta hu",
+          "Kabhi jarurat ban jayegi",
+          "Aaj lafzon mein bayaan karta hoon,",
+          "Kal yehi mohabbat ban jayegi"
+        ],
+        "rules": [
+          "lyrics owner ke exact shabd, kabhi badle nahi"
+        ]
+      }
+    ]
+  },
+  "recipes": {
+    "channels": {
+      "snap": {
+        "name": "SnapBakchod",
+        "identity": "Relatable Hindi comedy + shayari + weekly long song; real scene, natural tone, last line sawal/tag.",
+        "script_structure": "0-2s pehla frame + hook line; 2-8s asli specific scene; 8-15s reversal/punchline; aakhri line sawal ya tag. Generic gyaan, ghisi line aur repeat hook band.",
+        "hook_rule": "Pehle 2 second mein scene + hook dikhna chahiye; ek frame par ek main baat.",
+        "visual": "Real-life candid Indian everyday scene, ek asli jaisa insaan, natural roshni, chehra frame ke andar, background saaf; overlay ke liye ek taraf khaali jagah.",
+        "negative": [
+          "blank or text-only frame",
+          "cartoon/anime/AI-faceless look",
+          "third-quality low-grade image",
+          "photo-zoom ko video kehna",
+          "galat spelling ya shabd repeat",
+          "robot ya do awaazein",
+          "unnecessary caption"
+        ],
+        "voice": "Ek natural Hinglish awaaz: comedy Madhur (-4%), shayari Swara (-8%/+2Hz), Kuch Nahi Hua jaisi ek hi awaaz.",
+        "caption": "Exact bole shabd, sahi spelling, repeat nahi, ek jagah sthir, word-by-word awaaz se mila hua.",
+        "thumbnail": "Pehla frame hi thumbnail: bada saaf Hindi/Hinglish word + asli chehra, gaali/spam nahi.",
+        "reference": "Owner Pucchi formula: asli scene, natural tone, sawal wala ant; DcxSO0sBUcF kinetic text level."
+      },
+      "ramtech": {
+        "name": "RamTech Labs",
+        "identity": "Web/app studio funnel: ek unique tech problem, asli system/demo proof, soft polite Hinglish explainer.",
+        "script_structure": "0-2s ek occupation ka unique dard; 2-8s manual kaam ka asar; 8-15s system demo/proof (concept ho toh 'concept demo' label); aakhri line ek shabd comment keyword. Fake client/price/result band.",
+        "hook_rule": "Pehle 2 second mein occupation + dard ya daam ka farak; brand intro opener band.",
+        "visual": "Asli Indian chhote business ka kaamkaj (dukaan/cafe/clinic/garage), owner ya customer frame mein, phone/counter prop, saaf daylight, professional safai; demo/mockup par concept label.",
+        "negative": [
+          "generic brand intro",
+          "services list bina dard",
+          "fake client testimonial ya jhootha result",
+          "members program ka jhootha daava",
+          "cartoon/faceless low-grade visual",
+          "do awaazein ya robot voice"
+        ],
+        "voice": "Soft polite Hinglish explainer — dheema, saaf, ek hi awaaz (hi-IN-MadhurNeural).",
+        "caption": "Pehli line dard ya farak, dusri line single-word keyword CTA, phir niche hashtags.",
+        "thumbnail": "Pehla frame mein dard ka bada saaf shabd + asli kaam ki jhalak; A/B variants.",
+        "reference": "Dg1UBFjIu_f (saaf explainer + polite voice), Dfzyvg6Mkxf + DgFmaSWCdC9 (system/map demo level)."
+      },
+      "editing": {
+        "name": "FrameWala",
+        "identity": "Editing channel: har reel nayi editing technique/format; before/after sirf ek format (17 mein se ek).",
+        "script_structure": "0-2s raw/before shot ya technique hook; 2-8s ek clear editing step; 8-15s after/result; aakhri line apni photo bhejo CTA. Har reel nayi technique; same format 50-60 reel se pehle repeat nahi.",
+        "hook_rule": "Pehle 2 second mein before/raw ya naya effect dikhe; sirf text hook nahi.",
+        "visual": "Ek saaf asli subject, strong depth, natural colour, clean background, before/after ke liye frame ready; video ka motion asal Pillow effect se banta hai, sirf photo-zoom nahi.",
+        "negative": [
+          "sirf before/after har baar",
+          "same effect 50 reel se pehle repeat",
+          "drawn/mockup fallback",
+          "draft route photo",
+          "unnecessary sticker/caption"
+        ],
+        "voice": "Ek saaf Hinglish awaaz (hi-IN-SwaraNeural), editing pace ke saath.",
+        "caption": "Chhota exact caption, editing step ke shabd, repeat nahi.",
+        "thumbnail": "Half-before/half-after ya effect ka ek clear frame; format ke hisaab se naya pattern.",
+        "reference": "Reference profiles ke 26 played reels + 17-format rotation + 50-reel rendered effect cooldown."
+      }
+    },
+    "kinds": {
+      "shayari": {
+        "channel": "snap",
+        "script_structure": "Mushaira/kinetic stage tone: 4-6 chhoti line, sirf Devanagari, pehli line strongest hook, beech mein pause, aakhri line sawal/sher.",
+        "visual_suffix": "Composition: person one side, empty wall or sky opposite for overlay, eye-level 35mm, face sharp.",
+        "caption": "Devanagari subtitle strip, sabse mazboot line caption mein, ek jagah sthir."
+      },
+      "bakchodi": {
+        "channel": "snap",
+        "script_structure": "Situation pehle, phir ek ulta punchline, aakhir mein sawal/tag; asli hostel/college/ghar ka specific pal, generic gyaan nahi.",
+        "visual_suffix": "Composition: ordinary Indian college student or young person in a real everyday Indian hostel, college or home setting, medium shot, face and hands fully inside frame, eye-level 35mm lens, bright natural daylight, candid funny moment, clean uncluttered background."
+      },
+      "comedy": {
+        "channel": "snap"
+      },
+      "snap": {
+        "channel": "snap"
+      },
+      "song": {
+        "channel": "snap",
+        "script_structure": "Owner ke exact lyrics kabhi nahi badalte; line-by-line visual, word-by-word lyric timing, chorus se teaser Short.",
+        "visual_suffix": "Composition: cinematic natural window light, subject in lower third with open space above for lyric overlay, 50mm lens, eye-level, gentle candid mood, face fully in frame."
+      },
+      "ramtech": {
+        "channel": "ramtech",
+        "script_structure": "0-2s ek occupation ka unique dard; 2-8s manual kaam ka asar; 8-15s system demo/proof (concept ho toh 'concept demo' label); aakhri line ek shabd comment keyword. Fake client/price/result band.",
+        "visual_suffix": "Composition: real Indian small-business workplace with owner or customer clear in frame, phone or counter prop visible, medium shot, face and hands fully inside frame, eye-level 35mm lens, natural daylight, documentary candid mood, clean uncluttered background."
+      },
+      "editing": {
+        "channel": "editing",
+        "script_structure": "0-2s raw/before shot ya technique hook; 2-8s ek clear editing step; 8-15s after/result; aakhri line apni photo bhejo CTA. Har reel nayi technique; same format 50-60 reel se pehle repeat nahi.",
+        "visual_suffix": "Composition: one clear real subject with strong depth and clean background, medium or wide shot, eye-level 35mm lens, natural daylight, true-to-life colour, photo-ready for a before/after edit."
+      }
+    },
+    "snap_kinetic_poster": {
+      "reference": "DcxSO0sBUcF",
+      "duration_sec": 17.6,
+      "rules": [
+        "warm plain wall, speaker ek taraf",
+        "dusri taraf bade word-by-word kinetic text ke liye khaali jagah",
+        "beech mein full-screen laal/cream graphic card",
+        "aakhir mein ek vishaal shabd",
+        "sticker/decoration nahi, sound sirf voiceover",
+        "edit reference ke barabar ya upar, kabhi kam nahi"
+      ]
+    },
+    "song_painting_plan": {
+      "reference": "DfaSdEHTgqp",
+      "secondary_reference": "DgdQoFKO7HN",
+      "rules": [
+        "har lyric line ki apni painting-style image (living Indian miniature style)",
+        "haath-likhe style ke lyrics image ke andar, exact word-by-word timing",
+        "consistent characters har scene mein (character sheet lock)",
+        "per-line painting + short clip movement; stock photo + chipka caption reject",
+        "teaser Short sabse mazboot chorus hisse se"
+      ],
+      "status": "recipe_ready_default_photo_route_not_switched_until_live_proof"
+    }
+  },
+  "prompt_before_after": {
+    "script_prompt": [
+      {
+        "channel": "snap",
+        "kind": "shayari",
+        "topic": "शायरी इंतज़ार",
+        "old_hash": "0361c0ae089bf9d7",
+        "new_hash": "84193558743c9d8d",
+        "hash_changed": true,
+        "old_prompt": "[snap] Topic: शायरी इंतज़ार. Hook: Ulta sach pehle 2 second mein. Mood: yaad. Camera: dheema zoom. Visual niyam: har line ki ekdum real-life photo — asal ladka/ladki, janwar, ped-paudhe, car/bus, subject kuch bhi ho; painting/anime/cartoon/illustration/CGI BAN. Tone: dil se, naram polite, relatable student-life bakchodi. CTA: Follow karo, roz nayi reel. BAN: painting style, wahi photo baar-baar, sar-sar background, rough awaaz, anime visual gaane mein, lyrics do baar, personal photo bina haan, anime visual, cartoon visual, illustration, CGI/digital art.",
+        "new_prompt": "[snap] Topic: शायरी इंतज़ार. Hook: Ulta sach pehle 2 second mein. Mood: yaad. Camera: dheema zoom. Visual niyam: har line ki ekdum real-life photo — asal ladka/ladki, janwar, ped-paudhe, car/bus, subject kuch bhi ho; painting/anime/cartoon/illustration/CGI BAN. Tone: dil se, naram polite, relatable student-life bakchodi. CTA: Follow karo, roz nayi reel. BAN: painting style, wahi photo baar-baar, sar-sar background, rough awaaz, anime visual gaane mein, lyrics do baar, personal photo bina haan, anime visual, cartoon visual, illustration, CGI/digital art. Recipe: 0-2s pehla frame + hook line; 2-8s asli specific scene; 8-15s reversal/punchline; aakhri line sawal ya tag. Generic gyaan, ghisi line aur repeat hook band. | Mushaira/kinetic stage tone: 4-6 chhoti line, sirf Devanagari, pehli line strongest hook, beech mein pause, aakhri line sawal/sher. | Hook: Pehle 2 second mein scene + hook dikhna chahiye; ek frame par ek main baat. | Voice: Ek natural Hinglish awaaz: comedy Madhur (-4%), shayari Swara (-8%/+2Hz), Kuch Nahi Hua jaisi ek hi awaaz. | Caption: Exact bole shabd, sahi spelling, repeat nahi, ek jagah sthir, word-by-word awaaz se mila hua. | BAN: blank or text-only frame, cartoon/anime/AI-faceless look, third-quality low-grade image, photo-zoom ko video kehna, galat spelling ya shabd repeat, robot ya do awaazein, unnecessary caption.",
+        "added_after_old": " Recipe: 0-2s pehla frame + hook line; 2-8s asli specific scene; 8-15s reversal/punchline; aakhri line sawal ya tag. Generic gyaan, ghisi line aur repeat hook band. | Mushaira/kinetic stage tone: 4-6 chhoti line, sirf Devanagari, pehli line strongest hook, beech mein pause, aakhri line sawal/sher. | Hook: Pehle 2 second mein scene + hook dikhna chahiye; ek frame par ek main baat. | Voice: Ek natural Hinglish awaaz: comedy Madhur (-4%), shayari Swara (-8%/+2Hz), Kuch Nahi Hua jaisi ek hi awaaz. | Caption: Exact bole shabd, sahi spelling, repeat nahi, ek jagah sthir, word-by-word awaaz se mila hua. | BAN: blank or text-only frame, cartoon/anime/AI-faceless look, third-quality low-grade image, photo-zoom ko video kehna, galat spelling ya shabd repeat, robot ya do awaazein, unnecessary caption.",
+        "recipe_present": true,
+        "old_has_recipe": false
+      },
+      {
+        "channel": "snap",
+        "kind": "bakchodi",
+        "topic": "hostel ki chai",
+        "old_hash": "a4ce5ceb29d0eddd",
+        "new_hash": "54027fa4ae3f7b00",
+        "hash_changed": true,
+        "old_prompt": "[snap] Topic: hostel ki chai. Hook: Ulta sach pehle 2 second mein. Mood: yaad. Camera: dheema zoom. Visual niyam: har line ki ekdum real-life photo — asal ladka/ladki, janwar, ped-paudhe, car/bus, subject kuch bhi ho; painting/anime/cartoon/illustration/CGI BAN. Tone: dil se, naram polite, relatable student-life bakchodi. CTA: Follow karo, roz nayi reel. BAN: painting style, wahi photo baar-baar, sar-sar background, rough awaaz, anime visual gaane mein, lyrics do baar, personal photo bina haan, anime visual, cartoon visual, illustration, CGI/digital art.",
+        "new_prompt": "[snap] Topic: hostel ki chai. Hook: Ulta sach pehle 2 second mein. Mood: yaad. Camera: dheema zoom. Visual niyam: har line ki ekdum real-life photo — asal ladka/ladki, janwar, ped-paudhe, car/bus, subject kuch bhi ho; painting/anime/cartoon/illustration/CGI BAN. Tone: dil se, naram polite, relatable student-life bakchodi. CTA: Follow karo, roz nayi reel. BAN: painting style, wahi photo baar-baar, sar-sar background, rough awaaz, anime visual gaane mein, lyrics do baar, personal photo bina haan, anime visual, cartoon visual, illustration, CGI/digital art. Recipe: 0-2s pehla frame + hook line; 2-8s asli specific scene; 8-15s reversal/punchline; aakhri line sawal ya tag. Generic gyaan, ghisi line aur repeat hook band. | Situation pehle, phir ek ulta punchline, aakhir mein sawal/tag; asli hostel/college/ghar ka specific pal, generic gyaan nahi. | Hook: Pehle 2 second mein scene + hook dikhna chahiye; ek frame par ek main baat. | Voice: Ek natural Hinglish awaaz: comedy Madhur (-4%), shayari Swara (-8%/+2Hz), Kuch Nahi Hua jaisi ek hi awaaz. | Caption: Exact bole shabd, sahi spelling, repeat nahi, ek jagah sthir, word-by-word awaaz se mila hua. | BAN: blank or text-only frame, cartoon/anime/AI-faceless look, third-quality low-grade image, photo-zoom ko video kehna, galat spelling ya shabd repeat, robot ya do awaazein, unnecessary caption.",
+        "added_after_old": " Recipe: 0-2s pehla frame + hook line; 2-8s asli specific scene; 8-15s reversal/punchline; aakhri line sawal ya tag. Generic gyaan, ghisi line aur repeat hook band. | Situation pehle, phir ek ulta punchline, aakhir mein sawal/tag; asli hostel/college/ghar ka specific pal, generic gyaan nahi. | Hook: Pehle 2 second mein scene + hook dikhna chahiye; ek frame par ek main baat. | Voice: Ek natural Hinglish awaaz: comedy Madhur (-4%), shayari Swara (-8%/+2Hz), Kuch Nahi Hua jaisi ek hi awaaz. | Caption: Exact bole shabd, sahi spelling, repeat nahi, ek jagah sthir, word-by-word awaaz se mila hua. | BAN: blank or text-only frame, cartoon/anime/AI-faceless look, third-quality low-grade image, photo-zoom ko video kehna, galat spelling ya shabd repeat, robot ya do awaazein, unnecessary caption.",
+        "recipe_present": true,
+        "old_has_recipe": false
+      },
+      {
+        "channel": "ramtech",
+        "kind": "ramtech",
+        "topic": "dukaan ka QR menu",
+        "old_hash": "2a5d41a8c607b2d9",
+        "new_hash": "32eca40145a9213a",
+        "hash_changed": true,
+        "old_prompt": "[ramtech] Topic: dukaan ka QR menu. Hook: Ek tap mein kaam. Mood: hotel. Camera: screen-record kadam-dar-kadam. Visual niyam: ASAL software demo — screen recording, ya concept demo label ke saath service/occupation/problem video, painting BAN. Tone: professional, naram samjhane wali Hinglish. CTA: Comment DEMO. BAN: AI painting, generic slideshow, nakli number/rate, nakli client result.",
+        "new_prompt": "[ramtech] Topic: dukaan ka QR menu. Hook: Ek tap mein kaam. Mood: hotel. Camera: screen-record kadam-dar-kadam. Visual niyam: ASAL software demo — screen recording, ya concept demo label ke saath service/occupation/problem video, painting BAN. Tone: professional, naram samjhane wali Hinglish. CTA: Comment DEMO. BAN: AI painting, generic slideshow, nakli number/rate, nakli client result. Recipe: 0-2s ek occupation ka unique dard; 2-8s manual kaam ka asar; 8-15s system demo/proof (concept ho toh 'concept demo' label); aakhri line ek shabd comment keyword. Fake client/price/result band. | Hook: Pehle 2 second mein occupation + dard ya daam ka farak; brand intro opener band. | Voice: Soft polite Hinglish explainer — dheema, saaf, ek hi awaaz (hi-IN-MadhurNeural). | Caption: Pehli line dard ya farak, dusri line single-word keyword CTA, phir niche hashtags. | BAN: generic brand intro, services list bina dard, fake client testimonial ya jhootha result, members program ka jhootha daava, cartoon/faceless low-grade visual, do awaazein ya robot voice.",
+        "added_after_old": " Recipe: 0-2s ek occupation ka unique dard; 2-8s manual kaam ka asar; 8-15s system demo/proof (concept ho toh 'concept demo' label); aakhri line ek shabd comment keyword. Fake client/price/result band. | Hook: Pehle 2 second mein occupation + dard ya daam ka farak; brand intro opener band. | Voice: Soft polite Hinglish explainer — dheema, saaf, ek hi awaaz (hi-IN-MadhurNeural). | Caption: Pehli line dard ya farak, dusri line single-word keyword CTA, phir niche hashtags. | BAN: generic brand intro, services list bina dard, fake client testimonial ya jhootha result, members program ka jhootha daava, cartoon/faceless low-grade visual, do awaazein ya robot voice.",
+        "recipe_present": true,
+        "old_has_recipe": false
+      },
+      {
+        "channel": "editing",
+        "kind": "editing",
+        "topic": "shaadi ki photo edit",
+        "old_hash": "ea09330abfb9e51e",
+        "new_hash": "a2190e122a727705",
+        "hash_changed": true,
+        "old_prompt": "[editing] Topic: shaadi ki photo edit. Hook: Ek setting se farak. Mood: portrait natural. Camera: split-screen slider. Visual niyam: har din alag format; AI photo par asal edit filter se before/after split-screen + settings card. Tone: visual proof pehle, baat baad mein. CTA: Comment EDIT. BAN: bina edit filter ke nakli before/after daava, personal photo bina haan, blank/text-only reel, ek hi format baar-baar.",
+        "new_prompt": "[editing] Topic: shaadi ki photo edit. Hook: Ek setting se farak. Mood: portrait natural. Camera: split-screen slider. Visual niyam: har din alag format; AI photo par asal edit filter se before/after split-screen + settings card. Tone: visual proof pehle, baat baad mein. CTA: Comment EDIT. BAN: bina edit filter ke nakli before/after daava, personal photo bina haan, blank/text-only reel, ek hi format baar-baar. Recipe: 0-2s raw/before shot ya technique hook; 2-8s ek clear editing step; 8-15s after/result; aakhri line apni photo bhejo CTA. Har reel nayi technique; same format 50-60 reel se pehle repeat nahi. | Hook: Pehle 2 second mein before/raw ya naya effect dikhe; sirf text hook nahi. | Voice: Ek saaf Hinglish awaaz (hi-IN-SwaraNeural), editing pace ke saath. | Caption: Chhota exact caption, editing step ke shabd, repeat nahi. | BAN: sirf before/after har baar, same effect 50 reel se pehle repeat, drawn/mockup fallback, draft route photo, unnecessary sticker/caption.",
+        "added_after_old": " Recipe: 0-2s raw/before shot ya technique hook; 2-8s ek clear editing step; 8-15s after/result; aakhri line apni photo bhejo CTA. Har reel nayi technique; same format 50-60 reel se pehle repeat nahi. | Hook: Pehle 2 second mein before/raw ya naya effect dikhe; sirf text hook nahi. | Voice: Ek saaf Hinglish awaaz (hi-IN-SwaraNeural), editing pace ke saath. | Caption: Chhota exact caption, editing step ke shabd, repeat nahi. | BAN: sirf before/after har baar, same effect 50 reel se pehle repeat, drawn/mockup fallback, draft route photo, unnecessary sticker/caption.",
+        "recipe_present": true,
+        "old_has_recipe": false
+      }
+    ],
+    "photo_prompt": [
+      {
+        "channel": "snap",
+        "kind": "shayari",
+        "scene": "ordinary Indian person at a shop counter in daylight",
+        "old_suffix": "",
+        "new_suffix": "Composition: person one side, empty wall or sky opposite for overlay, eye-level 35mm, face sharp.",
+        "new_prompt": "ordinary Indian person at a shop counter in daylight. Composition: person one side, empty wall or sky opposite for overlay, eye-level 35mm, face sharp., real-life photograph of the exact subject, unedited candid snapshot on a phone, natural daylight, grain, real skin pores, imperfect faces, sharp focus, true-to-life colours, natural five-finger hands, no plastic or airbrushed skin, fully clothed in modest dress, only the people described appear, vertical photo, absolutely no writing, text, letters, captions, banners, watermark or logo",
+        "new_prompt_len": 540,
+        "new_prompt_valid": true,
+        "banned_style": null,
+        "note": "photo image live generate nahi hui (route secret/network local nahi) — ye asal prompt code-path hai"
+      },
+      {
+        "channel": "snap",
+        "kind": "bakchodi",
+        "scene": "ordinary Indian person at a shop counter in daylight",
+        "old_suffix": "",
+        "new_suffix": "Composition: ordinary Indian college student or young person in a real everyday Indian hostel, college or home setting, medium shot, face and hands fully inside frame, eye-level 35mm lens, bright natural daylight, candid funny moment, clean uncluttered background.",
+        "new_prompt": "ordinary Indian person at a shop counter in daylight. Composition: ordinary Indian college student or young person in a real everyday Indian hostel, college or home setting, medium shot, face and hands fully inside frame, eye-level 35mm lens, bright natural daylight, candid funny moment, clean uncluttered background., real-life photograph of the exact subject, unedited candid snapshot on a phone, natural daylight, grain, real skin pores, imperfect faces, sharp focus, true-to-life colours, natural five-finger hands, no plastic or airbrushed skin, fully clothed in modest dress, only the people described appear, vertical photo, absolutely no writing, text, letters, captions, banners, watermark or logo",
+        "new_prompt_len": 707,
+        "new_prompt_valid": true,
+        "banned_style": null,
+        "note": "photo image live generate nahi hui (route secret/network local nahi) — ye asal prompt code-path hai"
+      },
+      {
+        "channel": "ramtech",
+        "kind": "ramtech",
+        "scene": "ordinary Indian person at a shop counter in daylight",
+        "old_suffix": "",
+        "new_suffix": "Composition: real Indian small-business workplace with owner or customer clear in frame, phone or counter prop visible, medium shot, face and hands fully inside frame, eye-level 35mm lens, natural daylight, documentary candid mood, clean uncluttered background.",
+        "new_prompt": "ordinary Indian person at a shop counter in daylight. Composition: real Indian small-business workplace with owner or customer clear in frame, phone or counter prop visible, medium shot, face and hands fully inside frame, eye-level 35mm lens, natural daylight, documentary candid mood, clean uncluttered background., real-life photograph of the exact subject, unedited candid snapshot on a phone, natural daylight, grain, real skin pores, imperfect faces, sharp focus, true-to-life colours, natural five-finger hands, no plastic or airbrushed skin, fully clothed in modest dress, only the people described appear, vertical photo, absolutely no writing, text, letters, captions, banners, watermark or logo",
+        "new_prompt_len": 704,
+        "new_prompt_valid": true,
+        "banned_style": null,
+        "note": "photo image live generate nahi hui (route secret/network local nahi) — ye asal prompt code-path hai"
+      },
+      {
+        "channel": "editing",
+        "kind": "editing",
+        "scene": "ordinary Indian bride and groom in daylight",
+        "old_suffix": "",
+        "new_suffix": "Composition: one clear real subject with strong depth and clean background, medium or wide shot, eye-level 35mm lens, natural daylight, true-to-life colour, photo-ready for a before/after edit.",
+        "new_prompt": "ordinary Indian bride and groom in daylight. Composition: one clear real subject with strong depth and clean background, medium or wide shot, eye-level 35mm lens, natural daylight, true-to-life colour, photo-ready for a before/after edit., real-life photograph of the exact subject, unedited candid snapshot on a phone, natural daylight, grain, real skin pores, imperfect faces, sharp focus, true-to-life colours, natural five-finger hands, no plastic or airbrushed skin, fully clothed in modest dress, only the people described appear, vertical photo, absolutely no writing, text, letters, captions, banners, watermark or logo",
+        "new_prompt_len": 627,
+        "new_prompt_valid": true,
+        "banned_style": null,
+        "note": "photo image live generate nahi hui (route secret/network local nahi) — ye asal prompt code-path hai"
+      }
+    ],
+    "line_prompt_kinds": {
+      "shayari": {
+        "distinct_24": true,
+        "example_prompt": "ordinary young Indian man in a blue buttoned shirt sitting alone on concrete river steps in bright daylight, medium shot, sad face looking away, hands out of frame, plain railing and trees behind him, medium shot at eye level, shot on a phone camera, soft morning light, same adult Indian man, consistent face and clothing. Composition: person one side, empty wall or sky opposite for overlay, eye-level 35mm, face sharp., real-life photograph of the exact subject, unedited candid snapshot on a phone, natural daylight, grain, real skin pores, imperfect faces, sharp focus, true-to-life colours, natural five-finger hands, no plastic or airbrushed skin, fully clothed in modest dress, only the people described appear, vertical photo, absolutely no writing, text, letters, captions, banners, watermark or logo",
+        "recipe_suffix_present": true
+      },
+      "bakchodi": {
+        "distinct_24": true,
+        "example_prompt": "ordinary Indian college student in a navy hoodie at a hostel desk in daytime, big stack of books, cup of chai, tired funny expression, medium shot at eye level, shot on a phone camera, soft morning light, same adult Indian college student whenever he appears: medium-brown skin, short black hair, consistent face and clothing. Composition: ordinary Indian college student or young person in a real everyday Indian hostel, college or home setting, medium shot, face and hands fully inside frame, eye-level 35mm lens, bright natural daylight, candid funny moment, clean uncluttered background., real-life photograph of the exact subject, unedited candid snapshot on a phone, natural daylight, grain, real skin pores, imperfect faces, sharp focus, true-to-life colours, natural five-finger hands, no plastic or airbrushed skin, fully clothed in modest dress, only the people described appear, vertical photo, absolutely no writing, text, letters, captions, banners, watermark or logo",
+        "recipe_suffix_present": true
+      },
+      "ramtech": {
+        "distinct_24": true,
+        "example_prompt": "ordinary Indian shop owner in a plain shirt standing behind his small shop counter in daytime, shelves of goods behind him, looking at his phone with a worried expression, hands out of frame, medium shot at eye level, shot on a phone camera, soft morning light, same adult Indian shop owner whenever he appears: medium-brown skin, short black hair, consistent face and clothing. Composition: real Indian small-business workplace with owner or customer clear in frame, phone or counter prop visible, medium shot, face and hands fully inside frame, eye-level 35mm lens, natural daylight, documentary candid mood, clean uncluttered background., real-life photograph of the exact subject, unedited candid snapshot on a phone, natural daylight, grain, real skin pores, imperfect faces, sharp focus, true-to-life colours, natural five-finger hands, no plastic or airbrushed skin, fully clothed in modest dress, only the people described appear, vertical photo, absolutely no writing, text, letters, captions, banners, watermark or logo",
+        "recipe_suffix_present": true
+      },
+      "song": {
+        "distinct_24": true,
+        "example_prompt": "ordinary young Indian man in a plain charcoal t-shirt writing in a notebook at a small table near a window in daytime, simple room, cup of chai beside him, medium shot at eye level, shot on a phone camera, soft morning light, same adult Indian man whenever he appears: medium-brown skin, short black hair, neat stubble; keep any recurring woman's face, hair and clothing consistent too. Composition: cinematic natural window light, subject in lower third with open space above for lyric overlay, 50mm lens, eye-level, gentle candid mood, face fully in frame., real-life photograph of the exact subject, unedited candid snapshot on a phone, natural daylight, grain, real skin pores, imperfect faces, sharp focus, true-to-life colours, natural five-finger hands, no plastic or airbrushed skin, fully clothed in modest dress, only the people described appear, vertical photo, absolutely no writing, text, letters, captions, banners, watermark or logo",
+        "recipe_suffix_present": true
+      }
+    }
+  },
+  "anti_repeat": {
+    "history_hit_test": {
+      "first_hash": "9ac077a1ece14f1f",
+      "second_hash": "06229ef596318d8f",
+      "hash_changed": true,
+      "second_repeat_90d": false,
+      "second_dedupe_attempts": 2,
+      "second_hash_in_old_history": false
+    },
+    "chain_4_new_hashes": [
+      {
+        "i": 0,
+        "hash": "525f428b0ea486de",
+        "repeat_90d": false,
+        "dedupe_attempts": 1,
+        "hash_new": true
+      },
+      {
+        "i": 1,
+        "hash": "84125c3b4e97b4c9",
+        "repeat_90d": false,
+        "dedupe_attempts": 2,
+        "hash_new": true
+      },
+      {
+        "i": 2,
+        "hash": "3215d970663817a8",
+        "repeat_90d": false,
+        "dedupe_attempts": 3,
+        "hash_new": true
+      },
+      {
+        "i": 3,
+        "hash": "2186b2d426a61212",
+        "repeat_90d": false,
+        "dedupe_attempts": 5,
+        "hash_new": true
+      }
+    ],
+    "chain_all_distinct": true,
+    "chain_no_repeat": true,
+    "kinds_distinct": true,
+    "kind_hashes": {
+      "shayari": {
+        "hash": "e0341030cf2bab4c",
+        "recipe_present": true
+      },
+      "bakchodi": {
+        "hash": "43203aa014010089",
+        "recipe_present": true
+      },
+      "song": {
+        "hash": "24996152d70274fc",
+        "recipe_present": true
+      }
+    },
+    "note": "local code-path: history hash hit par naya combo; 90-din repeat flag False. Asal 50-60 reel ka live ledger proof run/state par pending."
+  },
+  "learning_loop": {
+    "recorded_attempts": 4,
+    "owner_feedback_recorded": [
+      {
+        "job_id": "lp3",
+        "channel": "editing",
+        "decision": "reject",
+        "reason": "Dobara",
+        "format": "ai_before_after",
+        "kind": "reel",
+        "topic": "wedding edit",
+        "at": "2026-12-26T00:00:00Z",
+        "source": "owner_feedback"
+      }
+    ],
+    "channels": {
+      "snap": {
+        "attempts": 2,
+        "done": 0,
+        "blocked": 2,
+        "rejected": 0,
+        "approved": 0,
+        "winning_format": "",
+        "avoid_formats": [
+          "bakchodi/real_photo"
+        ],
+        "decision": "'bakchodi/real_photo' band; naya format/angle chuno — kyun: attempts=2 (done=0, blocked=2, waiting=0); views/retention data nahi mila — andaze se faisla nahi",
+        "next_action": "naya format/angle",
+        "directives": [
+          "'bakchodi/real_photo' 2 baar fail (PHOTO_GATE) — photo gate fail — scene line se seedha jodo, chehra frame mein, overlay ke liye jagah"
+        ],
+        "analytics_basis": "views/retention data nahi mila — andaze se faisla nahi"
+      },
+      "ramtech": {
+        "attempts": 1,
+        "done": 1,
+        "blocked": 0,
+        "rejected": 0,
+        "approved": 0,
+        "winning_format": "ramtech/real_photo",
+        "avoid_formats": [],
+        "decision": "Agli video 'ramtech/real_photo' family par naya topic — kyun: attempts=1 (done=1, blocked=0, waiting=0); views/retention data nahi mila — andaze se faisla nahi",
+        "next_action": "ramtech/real_photo family, naya topic",
+        "directives": [
+          "'ramtech/real_photo' chala (pass x1) — usi family ka naya topic/angle, exact copy nahi"
+        ],
+        "analytics_basis": "views/retention data nahi mila — andaze se faisla nahi"
+      },
+      "editing": {
+        "attempts": 1,
+        "done": 1,
+        "blocked": 0,
+        "rejected": 1,
+        "approved": 0,
+        "winning_format": "",
+        "avoid_formats": [
+          "reel/ai_before_after"
+        ],
+        "decision": "'reel/ai_before_after' band; naya format/angle chuno — kyun: attempts=1 (done=1, blocked=0, waiting=0); owner approve=0, reject=1; views/retention data nahi mila — andaze se faisla nahi",
+        "next_action": "naya format/angle",
+        "directives": [
+          "'reel/ai_before_after' owner ne reject kiya (1 baar) — woh format band karo, naya format/angle lo"
+        ],
+        "analytics_basis": "views/retention data nahi mila — andaze se faisla nahi"
+      }
+    },
+    "generation_changed": {
+      "snap": {
+        "directives": [
+          "'bakchodi/real_photo' 2 baar fail (PHOTO_GATE) — photo gate fail — scene line se seedha jodo, chehra frame mein, overlay ke liye jagah"
+        ],
+        "before_hash": "f39ce783ff59b085",
+        "after_hash": "86cba425e5eb937e",
+        "hash_changed": true,
+        "directive_in_after_prompt": true,
+        "before_prompt": "[snap] Topic: hostel ka khana 3. Hook: Sawaal se shuruaat. Mood: baarish. Camera: photo par halka Ken Burns movement. Visual niyam: har line ki ekdum real-life photo — asal ladka/ladki, janwar, ped-paudhe, car/bus, subject kuch bhi ho; painting/anime/cartoon/illustration/CGI BAN. Tone: dil se, naram polite, relatable student-life bakchodi. CTA: Follow karo, roz nayi reel. BAN: painting style, wahi photo baar-baar, sar-sar background, rough awaaz, anime visual gaane mein, lyrics do baar, personal photo bina haan, anime visual, cartoon visual, illustration, CGI/digital art. Recipe: 0-2s pehla frame + hook line; 2-8s asli specific scene; 8-15s reversal/punchline; aakhri line sawal ya tag. Generic gyaan, ghisi line aur repeat hook band. | Situation pehle, phir ek ulta punchline, aakhir mein sawal/tag; asli hostel/college/ghar ka specific pal, generic gyaan nahi. | Hook: Pehle 2 second mein scene + hook dikhna chahiye; ek frame par ek main baat. | Voice: Ek natural Hinglish awaaz: comedy Madhur (-4%), shayari Swara (-8%/+2Hz), Kuch Nahi Hua jaisi ek hi awaaz. | Caption: Exact bole shabd, sahi spelling, repeat nahi, ek jagah sthir, word-by-word awaaz se mila hua. | BAN: blank or text-only frame, cartoon/anime/AI-faceless look, third-quality low-grade image, photo-zoom ko video kehna, galat spelling ya shabd repeat, robot ya do awaazein, unnecessary caption.",
+        "after_prompt": "[snap] Topic: hostel ka khana 3. Hook: Sawaal se shuruaat. Mood: baarish. Camera: photo par halka Ken Burns movement. Visual niyam: har line ki ekdum real-life photo — asal ladka/ladki, janwar, ped-paudhe, car/bus, subject kuch bhi ho; painting/anime/cartoon/illustration/CGI BAN. Tone: dil se, naram polite, relatable student-life bakchodi. CTA: Follow karo, roz nayi reel. BAN: painting style, wahi photo baar-baar, sar-sar background, rough awaaz, anime visual gaane mein, lyrics do baar, personal photo bina haan, anime visual, cartoon visual, illustration, CGI/digital art. Recipe: 0-2s pehla frame + hook line; 2-8s asli specific scene; 8-15s reversal/punchline; aakhri line sawal ya tag. Generic gyaan, ghisi line aur repeat hook band. | Situation pehle, phir ek ulta punchline, aakhir mein sawal/tag; asli hostel/college/ghar ka specific pal, generic gyaan nahi. | Hook: Pehle 2 second mein scene + hook dikhna chahiye; ek frame par ek main baat. | Voice: Ek natural Hinglish awaaz: comedy Madhur (-4%), shayari Swara (-8%/+2Hz), Kuch Nahi Hua jaisi ek hi awaaz. | Caption: Exact bole shabd, sahi spelling, repeat nahi, ek jagah sthir, word-by-word awaaz se mila hua. | BAN: blank or text-only frame, cartoon/anime/AI-faceless look, third-quality low-grade image, photo-zoom ko video kehna, galat spelling ya shabd repeat, robot ya do awaazein, unnecessary caption. Research: Seekh (pichhle posts se): 'bakchodi/real_photo' 2 baar fail (PHOTO_GATE) — photo gate fail — scene line se seedha jodo, chehra frame mein, overlay ke liye jagah."
+      },
+      "editing": {
+        "directives": [
+          "'reel/ai_before_after' owner ne reject kiya (1 baar) — woh format band karo, naya format/angle lo"
+        ],
+        "before_hash": "b171373676c61e2c",
+        "after_hash": "483324a23191d54a",
+        "hash_changed": true,
+        "directive_in_after_prompt": true,
+        "before_prompt": "[editing] Topic: shaadi ki photo. Hook: Ek setting se farak. Mood: portrait natural. Camera: settings overlay. Visual niyam: har din alag format; AI photo par asal edit filter se before/after split-screen + settings card. Tone: visual proof pehle, baat baad mein. CTA: Comment EDIT. BAN: bina edit filter ke nakli before/after daava, personal photo bina haan, blank/text-only reel, ek hi format baar-baar. Recipe: 0-2s raw/before shot ya technique hook; 2-8s ek clear editing step; 8-15s after/result; aakhri line apni photo bhejo CTA. Har reel nayi technique; same format 50-60 reel se pehle repeat nahi. | Hook: Pehle 2 second mein before/raw ya naya effect dikhe; sirf text hook nahi. | Voice: Ek saaf Hinglish awaaz (hi-IN-SwaraNeural), editing pace ke saath. | Caption: Chhota exact caption, editing step ke shabd, repeat nahi. | BAN: sirf before/after har baar, same effect 50 reel se pehle repeat, drawn/mockup fallback, draft route photo, unnecessary sticker/caption.",
+        "after_prompt": "[editing] Topic: shaadi ki photo. Hook: Ek setting se farak. Mood: portrait natural. Camera: settings overlay. Visual niyam: har din alag format; AI photo par asal edit filter se before/after split-screen + settings card. Tone: visual proof pehle, baat baad mein. CTA: Comment EDIT. BAN: bina edit filter ke nakli before/after daava, personal photo bina haan, blank/text-only reel, ek hi format baar-baar. Recipe: 0-2s raw/before shot ya technique hook; 2-8s ek clear editing step; 8-15s after/result; aakhri line apni photo bhejo CTA. Har reel nayi technique; same format 50-60 reel se pehle repeat nahi. | Hook: Pehle 2 second mein before/raw ya naya effect dikhe; sirf text hook nahi. | Voice: Ek saaf Hinglish awaaz (hi-IN-SwaraNeural), editing pace ke saath. | Caption: Chhota exact caption, editing step ke shabd, repeat nahi. | BAN: sirf before/after har baar, same effect 50 reel se pehle repeat, drawn/mockup fallback, draft route photo, unnecessary sticker/caption. Research: Seekh (pichhle posts se): 'reel/ai_before_after' owner ne reject kiya (1 baar) — woh format band karo, naya format/angle lo."
+      },
+      "ramtech": {
+        "directives": [
+          "'ramtech/real_photo' chala (pass x1) — usi family ka naya topic/angle, exact copy nahi"
+        ],
+        "before_hash": "a1feaf3bba7345d7",
+        "after_hash": "988f1332edb148e3",
+        "hash_changed": true,
+        "directive_in_after_prompt": true,
+        "before_prompt": "[ramtech] Topic: dukaan ka QR. Hook: Pehle-baad ka farak. Mood: hotel. Camera: UI par zoom. Visual niyam: ASAL software demo — screen recording, ya concept demo label ke saath service/occupation/problem video, painting BAN. Tone: professional, naram samjhane wali Hinglish. CTA: Comment DEMO. BAN: AI painting, generic slideshow, nakli number/rate, nakli client result. Recipe: 0-2s ek occupation ka unique dard; 2-8s manual kaam ka asar; 8-15s system demo/proof (concept ho toh 'concept demo' label); aakhri line ek shabd comment keyword. Fake client/price/result band. | Hook: Pehle 2 second mein occupation + dard ya daam ka farak; brand intro opener band. | Voice: Soft polite Hinglish explainer — dheema, saaf, ek hi awaaz (hi-IN-MadhurNeural). | Caption: Pehli line dard ya farak, dusri line single-word keyword CTA, phir niche hashtags. | BAN: generic brand intro, services list bina dard, fake client testimonial ya jhootha result, members program ka jhootha daava, cartoon/faceless low-grade visual, do awaazein ya robot voice.",
+        "after_prompt": "[ramtech] Topic: dukaan ka QR. Hook: Pehle-baad ka farak. Mood: hotel. Camera: UI par zoom. Visual niyam: ASAL software demo — screen recording, ya concept demo label ke saath service/occupation/problem video, painting BAN. Tone: professional, naram samjhane wali Hinglish. CTA: Comment DEMO. BAN: AI painting, generic slideshow, nakli number/rate, nakli client result. Recipe: 0-2s ek occupation ka unique dard; 2-8s manual kaam ka asar; 8-15s system demo/proof (concept ho toh 'concept demo' label); aakhri line ek shabd comment keyword. Fake client/price/result band. | Hook: Pehle 2 second mein occupation + dard ya daam ka farak; brand intro opener band. | Voice: Soft polite Hinglish explainer — dheema, saaf, ek hi awaaz (hi-IN-MadhurNeural). | Caption: Pehli line dard ya farak, dusri line single-word keyword CTA, phir niche hashtags. | BAN: generic brand intro, services list bina dard, fake client testimonial ya jhootha result, members program ka jhootha daava, cartoon/faceless low-grade visual, do awaazein ya robot voice. Research: Seekh (pichhle posts se): 'ramtech/real_photo' chala (pass x1) — usi family ka naya topic/angle, exact copy nahi."
+      }
+    },
+    "all_channels_changed": true,
+    "analytics_missing": {
+      "note": "views/retention data nahi mila — andaze se number nahi",
+      "rows_with_views": 0,
+      "snap_has_views_claim": false
+    },
+    "analytics_with_real_rows": {
+      "note": "views/retention data mila",
+      "basis": "views data: 'shayari' median 1350, n=3",
+      "directives": [
+        "views data: 'shayari' aage (median views 1350, n=3) — usi andaaz par naya topic"
+      ]
+    },
+    "note": "state fail/owner reject record se banta hai; missing metric null hai; publishing_permission False"
+  },
+  "live_proofs": {
+    "status": "NOT VERIFIED",
+    "verified_count": 0,
+    "pending_count": 3,
+    "items": [
+      {
+        "name": "asal Cloudflare FLUX.2 photo Approval mein dikhe",
+        "status": "NOT VERIFIED",
+        "why": "local env mein provider keys/network/live state nahi"
+      },
+      {
+        "name": "asal MP4 chale + MP3 baje owner ke saamne",
+        "status": "NOT VERIFIED",
+        "why": "run #88 media local nahi; output/ khaali"
+      },
+      {
+        "name": "Chotu live jawab de",
+        "status": "NOT VERIFIED",
+        "why": "worker/auth/live deploy access local nahi"
+      }
+    ]
+  },
+  "tests": {
+    "new_quality_test": "pipeline/tests/test_quality_baaki_26dec.py (17 PASS)",
+    "new_frontend_test": "tests/frontend-quality-learning-26dec.test.js (4 PASS)",
+    "full_prepush": "PREPUSH HISAB: pipeline 357/357 PASS, JS 10/10 PASS, secret scan PASS"
+  }
+}

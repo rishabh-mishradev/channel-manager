@@ -23,6 +23,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+try:
+    import quality_recipes as _quality_recipes
+except ImportError:  # pragma: no cover - package import
+    _quality_recipes = None
+
 _FALLBACK_BRAND_BIBLE = {
     "snap": {"tone": "dil se, naram polite, relatable student-life bakchodi",
              "visual": "har line ki ekdum real-life photo — asal insaan/janwar/ped-paudhe/car/bus, painting/anime/cartoon BAN",
@@ -307,12 +312,15 @@ def _validate_blocks(channel):
     return blocks
 
 
-def _make_prompt(channel, topic, combo, hook_line, b):
+def _make_prompt(channel, topic, combo, hook_line, b, kind=None):
     hook_part = (f"Hook line (pehli line yahi andaaz): {hook_line}. "
                  if hook_line else f"Hook: {combo['hook']}. ")
-    return (f"[{channel}] Topic: {topic}. {hook_part}Mood: {combo['mood']}. "
+    base = (f"[{channel}] Topic: {topic}. {hook_part}Mood: {combo['mood']}. "
             f"Camera: {combo['camera']}. Visual niyam: {b['visual']}. "
             f"Tone: {b['tone']}. CTA: {b['cta']}. BAN: {', '.join(b['forbidden'])}.")
+    if _quality_recipes is not None:
+        base += " Recipe: " + _quality_recipes.script_brief(channel, kind) + "."
+    return base
 
 
 def _history_contains(hist, h):
@@ -470,7 +478,7 @@ def _append_capped(prompt, segment):
 
 
 def local_generate(channel, topic, analytics=None, history=None, seed=None,
-                   hook=None, research=None):
+                   hook=None, research=None, kind=None):
     """hook: hook_rotation.next_hook() ka nateeja (dict) ya hook_line
     string. Hook prompt + hash dono mein jata hai — rotation badla toh
     prompt bhi asal mein badla, sirf naam ka hook nahi (14 Dec fix:
@@ -493,7 +501,7 @@ def local_generate(channel, topic, analytics=None, history=None, seed=None,
     rng = random.Random(seed if seed is not None else _hash(topic + channel))
     b, blocks = BRAND_BIBLE[channel], BLOCKS[channel]
     combo = {k: rng.choice(v) for k, v in blocks.items()}
-    prompt = _make_prompt(channel, topic, combo, hook_line, b)
+    prompt = _make_prompt(channel, topic, combo, hook_line, b, kind=kind)
     # Research loop band: digest + 100-video saboot technique prompt
     # tak, dono capped/scrubbed; saboot kam ho toh koi daava nahi.
     learnings = _learn_from_proofs(ana)
@@ -831,7 +839,8 @@ def _validate_llm_script(script, channel, kind=None):
     return True, ""
 
 
-def _find_unseen_combo(channel, topic, history, hook_line, segment=""):
+def _find_unseen_combo(channel, topic, history, hook_line, segment="",
+                       kind=None):
     """Deterministically find a combo whose hash is not in history."""
     try:
         blocks = BLOCKS[channel]
@@ -844,7 +853,8 @@ def _find_unseen_combo(channel, topic, history, hook_line, segment=""):
     for values in itertools.product(*[blocks[k] for k in keys]):
         combo = dict(zip(keys, values))
         prompt = _append_capped(
-            _make_prompt(channel, topic, combo, hook_line, b), segment)
+            _make_prompt(channel, topic, combo, hook_line, b, kind=kind),
+            segment)
         h = _hash(prompt)
         if not _history_contains(history, h):
             return combo, prompt, h
@@ -887,7 +897,7 @@ def generate(channel, topic, analytics=None, history=None, seed=None,
     for attempt in range(max_attempts):
         s = seed if attempt == 0 else f"{seed if seed is not None else topic + channel}#{attempt}"
         cand = local_generate(channel, topic, analytics_clean, history_list, s,
-                              hook=hook, research=research)
+                              hook=hook, research=research, kind=kind)
         cand["dedupe_attempts"] = attempt + 1
         base = cand
         if not cand["repeat_90d"]:
@@ -898,7 +908,7 @@ def generate(channel, topic, analytics=None, history=None, seed=None,
         segment = _full_segment(research,
                                 _learn_from_proofs(analytics_clean))
         unseen = _find_unseen_combo(channel, topic, history_list, hook_line,
-                                    segment)
+                                    segment, kind=kind)
         if unseen:
             combo, prompt, h = unseen
             base["combo"] = combo
@@ -926,6 +936,9 @@ def generate(channel, topic, analytics=None, history=None, seed=None,
             _ask = ("\nIs par 30 second ki Hinglish reel script do: "
                     "hook, beech, CTA. "
                     "Visual niyam aur BAN list ka palan pakka.")
+        if _quality_recipes is not None:
+            _ask += (" Recipe: "
+                     + _quality_recipes.script_brief(channel, kind) + ".")
         try:
             src, text = _llm(base["prompt"] + _ask)
             valid, reason = _validate_llm_script(text, channel,

@@ -2725,7 +2725,9 @@ def _run_reel(item, out_dir, env):
                "novelty_variation", "_force_regen_photo",
                "_regen_line_ids",
                "_photo_seed_salt", "bgm_nonce", "bed_mood",
-               "_novelty_regen", "_bgm_avoid_entries"):
+               "_novelty_regen", "_bgm_avoid_entries",
+               "quality_directives", "quality_next_action",
+               "owner_feedback"):
         if item.get(_k) is not None:
             job[_k] = item.get(_k)
     if channel == "editing" and job.get("format") in rf.FRAMEWALA_FORMAT_LINES:
@@ -4890,6 +4892,21 @@ def _prepare_run_item(item, state, kind, cid, prompt_history, hook_history):
                     if _p.get(_f) and not run_item.get(_f):
                         run_item[_f] = _p[_f]
                 break
+    # 26 Dec quality learning: pichhli galtiyan / owner reject / winner
+    # is job ke script prompt tak jaati hain (reel_factory.script_lines).
+    try:
+        import quality_learning as _ql
+        _q_ch = _ql.normalize_channel(item.get("channel"))
+        _q_dirs = _ql.directives_for(state, _q_ch)
+        if _q_dirs:
+            run_item["quality_directives"] = _q_dirs
+        _q_info = ((state.get("qualityLearning") or {}).get("channels")
+                   or {}).get(_q_ch) if isinstance(state, dict) else None
+        if isinstance(_q_info, dict) and isinstance(
+                _q_info.get("next_action"), str) and _q_info["next_action"].strip():
+            run_item["quality_next_action"] = _q_info["next_action"].strip()[:160]
+    except Exception:
+        pass  # C49:OPTIONAL-FEATURE
     if "photoPostSeenHashes" in state:
         _pp_seen = state.get("photoPostSeenHashes")
         run_item["_photo_post_seen_hashes"] = (

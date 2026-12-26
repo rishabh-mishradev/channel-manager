@@ -1813,6 +1813,16 @@ def merge_pack_into_state(state, pack, now=None):
     st["nightlyHookHistory"] = hooks
     st["nightlyPrompts"] = prompts
     st["nightlyReplyDrafts"] = drafts
+    # 26 Dec quality learning pack se state mein (agar pack laaya hai).
+    _pack_ql = pack.get("qualityLearning")
+    if isinstance(_pack_ql, dict) and _pack_ql.get("present") is True:
+        st["qualityLearning"] = copy.deepcopy(_pack_ql)
+        _ql_dirs = _pack_ql.get("directives")
+        if isinstance(_ql_dirs, dict):
+            st["qualityDirectives"] = {
+                str(ch): [str(x)[:220] for x in (v or [])[:5]
+                         if isinstance(x, str) and x.strip()]
+                for ch, v in _ql_dirs.items() if isinstance(v, list)}
     # Chotu queue sync (15 Dec): pack ke aiAnswers state.aiQueue mein
     # answered bankar wapas — app sync par wahi padhega, haath se pack
     # import zaroori nahi. Jawab na aaye toh pending barkarar.
@@ -3263,6 +3273,25 @@ def apply_job_result(state, job_id, result, now=None):
                 item["song_wait_status"] = _safe_json_string(
                     result["song_wait_status"], 100)
             item["preview_only"] = result.get("preview_only") is True
+            # 26 Dec owner feedback persist: approve/reject + purana
+            # format/topic (learning loop isi se format band karta hai).
+            if isinstance(result.get("owner_feedback"), dict):
+                _ofb = result["owner_feedback"]
+                _dec = str(_ofb.get("decision") or "").strip().lower()
+                if _dec in ("approve", "reject"):
+                    _clean_ofb = {"decision": _dec}
+                    for _k in ("reason", "at", "previous_title",
+                               "previous_topic", "previous_format",
+                               "previous_kind"):
+                        _v = _ofb.get(_k)
+                        if isinstance(_v, str) and _v.strip():
+                            _clean_ofb[_k] = _nb(
+                                _v, 300 if _k == "reason" else 220)
+                    item["owner_feedback"] = _clean_ofb
+                    if _dec == "reject":
+                        item["rejected_at"] = (
+                            _nb(_ofb.get("at"), 80) if _ofb.get("at")
+                            else _now_iso(now))
             if isinstance(result.get("audio"), dict):
                 _ra = result["audio"]
                 item["audio"] = {

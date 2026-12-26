@@ -36,6 +36,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from real_photo_rules import REAL_LIFE_STYLE as PHOTO_STYLE
 from real_photo_rules import (banned_style_in, ensure_real_photo_prompt,
                               sanitize_banned_style)
+try:
+    import quality_recipes as _quality_recipes
+except ImportError:  # pragma: no cover - package import
+    from . import quality_recipes as _quality_recipes
 from collections.abc import Mapping
 
 # Regen suffix ek hi jagah: real_photo_rules "photorealistic" shabd
@@ -346,7 +350,9 @@ def hero_prompt(kind):
     _strict_nonempty_str(kind, "kind")
     if kind not in HERO_SCENES:
         raise ValueError("unknown hero scene kind")
-    return _ensure_real_photo_prompt(HERO_SCENES[kind])
+    return _ensure_real_photo_prompt(
+        HERO_SCENES[kind] + ". "
+        + _quality_recipes.recipe_photo_suffix(kind=kind))
 
 
 # Har line ka apna scene — ek hi photo ke crop nahi, alag photo
@@ -556,7 +562,8 @@ def line_prompt(kind, idx, line=None, diversity=None):
         _div_suffix = ". " + str(diversity["prompt_suffix"])
     return _ensure_real_photo_prompt(
         scene + ", " + variation + ", " + locks[kind]
-        + _div_suffix + visual_context)
+        + _div_suffix + visual_context + ". "
+        + _quality_recipes.recipe_photo_suffix(kind=kind))
 
 
 ACE_SPACE = "https://ace-music-ace-step-v1-5.hf.space"
@@ -1557,8 +1564,18 @@ def script_lines(job, history=None, hook=None):
         # record karke varied Devanagari fallback (history-aware,
         # repeat band) chalega. Gate dheela nahi: Roman line
         # aage kabhi nahi jayegi.
+        _q_research = None
+        _q_dirs = job.get("quality_directives")
+        if isinstance(_q_dirs, list):
+            _q_clean = [str(_x).strip()[:220] for _x in _q_dirs[:5]
+                        if isinstance(_x, str) and str(_x).strip()]
+            if _q_clean:
+                _q_research = {"directives": _q_clean}
+        _g_kw = {"history": history, "hook": hook, "kind": kind}
+        if _q_research:
+            _g_kw["research"] = _q_research
         g = generate(job.get("channel"), job.get("topic") or "",
-                     history=history, hook=hook, kind=kind)
+                     **_g_kw)
         if g.get("repeat_90d"):
             job["script_fallback_reason"] = (
                 "prompt 90-din repeat — varied local fallback")
@@ -3258,7 +3275,8 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
                     "another place")
             prompt = ensure_real_photo_prompt(
                 f"{_scene}. This is a real-life photograph for a photo "
-                f"editing lesson about {_topic_clean}{_div_suffix}.")
+                f"editing lesson about {_topic_clean}{_div_suffix}. "
+                + _quality_recipes.recipe_photo_suffix("editing", fmt))
             if job.get("_force_regen_photo") is True:
                 prompt += _REGEN_PHOTO_SUFFIX
                 prompt += _regen_feedback_extra(

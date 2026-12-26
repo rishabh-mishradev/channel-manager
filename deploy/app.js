@@ -1297,7 +1297,10 @@ function markApproved(p){ if(p&&p.preview_only===true)return false; const fp=app
    approved_at:new Date().toISOString(),rejected_at:""};
  p.status="APPROVED"; p.approval_status="approved"; p.approval_fingerprint=fp;
  p.player_checked=playerCheckedFor(p,fp);
- p.approved_at=new Date().toISOString(); p.posting_status="pending_backend"; return true; }
+ p.approved_at=new Date().toISOString();
+ /* 26 Dec quality learning: Final OK feedback record */
+ p.owner_feedback={decision:"approve",reason:"Final OK",at:p.approved_at};
+ p.posting_status="pending_backend"; return true; }
 
 /* ============================================================
    LIVE LAYER (25 Dec raat) — dikhai upar wali v7 preview hi hai,
@@ -1561,9 +1564,16 @@ async function regenItem(i,btn){
   const p=it.post;
   const kind=p.generation_kind||"reel";
   const now=new Date().toISOString();
+  /* 26 Dec quality learning: Dobara = owner reject feedback (purana
+     format/topic learning loop tak, taaki agli generation badle) */
+  const rejectFb={decision:"reject",reason:"Dobara button — purana pasand nahi aaya",at:now,
+    previous_title:String(p.title||""),previous_topic:String(p.topic||p.title||""),
+    previous_format:String(p.format||p.format_label||p.generation_kind||kind),
+    previous_kind:String(kind)};
   liveDb.generation_jobs=Array.isArray(liveDb.generation_jobs)?liveDb.generation_jobs:[];
   liveDb.generation_jobs.push({id:"job-"+Date.now().toString(36)+Math.random().toString(36).slice(2,8),
     post_id:p.id,channel:p.channel,title:p.title,script:p.script||"",
+    owner_feedback:rejectFb,
     description:p.description||"",caption:p.caption||"",
     generation_kind:kind,status:"queued",generation_status:"queued",
     generation_lifecycle:"queued",requested_at:now,started_at:"",finished_at:"",
@@ -1573,6 +1583,7 @@ async function regenItem(i,btn){
     media_url:"",video_url:"",audio_url:"",thumbnail_url:"",
     generation_error:"",generation_artifact:"",generated_at:""});
   p.generation_status="queued";p.generation_lifecycle="queued";
+  p.owner_feedback=rejectFb;p.rejected_at=now;
   p.generation_kind=kind;p.requested_at=now;p.generation_error="";
   if(["IDEA","SCRIPT","READY"].includes(p.status))p.status="MAKING";
   const w=await casWrite();
@@ -1924,6 +1935,21 @@ function channelStatsHTML(db){
       +`<div class="qbar"><i data-ix="59" data-dv1="${o.views?Math.min(100,8+Math.log10(o.views+1)*22):4}" data-dv2="${c.color}"></i></div></div>`;
   }).join('');
 }
+/* 26 Dec quality learning: Channel Intelligence decision (asal state
+   db.qualityLearning se; data na mile toh saaf "data nahi mila") */
+function qualityIntelHTML(db){
+  const ql=db&&typeof db==="object"?db.qualityLearning:null;
+  const qch=ql&&ql.channels&&typeof ql.channels==="object"?ql.channels:null;
+  const rows=[['snap','SnapBakchod'],['ramtech','RamTech Labs'],['editing','FrameWala']].map(([k,n])=>{
+    const info=qch&&qch[k]&&typeof qch[k]==="object"?qch[k]:null;
+    if(!info)return `<div data-ix="57"><b>${esc(n)}</b> <span data-ix="58">· quality learning abhi nahi aaya — pehla nightly run ke baad.</span></div>`;
+    const win=info.winning_format?`Winner: ${esc(String(info.winning_format))}`:'Winner abhi prove nahi hua';
+    const avoid=Array.isArray(info.avoid_formats)&&info.avoid_formats.length?` · Avoid: ${esc(info.avoid_formats.map(String).join(', '))}`:'';
+    const basis=info.basis?` · Basis: ${esc(String(info.basis))}`:'';
+    return `<div data-ix="57"><b>${esc(n)}</b> <span data-ix="58">· ${esc(String(info.decision||'Data nahi mila'))}</span><br><span data-ix="58">${esc(String(info.next_action||''))} · ${win}${avoid}${basis}</span></div>`;
+  }).join('');
+  return `<div data-ix="57"><b>Quality learning — Channel Intelligence</b>${rows}</div>`;
+}
 function renderAnalysis(){
   const el=$('#analysis-card'); if(!el)return;
   renderReply(); renderQuota();
@@ -1936,6 +1962,7 @@ function renderAnalysis(){
       const mine=items.filter(i=>i.ch===k).length;
       return `<div data-ix="57"><b>${c.name}</b> <span data-ix="58">· ${mine} approval-ready item (preview haal)</span>
       <div class="qbar"><i data-ix="59" data-dv1="${mine?Math.min(100,20+mine*16):5}" data-dv2="${c.color}"></i></div></div>`}).join('')
+      +qualityIntelHTML(db)
       +'<p data-ix="60">Asal analysis live login/sync ke baad aayega. Views/likes jhoothe nahi dikhayenge. Data haal: <b>'+esc(dataSource)+'</b></p>';
     return;
   }
@@ -1955,6 +1982,7 @@ function renderAnalysis(){
     ${hasMetrics&&minePosted.length?`<span data-ix="58"> · views ${sum(minePosted,'views')} · likes ${sum(minePosted,'likes')} · comments ${sum(minePosted,'comments')}</span>`:''}
     <div class="qbar"><i data-ix="59" data-dv1="${mine.length?Math.min(100,10+ready*18+appr*10):4}" data-dv2="${c.color}"></i></div></div>`;
   }).join('')
+  +qualityIntelHTML(db)
   +'<p data-ix="60">'+(posted.length
       ? (hasMetrics?'Views/likes asal post data se hain (live sync '+esc(String(db.updatedAt||'—'))+').'
                    :'Post hue hain par views/likes ka asal data state mein abhi nahi aaya — jhootha number nahi dikhayenge.')
