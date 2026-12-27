@@ -351,6 +351,7 @@ const input=$('#composer-input');
 input.addEventListener('input',()=>{input.style.height='auto';input.style.height=Math.min(120,input.scrollHeight)+'px'});
 function send(){const v=input.value.trim();if(!v){askApproval();input.focus();return}
  input.value='';input.style.height='auto';
+ if(/^(yaad rakho|yaad kar lo|yaad rakh|bhool jao|bhul jao|bhool ja)\b/i.test(v)){handleChotuMemory(v);return;}
  if(/^(haan|ha|yes|ok|theek|dikhao|khol)/i.test(v)&&lastAsk){const [label,fn]=lastAsk.options[0];
    bubble.classList.remove('show','ask');toast('Tumne kaha: '+label);fn&&fn();return}
  if(/^(nahi|na|no|baad)/i.test(v)&&lastAsk){bubble.classList.remove('show','ask');
@@ -1963,6 +1964,7 @@ function renderAnalysis(){
       return `<div data-ix="57"><b>${c.name}</b> <span data-ix="58">· ${mine} approval-ready item (preview haal)</span>
       <div class="qbar"><i data-ix="59" data-dv1="${mine?Math.min(100,20+mine*16):5}" data-dv2="${c.color}"></i></div></div>`}).join('')
       +qualityIntelHTML(db)
+      +chotuQueueHTML(db)
       +'<p data-ix="60">Asal analysis live login/sync ke baad aayega. Views/likes jhoothe nahi dikhayenge. Data haal: <b>'+esc(dataSource)+'</b></p>';
     return;
   }
@@ -1983,6 +1985,7 @@ function renderAnalysis(){
     <div class="qbar"><i data-ix="59" data-dv1="${mine.length?Math.min(100,10+ready*18+appr*10):4}" data-dv2="${c.color}"></i></div></div>`;
   }).join('')
   +qualityIntelHTML(db)
+  +chotuQueueHTML(db)
   +'<p data-ix="60">'+(posted.length
       ? (hasMetrics?'Views/likes asal post data se hain (live sync '+esc(String(db.updatedAt||'—'))+').'
                    :'Post hue hain par views/likes ka asal data state mein abhi nahi aaya — jhootha number nahi dikhayenge.')
@@ -1992,21 +1995,142 @@ function renderAnalysis(){
 
 /* --- 2. Chotu composer: asal worker, fallback local rule-based --- */
 const CHOTU_WORKER="https://channel-manager-chotu.rishabhmishwork.workers.dev";
+/* --- Chotu seekhna (27 Dec 2026): owner ki yaad cloud par + AI queue ---
+   Pehle live app mein "yaad rakho" save hi nahi hota tha (worker
+   app par bharosa karta tha) aur worker fail par sawal gum ho jata
+   tha. Ab dono asal app_state (CAS write) mein jate hain. */
+const CHOTU_MEM_MAX=50, CHOTU_MEM_CHARS=300, CHOTU_Q_MAX=100;
+function chotuSecretLike(t){
+  return /(sk-[A-Za-z0-9_-]{8,}|gsk_[A-Za-z0-9_-]+|ghp_[A-Za-z0-9]+|AIza[A-Za-z0-9_-]{10,}|xoxb-|nvapi-|hf_[A-Za-z0-9]{8,}|Bearer\s+\S+|(?:api[_-]?key|password|passwd|secret|token)\s*[:=]\s*\S+)/i.test(String(t||""));
+}
+function chotuCleanMem(t){
+  return String(t||"").replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g," ")
+    .replace(/\s+/g," ").trim().slice(0,CHOTU_MEM_CHARS);
+}
+function chotuMemNorm(t){return String(t||"").toLowerCase().replace(/\s+/g," ").trim();}
+async function handleChotuMemory(v){
+  const s=String(v||"").trim();
+  const forgetM=s.match(/^(?:bhool jao|bhul jao|bhool ja)\b[\s:,-]*(.*)$/i);
+  const saveM=s.match(/^(?:yaad rakho|yaad kar lo|yaad rakh)\b[\s:,-]*(.*)$/i);
+  const say=(t)=>chotuSay("thinking",esc(t),9000);
+  if(!saveM&&!forgetM)return false;
+  if(!liveDb||!liveUid){say("Yaad rakhne ke liye pehle login aur Sync karo bhai — bina cloud save ke main jhootha 'yaad rakh liya' nahi kahunga.");return true;}
+  const text=(saveM?saveM[1]:forgetM[1]).trim();
+  if(saveM){
+    if(!text){say('Kya yaad rakhna hai? Aise likho: yaad rakho: FrameWala mein tez transition pasand hai');return true;}
+    if(chotuSecretLike(text)){say("Ye secret/password/token jaisi baat hai — suraksha karan main ise yaad nahi rakhta.");return true;}
+    const clean=chotuCleanMem(text);
+    if(!clean){say("Ye baat saaf nahi thi, dobara likho.");return true;}
+    const arr=Array.isArray(liveDb.chotuMemory)?liveDb.chotuMemory.filter(x=>typeof x==="string"):[];
+    const norm=chotuMemNorm(clean);
+    if(arr.some(x=>chotuMemNorm(x)===norm)){say("Ye baat pehle se yaad hai bhai.");return true;}
+    arr.push(clean);
+    liveDb.chotuMemory=arr.slice(-CHOTU_MEM_MAX);
+    const w=await casWrite();
+    if(!w.ok){say("Yaad cloud par save nahi hui ("+String(w.why||"sync")+"). Dobara Sync karke try karo.");return true;}
+    say("Yaad rakh liya bhai (cloud par save). Ab jawab mein isi ko dhyan rakhunga. Total yaadein: "+liveDb.chotuMemory.length);
+    return true;
+  }
+  const arr=Array.isArray(liveDb.chotuMemory)?liveDb.chotuMemory.filter(x=>typeof x==="string"):[];
+  if(!text){
+    if(!arr.length){say("Abhi kuch yaad hi nahi hai.");return true;}
+    liveDb.chotuMemory=[];
+    const w=await casWrite();
+    say(w.ok?("Saari yaadein hata di ("+arr.length+"). Ab kuch yaad nahi."):("Yaadein cloud par hata nahi paya ("+String(w.why||"sync")+")."));
+    return true;
+  }
+  if(chotuSecretLike(text)){say("Secret wali baat pehle se yaad nahi rakhi jati.");return true;}
+  const needle=chotuMemNorm(chotuCleanMem(text));
+  const keep=arr.filter(x=>!chotuMemNorm(x).includes(needle));
+  if(keep.length===arr.length){say("Aisi koi yaad nahi mili jo hatani ho.");return true;}
+  liveDb.chotuMemory=keep;
+  const w=await casWrite();
+  say(w.ok?("Yaad hata di ("+(arr.length-keep.length)+" entry)."):("Yaad cloud se hata nahi payi ("+String(w.why||"sync")+")."));
+  return true;
+}
+async function enqueueChotuQuestion(q,why){
+  if(!liveDb||!liveUid)return {ok:false,why:"login"};
+  const clean=String(q||"").replace(/\s+/g," ").trim().slice(0,1000);
+  if(!clean)return {ok:false,why:"khaali"};
+  if(chotuSecretLike(clean))return {ok:false,why:"secret"};
+  const arr=Array.isArray(liveDb.aiQueue)?liveDb.aiQueue.filter(x=>x&&typeof x==="object"):[];
+  const norm=chotuMemNorm(clean);
+  if(arr.some(x=>String(x.status||"pending").toLowerCase()!=="answered"&&chotuMemNorm(x.question)===norm))
+    return {ok:true,dup:true};
+  arr.push({id:"q-"+Date.now().toString(36)+Math.random().toString(36).slice(2,8),
+    question:clean,status:"pending",created_at:new Date().toISOString(),channel:"",
+    source:"Chotu chat"+(why?" — "+String(why).slice(0,120):"")});
+  liveDb.aiQueue=arr.slice(-CHOTU_Q_MAX);
+  const w=await casWrite();
+  return w.ok?{ok:true}:{ok:false,why:w.why||"sync"};
+}
+function chotuEvidence(){
+  const plan=planPosts(), replies=pendingReplies();
+  const ev={approval_ready:items.length,data_source:dataSource,
+    reply_pending:replies?replies.length:null,
+    scheduled_today:plan?plan.filter(p=>p.date===istTodayStr()).length:null,
+    posting:"band — final OK bina post nahi"};
+  const db=liveState(); if(!db)return ev;
+  if(Array.isArray(db.generation_jobs)){
+    const jobs=db.generation_jobs.filter(j=>j&&typeof j==="object");
+    const by={};
+    jobs.forEach(j=>{const st=String(j.generation_status||j.status||"unknown").toUpperCase();by[st]=(by[st]||0)+1;});
+    ev.generationByStatus=by;
+    ev.stuckJobs=jobs.filter(j=>/WAITING|BLOCKED|FAILED|QA_FAILED|ERROR/.test(String(j.generation_status||j.status||"").toUpperCase()))
+      .slice(-8).map(j=>({id:String(j.id||"").slice(0,80),channel:String(j.channel||""),
+        kind:String(j.generation_kind||j.kind||""),status:String(j.generation_status||j.status||""),
+        error:String(j.generation_error||j.error||"").slice(0,240)}));
+  }
+  const ql=db.qualityLearning;
+  if(ql&&typeof ql==="object"&&ql.channels&&typeof ql.channels==="object"){
+    const qlc={};
+    for(const ch of ["snap","ramtech","editing"]){
+      const c=ql.channels[ch]; if(!c||typeof c!=="object")continue;
+      qlc[ch]={decision:String(c.decision||"").slice(0,240),
+        next_action:String(c.next_action||"").slice(0,120),
+        winning_format:String(c.winning_format||"").slice(0,80),
+        avoid_formats:Array.isArray(c.avoid_formats)?c.avoid_formats.slice(0,4).map(String):[],
+        directives:Array.isArray(c.directives)?c.directives.slice(0,5).map(x=>String(x).slice(0,200)):[]};
+    }
+    ev.qualityLearning=qlc;
+    if(Array.isArray(ql.owner_feedback))
+      ev.ownerFeedback=ql.owner_feedback.slice(-5).map(f=>({channel:String(f.channel||""),
+        decision:String(f.decision||""),reason:String(f.reason||"").slice(0,120),
+        format:String(f.format||"").slice(0,60)}));
+  }
+  if(Array.isArray(db.chotuMemory))ev.memory_count=db.chotuMemory.length;
+  if(Array.isArray(db.aiQueue))ev.ai_queue_pending=db.aiQueue.filter(q=>q&&String(q.status||"pending").toLowerCase()!=="answered").length;
+  return ev;
+}
+function chotuQueueHTML(db){
+  const all=db&&Array.isArray(db.aiQueue)?db.aiQueue.filter(x=>x&&typeof x==="object"):[];
+  if(!all.length)return '';
+  const answered=all.filter(x=>String(x.status||"").toLowerCase()==="answered"&&x.answer).slice(-5).reverse();
+  const pending=all.filter(x=>String(x.status||"pending").toLowerCase()!=="answered").length;
+  let html='<div data-ix="57"><b>Chotu AI queue</b> <span data-ix="58">· pending '+pending+' · answered '+(all.length-pending)+'</span>';
+  for(const a of answered){
+    html+='<div data-ix="57"><span data-ix="58"><b>Sawal:</b> '+esc(String(a.question||'').slice(0,160))
+      +'<br><b>Jawab:</b> '+esc(String(a.answer||'').slice(0,700)).replace(/\n/g,'<br>')
+      +' <span data-ix="58">('+esc(String(a.provider||'nightly AI'))+')</span></span></div>';
+  }
+  if(!answered.length)html+='<div data-ix="57"><span data-ix="58">Abhi koi nightly jawab nahi aaya.</span></div>';
+  return html+'</div>';
+}
 async function askChotuWorker(v){
-  const localFallback=(wajah)=>{
-    chotuAsk('Samajh gaya bhai — <b>“'+esc(v.slice(0,42))+'”</b> '+(wajah?esc(wajah)+' ':'')+'Is par kya karun?',
+  const localFallback=async(wajah)=>{
+    const q=await enqueueChotuQuestion(v,wajah).catch(()=>({ok:false,why:"net"}));
+    chotuAsk('Samajh gaya bhai — <b>“'+esc(v.slice(0,42))+'”</b> '+(wajah?esc(wajah)+' ':'')
+      +(q.ok?'Sawal <b>AI queue</b> mein save kar diya — agle nightly run mein jawab bana kar yahan dikhega.'
+            :'Sawal AI queue mein save nahi ho paya ('+esc(String(q.why||'sync'))+') — login/Sync karke dobara poochho.')
+      +' Posting band hai. Is par kya karun?',
       [['Generation mein banao',()=>{go('generation');const t=$('#gen-topic');if(t)t.value=v}],
        ['Approval dekho',()=>go('approval')],['Rehne do',()=>chotuSay('happy','Theek hai bhai.')]]);
   };
   let token=null;
   try{ token=await ensureTokenLive(false); }catch(e){}
-  if(!token){ localFallback('Live jawab ke liye login chahiye.'); return; }
+  if(!token){ await localFallback('Live jawab ke liye login chahiye.'); return; }
   chotuSay('working','Soch raha hoon bhai, <b>live jawab la raha hoon…</b>',30000);
-  const plan=planPosts(), replies=pendingReplies();
-  const evidence={approval_ready:items.length,data_source:dataSource,
-    reply_pending:replies?replies.length:null,
-    scheduled_today:plan?plan.filter(p=>p.date===istTodayStr()).length:null,
-    posting:"band — final OK bina post nahi"};
+  const evidence=chotuEvidence();
   const ctrl=new AbortController();
   const timer=setTimeout(()=>ctrl.abort(),80000);
   try{
@@ -2024,7 +2148,7 @@ async function askChotuWorker(v){
       +'<div data-ix="modalacts"><button class="btn btn-green" data-ix="modalbtn1" data-act="closeModal()">Samajh gaya</button>'
       +'<button class="btn btn-white" data-ix="modalbtn" data-act="closeModal();go(\'approval\')">Approval dekho</button></div></div>');
   }catch(e){
-    localFallback('Live Chotu jawab nahi mila ('+(e&&e.name==="AbortError"?'samay seema':esc(e.message||'net'))+').');
+    await localFallback('Live Chotu jawab nahi mila ('+(e&&e.name==="AbortError"?'samay seema':esc(e.message||'net'))+').');
   }finally{ clearTimeout(timer); }
 }
 renderReply(); renderQuota();

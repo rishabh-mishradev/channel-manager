@@ -961,6 +961,8 @@ export default {
       "3) Agle kadam — numbered, chhote, executable steps; priority aur expected result batao.",
       "Complex sawal mein sub-questions ko alag points mein address karo; kisi hissa ko chupao mat.",
       "Generation/debugging sawal mein app evidence ke stuckJobs aur generationByStatus fields padho; actual job id, channel, status, generation_error, error/wait reason, artifact aur probe ko point-wise quote/paraphrase karo.",
+      "Evidence mein qualityLearning (channel-wise decision, winner/avoid format, directives) ya ownerFeedback ho toh usi learning ke hisaab se salah do — jo evidence mein nahi hai woh mat banao.",
+      "Owner ki yaad rakhi baatein (memory) aur Final OK/Dobara feedback hi owner ki sikhayi hui cheez hai; unhe respect karo, suraksha aur posting taala sabse upar.",
       "READY ka daava tabhi karo jab asal file maujood ho aur relevant probe/acceptance proof pass ho. Thumbnail, seed, prompt, URL ya planned job ko MP4/MP3 mat bolo.",
       "Quota/provider band ho toh exact WAITING status aur asal reason bolo; quota bypass ya repeated expensive retry suggest mat karo.",
       "Content novelty, rights, storage, Approval aur posting ke gates ko alag rakho; ek gate ka pass doosre ka proof nahi.",

@@ -1036,8 +1036,11 @@ def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
                 suffix=".mp4")
             os.close(fd)
 
+            # 27 Dec: teaser beech gaane se kata jata hai — pehle seedha
+            # shuru hota tha (click/pop). Halka 0.15s fade-in clarity ke liye.
             af = ("loudnorm=I=-14:TP=-1.5:LRA=11,"
-                  f"afade=t=out:st={max(total - 1.2, 0):.2f}:d=1.2")
+                  + ("afade=t=in:st=0:d=0.15," if offset_sec > 0 else "")
+                  + f"afade=t=out:st={max(total - 1.2, 0):.2f}:d=1.2")
             # Teaser offset par audio bhi wahi se seek: sirf segment
             # badalna lyrics/photo ko aage aur audio ko shuru par
             # chhod deta (desync). -ss input se pehle = usi input ka

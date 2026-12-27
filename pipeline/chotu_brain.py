@@ -677,6 +677,82 @@ def evidence_pack(state):
                     and calls >= 0:
                 usage[_scrub(str(name))[:30]] = calls
 
+    # 27 Dec: Chotu ko system ki seekhi hui baat + asal atke jobs ka
+    # saboot do. Pehle evidence mein ye nahi tha, isliye nightly jawab
+    # "data nahi mila" ya andaza dete the jabki state mein sab maujood tha.
+    jobs = [j for j in _as_list(state.get("generation_jobs"))[:5000]
+            if isinstance(j, dict)]
+    generation_by_status = {}
+    stuck_jobs = []
+    for j in jobs:
+        st = _row_status(j, "generation_jobs") or "UNKNOWN"
+        generation_by_status[st] = generation_by_status.get(st, 0) + 1
+        if re.search(r"WAITING|BLOCKED|FAILED|QA_FAILED|ERROR", st) \
+                and len(stuck_jobs) < 5:
+            stuck_jobs.append({
+                "id": _scrub(str(j.get("id") or "?"))[:80],
+                "channel": str(j.get("channel") or "")[:20],
+                "kind": _scrub(str(j.get("generation_kind")
+                                   or j.get("kind") or ""))[:30],
+                "status": st[:40],
+                "error": _scrub(str(j.get("generation_error")
+                                    or j.get("error")
+                                    or ""))[:240],
+            })
+
+    quality_learning = {}
+    recent_feedback = []
+    ql = state.get("qualityLearning")
+    if isinstance(ql, dict):
+        qch = ql.get("channels")
+        if isinstance(qch, dict):
+            for ch in VALID_CHANNELS:
+                info = qch.get(ch)
+                if not isinstance(info, dict):
+                    continue
+                dirs = info.get("directives")
+                avoid = info.get("avoid_formats")
+                quality_learning[ch] = {
+                    "decision": _scrub(str(info.get("decision") or ""))[:240],
+                    "next_action": _scrub(str(info.get("next_action")
+                                              or ""))[:120],
+                    "winning_format": _scrub(str(info.get("winning_format")
+                                                 or ""))[:80],
+                    "avoid_formats": ([_scrub(str(x))[:80]
+                                       for x in avoid[:4]]
+                                      if isinstance(avoid, list) else []),
+                    "directives": ([_scrub(str(x))[:200]
+                                    for x in dirs[:5]
+                                    if isinstance(x, str)]
+                                   if isinstance(dirs, list) else []),
+                }
+        fb = ql.get("owner_feedback")
+        if isinstance(fb, list):
+            for f in fb[-5:]:
+                if not isinstance(f, dict):
+                    continue
+                recent_feedback.append({
+                    "channel": str(f.get("channel") or "")[:20],
+                    "decision": str(f.get("decision") or "")[:20],
+                    "reason": _scrub(str(f.get("reason") or ""))[:120],
+                    "format": _scrub(str(f.get("format") or ""))[:60],
+                })
+
+    ai_queue = _as_list(state.get("aiQueue"))
+    ai_queue_pending = sum(
+        1 for q in ai_queue if isinstance(q, dict)
+        and str(q.get("status") or "pending").lower() != "answered")
+    recent_answers = []
+    for q in ai_queue[-10:]:
+        if isinstance(q, dict) and str(q.get("status") or "").lower() \
+                == "answered" and q.get("answer"):
+            recent_answers.append({
+                "question": _scrub(str(q.get("question") or ""))[:120],
+                "answer": _scrub(str(q.get("answer") or ""))[:300],
+                "provider": _scrub(str(q.get("provider") or ""))[:40],
+            })
+    recent_answers = recent_answers[-2:]
+
     return {
         "channels": channels,
         "pending_replies": pending_replies,
@@ -686,6 +762,12 @@ def evidence_pack(state):
         "nightly_prompts": len(_as_list(state.get("nightlyPrompts"))),
         "chotu_memory": memory_recall(state),
         "ai_usage_calls": usage,
+        "generation_by_status": generation_by_status,
+        "stuck_jobs": stuck_jobs,
+        "quality_learning": quality_learning,
+        "owner_feedback_recent": recent_feedback,
+        "ai_queue_pending": ai_queue_pending,
+        "recent_ai_answers": recent_answers,
     }
 
 
@@ -725,7 +807,12 @@ def build_prompt(question, evidence):
         "FrameWala) ka sahayak. Neeche app ke asal data ka saar (evidence) "
         "hai — jawab sirf isi evidence aur aam samajh se do, koi number, "
         "tareekh ya daava invent mat karo. Evidence mein baat na ho toh saaf "
-        "bolo ki data mein nahi hai. Post/delete/paisa/settings tum khud "
+        "bolo ki data mein nahi hai. Evidence mein quality_learning "
+        "(channel decision, winner/avoid format, directives) ya "
+        "owner_feedback_recent ho toh usi seekhi hui baat ke hisaab se "
+        "salah do; stuck_jobs ho toh asal job id, status aur wajah quote "
+        "karo; recent_ai_answers ho toh wahi jawab dohraya mat karo. "
+        "Post/delete/paisa/settings tum khud "
         "kabhi nahi karte aur 'kar diya' kabhi nahi bolte — aisi baat par "
         "owner ki haan wala rasta batao. Jawab point-wise, saaf Hinglish "
         "mein do: pehle seedha nateeja, phir saboot/logic, phir agle "

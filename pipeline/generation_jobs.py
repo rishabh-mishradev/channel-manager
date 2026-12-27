@@ -601,9 +601,14 @@ def _make_mp3_derivative(audio_path, out_dir, job_id):
     mp3_path = os.path.join(out_dir, f"{safe}-gaana.mp3")
     try:
         os.makedirs(out_dir, exist_ok=True)
+        # 27 Dec: MP3 pehle raw ACE WAV ka transcode tha — loudness
+        # normalize nahi hoti thi, isliye Approval/listen mein gaana
+        # dheema ya tez, video (-14 LUFS) se alag lagta tha. Ab wahi
+        # loudnorm chain jo video par lagti hai, 44.1k/192k MP3 par.
         _sp.run(["ffmpeg", "-y", "-v", "error", "-i", audio_path,
-                 "-vn", "-codec:a", "libmp3lame", "-b:a", "192k",
-                 "-ar", "44100", mp3_path],
+                 "-vn", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=44100",
+                 "-codec:a", "libmp3lame", "-b:a", "192k",
+                 "-ar", "44100", "-map_metadata", "-1", mp3_path],
                 check=True, capture_output=True, timeout=300)
     except Exception as e:
         return {"error": f"MP3 encode fail: {type(e).__name__}"}
