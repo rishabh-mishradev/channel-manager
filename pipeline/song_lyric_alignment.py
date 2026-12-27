@@ -419,8 +419,13 @@ def align_reference_lyrics(
 
         first_idx = min(line_hits)
         last_idx = max(line_hits)
-        start = clean_words[first_idx]["start"]
-        end = clean_words[last_idx]["end"]
+        # Line ki seema token_assign se — jude shabd (ban+jayegi)
+        # do line mein bante hon toh har line ko uska aadha hissa
+        # hi mile; poora observed span lene se agli line overlap
+        # karti thi aur validator start/end mismatch deta tha
+        # (run #88: line 4 overlaps + dono mismatch ek saath).
+        start = min(v[0] for v in token_assign.values())
+        end = max(v[1] for v in token_assign.values())
         # Count skipped observed words between first and last matched tokens
         skipped = (last_idx - first_idx + 1) - len(line_hits)
         # C8: seema line ki lambai/gati se bandhi — dheema sahi
