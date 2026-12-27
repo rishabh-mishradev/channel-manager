@@ -3012,7 +3012,13 @@ def _run_reel(item, out_dir, env):
             if len(_cands) > 1:
                 # Ek batch (best-of-N) hi is run ki koshish hai —
                 # 18 takes nahi; sab fail = WAITING_FOR_VOCAL_REVIEW.
-                _total = min(9, _total + len(_cands) - 1)
+                # Total 9 par cap NAHI: cap se (attempt_total,
+                # attempt) wahi rehte the aur har raat bilkul wahi
+                # 6 seeds dobara aate the — best-of-N hamesha ke liye
+                # atak jata. Single path jaisa total badhta hai
+                # (<=99 persist), isliye har raat naya batch + naye
+                # seeds. _att 3 hi rehta hai (ek batch = ek cycle).
+                _total = _total + len(_cands) - 1
                 _att = 3
             if _total > 9:
                 _att = 3

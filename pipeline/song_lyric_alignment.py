@@ -15,6 +15,10 @@ from typing import Any, Callable, Dict, List, Optional
 # Calibration constants (documented at top)
 _MAX_SKIPPED_WORDS_PER_LINE = 8
 _MAX_LINE_SPAN_SECONDS = 45.0
+# ASR copy (loudnorm/MP3 encoder padding) ka aakhiri shabd asal WAV
+# duration se pal-bhar aage nikal sakta hai. Sirf itna hi maaf — isse
+# zyada overshoot kharab/mismatch transcript maana jayega.
+_DURATION_EDGE_TOLERANCE_SEC = 0.5
 # C7: ASR timestamp 1ms overlap aam hai — 30ms tak chhoot, usse
 # zyada asal overlap problem.
 _OVERLAP_TOLERANCE_SEC = 0.03
@@ -292,6 +296,16 @@ def align_reference_lyrics(
         if len(normalize_alignment_text(w["word"])) > _MAX_NORMALIZED_OBSERVED_WORD_LEN:
             dropped_words += 1
             continue
+        # 27 Dec jad: Groq/Whisper word end asal audio duration se
+        # 50-200ms aage ja sakta hai (MP3 copy encoder padding). Sahi
+        # gaana sirf isi wajah se "word timestamp out of range" par
+        # WAITING nahi hoga — end ko audio ke asli ant par clamp karo.
+        # Shabd audio ke andar shuru ho aur overshoot chhota ho tabhi;
+        # bada overshoot pehle jaisa fail hai (gate dheela nahi).
+        if (w["start"] < dur < w["end"]
+                and w["end"] <= dur + _DURATION_EDGE_TOLERANCE_SEC):
+            w = dict(w)
+            w["end"] = dur
         clean_words.append(w)
     clean_words.sort(key=lambda x: (x["start"], x["end"]))
     for i in range(len(clean_words)):

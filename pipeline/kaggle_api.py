@@ -1236,7 +1236,9 @@ def _output_error_wajah(env, opener, sleep, version=None):
 
 def check_existing_kernel_output(job_id, out_dir, env=None, opener=None,
                                  sleep=time.sleep, poll_seconds=60,
-                                 max_seconds=2100, expected_version=None):
+                                 max_seconds=2100, expected_version=None,
+                                 batch_jobs=None,
+                                 expected_lyrics_sha256=None):
     """Bina naya push kiye maujooda kernel run ka output check karo.
 
     16 Dec 2026: push asal mein safal tha (kernel version 7 ban gaya)
@@ -1325,17 +1327,26 @@ def check_existing_kernel_output(job_id, out_dir, env=None, opener=None,
             sleep_amount = min(poll_seconds, max_seconds - waited)
             sleep(sleep_amount)
             waited += sleep_amount
-        result = extract_audio(
-            _retry_readonly(
-                lambda: download_output(
-                    env, opener=opener, version=expected_version),
-                sleep, "output-download"),
-            out_dir, job_id=job_id)
-        result["reused_existing"] = True
-        if expected_version is not None:
-            result["kernel_version"] = expected_version
-        print(f"[kaggle] existing output job={job_id} audio-ready "
-              "mil gaya — naya push nahi hua", flush=True)
+        zip_bytes = _retry_readonly(
+            lambda: download_output(
+                env, opener=opener, version=expected_version),
+            sleep, "output-download")
+        if isinstance(batch_jobs, list) and batch_jobs:
+            # Best-of-N batch: manifest mein ids {base}-s1..sN hain,
+            # base job_id se exact match kabhi nahi hota — sab takes
+            # reuse karo, warna existing output chhod kar naya batch
+            # push hota (quota dugna).
+            result = _extract_batch_takes(
+                zip_bytes, out_dir, batch_jobs, expected_lyrics_sha256,
+                env, expected_version, job_id)
+        else:
+            result = extract_audio(zip_bytes, out_dir, job_id=job_id)
+        if result.get("status") == "audio-ready":
+            result["reused_existing"] = True
+            if expected_version is not None:
+                result["kernel_version"] = expected_version
+            print(f"[kaggle] existing output job={job_id} audio-ready "
+                  "mil gaya — naya push nahi hua", flush=True)
         return result
     except Exception as e:
         # Manifest mismatch / corrupt audio / network — sab par
@@ -1346,6 +1357,60 @@ def check_existing_kernel_output(job_id, out_dir, env=None, opener=None,
             else "mismatch"
         return {"status": "error", "existing_state": state,
                 "error": f"existing output check: {msg}"}
+
+
+def _extract_batch_takes(zip_bytes, out_dir, batch_jobs, lyrics_sha256,
+                         env, kernel_version, base_job_id):
+    """Best-of-N batch zip se har take alag folder mein extract karo.
+
+    extract_audio audio ko out_dir root mein basename par likhta hai.
+    Do takes ka basename same ho (fixed-name model) toh doosra take
+    pehle ko overwrite kar deta tha — best-of-N mein wahi ek audio N
+    baar jaancha jata tha aur manifest.json bhi last take ka bachta
+    tha. Alag folder se har take ka audio + manifest (seed/lyrics_sha
+    saboot) alag rehta hai.
+    """
+    takes = []
+    for _bi, _bj in enumerate(batch_jobs):
+        _take_dir = os.path.join(out_dir, f"take-{_bi + 1}")
+        try:
+            _t = extract_audio(
+                zip_bytes, _take_dir, job_id=_bj["id"],
+                expected_lyrics_sha256=lyrics_sha256,
+                expected_seed=_bj.get("seed"))
+        except Exception as e2:
+            _t = {"status": "error",
+                  "error": _redact(_cap_text(str(e2)), env),
+                  "job_id": _bj["id"]}
+        if isinstance(_t, dict):
+            _t = dict(_t)
+            _t["seed"] = _bj.get("seed")
+            if kernel_version is not None:
+                _t["kernel_version"] = kernel_version
+        takes.append(_t)
+    ok_takes = [t for t in takes
+                if isinstance(t, dict)
+                and t.get("status") == "audio-ready"]
+    if not ok_takes:
+        out = {"status": "error", "job_id": base_job_id,
+               "takes": takes,
+               "error": "batch ki koi take audio-ready nahi: "
+                        + "; ".join(
+                            _cap_text(str(t.get("error")
+                                          if isinstance(t, dict) else t),
+                                      160) for t in takes)[:400]}
+        if kernel_version is not None:
+            out["kernel_version"] = kernel_version
+        return out
+    out = {"status": "audio-ready",
+           "job_id": base_job_id,
+           "audio_file": ok_takes[0].get("audio_file"),
+           "audio_bytes": ok_takes[0].get("audio_bytes"),
+           "seed": ok_takes[0].get("seed"),
+           "takes": takes, "ok_count": len(ok_takes)}
+    if kernel_version is not None:
+        out["kernel_version"] = kernel_version
+    return out
 
 
 def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
@@ -1449,6 +1514,9 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
                 "error": "sleep callable nahi hai"}
 
     job_id = _cap_text(str(job.get("id") or "ace-song"), 80)
+    _lyr_sha = __import__("hashlib").sha256(
+        str(job.get("lyrics") or "").encode("utf-8")
+    ).hexdigest() if job.get("lyrics") else None
     # Opt-in: pehle maujooda kernel output check karo (bina push).
     # 16 Dec version 7 wala haal — push safal tha par code fail maan
     # baitha, run Kaggle par chalta raha. KAGGLE_CHECK_EXISTING_FIRST=1
@@ -1461,7 +1529,8 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
         existing = check_existing_kernel_output(
             job.get("id"), out_dir, env=env, opener=opener,
             sleep=sleep, poll_seconds=poll_seconds,
-            max_seconds=max_seconds, expected_version=expected_version)
+            max_seconds=max_seconds, expected_version=expected_version,
+            batch_jobs=batch_jobs, expected_lyrics_sha256=_lyr_sha)
         if existing.get("status") == "audio-ready":
             return existing
         if existing.get("existing_state") == "running_timeout":
@@ -1560,47 +1629,10 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
             lambda: download_output(
                 env, opener=opener, version=kernel_version),
             sleep, "output-download")
-        _lyr_sha = __import__("hashlib").sha256(
-            str(job.get("lyrics") or "").encode("utf-8")
-        ).hexdigest() if job.get("lyrics") else None
         if batch_jobs:
-            takes = []
-            for _bj in batch_jobs:
-                try:
-                    _t = extract_audio(
-                        zip_bytes, out_dir, job_id=_bj["id"],
-                        expected_lyrics_sha256=_lyr_sha,
-                        expected_seed=_bj.get("seed"))
-                except Exception as e2:
-                    _t = {"status": "error",
-                          "error": _redact(_cap_text(str(e2)), env),
-                          "job_id": _bj["id"]}
-                if isinstance(_t, dict):
-                    _t = dict(_t)
-                    _t["seed"] = _bj.get("seed")
-                    _t["kernel_version"] = kernel_version
-                takes.append(_t)
-            ok_takes = [t for t in takes
-                        if isinstance(t, dict)
-                        and t.get("status") == "audio-ready"]
-            if not ok_takes:
-                return {"status": "error", "job_id": job_id,
-                        "takes": takes,
-                        "kernel_version": kernel_version,
-                        "error": "batch ki koi take audio-ready "
-                                 "nahi: " + "; ".join(
-                                     _cap_text(str(
-                                         t.get("error")
-                                         if isinstance(t, dict) else t),
-                                         160)
-                                     for t in takes)[:400]}
-            return {"status": "audio-ready",
-                    "job_id": job_id,
-                    "audio_file": ok_takes[0].get("audio_file"),
-                    "audio_bytes": ok_takes[0].get("audio_bytes"),
-                    "seed": ok_takes[0].get("seed"),
-                    "takes": takes, "ok_count": len(ok_takes),
-                    "kernel_version": kernel_version}
+            return _extract_batch_takes(
+                zip_bytes, out_dir, batch_jobs, _lyr_sha, env,
+                kernel_version, job_id)
         result = extract_audio(
             zip_bytes,
             out_dir, job_id=job.get("id"),
