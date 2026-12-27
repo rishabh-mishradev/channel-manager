@@ -216,6 +216,7 @@ $('#anim-chips').innerHTML=ANIMS.map(([n,w,prop],i)=>`<button class="chip" title
 /* ---------- navigation ---------- */
 /* titles/curView boot guard mein upar hain (25 Dec) */
 function go(v){
+ if(v==='analysis')refreshChotuCards(); /* Analysis card hamesha taaza liveDb se */
  if(v===curView){const sc=$('#scroll');if(sc)sc.scrollTo({top:0,behavior:'smooth'});toast((titles[v]||v)+' — yahin ho bhai');return}
  curView=v;
  $$('.view').forEach(s=>s.classList.toggle('on',s.id==='view-'+v));
@@ -2008,6 +2009,8 @@ function chotuCleanMem(t){
     .replace(/\s+/g," ").trim().slice(0,CHOTU_MEM_CHARS);
 }
 function chotuMemNorm(t){return String(t||"").toLowerCase().replace(/\s+/g," ").trim();}
+/* Memory/AI queue save ke baad Analysis card turant taaza ho (27 Dec) */
+function refreshChotuCards(){try{renderAnalysis()}catch(e){}}
 async function handleChotuMemory(v){
   const s=String(v||"").trim();
   const forgetM=s.match(/^(?:bhool jao|bhul jao|bhool ja)\b[\s:,-]*(.*)$/i);
@@ -2027,6 +2030,7 @@ async function handleChotuMemory(v){
     arr.push(clean);
     liveDb.chotuMemory=arr.slice(-CHOTU_MEM_MAX);
     const w=await casWrite();
+    refreshChotuCards();
     if(!w.ok){say("Yaad cloud par save nahi hui ("+String(w.why||"sync")+"). Dobara Sync karke try karo.");return true;}
     say("Yaad rakh liya bhai (cloud par save). Ab jawab mein isi ko dhyan rakhunga. Total yaadein: "+liveDb.chotuMemory.length);
     return true;
@@ -2036,6 +2040,7 @@ async function handleChotuMemory(v){
     if(!arr.length){say("Abhi kuch yaad hi nahi hai.");return true;}
     liveDb.chotuMemory=[];
     const w=await casWrite();
+    refreshChotuCards();
     say(w.ok?("Saari yaadein hata di ("+arr.length+"). Ab kuch yaad nahi."):("Yaadein cloud par hata nahi paya ("+String(w.why||"sync")+")."));
     return true;
   }
@@ -2045,6 +2050,7 @@ async function handleChotuMemory(v){
   if(keep.length===arr.length){say("Aisi koi yaad nahi mili jo hatani ho.");return true;}
   liveDb.chotuMemory=keep;
   const w=await casWrite();
+  refreshChotuCards();
   say(w.ok?("Yaad hata di ("+(arr.length-keep.length)+" entry)."):("Yaad cloud se hata nahi payi ("+String(w.why||"sync")+")."));
   return true;
 }
@@ -2062,6 +2068,7 @@ async function enqueueChotuQuestion(q,why){
     source:"Chotu chat"+(why?" — "+String(why).slice(0,120):"")});
   liveDb.aiQueue=arr.slice(-CHOTU_Q_MAX);
   const w=await casWrite();
+  refreshChotuCards();
   return w.ok?{ok:true}:{ok:false,why:w.why||"sync"};
 }
 function chotuEvidence(){
