@@ -462,6 +462,20 @@ def align_reference_lyrics(
                     "matched": _matched,
                 }
             )
+        # Run #89 jad (run #88 asal fail: "line 4 overlaps previous
+        # line; line end does not match last word end; line start
+        # does not match first word start"): jab ek observed shabd
+        # do expected shabdon se juda hota hai (merge/pair) aur woh
+        # do line ke beech baantta hai, to line ka start/end raw
+        # observed word se nahi, apne assigned shabdon se aana
+        # chahiye — split mid par hota hai. Warna line timestamps
+        # apne hi words se mismatch karte the aur sahi gaana bhi
+        # WAITING_FOR_LYRIC_ALIGNMENT ho jata tha. Gate waisa hi:
+        # line_is_sung, span/skipped seema aur validate recheck
+        # sab barkarar hain.
+        if assigned_words:
+            start = min(w["start"] for w in assigned_words)
+            end = max(w["end"] for w in assigned_words)
         if start < 0 or end > dur:
             problems.append(f"line {idx} timestamps outside audio duration")
         if out_lines and out_lines[-1].get("end") is not None and start < out_lines[-1]["end"] - _OVERLAP_TOLERANCE_SEC:

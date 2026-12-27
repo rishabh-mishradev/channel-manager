@@ -1049,8 +1049,12 @@ if __name__ == "__main__":
     paths = sys.argv[1:] or sorted(
         glob.glob("output/generation/**/*.mp4", recursive=True))
     if not paths:
-        print("::error::Koi asal MP4 nahi bana — generation fail hai, "
-              "summary dekho")
+        # Run #89 jad (run #87): yahan ::error:: mat do — nightly.yml
+        # ka wrapper probe_decision se skip/pass/fail tay karke sahi
+        # level warning/error deta hai. Pehle MP4 probe skip hone par
+        # bhi jhootha "generation fail" error annotation aa jata tha.
+        print("MP4 probe: koi MP4 file nahi mili — gate wrapper "
+              "skip/pass/fail tay karega")
         raise SystemExit(1)
     results = [probe_media(p) for p in paths]
     for r in results:
