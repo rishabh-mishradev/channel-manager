@@ -2097,7 +2097,12 @@ def _item_is_fresh_for_carry(item, now=None,
             now.year, now.month, now.day, tzinfo=datetime.timezone.utc)
     elif now.tzinfo is None:
         now = now.replace(tzinfo=datetime.timezone.utc)
-    now_iso = now.isocalendar()
+    # Hafta IST se (weekly_song_id bhi IST): UTC now Somvaar
+    # 00:00-05:30 IST mein pichhla hafta deta tha aur taaza ready
+    # song carry-forward se gir jata tha (28 Dec 2026 jad).
+    _ist_now = now.astimezone(
+        datetime.timezone(datetime.timedelta(hours=5, minutes=30)))
+    now_iso = _ist_now.isocalendar()
     now_week = (int(now_iso[0]), int(now_iso[1]))
 
     # Sirf bane hue waqt wale field — updated_at/target/scheduled

@@ -28,7 +28,11 @@ class BlockedResumeTest(unittest.TestCase):
         # Run68 niyam: purana hafta resume nahi; isliye job
         # current week ka rakha hai (W51/W52 hardcode nahi).
         import datetime as _dt
-        _iso = _dt.date.today().isocalendar()
+        # Hafta IST se banta hai; UTC date Somvaar 00:00-05:30 IST
+        # mein pichhla hafta deti hai (28 Dec 2026 jad).
+        _ist = _dt.datetime.now(
+            _dt.timezone(_dt.timedelta(hours=5, minutes=30)))
+        _iso = _ist.isocalendar()
         _wk = f"{int(_iso[0])}-W{int(_iso[1]):02d}"
         job = {"id": f"snap-song-{_wk}", "kind": "song",
                "generation_kind": "song", "generation_status": "blocked",

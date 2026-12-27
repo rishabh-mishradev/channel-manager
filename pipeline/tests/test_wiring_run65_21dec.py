@@ -214,6 +214,23 @@ def test_cloudflare_prose_retries_with_compact_json_prompt():
     assert "Subject line" in second_prompt, second_prompt
 
 
+def test_blocked_requeue_week_ist_boundary():
+    # 27 Dec 2026 18:45 UTC = 28 Dec 00:15 IST (Somvaar, 2026-W53).
+    # UTC date se hafta W52 banta tha aur W53 job future veto hota tha.
+    now_utc = datetime.datetime(2026, 12, 27, 18, 45,
+                                tzinfo=datetime.timezone.utc)
+    cur = {"id": "snap-shayari-2026-W53-0", "channel": "snap",
+           "kind": "reel", "seed_placeholder": True,
+           "week_key": "2026-W53", "generation_status": "blocked",
+           "fix_resume_count": 0,
+           "generation_error": "quality gate fail"}
+    old = dict(cur, id="snap-shayari-2026-W52-0",
+               week_key="2026-W52")
+    assert ss._maybe_requeue_blocked(old, now=now_utc) is False
+    assert ss._maybe_requeue_blocked(cur, now=now_utc) is True
+    assert cur["generation_status"] == "queued", cur
+
+
 if __name__ == "__main__":
     funcs = [v for k, v in sorted(globals().items())
              if k.startswith("test_") and callable(v)]

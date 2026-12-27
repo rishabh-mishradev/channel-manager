@@ -391,9 +391,19 @@ class TestEnsureSongReelJob(unittest.TestCase):
 class TestWeeklySongBuffer(unittest.TestCase):
     def setUp(self):
         self.env = {"WEEKLY_QUEUE_ENABLED": "true"}
+        # Fixed tareekh (20 Dec 2026) agle hafte purani ho jati thi:
+        # buffer W52 seed karta, run_queued current hafta dekh kar
+        # old-week veto kar deta. Ab pichhla Sunday IST se banta hai,
+        # target Monday current IST hafta ka hota hai — har din sahi.
+        _ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+        _today_ist = datetime.datetime.now(_ist).date()
+        _monday = _today_ist - datetime.timedelta(days=_today_ist.weekday())
+        self.monday = _monday
+        _iso = _monday.isocalendar()
+        self.week_key = f"{int(_iso[0])}-W{int(_iso[1]):02d}"
         self.sunday = datetime.datetime(
-            2026, 12, 20, 2, 0,
-            tzinfo=datetime.timezone(datetime.timedelta(hours=5, minutes=30)))
+            _monday.year, _monday.month, _monday.day, 2, 0,
+            tzinfo=_ist) - datetime.timedelta(days=1)
         self.lyrics = {
             "title": "सपनों की राह",
             "lines": [
@@ -419,7 +429,7 @@ class TestWeeklySongBuffer(unittest.TestCase):
                 state, self.env, self.sunday)
 
         self.assertTrue(result["seeded"])
-        self.assertEqual(result["week_key"], "2026-W52")
+        self.assertEqual(result["week_key"], self.week_key)
         self.assertEqual(result["buffer_days_before_saturday"], 6)
         self.assertEqual(again["status"], "EXISTS")
         self.assertEqual(llm.call_count, 1)
@@ -427,7 +437,7 @@ class TestWeeklySongBuffer(unittest.TestCase):
         job = state["generation_jobs"][0]
         self.assertEqual(job["kind"], "song_master")
         self.assertEqual(job["generation_status"], "queued")
-        self.assertEqual(job["requested_at"], "2026-12-21")
+        self.assertEqual(job["requested_at"], self.monday.isoformat())
         self.assertEqual(job["lyrics_provider"], "groq")
         self.assertEqual(job["lyrics_record"]["lines"][0]["display_text"],
                          self.lyrics["lines"][0])
@@ -462,7 +472,7 @@ class TestWeeklySongBuffer(unittest.TestCase):
 
         self.assertTrue(buffered["seeded"])
         self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0]["requested_at"], "2026-12-21")
+        self.assertEqual(calls[0]["requested_at"], self.monday.isoformat())
         self.assertTrue(calls[0]["song_buffer"])
         self.assertEqual(result[0]["generation_status"],
                          "WAITING_FOR_FREE_GPU")

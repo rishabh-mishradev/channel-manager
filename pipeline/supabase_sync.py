@@ -2462,10 +2462,15 @@ def _maybe_requeue_blocked(item, now=None):
     # Run #68 jad: purana hafta (W51) seed_placeholder False hone ke
     # baad bhi requeue hokar W52 quota/deadline kha raha tha. Week
     # veto ab har item par hai, seed_placeholder par nahi.
-    _today = _now_iso(now)[:10]
+    # Hafta IST se banta hai (weekly_queue._iso_week_key), UTC date se
+    # nahi: Somvaar 00:00-05:30 IST mein UTC abhi pichhla hafta hota
+    # hai, aur current-week job "future" kahlakar requeue veto ho
+    # jata tha (28 Dec 2026 00:02 IST prepush fail ki jad).
     try:
-        _d = datetime.date.fromisoformat(_today)
-        _iso = _d.isocalendar()
+        _now_dt = _parse_ts(_now_iso(now))
+        _ist = _now_dt.astimezone(
+            datetime.timezone(datetime.timedelta(hours=5, minutes=30)))
+        _iso = _ist.isocalendar()
         _cur_week = f"{int(_iso[0])}-W{int(_iso[1]):02d}"
     except Exception:
         _cur_week = ""
