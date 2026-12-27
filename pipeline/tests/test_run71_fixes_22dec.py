@@ -89,10 +89,17 @@ chk("2b rich bgm vs same-week legacy bgm still compares",
     res.get("ok") is False, res)
 
 
-# 3) carry-forward dict shape
+# 3) carry-forward dict shape — hafta IST current (28 Dec 2026 W53
+# mein hardcode W52 purana hafta bankar sahi reject hota tha)
+import datetime as _dt
+_ist = _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=5, minutes=30)))
+_iso = _ist.isocalendar()
+_CUR_WK = f"{int(_iso[0])}-W{int(_iso[1]):02d}"
+
+
 def _song_state(ap):
     return {"generation_jobs": [{
-        "id": "snap-song-2026-W52", "channel": "snap",
+        "id": f"snap-song-{_CUR_WK}", "channel": "snap",
         "generation_kind": "song_reel", "reel_kind": "song",
         "generation_status": "done", "package_ready": True,
         "remote_verified": True, "approval_pending": ap,
