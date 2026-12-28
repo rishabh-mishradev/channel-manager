@@ -2204,16 +2204,17 @@ def _actual_routes_for_job(job, _pq):
                 else:
                     # "hf fallback <space>: ..." hi asal Space
                     # call hai; retry/ghoshna line nahi.
-                    if not any(text.startswith(
+                    if not (any(text.startswith(
                             "hf fallback " + s + ":")
                             for s in ("openvoicelabs",
-                                      "tk-ace-step", "yfc-demo")):
+                                      "tk-ace-step", "yfc-demo"))
+                            or text.startswith("hf fallback: error")):
                         continue
             counts[route] = counts.get(route, 0) + 1
     if _structured:
         for _r, _n in _structured.items():
             counts[_r] = counts.get(_r, 0) + _n
-    else:
+    elif not has_attempts:
         for field in ("route", "image_route", "script_route"):
             route = _pq.canonical_actual_route(job.get(field))
             if route:

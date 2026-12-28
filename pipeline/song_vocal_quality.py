@@ -535,6 +535,7 @@ def _phonetic_fold(w: str) -> str:
     # hai (समय=samay, विजय=wijay, हृदय=hriday) — roman
     # samaya/vijaya/hridaya kabhi milte nahi the. Chhota
     # maya/aaya is seema se bahar hai.
+    w = re.sub(r"aa+", "a", w)  # bhulaayaa/bhulaya ek roop pehle
     if len(w) >= 5 and w.endswith("aya"):
         w = w[:-1]
     # Aakhir wala ey/ay ek roop: kartey/karte, mujhey/mujhe,
@@ -557,6 +558,9 @@ def _phonetic_fold(w: str) -> str:
     # Mahapran (aspirate) ek roop: kh/k, gh/g, bh/b, dh/d,
     # th/t, jh/j, chh/ch, sh/s — Whisper kabhi h gira deta
     # hai, kabhi jod deta hai (gham/gam, khushi/kusi)
+    # Visarga h aspirate se pehle girta hai (दुःख=duhkh->dukh);
+    # asal h (rehna, shahr) nahi girta.
+    w = re.sub(r"(?<=[aeiou])h(?=[kgcjtdpb]h)", "", w)
     w = w.replace("chch", "ch")  # achchhaa/achha ek roop
     w = w.replace("chh", "ch").replace("sh", "s")
     for _asp, _plain in (("kh", "k"), ("gh", "g"), ("bh", "b"),
@@ -597,11 +601,6 @@ def _phonetic_fold(w: str) -> str:
     w = w.replace("ai", "e").replace("ea", "e")
     w = w.replace("ya", "ia")  # kya/kia, pyaar/pyar
     w = re.sub(r"(.)\1+", r"\1", w)  # kiya/kiia -> kia
-    # Guarantee3: visarga wala h swar aur consonant ke beech
-    # girta hai (दुःख=duhkh -> duk, roman dukh bhi duk) —
-    # pehle duhk ban kar kabhi milta nahi tha. Asal h wale
-    # shabd (mohabbat: h ke baad swar) isse nahi chhute.
-    w = re.sub(r"(?<=[aeiou])h(?=[bcdfgjklmnpqrstvwxz])", "", w)
     # Anusvara wala n labial se pehle m banta hai:
     # संबंध=sanbandh, roman sambandh — ek roop.
     w = re.sub(r"n(?=[bpm])", "m", w)
