@@ -34,19 +34,66 @@ SPACES = {
         "base": "https://yfc-daniel-ace-step-1-5-demo.hf.space",
         "endpoint": "/generate"},
 }
-# Fallback kram: vocal_language wale pehle, bina-wala aakhir mein
-FALLBACK_ORDER = ["openvoicelabs", "tk-ace-step", "yfc-demo"]
+# Fallback kram (input-pipe jaanch 28 Dec): sabse poori recipe
+# wala pehle. tk-ace-step hi ekmatra Space hai jo vocal_language
+# + bpm + shift 3.0 + steps + seed + lm_temperature sab leta hai;
+# openvoicelabs seed/bpm/shift leta hi nahi (server default par
+# gaana banta tha, jeeta seed bhi record nahi hota tha) aur
+# yfc-demo vocal_language bhi nahi leta — woh aakhir mein.
+FALLBACK_ORDER = ["tk-ace-step", "openvoicelabs", "yfc-demo"]
+
+# Har Space par kaunsi recipe-field server tak NAHI pahunchti —
+# sach record ke liye, taaki degraded input chhupa na rahe.
+RECIPE_GAPS = {
+    "tk-ace-step": ["use_cot_caption"],
+    "openvoicelabs": ["seed", "bpm", "shift", "steps",
+                      "lm_temperature", "use_cot_caption"],
+    "yfc-demo": ["vocal_language", "shift", "steps",
+                 "lm_temperature", "use_cot_caption"],
+}
 
 
 def space_data(name, payload):
-    """Har Space ke endpoint ke params usi kram mein (14 Dec jaanch)."""
-    style, lyrics = payload["style"], payload["lyrics"]
+    """Har Space ke endpoint ke params usi kram mein (14 Dec jaanch).
+
+    Input-pipe (28 Dec): payload pehle yahin parkho — galat
+    language/shift/lambi caption-lyrics HF quota jalane se pehle
+    ruke, server chup-chaap kaat kar mumbling na de. Jo field
+    Space leta hi nahi woh RECIPE_GAPS mein sach likha hai.
+    """
+    if not isinstance(payload, dict):
+        raise ValueError("payload dict hona chahiye")
+    style, lyrics = payload.get("style"), payload.get("lyrics")
+    if not isinstance(style, str) or not style.strip() \
+            or not isinstance(lyrics, str) or not lyrics.strip():
+        raise ValueError("style/lyrics non-empty string hone chahiye")
+    if len(style) > 512:
+        raise ValueError(
+            f"caption {len(style)} akshar, documented seema 512")
+    if len(lyrics) > 4096:
+        raise ValueError(
+            f"lyrics {len(lyrics)} akshar, documented seema 4096")
     lang = payload.get("vocal_language", "hi")
-    dur, bpm = int(payload.get("duration", 60)), int(payload.get("bpm", 84))
-    thinking = bool(payload.get("thinking", True))
+    if lang != "hi":
+        raise ValueError(
+            f"vocal_language 'hi' pakka hai, mila {lang!r}")
+    _shift_all = payload.get("shift", 3.0)
+    if isinstance(_shift_all, bool) or not isinstance(
+            _shift_all, (int, float)) or float(_shift_all) != 3.0:
+        raise ValueError("shift acestep-v15-turbo ke liye 3.0 pakka hai")
+    dur, bpm = payload.get("duration", 60), payload.get("bpm", 84)
+    for _v, _n, _lo, _hi in ((dur, "duration", 10, 300),
+                             (bpm, "bpm", 40, 240)):
+        if isinstance(_v, bool) or not isinstance(_v, int) \
+                or not (_lo <= _v <= _hi):
+            raise ValueError(f"{_n} {_lo}..{_hi} int hona chahiye")
+    thinking = payload.get("thinking", True)
+    if not isinstance(thinking, bool):
+        raise ValueError("thinking bool hona chahiye")
     seed = payload.get("seed", -1)
-    if isinstance(seed, bool) or not isinstance(seed, int):
-        seed = -1
+    if isinstance(seed, bool) or not isinstance(seed, int) \
+            or not (-1 <= seed <= 2147483647):
+        raise ValueError("seed -1 ya 0..2147483647 int hona chahiye")
     if name == "openvoicelabs":
         # prompt, lyrics, audio_duration, vocal_language, instrumental,
         # thinking, audio_format
@@ -315,7 +362,9 @@ def submit_with_fallback(payload, out_dir, order=None, env=None):
                         f"download asal audio nahi ({len(data)} bytes)")
                 with open(dest, "wb") as f:
                     f.write(data)
-                job["attempts"].append({"space": name, "status": "ok"})
+                job["attempts"].append(
+                    {"space": name, "status": "ok",
+                     "recipe_gaps": RECIPE_GAPS.get(name, [])})
                 job.update(status="audio-ready", space=name,
                            audio_file=dest,
                            audio_bytes=os.path.getsize(dest))

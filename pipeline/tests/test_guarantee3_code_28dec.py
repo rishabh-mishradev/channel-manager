@@ -59,10 +59,12 @@ class SectionHeaderEkNiyam(unittest.TestCase):
                           SUNG[1], "[Bridge - soft]", SUNG[2]]}
         self.assertEqual(gj._lines(item, limit=None),
                          [SUNG[0], SUNG[1], SUNG[2]])
+        # Input-pipe (28 Dec): section structure ACE tak jayega,
+        # sab [Verse] mein chapta nahi hoga.
         self.assertEqual(
             sf.arrange(["[Verse 1]", "ek line", "[Chorus x2]",
                         "dusri line"]),
-            "[Verse]\nek line\ndusri line")
+            "[Verse]\nek line\n\n[Chorus]\ndusri line")
         self.assertTrue(sf.is_section_header("[Hook: soft]"))
         # Ulta: bracket ke baad shabd = sung line, header nahi.
         self.assertFalse(sf.is_section_header("[Verse] dil se"))

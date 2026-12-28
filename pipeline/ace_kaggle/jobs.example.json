@@ -1,1 +1,43 @@
-{"jobs":[{"bpm":84,"duration":60,"id":"take1-roman-hi","lyrics":"[Verse]\nAbhi shok ke liye likhta hu\nKabhi jarurat ban jayegi\nAaj lafzon mein bayaan karta hoon,\nKal yehi mohabbat ban jayegi\n[Chorus]\nAbhi shok ke liye likhta hu\nKabhi jarurat ban jayegi\nAaj lafzon mein bayaan karta hoon,\nKal yehi mohabbat ban jayegi","seed":-1,"style":"Emotional Indian Punjabi-Hindi romantic sad acoustic ballad, soulful male vocal, soft acoustic guitar, warm piano, subtle tabla, mellow strings, intimate studio mix","vocal_language":"hi"},{"bpm":84,"duration":60,"id":"take2-devanagari-hi","lyrics":"[Verse]\nअभी शौक के लिए लिखता हूँ\nकभी ज़रूरत बन जाएगी\nआज लफ़्ज़ों में बयान करता हूँ\nकल यही मोहब्बत बन जाएगी\n[Chorus]\nअभी शौक के लिए लिखता हूँ\nकभी ज़रूरत बन जाएगी\nआज लफ़्ज़ों में बयान करता हूँ\nकल यही मोहब्बत बन जाएगी","seed":-1,"style":"Emotional Indian Punjabi-Hindi romantic sad acoustic ballad, soulful male vocal, soft acoustic guitar, warm piano, subtle tabla, mellow strings, intimate studio mix","vocal_language":"hi"},{"bpm":84,"duration":60,"id":"take3-roman-seed42","lyrics":"[Verse]\nAbhi shok ke liye likhta hu\nKabhi jarurat ban jayegi\nAaj lafzon mein bayaan karta hoon,\nKal yehi mohabbat ban jayegi\n[Chorus]\nAbhi shok ke liye likhta hu\nKabhi jarurat ban jayegi\nAaj lafzon mein bayaan karta hoon,\nKal yehi mohabbat ban jayegi","seed":42,"style":"Emotional Indian Punjabi-Hindi romantic sad acoustic ballad, soulful male vocal, soft acoustic guitar, warm piano, subtle tabla, mellow strings, intimate studio mix","vocal_language":"hi"}]}
+{
+  "jobs": [
+    {
+      "id": "take1",
+      "lyrics": "[Verse]\nअभी शौक के लिए लिखता हूँ\nकभी ज़रूरत बन जाएगी\nआज लफ़्ज़ों में बयान करता हूँ\nकल यही मोहब्बत बन जाएगी",
+      "style": "Emotional Indian Hindi romantic sad acoustic ballad, dry upfront male lead vocal, light subtle tabla, no reverb, no backing vocals, no heavy drums, slow gentle tempo, intimate studio recording, sparse acoustic piano and soft guitar only, sing each Hindi word slowly and distinctly, short pauses between lines, clear Hindi enunciation, no mumbling, no humming, clear Hindi pronunciation, every word clearly sung",
+      "bpm": 84,
+      "duration": 30,
+      "vocal_language": "hi",
+      "thinking": true,
+      "instrumental": false,
+      "steps": 8,
+      "shift": 3.0,
+      "seed": 911529694
+    },
+    {
+      "id": "take2",
+      "lyrics": "[Verse]\nअभी शौक के लिए लिखता हूँ\nकभी ज़रूरत बन जाएगी\nआज लफ़्ज़ों में बयान करता हूँ\nकल यही मोहब्बत बन जाएगी",
+      "style": "Emotional Indian Hindi romantic sad acoustic ballad, dry upfront male lead vocal, light subtle tabla, no reverb, no backing vocals, no heavy drums, slow gentle tempo, intimate studio recording, sparse acoustic piano and soft guitar only, sing each Hindi word slowly and distinctly, short pauses between lines, clear Hindi enunciation, no mumbling, no humming, clear Hindi pronunciation, every word clearly sung",
+      "bpm": 84,
+      "duration": 30,
+      "vocal_language": "hi",
+      "thinking": true,
+      "instrumental": false,
+      "steps": 8,
+      "shift": 3.0,
+      "seed": 2117152040
+    },
+    {
+      "id": "take3",
+      "lyrics": "[Verse]\nअभी शौक के लिए लिखता हूँ\nकभी ज़रूरत बन जाएगी\nआज लफ़्ज़ों में बयान करता हूँ\nकल यही मोहब्बत बन जाएगी",
+      "style": "Emotional Indian Hindi romantic sad acoustic ballad, dry upfront male lead vocal, light subtle tabla, no reverb, no backing vocals, no heavy drums, slow gentle tempo, intimate studio recording, sparse acoustic piano and soft guitar only, sing each Hindi word slowly and distinctly, short pauses between lines, clear Hindi enunciation, no mumbling, no humming, clear Hindi pronunciation, every word clearly sung",
+      "bpm": 84,
+      "duration": 30,
+      "vocal_language": "hi",
+      "thinking": true,
+      "instrumental": false,
+      "steps": 8,
+      "shift": 3.0,
+      "seed": 471523419
+    }
+  ]
+}

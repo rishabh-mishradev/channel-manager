@@ -617,17 +617,39 @@ def canonical_lyrics_record(
 
         parts, line_review, _unknown = _line_pronunciation(
             display_line, _approved)
-        for _w in _unknown:
-            if _w not in _all_unknown: _all_unknown.append(_w)
-        if singing_lines[order] is not None:
-            line_review = False
-        if line_review:
-            overall_review = True
         singing_line = (
             singing_lines[order]
             if singing_lines[order] is not None
             else "".join(parts)
         )
+        if singing_lines[order] is not None:
+            line_review = False
+            _unknown = []
+        # Input-pipe jaanch (28 Dec): singing text ACE ko seedha
+        # jata hai — supplied singing_lines Urdu/emoji/digit ya
+        # display se alag shabd-ginati wali ho toh pehle approved
+        # ban jati thi, ACE bekar input gaata tha aur alignment
+        # display par fail hoti thi. Singing sirf Devanagari +
+        # saans-punctuation; baaki sab owner-review (WAITING),
+        # quota nahi jalega. Auto raaste par digit/emoji bhi yahi
+        # pakda jayega.
+        _bad = [tok for tok in singing_line.split()
+                if re.search(r"[^\u0900-\u097F\u200c\u200d"
+                             r"\s.,!?।\-–—'’\"():;]", tok)]
+        if _bad:
+            line_review = True
+            for _w in _bad:
+                if _w not in _unknown: _unknown.append(_w)
+        if (singing_lines[order] is not None
+                and len(singing_line.split())
+                != len(display_line.split())):
+            line_review = True
+            _tag = "singing-shabd-ginati-alag"
+            if _tag not in _unknown: _unknown.append(_tag)
+        for _w in _unknown:
+            if _w not in _all_unknown: _all_unknown.append(_w)
+        if line_review:
+            overall_review = True
         record_lines.append(
             {
                 "line_id": f"L{order + 1:03d}",
@@ -1402,13 +1424,43 @@ def resolve_ace_fn_index(config_dict):
 route_provider = song_provider_route
 
 
+_SECTION_TAGS = {
+    "verse": "[Verse]", "chorus": "[Chorus]", "bridge": "[Bridge]",
+    "intro": "[Intro]", "outro": "[Outro]",
+    "pre chorus": "[Pre-Chorus]", "prechorus": "[Pre-Chorus]",
+    "hook": "[Chorus]", "refrain": "[Chorus]",
+}
+
+
+def _section_tag(line):
+    """Bracket header ko ACE ke jaane-pehchane tag mein badlo.
+
+    [Verse 1]/[Chorus x2]/[Bridge - soft] -> [Verse]/[Chorus]/
+    [Bridge]. Anjaan bracket ([दिल]) tag nahi hai — gaya bhi
+    nahi jayega, ACE ko ajnabee tag bhi nahi jayega.
+    """
+    inner = line.strip()[1:-1].strip().lower()
+    inner = re.sub(r"[\s_\-]+", " ", inner)
+    inner = re.sub(r"\s*(x\s*\d+|\d+|repeat|soft|slow)$", "",
+                   inner).strip()
+    return _SECTION_TAGS.get(inner)
+
+
 def arrange(lines, chorus_repeat=False):
-    """Structured ACE lyrics; Verse+Chorus duplicate sirf explicit repeat par."""
+    """Structured ACE lyrics; Verse+Chorus duplicate sirf explicit repeat par.
+
+    Input-pipe jaanch (28 Dec): pehle har section header phenk
+    kar sab [Verse] ban jata tha — asal [Chorus]/[Bridge]
+    structure ACE tak pahunchta hi nahi tha. Ab jaana-pehchana
+    header normalize hokar wahi jagah rehta hai; bina header
+    purana [Verse] (+ chorus_repeat par [Chorus] duplicate).
+    """
     if isinstance(lines, (str, bytes, dict)):
         raise TypeError("lines must be an iterable of strings, not a string")
     if lines is None:
         lines = []
     clean = []
+    parts = []
     total = 0
     for x in lines:
         if not isinstance(x, str):
@@ -1419,21 +1471,36 @@ def arrange(lines, chorus_repeat=False):
             raise ValueError(f"line exceeds {MAX_LINE_LEN} chars")
         s = x.strip()
         if is_section_header(s):
+            tag = _section_tag(s)
+            if tag and (not parts or parts[-1] != tag):
+                parts.append(tag)
             continue
         if s:
             clean.append(s)
+            parts.append(s)
             total += len(s)
             if len(clean) > MAX_LINES or total > MAX_TOTAL_CHARS:
                 raise ValueError("lyrics caps se bahar hain")
     if not clean:
         raise ValueError("lines khaali hain")
-    text = "[Verse]\n" + "\n".join(clean)
-    if chorus_repeat is True:
-        # Section ke beech khaali line: documented saaf section
-        # separation — bina iske model verse/chorus ghula deta hai.
+    if not any(p.startswith("[") for p in parts):
+        text = "[Verse]\n" + "\n".join(clean)
+        if chorus_repeat is True:
+            # Section ke beech khaali line: documented saaf section
+            # separation — bina iske model verse/chorus ghula deta hai.
+            text += "\n\n[Chorus]\n" + "\n".join(clean)
+        return text
+    if not parts[0].startswith("["):
+        parts.insert(0, "[Verse]")
+    out = []
+    for part in parts:
+        if part.startswith("[") and out:
+            out.append("")
+        out.append(part)
+    text = "\n".join(out)
+    if chorus_repeat is True and "[Chorus]" not in parts:
         text += "\n\n[Chorus]\n" + "\n".join(clean)
     return text
-
 
 # ---------------------------------------------------------------------------
 # Song structure / duration plan (explicit target only)

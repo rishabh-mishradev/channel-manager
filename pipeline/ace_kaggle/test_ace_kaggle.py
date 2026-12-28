@@ -7,28 +7,33 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ace_kaggle_generate as kg
 import ace_spaces as sp
 
-PAYLOAD = {"style": "s", "lyrics": "[Verse]\nx", "vocal_language": "hi",
-           "bpm": 84, "duration": 60, "thinking": True}
+PAYLOAD = {"style": "s", "lyrics": "[Verse]\nदिल है",
+           "vocal_language": "hi", "bpm": 84, "duration": 30,
+           "thinking": True, "seed": 1, "shift": 3.0}
 
 
 def test_default_jobs_recipe():
     jobs = kg.load_jobs(None)
     assert jobs[0]["bpm"] == 84 and jobs[0]["vocal_language"] == "hi"
-    assert "Abhi shok ke liye likhta hu" in jobs[0]["lyrics"]
+    # Input-pipe (28 Dec): default Devanagari frozen recipe hai,
+    # Roman Hinglish nahi.
+    assert "अभी शौक के लिए लिखता हूँ" in jobs[0]["lyrics"]
+    assert jobs[0]["duration"] == 30 and jobs[0]["shift"] == 3.0
 
 
 def test_example_jobs_file():
     p = os.path.join(os.path.dirname(__file__), "jobs.example.json")
     jobs = kg.load_jobs(p)
-    assert [j["id"] for j in jobs] == ["take1-roman-hi",
-                                       "take2-devanagari-hi",
-                                       "take3-roman-seed42"]
-    assert "अभी शौक" in jobs[1]["lyrics"]
+    assert [j["id"] for j in jobs] == ["take1", "take2", "take3"]
+    assert all("अभी शौक" in j["lyrics"] for j in jobs)
 
 
 def test_bad_jobs_rejected():
-    for bad in ([{"id": "a"}], [{"id": "a", "lyrics": "x", "duration": 5}],
-                [{"id": "a", "lyrics": "x"}, {"id": "a", "lyrics": "y"}]):
+    for bad in ([{"id": "a"}],
+                [{"id": "a", "lyrics": "[Verse]\nदिल है",
+                  "duration": 5}],
+                [{"id": "a", "lyrics": "[Verse]\nदिल है"},
+                 {"id": "a", "lyrics": "[Verse]\nमोहब्बत है"}]):
         with tempfile.NamedTemporaryFile("w", suffix=".json",
                                          delete=False) as f:
             json.dump(bad, f)

@@ -264,9 +264,9 @@ class GenerationFallback(unittest.TestCase):
                 if len(calls) == 1:
                     return {"status": "audio-ready",
                             "audio_file": silent,
-                            "space": "openvoicelabs", "attempts": []}
+                            "space": "tk-ace-step", "attempts": []}
                 return {"status": "audio-ready", "audio_file": good,
-                        "space": "tk-ace-step", "attempts": []}
+                        "space": "openvoicelabs", "attempts": []}
 
             with mock.patch.object(kaggle_api, "configured",
                                    return_value=True), \
@@ -279,8 +279,10 @@ class GenerationFallback(unittest.TestCase):
                 out = gj._run_song(dict(self.ITEM), td, dict(self.ENV))
             self.assertEqual(out["generation_status"], "done", out)
             self.assertEqual(len(calls), 2)
+            # Input-pipe (28 Dec): poori recipe wala tk pehle,
+            # QA fail par agla openvoicelabs.
             self.assertEqual(calls[1].get("_fallback_order"),
-                             ["tk-ace-step"])
+                             ["openvoicelabs"])
             self.assertNotEqual(calls[0].get("seed"),
                                 calls[1].get("seed"))
             self.assertTrue(any("agle Space" in a
@@ -326,7 +328,7 @@ class GenerationFallback(unittest.TestCase):
         def fake_call(name, payload, token=None, timeout=None,
                       env=None):
             calls.append(name)
-            if name == "openvoicelabs":
+            if name == "tk-ace-step":
                 raise RuntimeError("max duration exceeded")
             raise RuntimeError("quota exceeded for zerogpu")
 
@@ -334,10 +336,12 @@ class GenerationFallback(unittest.TestCase):
                 mock.patch.object(ace_spaces, "call_space",
                                   fake_call):
             out = ace_spaces.submit_with_fallback(
-                {"style": "s", "lyrics": "l"}, td,
+                {"style": "s", "lyrics": "[Verse]\nदिल है",
+                 "vocal_language": "hi", "bpm": 84, "duration": 30,
+                 "thinking": True, "seed": 1, "shift": 3.0}, td,
                 env={"ACE_ENABLED": "true", "HF_TOKEN": "t"})
         # pehla exceeded par ruka nahi, dusra quota par ruk gaya
-        self.assertEqual(calls, ["openvoicelabs", "tk-ace-step"])
+        self.assertEqual(calls, ["tk-ace-step", "openvoicelabs"])
         self.assertEqual(out["status"], "error")
 
 

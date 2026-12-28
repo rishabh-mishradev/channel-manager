@@ -70,10 +70,10 @@ class ReelGate(unittest.TestCase):
                              "lines": ["x"]})
 
     def test_ace_payload_env_mapping_and_negative(self):
-        payload = rf.ace_payload(["line"], env=dict(os.environ))
+        payload = rf.ace_payload(["दिल है"], env=dict(os.environ))
         self.assertIn("lyrics", payload)
         with self.assertRaises(ValueError):
-            rf.ace_payload(["line"], bpm=-5, env={})
+            rf.ace_payload(["दिल है"], bpm=-5, env={})
 
     def test_current_lyrics_os_environ(self):
         # env=None -> os.environ (Mapping) par crash nahi

@@ -12,8 +12,9 @@ from PIL import Image
 def test_section_header_lines_stripped():
     assert gj._lines({"lines": ["[Verse]", "a", "[Chorus]", "b"]},
                      limit=None) == ["a", "b"]
+    # Input-pipe (28 Dec): section structure ACE tak jayega.
     assert sf.arrange(["[Verse]", "one", "[Chorus]", "two"]) == \
-        "[Verse]\none\ntwo"
+        "[Verse]\none\n\n[Chorus]\ntwo"
 
 def test_gate_sync_fail_and_dispatch_empty():
     assert nr.gate_verdict({"generation_jobs": [],

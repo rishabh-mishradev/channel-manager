@@ -269,10 +269,12 @@ class AceIntegration14Dec(unittest.TestCase):
         self.assertEqual(rf.current_lyrics(allow_legacy_sample=True), rf.LYRICS)
 
     def test_current_lyrics_env_new_song(self):
-        os.environ["ACE_LYRICS"] = "Pehli line|Dusri line"
-        self.assertEqual(rf.current_lyrics(), ["Pehli line", "Dusri line"])
+        os.environ["ACE_LYRICS"] = "Pehli baat|Dil ki baat"
+        self.assertEqual(rf.current_lyrics(), ["Pehli baat", "Dil ki baat"])
         p = rf.ace_payload(rf.current_lyrics())
-        self.assertIn("पहली line", p["lyrics"])  # pronunciation map Devanagari
+        # pronunciation map Devanagari; anjaan Roman ab payload
+        # par rukta hai (input-pipe 28 Dec)
+        self.assertIn("पहली बात", p["lyrics"])
 
     def test_ace_enabled_bina_token_network_nahi(self):
         # ACE_ENABLED=true par bhi token/anonymous bina call nahi jayegi

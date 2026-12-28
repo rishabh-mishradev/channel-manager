@@ -36,9 +36,19 @@ import argparse, glob, hashlib, json, os, re, shutil, signal, subprocess, sys, t
 # PEHLE set hona chahiye, isliye file ke sabse upar hai.
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 
-DEFAULT_STYLE = ("Emotional Indian Punjabi-Hindi romantic sad acoustic "
-                 "ballad, soulful male vocal, soft acoustic guitar, warm "
-                 "piano, subtle tabla, mellow strings, intimate studio mix")
+# Input-pipe (28 Dec): default style/lyrics pehle alag recipe +
+# Roman Hinglish the — jobs.json bina manual run bekar input
+# gaata tha. Ab default wahi frozen recipe hai jo nightly
+# payload banata hai (caption dedupe ke baad wala roop).
+DEFAULT_STYLE = ("Emotional Indian Hindi romantic sad acoustic "
+                 "ballad, dry upfront male lead vocal, light subtle "
+                 "tabla, no reverb, no backing vocals, no heavy "
+                 "drums, slow gentle tempo, intimate studio "
+                 "recording, sparse acoustic piano and soft guitar "
+                 "only, sing each Hindi word slowly and distinctly, "
+                 "short pauses between lines, clear Hindi "
+                 "enunciation, no mumbling, no humming, clear Hindi "
+                 "pronunciation, every word clearly sung")
 # Official org ab ACE-Music hai (Dec 2026 README/articles); purana
 # ACE-Step naam sirf GitHub redirect se chalta tha — redirect kabhi
 # toote ya naam koi aur le le toh kernel galat code clone karega.
@@ -72,20 +82,18 @@ def disarm_timeout(old):
     signal.alarm(0)
     signal.signal(signal.SIGALRM, old)
 
-# Rishabh ke diye hue lyrics (reel_factory.LYRICS wale hi shabd, badle nahi)
+# Rishabh ke diye hue lyrics, Devanagari singing roop mein
+# (Roman display shabd wahi, badle nahi; ACE ko Devanagari hi).
 DEFAULT_JOBS = [
-    {"id": "take1-roman", "vocal_language": "hi", "bpm": 84,
-     "duration": 60, "seed": -1, "style": DEFAULT_STYLE,
-     "lyrics": "[Verse]\nAbhi shok ke liye likhta hu\n"
-               "Kabhi jarurat ban jayegi\n"
-               "Aaj lafzon mein bayaan karta hoon,\n"
-               "Kal yehi mohabbat ban jayegi\n"
-               "[Chorus]\nAbhi shok ke liye likhta hu\n"
-               "Kabhi jarurat ban jayegi\n"
-               "Aaj lafzon mein bayaan karta hoon,\n"
-               "Kal yehi mohabbat ban jayegi"},
+    {"id": "take1", "vocal_language": "hi", "bpm": 84,
+     "duration": 30, "seed": 911529694, "style": DEFAULT_STYLE,
+     "thinking": True, "instrumental": False, "steps": 8,
+     "shift": 3.0,
+     "lyrics": "[Verse]\nअभी शौक के लिए लिखता हूँ\n"
+               "कभी ज़रूरत बन जाएगी\n"
+               "आज लफ़्ज़ों में बयान करता हूँ\n"
+               "कल यही मोहब्बत बन जाएगी"},
 ]
-
 
 def load_jobs(path):
     """Jobs JSON: list, ya {'jobs': [...]}. Har job mein id+lyrics pakke."""
@@ -112,19 +120,41 @@ def load_jobs(path):
         j.setdefault("style", DEFAULT_STYLE)
         j.setdefault("vocal_language", "hi")
         j.setdefault("bpm", 84)
-        j.setdefault("duration", 60)
+        j.setdefault("duration", 30)
         j.setdefault("seed", -1)
         j.setdefault("thinking", True)
         j.setdefault("instrumental", False)
         j.setdefault("steps", 8)
         j.setdefault("shift", 3.0)
-        if not (10 <= int(j["duration"]) <= 600):
-            raise ValueError(f"{j['id']}: duration 10-600 sec ke beech ho")
-        if not (30 <= int(j["bpm"]) <= 300):
-            raise ValueError(f"{j['id']}: bpm 30-300 ke beech ho")
-        if isinstance(j["steps"], bool) or not isinstance(
-                j["steps"], int) or not (1 <= j["steps"] <= 20):
-            raise ValueError(f"{j['id']}: steps 1-20 int ho (turbo 8)")
+        # Input-pipe (28 Dec): type sakhti — pehle thinking/
+        # instrumental "false" string bool() se True ban jata tha
+        # (instrumental gaana bina awaaz!), vocal_language "en",
+        # bpm 84.9, seed True/huge, style int sab chal jata tha.
+        # Galat input GPU/quota se pehle saaf wajah se ruke.
+        if not isinstance(j["lyrics"], str) \
+                or not isinstance(j["style"], str) \
+                or not j["style"].strip():
+            raise ValueError(f"{j['id']}: lyrics/style string pakke")
+        if j["vocal_language"] != "hi":
+            raise ValueError(
+                f"{j['id']}: vocal_language 'hi' pakka hai, "
+                f"mila {j['vocal_language']!r}")
+        for _k, _lo, _hi in (("bpm", 40, 240),
+                             ("duration", 10, 300),
+                             ("steps", 1, 20),
+                             ("seed", -1, 2147483647)):
+            _v = j[_k]
+            if isinstance(_v, bool) or not isinstance(_v, int) \
+                    or not (_lo <= _v <= _hi):
+                raise ValueError(
+                    f"{j['id']}: {_k} {_lo}..{_hi} int hona chahiye")
+        for _k in ("thinking", "instrumental"):
+            if not isinstance(j[_k], bool):
+                raise ValueError(f"{j['id']}: {_k} bool hona chahiye")
+        if j["instrumental"] is not False:
+            raise ValueError(
+                f"{j['id']}: instrumental False pakka hai — "
+                "gaana vocal hai, bina awaaz wala take bekar hai")
         # Turbo shift sirf 3.0: galat shift quota jalakar mumbling
         # dega, isliye job load par hi saaf wajah ke saath ruko.
         if isinstance(j["shift"], bool) or not isinstance(
@@ -132,13 +162,13 @@ def load_jobs(path):
             raise ValueError(
                 f"{j['id']}: shift acestep-v15-turbo ke liye 3.0 "
                 f"pakka hai, mila {j['shift']!r}")
-        if len(str(j["style"])) > 512:
+        if len(j["style"]) > 512:
             raise ValueError(
-                f"{j['id']}: caption {len(str(j['style']))} akshar, "
+                f"{j['id']}: caption {len(j['style'])} akshar, "
                 "documented seema 512 — kata caption nahi chalega")
-        if len(str(j["lyrics"])) > 4096:
+        if len(j["lyrics"]) > 4096:
             raise ValueError(
-                f"{j['id']}: lyrics {len(str(j['lyrics']))} akshar, "
+                f"{j['id']}: lyrics {len(j['lyrics'])} akshar, "
                 "documented seema 4096 — kate shabd nahi chalenge")
         # Seed/language/bool bhi load par hi parkho: galat type
         # generation ke beech mein girta tha (quota jala) ya
@@ -157,6 +187,15 @@ def load_jobs(path):
             if not isinstance(j[_flag], bool):
                 raise ValueError(
                     f"{j['id']}: {_flag} bool ho, mila {j[_flag]!r}")
+        # Input-pipe (28 Dec): Roman/Hinglish lyrics ACE par
+        # mumbling dete hain — sirf Devanagari (section header chhodkar).
+        if re.search(r"[A-Za-z]", "\n".join(
+                ln for ln in j["lyrics"].splitlines()
+                if not (ln.strip().startswith("[")
+                        and ln.strip().endswith("]")))):
+            raise ValueError(
+                f"{j['id']}: lyrics mein Roman/Hinglish hai — "
+                "ACE ko pure Devanagari hi jayenge")
     return jobs
 
 
@@ -642,15 +681,21 @@ def build_generation_params(params_cls, job, llm_present):
             "upstream GenerationParams mein shift field nahi mila — "
             "turbo shift=3.0 bina gaana nahi banega (recipe sach "
             "manifest mein dikhna chahiye, andaza nahi)")
+    # Type coercion nahi: load_jobs validated shape hi aayega,
+    # direct caller galat type de toh yahin saaf fail ("false"
+    # string instrumental True ban kar bina-awaaz gaana band).
+    for _k in ("thinking", "instrumental"):
+        if not isinstance(job.get(_k), bool):
+            raise ValueError(f"{_k} bool hona chahiye")
     kwargs = dict(
         caption=job["style"], lyrics=job["lyrics"],
-        instrumental=bool(job["instrumental"]),
-        vocal_language=job["vocal_language"], bpm=int(job["bpm"]),
-        duration=int(job["duration"]),
-        thinking=bool(job["thinking"]) and bool(llm_present),
-        inference_steps=int(job.get("steps", 8)),
+        instrumental=job["instrumental"],
+        vocal_language=job["vocal_language"], bpm=job["bpm"],
+        duration=job["duration"],
+        thinking=job["thinking"] and bool(llm_present),
+        inference_steps=job.get("steps", 8),
         shift=float(job.get("shift", 3.0)),
-        seed=int(job["seed"]))
+        seed=job["seed"])
     if "lm_temperature" in fields:
         kwargs["lm_temperature"] = 0.7
     # Frozen caption recipe ka dil hai: field gayab ho toh LM caption

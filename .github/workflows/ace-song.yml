@@ -28,7 +28,7 @@ on:
         required: false
         default: ""
       duration:
-        description: "Gaane ki lambai second mein (khaali = 60)"
+        description: "Gaane ki lambai second mein (khaali = shabd-hisaab floor, 4 line par 30)"
         required: false
         default: ""
       style:
@@ -153,9 +153,10 @@ jobs:
           sys.path.insert(0, "pipeline/ace_kaggle")
           import reel_factory as rf
 
-          # Khaali input env mein khaali string aati hai; ace_payload
-          # ACE_BPM/ACE_DURATION ko int() karta hai — khaali par phatega,
-          # isliye khaali env yahi hata do (recipe default lagega).
+          # Khaali input env mein khaali string aati hai — khaali
+          # env yahi hata do (recipe default lagega). Bhara hua
+          # ACE_BPM/ACE_DURATION digit-string ace_payload khud
+          # parse karta hai (input-pipe fix 28 Dec).
           for k in ("ACE_BPM", "ACE_DURATION", "ACE_STYLE", "ACE_LYRICS"):
               if not os.environ.get(k, "").strip():
                   os.environ.pop(k, None)
@@ -174,7 +175,19 @@ jobs:
                   print(f"::error::Lyrics total chars {total_chars} > {MAX_LYRICS_CHARS} cap — chhota karo")
                   sys.exit(1)
 
-          payload = rf.ace_payload(rf.current_lyrics(allow_legacy_sample=True))
+          # Input-pipe (28 Dec): khaali style par wahi frozen
+          # vocal-forward recipe jo nightly payload banata hai —
+          # pehle manual raasta bina addition wali alag caption
+          # bhejta tha. Roman anjaan shabd ace_payload yahin
+          # rokega, quota nahi jalega.
+          import generation_jobs as gj
+          _style_in = os.environ.get("ACE_STYLE", "").strip()
+          _style = (_style_in if _style_in else
+                    gj._song_style_with_improvement(
+                        rf.ACE_STYLE, {"frozen": True}))
+          payload = rf.ace_payload(
+              rf.current_lyrics(allow_legacy_sample=True),
+              style=_style)
           route = os.environ.get("ACE_ROUTE") or "kaggle"
           if route not in ("kaggle", "fallback"):
               raise SystemExit("unsupported ACE_ROUTE")
@@ -213,12 +226,19 @@ jobs:
                   # Faisla 15 Dec: Kaggle pehle, HF backup.
                   import kaggle_api
                   if kaggle_api.configured(os.environ):
+                      # Input-pipe (28 Dec): seed -1 random band —
+                      # payload ka pakka seed + best-of-6 batch,
+                      # recipe poori (thinking/steps/shift).
                       kjob = {"id": "ace-song",
                               "lyrics": payload["lyrics"],
                               "style": payload["style"], "bpm": payload["bpm"],
                               "duration": payload["duration"],
                               "vocal_language": payload.get("vocal_language", "hi"),
-                              "seed": -1}
+                              "thinking": payload.get("thinking", True),
+                              "steps": payload.get("steps", 8),
+                              "shift": payload.get("shift", 3.0),
+                              "seed": payload["seed"],
+                              "batch_seeds": gj._batch_seeds(payload)}
                       kres = guarded_call(
                           lambda: kaggle_api.run_song_job(
                               kjob, "output/ace_step_test", env=os.environ),

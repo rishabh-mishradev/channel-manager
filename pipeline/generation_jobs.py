@@ -1141,13 +1141,44 @@ def _quota_error(text):
     return classify_reason(text)[0] == "QUOTA_WAIT"
 
 
+def _kaggle_job_id(item):
+    """Kaggle load_jobs id regex [A-Za-z0-9_-]{1,64} hai — item id
+    mein space/dot ho toh notebook push ke BAAD fail hota tha.
+    Push se pehle wahi shape bana do."""
+    raw = str(item.get("id") or "ace-song") if isinstance(
+        item, dict) else "ace-song"
+    safe = re.sub(r"[^A-Za-z0-9_-]", "_", raw).strip("_-")[:50]
+    return safe or "ace-song"
+
+
+def _batch_seeds(payload, best_of=6):
+    """Best-of-N seed ek hi formula se (Kaggle job + jobs.json
+    artifact dono) — artifact pehle single-seed tha, haath se
+    chalane par best-of-6 gayab ho jata tha."""
+    import song_factory as _sf_bs
+    base = payload.get("seed")
+    if not isinstance(base, int) or isinstance(base, bool):
+        base = 0
+    seeds = [base]
+    bi = 1
+    while len(seeds) < max(1, min(8, best_of)):
+        bs = _sf_bs.deterministic_seed(
+            payload.get("lyrics"), payload.get("style"),
+            payload.get("bpm"), payload.get("duration"),
+            "bestof", str(base), str(bi))
+        bi += 1
+        if bs not in seeds:
+            seeds.append(bs)
+    return seeds
+
+
 def _kaggle_jobs_file(item, payload, out_dir):
     """HF quota/route fail ho toh Kaggle ke liye taiyaar jobs.json
     artifact mein rakho (ace_kaggle/load_jobs wala shape). Kaggle par
     notebook chalana ab bhi haath ka kaam hai — account/GPU wahan hai,
     yahan se asal mein nahi chal sakta, isliye file + wajah hi sach hai."""
     import json as _json
-    job = {"id": str(item.get("id") or "ace-song"),
+    job = {"id": _kaggle_job_id(item),
            "lyrics": payload["lyrics"], "style": payload["style"],
            "bpm": payload["bpm"], "duration": payload["duration"],
            "vocal_language": payload.get("vocal_language", "hi"),
@@ -1156,7 +1187,8 @@ def _kaggle_jobs_file(item, payload, out_dir):
            "thinking": payload.get("thinking", True),
            "steps": payload.get("steps", 8),
            "shift": payload.get("shift", 3.0),
-           "seed": payload.get("seed", -1)}
+           "seed": payload.get("seed", -1),
+           "batch_seeds": _batch_seeds(payload)}
     path = os.path.join(out_dir, "ace-kaggle-jobs.json")
     try:
         os.makedirs(out_dir, exist_ok=True)
@@ -1401,7 +1433,9 @@ def _song_improvement_from_vocal(voc, attempt=1, *, lyrics_sha256="",
 def _song_style_with_improvement(style, improvement):
     """Style freeze: purani persisted failed-line addition kabhi
     dobara caption mein nahi jaati — sirf ek vocal-forward recipe."""
-    base = str(style or "").strip()
+    # Input-pipe (28 Dec): item style dict/list ho toh str()
+    # garbage caption ACE tak jaata tha — sirf asal string.
+    base = style.strip() if isinstance(style, str) else ""
     if not isinstance(improvement, dict):
         return base or None
     addition = SONG_VOCAL_STYLE_ADDITION
@@ -1409,12 +1443,43 @@ def _song_style_with_improvement(style, improvement):
         return base
     return f"{base}, {addition}" if base else addition
 
+def _song_header_lines(item):
+    """Item lyrics section header samet (payload structure ke
+    liye); _lines() caption/photo ke liye header phenkta hai,
+    par ACE ko [Chorus]/[Bridge] asal jagah milna chahiye."""
+    if not isinstance(item, dict):
+        return []
+    raw = (item.get("lines") or item.get("lyrics")
+           or item.get("lyric_line") or item.get("lyrics_lines")
+           or item.get("script") or "")
+    if isinstance(raw, list):
+        return [y for x in raw if isinstance(x, str)
+                for y in (_strip_control(x).strip(),) if y]
+    if isinstance(raw, str):
+        return [y for ln in raw.splitlines() if ln.strip()
+                for y in (_strip_control(ln.strip(" -*#")).strip(),)
+                if y]
+    return []
+
+
 def _align_singing_lines(item, lines):
     """C4: singing_lines header samet di ho toh header wali jagah
     hata kar singable lines se milao; bina-header waisi hi."""
     singing = item.get("singing_lines") if isinstance(item, dict) else None
     if not isinstance(singing, list) or len(singing) == len(lines):
         return singing
+    # Header samet lines + bina-header singing: header jagah
+    # None daal kar canonical length milao.
+    def _hdr(y):
+        return (isinstance(y, str) and len(y.strip()) >= 2
+                and y.strip().startswith("[")
+                and y.strip().endswith("]"))
+    if sum(1 for y in lines if not _hdr(y)) == len(singing) \
+            and any(_hdr(y) for y in lines):
+        out, it = [], iter(singing)
+        for y in lines:
+            out.append(None if _hdr(y) else next(it))
+        return out
     raw = item.get("lines") or item.get("lyrics") or item.get("script")
     if isinstance(raw, str):
         raw = [ln.strip() for ln in raw.splitlines() if ln.strip()]
@@ -1472,8 +1537,10 @@ def _run_song_inner(item, out_dir, env):
     import reel_factory as rf
     import song_factory
     lines = _lines(item, limit=None)  # poori lyrics, cap nahi
+    header_lines = _song_header_lines(item)
     if not lines and (env.get("ACE_LYRICS") or "").strip():
         lines = rf.current_lyrics(env=env)
+        header_lines = list(lines)
     if not lines:
         return _song_wait(
             "WAITING_FOR_LYRICS",
@@ -1481,8 +1548,10 @@ def _run_song_inner(item, out_dir, env):
             "purana gaana dobara nahi gaya jayega", env)
     try:
         record = song_factory.canonical_lyrics_record(
-            lines, str(item.get("title") or "Gaana — Rishabh ke shabd"),
-            singing_lines=_align_singing_lines(item, lines),
+            header_lines or lines,
+            str(item.get("title") or "Gaana — Rishabh ke shabd"),
+            singing_lines=_align_singing_lines(
+                item, header_lines or lines),
             approved_word_map=item.get("pronunciation_approved"))
     except Exception as e:
         return _blocked(f"canonical lyrics fail: {e}"[:300])
@@ -1500,6 +1569,12 @@ def _run_song_inner(item, out_dir, env):
                  record.get("pronunciation_suggestions") or {}})
     _singing = [r.get("singing_text") for r in record.get("lines") or []
                 if isinstance(r, dict) and r.get("singing_text")]
+    # Payload ke liye section tag asal jagah par (arrange
+    # normalize karega); floor/guard sirf gaya-hua hissa.
+    _singing_tags = [
+        (r.get("display_text") if not r.get("singing_text")
+         else r.get("singing_text"))
+        for r in record.get("lines") or [] if isinstance(r, dict)]
     # 26 Dec (Rishabh shak, parkha): ACE ko shabd pure Devanagari
     # jaane chahiye — Hinglish/Roman leak par quota jalana band.
     # Canonical raasta Devanagari deta hai, par supplied
@@ -1516,9 +1591,11 @@ def _run_song_inner(item, out_dir, env):
         item.get("song_improvement"), dict) else {}
     _esc = _imp.get("escalation") if isinstance(
         _imp.get("escalation"), dict) else {}
-    _base_style = (item.get("style") or item.get("ace_style")
-                   or str(env.get("ACE_STYLE") or "").strip()
-                   or rf.ACE_STYLE)
+    _base_style = next(
+        (v.strip() for v in (item.get("style"),
+                             item.get("ace_style"),
+                             env.get("ACE_STYLE"))
+         if isinstance(v, str) and v.strip()), rf.ACE_STYLE)
     # Caption freeze: pehli koshish se hi wahi vocal-forward recipe.
     _style = _song_style_with_improvement(
         _base_style, _imp if _imp else {"frozen": True})
@@ -1565,13 +1642,22 @@ def _run_song_inner(item, out_dir, env):
                 and _wsha in (record.get("singing_lyrics_sha256"),
                               record.get("display_lyrics_sha256"))):
             _seed_in = _wseed
-    payload = rf.ace_payload(
-        _singing or lines,
-        bpm=item.get("bpm") or _esc.get("bpm"),
-        duration=_dur,
-        style=_style, env=env,
-        chorus_repeat=_esc.get("chorus_repeat") is True,
-        seed=_seed_in if _seed_in is not None else -1)
+    try:
+        payload = rf.ace_payload(
+            _singing_tags or _singing or lines,
+            # Escalation ka dheema bpm jeetega — pehle item bpm
+            # persisted ho toh escalation bpm kabhi lagta hi nahi
+            # tha, recipe badli hi nahi.
+            bpm=_esc.get("bpm") or item.get("bpm"),
+            duration=_dur,
+            style=_style, env=env,
+            chorus_repeat=_esc.get("chorus_repeat") is True,
+            seed=_seed_in if _seed_in is not None else -1)
+    except Exception as e:
+        # Input galti (lambi caption/lyrics, Roman leak, galat
+        # bpm/duration) crash label nahi — saaf blocked, quota
+        # bilkul nahi jala.
+        return _blocked(f"ACE input galat hai: {e}"[:400])
     # Kaggle is primary. Legacy "auto" means Kaggle first; a configured
     # HF Spaces backup is attempted only after Kaggle is unavailable.
     # Explicit direct HF routes remain blocked.
@@ -1670,7 +1756,7 @@ def _run_song_inner(item, out_dir, env):
             attempts.append(line)
             print("[ace-step] " + line, flush=True)
             return None, _kaggle_jobs_file(item, payload, out_dir) or ""
-        kjob = {"id": str(item.get("id") or "ace-song"),
+        kjob = {"id": _kaggle_job_id(item),
                 "lyrics": payload["lyrics"], "style": payload["style"],
                 "bpm": payload["bpm"], "duration": payload["duration"],
                 "vocal_language": payload.get("vocal_language", "hi"),
@@ -1689,25 +1775,7 @@ def _run_song_inner(item, out_dir, env):
             _best_of = 6
         _best_of = max(1, min(8, _best_of))
         if _best_of > 1:
-            _base_seed = payload.get("seed")
-            if not isinstance(_base_seed, int) \
-                    or isinstance(_base_seed, bool):
-                _base_seed = 0
-            _seeds = [_base_seed]
-            _bi = 1
-            while len(_seeds) < _best_of:
-                # Guarantee2-A: base seed (attempt_total se badalta
-                # hai) best-of seed mein bhi jodo — warna pehle ke
-                # alawa baaki 5 seed har cycle bilkul wahi dohrate
-                # the, wahi fail take baar-baar banta tha.
-                _bs = song_factory.deterministic_seed(
-                    payload.get("lyrics"), payload.get("style"),
-                    payload.get("bpm"), payload.get("duration"),
-                    "bestof", str(_base_seed), str(_bi))
-                _bi += 1
-                if _bs not in _seeds:
-                    _seeds.append(_bs)
-            kjob["batch_seeds"] = _seeds
+            kjob["batch_seeds"] = _batch_seeds(payload, _best_of)
         _kenv = dict(env)
         _kver = item.get("kaggle_kernel_version")
         if isinstance(_kver, int) and not isinstance(_kver, bool) and _kver > 0:
@@ -1956,8 +2024,19 @@ def _run_song_inner(item, out_dir, env):
                             "ace-step-hf-spaces-fallback",
                             f"HF Spaces backup after Kaggle failure, "
                             f"{len(lines)} lyric lines")
-                        if isinstance(_fb_payload.get("seed"), int):
+                        # Input-pipe (28 Dec): openvoicelabs seed
+                        # leta hi nahi — wahan payload seed jeeta
+                        # seed bolkar persist hota tha, jhooth tha.
+                        if fallback.get("space") in (
+                                "tk-ace-step", "yfc-demo") \
+                                and isinstance(
+                                    _fb_payload.get("seed"), int):
                             hf_done["seed"] = _fb_payload["seed"]
+                        else:
+                            hf_done.pop("seed", None)
+                            hf_done["seed_note"] = (
+                                "HF Space seed nahi leta — jeeta "
+                                "seed record nahi hai")
                         if hf_done.get("generation_status") == "done":
                             hf_done["attempts"] = attempts
                             return hf_done
@@ -1976,7 +2055,7 @@ def _run_song_inner(item, out_dir, env):
                 if _hf_qa is not None and _fb_try == 1:
                     _first_hf_qa = _hf_qa
                     _first_hf_wajah = fallback_error
-                    _spaces = ["openvoicelabs", "tk-ace-step",
+                    _spaces = ["tk-ace-step", "openvoicelabs",
                                "yfc-demo"]
                     _cur = str(fallback.get("space") or "")
                     _next = _spaces[(_spaces.index(_cur) + 1) % 3] \

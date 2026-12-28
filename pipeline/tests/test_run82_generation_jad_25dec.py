@@ -111,12 +111,12 @@ with tempfile.TemporaryDirectory() as _td:
         _job.get("photo_manifest"))
 
 # ---------- 3) Song duration + usi run retry ----------
-_p = rf.ace_payload(["aaj dil mein dard hai purana",
-                     "raat bhar jaaga main tanha",
-                     "subah phir nayi aas hogi",
-                     "waqt ne sab sikha diya",
-                     "dil ab bhi wahi khada hai",
-                     "manzil door hai par hausla hai"], env={})
+_p = rf.ace_payload(["आज दिल में दर्द है पुराना",
+                     "रात भर जागा मैं तन्हा",
+                     "सुबह फिर नई आस होगी",
+                     "वक़्त ने सब सिखा दिया",
+                     "दिल अब भी वही खड़ा है",
+                     "मंज़िल दूर है पर हौसला है"], env={})
 chk("3a 42 shabd duration 60s nahi, shabd se bandhi",
     30 <= _p["duration"] < 60, _p["duration"])
 

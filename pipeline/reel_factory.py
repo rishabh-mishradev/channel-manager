@@ -645,19 +645,36 @@ def ace_lyrics_pronunciation(lines):
         line = _clean_text(line, _sf.ACE_MAX_LINE_LEN)
         if not line:
             continue
+        if _sf.is_section_header(line):
+            # Section tag arrange() normalize karega; shabd-map
+            # is par nahi lagega.
+            out.append(line)
+            continue
         key = line.strip().lower().rstrip(",")
         if key in _PRONUNCIATION:
             out.append(_PRONUNCIATION[key])
             continue
         words = []
         for word in line.split():
-            base = word.lower().strip(",.")
+            # Input-pipe (28 Dec): sirf ,. strip hota tha —
+            # "dil" / hai? / (mohabbat) Roman hi ACE tak jaata
+            # tha. Saara kinara-punctuation hata kar map dekho.
+            base = word.lower().strip("\",.!?;:()[]{}'’")
             if base in _WORD_PRONUNCIATION:
                 words.append(_WORD_PRONUNCIATION[base])
             else:
                 words.append(_clean_text(word, _sf.ACE_MAX_WORD_LEN))
         out.append(" ".join(words))
     return out
+
+def _ace_int(value, name, low, high):
+    """ACE int: asal int ya digit-string (env hamesha string hoti
+    hai — ace-song.yml ACE_BPM/ACE_DURATION input dete hi payload
+    TypeError se phat jata tha). Bool/float/anjaan string reject."""
+    if isinstance(value, str) and value.strip().isdigit():
+        value = int(value.strip())
+    return _strict_int(value, name, low, high)
+
 
 def ace_payload(lyrics_lines, bpm=None, duration=None, style=None,
                 env=None, *, chorus_repeat=False, seed=-1):
@@ -676,31 +693,47 @@ def ace_payload(lyrics_lines, bpm=None, duration=None, style=None,
     sung = ace_lyrics_pronunciation(lyrics_lines)
     if not sung:
         raise ValueError("lyrics_lines produced no pronounceable lines")
+    _sung_only = [ln for ln in sung
+                  if not _sf.is_section_header(ln)]
+    if not _sung_only:
+        raise ValueError("lyrics_lines produced no pronounceable lines")
 
     if bpm is None:
         bpm = env.get("ACE_BPM", 84)
         if bpm is None:
             bpm = 84
         else:
-            bpm = _strict_int(bpm, "ACE_BPM", 40, 240)
+            bpm = _ace_int(bpm, "ACE_BPM", 40, 240)
     else:
-        bpm = _strict_int(bpm, "bpm", 40, 240)
+        bpm = _ace_int(bpm, "bpm", 40, 240)
 
     if duration is None:
         duration = env.get("ACE_DURATION")
         if duration is None:
             duration = _sf.word_duration_floor(
-                sung, chorus_repeat=chorus_repeat is True)
+                _sung_only, chorus_repeat=chorus_repeat is True)
         else:
-            duration = _strict_int(duration, "ACE_DURATION", 5, 300)
+            duration = _ace_int(duration, "ACE_DURATION", 5, 300)
     else:
-        duration = _strict_int(duration, "duration", 5, 300)
+        duration = _ace_int(duration, "duration", 5, 300)
     # Guarantee-C (28 Dec): item/env duration shabd-floor se neeche
     # ho toh floor jeetega — pehle sirf default duration bandhi thi,
     # item duration 20 par 80 shabd thoons kar mumbling banti thi.
     # (Run #81/#84: 1.5 shabd/second + line saans, wahi formula.)
     duration = max(duration, _sf.word_duration_floor(
-        sung, chorus_repeat=chorus_repeat is True))
+        _sung_only, chorus_repeat=chorus_repeat is True))
+    # Input-pipe (28 Dec): floor ke saath ceiling bhi — 21 shabd
+    # 300s (ya purana item duration 60) mein phail kar humming/
+    # mumbling banta tha, escalation cap sirf fail ke baad aata
+    # tha. Dheemi-se-dheemi gayaki ~0.6 shabd/second + line saans
+    # se zyada duration input mein nahi jayegi.
+    _words = sum(len(ln.split()) for ln in _sung_only)
+    _lines_n = len(_sung_only)
+    if chorus_repeat is True:
+        _words *= 2
+        _lines_n *= 2
+    _ceiling = max(45, round(_words / 0.6 + _lines_n * 2 + 6))
+    duration = min(duration, _ceiling)
 
     if style is None:
         style = env.get("ACE_STYLE", ACE_STYLE)
@@ -711,7 +744,15 @@ def ace_payload(lyrics_lines, bpm=None, duration=None, style=None,
     else:
         style = _strict_nonempty_str(style, "style")
 
-    base_style = _clean_text(style, 1000)
+    if len(style) > 4000:
+        raise ValueError(
+            "ACE style 4000 akshar se lamba hai — caption seema "
+            "512 hai, style chhota karo")
+    # Input-pipe (28 Dec): _clean_text(style, 1000) lambi style
+    # chup-chaap kaat deta tha; dedupe ke baad woh 512 ke andar
+    # aakar kata caption ACE tak jaata tha. Ab poori style saaf
+    # hokar dedupe hogi, seema paar par saaf rukegi.
+    base_style = _clean_text(style, 4000)
     # Guarantee3-Model (28 Dec): ACE caption ki documented seema 512
     # akshar hai. Frozen recipe 524 akshar thi — aakhiri hissa
     # ("clear Hindi pronunciation...") model tak pahunchta hi nahi
@@ -727,6 +768,14 @@ def ace_payload(lyrics_lines, bpm=None, duration=None, style=None,
         if _p and _p.lower() not in _seen:
             _seen.add(_p.lower())
             _phrases.append(_p)
+    # Near-duplicate phrase bhi dhyaan baant-ta hai: jo phrase
+    # kisi lambe phrase ke andar poora shamil hai ("sparse ...
+    # soft guitar" < "... soft guitar only") woh hatao — arth
+    # lambe (sakht) phrase mein bacha rehta hai.
+    _phrases = [_p for _p in _phrases if not any(
+        _q is not _p and len(_q) > len(_p)
+        and (" " + _p.lower() + " ") in (" " + _q.lower() + " ")
+        for _q in _phrases)]
     _caption = ", ".join(_phrases)
     if len(_caption) > 512:
         raise ValueError(
@@ -742,7 +791,25 @@ def ace_payload(lyrics_lines, bpm=None, duration=None, style=None,
         seed = __import__("song_factory").deterministic_seed(
             "\n".join(sung), _caption, bpm, duration)
 
-    return {
+    _lyrics = _sf.arrange(sung, chorus_repeat=chorus_repeat is True)
+    # Input-pipe (28 Dec): anjaan Roman shabd legacy/manual
+    # raaste par Hinglish hi ACE tak jaata tha (canonical gate
+    # wahan tha hi nahi). Payload banne ki jagah hi aakhiri
+    # chauki hai: section tag chhod kar lyrics pure Devanagari.
+    for _ln in _lyrics.splitlines():
+        if _sf.is_section_header(_ln.strip()):
+            continue
+        if re.search(r"[A-Za-z]", _ln):
+            raise ValueError(
+                "lyrics mein Roman/Hinglish shabd hain — ACE ko "
+                "pure Devanagari hi jayenge; pronunciation map/"
+                "approved se Devanagari roop do, quota nahi jalega")
+    if len(_lyrics) > 4096:
+        raise ValueError(
+            f"ACE lyrics {len(_lyrics)} akshar hain, documented "
+            "seema 4096 hai — kate shabd quota jala kar mumbling "
+            "denge, lyrics chhote karo")
+    _payload = {
         "seed": seed,
         "model": "acestep-v15-turbo",
         "thinking": True,
@@ -759,9 +826,13 @@ def ace_payload(lyrics_lines, bpm=None, duration=None, style=None,
         "style": _caption,
         "instrumental": False,
         "chorus_repeat": chorus_repeat is True,
-        "lyrics": __import__("song_factory").arrange(
-            sung, chorus_repeat=chorus_repeat is True),
+        "lyrics": _lyrics,
     }
+    _problems = _sf.ace_payload_contract(_payload)
+    if _problems:
+        raise ValueError("ACE payload contract fail: "
+                         + "; ".join(_problems))
+    return _payload
 
 
 def ace_gradio_data(payload):
