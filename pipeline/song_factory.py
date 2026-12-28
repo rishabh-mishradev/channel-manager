@@ -817,7 +817,8 @@ def _existing_lyric_lines(item):
     return []
 
 
-def ensure_weekly_song_job(state, lyrics_record=None, moment=None) -> dict:
+def ensure_weekly_song_job(state, lyrics_record=None, moment=None,
+                           replace_frozen=False) -> dict:
     """Seed (at most) one weekly song job; posts/generation_jobs LISTS hain.
     Missing lyrics -> WAITING_FOR_LYRICS, state untouched. Same week same
     lyrics -> EXISTS (done/queued/running dobara seed nahi; blocked/waiting
@@ -909,13 +910,33 @@ def ensure_weekly_song_job(state, lyrics_record=None, moment=None) -> dict:
             _retryable = st in ("blocked", "waiting", "failed", "qa_failed")
             # Lyrics freeze (run #87 jad): ek hafte ke lyrics tay hone
             # ke baad koi doosri lyrics overwrite nahi kar sakti.
-            if not _same and existing.get("lyrics_frozen") is True:
+            # Guarantee2-A escape: owner khud manual lyrics de
+            # (replace_frozen=True, sirf manual dispatch raasta) aur
+            # gaana abhi bana/Approval-ready na ho toh kharab frozen
+            # lyrics badli ja sakti hai — warna ek galat freeze
+            # poora hafta band kar deta tha. Done/ready gaana kabhi
+            # overwrite nahi hoga.
+            _entries_all = [e for e in (posts[:1] + jobs[:1]) if e]
+            _ready_existing = any(
+                e.get("approval_pending") or e.get("package_ready")
+                for e in _entries_all)
+            _actual_sts = {
+                _normalize_status(e.get("generation_status"))
+                for e in _entries_all}
+            _replace_ok = (
+                replace_frozen is True and not _ready_existing
+                and not (_actual_sts
+                         & {"done", "rendered", "running"}))
+            if not _same and existing.get("lyrics_frozen") is True \
+                    and not _replace_ok:
                 return {"id": week_id, "seeded": False,
                         "status": "CONFLICT",
                         "wajah": "existing frozen lyrics — overwrite band",
                         "existing_job": existing,
                         "provided_lyrics_id": provided_sha}
-            if not _same and not _retryable:
+            if not _same and _replace_ok:
+                st = "blocked"
+            if not _same and not _retryable and not _replace_ok:
                 # Done/queued/running gaana alag lyrics se kabhi
                 # overwrite nahi. Blocked/waiting (kabhi bana hi nahi)
                 # purana job naye diye lyrics lekar aage badhega —
@@ -962,6 +983,17 @@ def ensure_weekly_song_job(state, lyrics_record=None, moment=None) -> dict:
                              "status": "MAKING", "generation_status": "queued",
                              "generation_kind": "song_reel", "reel_kind": "song",
                              "platform": item.get("platform", "")})
+                if ex_sha != provided_sha:
+                    # Guarantee2-A: lyrics badli toh purane lyrics
+                    # ke attempt/improvement/winner/kernel naye
+                    # gaane par na lagein — wahi seed/recipe
+                    # dohrana aur attempt ghata khana band.
+                    item["vocal_attempts"] = 0
+                    item.pop("vocal_attempts_lyrics_sha", None)
+                    item.pop("song_improvement", None)
+                    item.pop("song_winner", None)
+                    item.pop("kaggle_kernel_version", None)
+                    item["lyrics_replaced_from"] = ex_sha
             # If only one container had an entry, create the counterpart
             # (missing container yahin, seed/retry par hi banta hai).
             if not posts and jobs:

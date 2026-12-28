@@ -27,15 +27,15 @@ class DeadlineReserve(unittest.TestCase):
         nightly = {"KAGGLE_POLL_MAX_SECONDS": "2100",
                    "ACE_ENABLED": "true", "HF_TOKEN": "x",
                    "ACE_FALLBACK_TIMEOUT": "180"}
-        # 35 kaggle + 9 HF (3x180s) + 6 vocal + 12 render = 62
-        self.assertEqual(gj.song_reserve_minutes(nightly), 62)
+        # 35 kaggle + 12 HF (4x180s: 3 Space + QA-retry) + 6 vocal + 12 render = 65
+        self.assertEqual(gj.song_reserve_minutes(nightly), 65)
         self.assertGreater(gj.song_reserve_minutes(nightly), 55)
         # HF configured na ho toh fallback reserve nahi ghusega
         self.assertEqual(gj.song_reserve_minutes(
             {"KAGGLE_POLL_MAX_SECONDS": "2100"}), 53)
         # Poll cap chhota = reserve bhi chhota (env sach)
         self.assertEqual(gj.song_reserve_minutes(
-            dict(nightly, KAGGLE_POLL_MAX_SECONDS="600")), 37)
+            dict(nightly, KAGGLE_POLL_MAX_SECONDS="600")), 40)
 
     def test_prephase_hard_cap_8(self):
         import nightly_run as nr

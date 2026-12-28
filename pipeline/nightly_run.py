@@ -693,7 +693,11 @@ def ensure_song_reel_job(state, env):
                          + ", ".join(record.get("unknown_words") or [])
                          + " — app mein pronunciation_approved bharo",
                 "unknown_words": record.get("unknown_words") or []}
-    result = song_factory.ensure_weekly_song_job(state, record)
+    # Guarantee2-A: ye raasta sirf manual dispatch (ENSURE_REEL_JOB
+    # + owner ke ACE_LYRICS) hai — kharab frozen lyrics owner khud
+    # badal sakta hai, done/ready gaana phir bhi overwrite nahi.
+    result = song_factory.ensure_weekly_song_job(
+        state, record, replace_frozen=True)
     if (not result.get("seeded")
             and result.get("status") == "EXISTS"):
         # Phase5 par WAITING_FOR_VOCAL_REVIEW/QA_FAILED ko
@@ -961,12 +965,9 @@ def ensure_weekly_song_buffer(state, env, moment=None):
         return {"seeded": False, "id": target_week_id,
                 "status": "blocked",
                 "wajah": "weekly song attempt counter malformed"}
-    if record_attempts >= SONG_BUFFER_MAX_ATTEMPTS and _env_get(
-            env, "ENSURE_REEL_JOB") != "true":
-        return {"seeded": False, "id": target_week_id,
-                "status": "WAITING_FOR_OWNER_REVIEW",
-                "attempts": record_attempts,
-                "wajah": "3 lyric-generation attempts reached; owner review required"}
+    # Guarantee2-A: purani state mein attempts>=3 pada ho toh bhi
+    # owner-review band nahi — neeche LLM ek aur mauka + local
+    # fallback rescue chalega, gaana seed hokar aage badhega.
 
     # Lyrics freeze (run #87 jad): is hafte ke lyrics pehle se tay
     # hon (asal lines maujood) toh LLM se nayi lyrics bana kar
@@ -1085,8 +1086,14 @@ def ensure_weekly_song_buffer(state, env, moment=None):
     if record is None:
         # Manual proof dispatch: provider quota/format fail par bhi
         # original Devanagari fallback se gaana seed karo (gate mein
-        # song package chahiye). Schedule par purana bounded behaviour.
-        if not _fallback_allowed:
+        # song package chahiye). Guarantee2-A: schedule par bhi
+        # teesri fail par owner-review band nahi — local original
+        # fallback seed hoga, warna LLM provider mara ho toh
+        # gaana hafte bhar atka rehta tha jabki fallback code
+        # mein maujood tha. Pehli do fail par LLM ko mauka milega
+        # (taazi lyrics), fallback sirf aakhiri rescue hai.
+        if not _fallback_allowed and \
+                record_attempts + 1 < SONG_BUFFER_MAX_ATTEMPTS:
             return _failed(_llm_error or "weekly lyrics fail")
         try:
             fb_lines, fb_title = _weekly_fallback_lyrics(

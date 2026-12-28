@@ -418,6 +418,10 @@ _DEV_MATRA = {
 }
 _VIRAMA = "्"
 _NUKTA = "़"
+# Guarantee2-A: Devanagari ank (१२३) bhi roman ank banein — Whisper
+# hi transcript mein ank Devanagari mein aata hai, lyrics mein
+# shabd/roman ank hota hai; bina iske sahi shabd kabhi milta nahi.
+_DEV_DIGITS = {chr(0x966 + i): str(i) for i in range(10)}
 
 
 def devanagari_to_roman(text: str) -> str:
@@ -473,6 +477,10 @@ def devanagari_to_roman(text: str) -> str:
             out.append(_DEV_MATRA[ch])
             i += 1
             continue
+        if ch in _DEV_DIGITS:
+            out.append(_DEV_DIGITS[ch])
+            i += 1
+            continue
         out.append(ch)
         i += 1
     return "".join(out)
@@ -492,6 +500,17 @@ def _phonetic_fold(w: str) -> str:
     kabhi nahi badalta. C30: yahi ek canonical fold hai,
     song_lyric_alignment isi ko alias karta hai."""
     w = _normalize_word(w)
+    # Guarantee2-A: ank wala transcript shabd se mile — ASR "do"
+    # ko "2", "sau" ko "100" likh deta hai. Sirf jaane-pehchane
+    # ank Hindi shabd bante hain; anjaan ank (42) waisa hi rehta
+    # hai, galat ank (2 vs 3) ab bhi nahi milta.
+    _NUM_WORDS = {"0": "shunya", "1": "ek", "2": "do", "3": "teen",
+                  "4": "chaar", "5": "paanch", "6": "chhah",
+                  "7": "saat", "8": "aath", "9": "nau", "10": "das",
+                  "11": "gyarah", "12": "baarah", "20": "bees",
+                  "100": "sau", "1000": "hazaar", "100000": "lakh"}
+    if w in _NUM_WORDS:
+        w = _NUM_WORDS[w]
     # Chhote shabd ke pakke roop: wah/woh ek hi hai
     if w == "wah":
         return "wo"
@@ -531,6 +550,13 @@ def _phonetic_fold(w: str) -> str:
     # Glide y ke saare roop: jayegi/jaaegee, gayi/gai,
     # kya/kia, pyaar/pyar, yehi/yahi — ye->ya ke baad
     # ya->ia, warna ek shabd kabhi milta hi nahi tha
+    # Guarantee2-A: kyun/kyoon (क्यूँ) ek roop — yo->yu se pehle
+    # yoo->yu, warna kyoon "kyuo" ban kar kabhi milta nahi tha.
+    w = w.replace("yoo", "yu")
+    # Guarantee2-A: shuru wala sw+a mein w aksar girta hai
+    # (swapna/sapna, swagat/sagat) — dono taraf yahi fold hai.
+    if w.startswith("swa"):
+        w = "sa" + w[3:]
     w = w.replace("aye", "ae").replace("aae", "ae")
     w = w.replace("iye", "ie").replace("yi", "i")
     w = w.replace("ye", "ya")
@@ -585,6 +611,11 @@ def _phonetic_fold(w: str) -> str:
         w = w[:-1]
     # Aakhir wala h girao: woh/wo, toh/to, yeh/ye
     if len(w) > 2 and w.endswith("h"):
+        w = w[:-1]
+    # Guarantee2-A: aakhir wala a girne ke baad n phir girao —
+    # sapna (spn) vs swapn/sapn (sp) ek roop, warna Devanagari
+    # roop kabhi roman se milta nahi tha.
+    if len(w) > 2 and w.endswith("n"):
         w = w[:-1]
     return w
 
@@ -654,11 +685,25 @@ def _lyric_match(expected_lines: List[str], words: List[Dict[str, Any]]) -> Dict
     expected_words: List[str] = []
     line_word_counts: List[int] = []
     for line in expected_lines:
+        # Guarantee2-A: section header ([Verse]) gaya nahi jata —
+        # expected shabd ginati mein "verse" ghus kar score
+        # girata tha; alignment gate bhi yahi maanta hai.
+        if re.fullmatch(
+                r"\[(verse|chorus|bridge|intro|outro|hook|"
+                r"pre-chorus)\]", line.strip(), re.I):
+            line_word_counts.append(0)
+            continue
         line_words = _normalize_word(line).split()
         expected_words.extend(line_words)
         line_word_counts.append(len(line_words))
 
-    observed_words = [_normalize_word(w["word"]) for w in words if w["word"].strip()]
+    # Guarantee2-A: ek ASR entry mein do shabd ("dil se") aa sakte
+    # hain — entry ko shabd-shabd todo, warna "dil se" ek token
+    # ban kar dono expected shabd missing ginata tha (score 0.8
+    # par sahi gaana rukta tha).
+    observed_words = []
+    for w in words:
+        observed_words.extend(_normalize_word(w["word"]).split())
 
     if not expected_words:
         return {"score": 0.0, "matched_words": 0, "expected_words": 0,
@@ -691,10 +736,18 @@ def _lyric_match(expected_lines: List[str], words: List[Dict[str, Any]]) -> Dict
     for _ei, _ce, _oj, _co in _assignments:
         _consumed_observed.update(range(_oj, _oj + _co))
     _expected_set = set(expected_words)
+    # Guarantee2-A: apni hi line ka dohra chorus alag spelling
+    # (mohabat vs mohabbat) mein aaye toh woh ajnabee extra nahi
+    # hai — exact-spelling chhoot pehle se thi, folded chhoot
+    # usi ka saaf roop hai. Bahar ki line ke shabd shabdkosh se
+    # bahar hain, woh ab bhi extra gine jayenge.
+    _expected_folded = {_phonetic_fold(_w) for _w in _expected_set}
     extra_words = sum(
         1 for _j, _w in enumerate(observed_words)
         if _j not in _consumed_observed
-        and _w not in _expected_set and not _is_filler_word(_w))
+        and _w not in _expected_set
+        and _phonetic_fold(_w) not in _expected_folded
+        and not _is_filler_word(_w))
     extra_ratio = extra_words / max(1, len(expected_words))
     score = matched_total / len(expected_words)
 

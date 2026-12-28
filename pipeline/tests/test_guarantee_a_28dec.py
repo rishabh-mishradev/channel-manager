@@ -66,10 +66,14 @@ class AsrInfraWait(unittest.TestCase):
                     "Groq Whisper HTTP 429 (quota/rate limit): x",
                     "Whisper ne shabd-timing nahi di (awaaz saaf hai?)",
                     "local Whisper ne shabd nahi diye",
+                    # Guarantee2-A: malformed ASR response bhi
+                    # infra hai, attempt nahi jalega.
+                    "text aur words ka milan nahi hai",
+                    "Groq Whisper fail: ValueError: invalid JSON",
+                    "Groq Whisper HTTP 503: service unavailable",
                     "GROQ_API_KEY env mein nahi"):
             self.assertIsNotNone(gj._asr_infra_wait_label(err), err)
-        for err in ("", None, "text aur words ka milan nahi hai",
-                    "Groq Whisper fail: ValueError: invalid JSON"):
+        for err in ("", None, "lyric match too low (0.40)"):
             self.assertIsNone(gj._asr_infra_wait_label(err), err)
 
     def _verify(self, fake):

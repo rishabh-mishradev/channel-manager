@@ -219,20 +219,64 @@ def _clean_words(raw):
         end = float(end_raw)
         if not math.isfinite(start) or not math.isfinite(end):
             continue
-        if start < 0 or end <= start:
+        # Guarantee2-A: ASR copy padding se pehla shabd pal-bhar
+        # negative (-0.2s) aa sakta hai — 0 par clamp karo, shabd
+        # phenko mat. Bada negative ab bhi reject hai.
+        if -0.5 <= start < 0 and end > 0:
+            start = 0.0
+        if start < 0 or end < start:
             continue
         if end > _MAX_SECONDS:
             continue  # reject beyond sane cap
+        # Guarantee2-A: exact zero-duration shabd (Whisper aam
+        # roop) ko chhota antar do; sub-ms rounding dust
+        # (0.0004->0.00049) ab bhi reject hai kyunki asal
+        # duration 5ms se bhi kam hai.
+        if end == start:
+            if start < 0.05:
+                continue
+            end = start + 0.08
         # Round before validating duration (fixes zero-duration after rounding)
+        _raw_dur = end - start
         start = round(start, 3)
         end = round(end, 3)
         if end <= start:
+            if _raw_dur < 0.005:
+                continue
+            end = round(start + 0.08, 3)
+        # Guarantee2-A: lamba kheencha shabd (sustained note /
+        # segment timestamp galti, 15-60s) phenkne se poori line
+        # missing ginati thi — end 15s par clamp karo, shabd
+        # saboot bacha rahe. Absurd (>60s) ab bhi reject hai.
+        if end - start > 60.0:
             continue
-        # absurd single-word duration cap
         if end - start > _MAX_WORD_DURATION:
-            continue
+            end = round(start + _MAX_WORD_DURATION, 3)
 
-        valid.append({"word": wrd, "start": start, "end": end})
+        # Guarantee2-A: ek entry mein kai shabd ("dil se") —
+        # samay akshar-lambai ke hisaab se baant kar alag entry
+        # banao, warna gate use ek token maan kar dono shabd
+        # missing ginata tha.
+        _parts = wrd.split()
+        if len(_parts) > 1:
+            _total_chars = sum(len(p) for p in _parts) or 1
+            _cur = start
+            for _pi, _part in enumerate(_parts):
+                if _pi == len(_parts) - 1:
+                    _pend = end
+                else:
+                    _pend = round(
+                        _cur + (end - start) * len(_part)
+                        / _total_chars, 3)
+                    if _pend <= _cur:
+                        _pend = round(_cur + 0.01, 3)
+                valid.append({"word": _part, "start": round(_cur, 3),
+                              "end": _pend})
+                _cur = _pend
+                if len(valid) >= _MAX_WORDS:
+                    break
+        else:
+            valid.append({"word": wrd, "start": start, "end": end})
         if len(valid) >= _MAX_WORDS:
             break
     # Sort first by (start, end) — fixes unsorted input

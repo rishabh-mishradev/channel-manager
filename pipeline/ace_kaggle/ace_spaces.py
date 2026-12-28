@@ -281,8 +281,14 @@ def submit_with_fallback(payload, out_dir, order=None, env=None):
                     {"space": name, "status": "error",
                      "error": wajah})
                 # Quota khatm ho toh baaki Spaces bhi wahi quota hai —
-                # aur try karke waqt/quota mat jalao.
-                if "quota" in str(e).lower() or "exceeded" in str(e).lower():
+                # aur try karke waqt/quota mat jalao. Guarantee2-A:
+                # akela "exceeded" (duration/size exceeded) quota
+                # nahi hai — us par baaki Space ruk jate the, jabki
+                # dusra Space wahi gaana bana sakta tha.
+                _el = str(e).lower()
+                if ("quota" in _el or "rate limit" in _el
+                        or "zerogpu" in _el
+                        or "too many requests" in _el):
                     break
         else:
             job["status"] = "error"

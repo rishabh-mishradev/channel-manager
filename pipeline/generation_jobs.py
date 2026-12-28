@@ -473,6 +473,24 @@ def _asr_infra_wait_label(error_text):
             "shabd-timing nahi di", "shabd nahi diye",
             "ne shabd nahi", "empty words", "words khaali")):
         return "ASR empty-words"
+    # Guarantee2-A: ASR error = transcript saboot hi nahi aaya —
+    # 5xx/timeout/network/malformed response gaane ki galti nahi
+    # hai. Pehle ye WAITING_FOR_VOCAL_REVIEW ban kar attempt
+    # jala deta tha; sahi gaana infra par koshish kho deta tha.
+    # Shabd aaye hon aur score kam ho toh woh yahan nahi aata —
+    # woh asal vocal verdict hai, attempt jalega.
+    if any(s in low for s in (
+            "http 500", "http 502", "http 503", "http 504",
+            "timed out", "timeout", "urlerror", "connection",
+            "temporarily unavailable", "service unavailable",
+            "groq whisper fail", "local whisper fail",
+            "installed nahi", "response galat", "invalid json",
+            "text aur words ka milan nahi", "transcribe crash",
+            "non-dict", "budget paar", "budget khatm",
+            "halki copy nahi bani", "audio file nahi mili",
+            "symlink nahi", "model naam invalid",
+            "whisper_model", "galat format mein hai")):
+        return "ASR infra/malformed response"
     return None
 
 
@@ -526,37 +544,65 @@ def _verify_song_vocals(audio_path, lines, env, audio_report=None):
         return tr
 
     def _transcriber(path):
-        # Pehla transcript bina prompt saboot hai. Roman Hinglish lyrics
-        # mein ASR ke aadhe-se-zyada par adhure score par bhi Hindi route
-        # try hota hai; pehle sirf <0.35 score par hota tha.
+        # Pehla transcript bina prompt saboot hai. Guarantee2-A:
+        # alt-language sirf score<0.85 par nahi — score pass par
+        # bhi missing-line/extra-gate fail ho toh dusra transcript
+        # sahi gaana bacha sakta hai, aur primary error (auth/
+        # quota chhod kar) par bhi alt try hoga. Chunav gate-clean
+        # rank se hai: saaf transcript (score>=0.85, missing nahi,
+        # extra pass) zyada score wale gande transcript se jeetega.
         tr = _request_transcription(path, _env)
         best_env = _env
         _words = tr.get("words") if isinstance(tr, dict) else None
-        _score = None
-        if isinstance(_words, list) and lines:
+
+        def _match(words):
             try:
                 from song_vocal_quality import _lyric_match as _lm
-                _score = _lm(list(lines), _words).get("score")
+                return _lm(list(lines), words)
             except Exception:
-                _score = None
+                return {}
+
+        def _rank(match):
+            if not isinstance(match, dict):
+                return (0, -1.0, -999)
+            _s = match.get("score")
+            _s = float(_s) if isinstance(_s, (int, float)) \
+                and not isinstance(_s, bool) else -1.0
+            _miss = match.get("missing_lines")
+            _miss_n = len(_miss) if isinstance(_miss, list) else 999
+            _clean = 1 if (_s >= 0.85 and _miss_n == 0
+                           and match.get("extra_gate_pass")
+                           is not False) else 0
+            return (_clean, _s, -_miss_n)
+
+        _primary_match = _match(_words) \
+            if isinstance(_words, list) and lines else {}
+        _score = _primary_match.get("score") \
+            if isinstance(_primary_match, dict) else None
+        if lines:
             captured["lyric_score_unprompted"] = _score
             alt_language = (
                 "hi" if not any("\u0900" <= c <= "\u097f"
                                 for c in " ".join(str(x) for x in lines))
                 else "en")
-            if isinstance(_score, (int, float)) and \
-                    _score < 0.85 and \
-                    best_env.get("WHISPER_LANGUAGE") != alt_language:
+            _primary_error = str(tr.get("error") or "") \
+                if isinstance(tr, dict) else ""
+            _auth_quota = _asr_infra_wait_label(_primary_error) in (
+                "Groq 401/key rok",
+                "Groq 403 permission/account rok",
+                "Groq quota/rate limit")
+            _need_alt = (
+                best_env.get("WHISPER_LANGUAGE") != alt_language
+                and ((_primary_error and not _auth_quota)
+                     or (isinstance(_words, list)
+                         and _rank(_primary_match)[0] == 0)))
+            if _need_alt:
                 alt_env = dict(best_env)
                 alt_env["WHISPER_LANGUAGE"] = alt_language
                 alt_env.pop("WHISPER_PROMPT", None)
                 alt_result = _request_transcription(path, alt_env)
                 alt_words = alt_result.get("words") \
                     if isinstance(alt_result, dict) else None
-                # Alt error record (28 Dec): pehle alt quota/401
-                # chup-chaap nigal jata tha aur primary ke kam
-                # score par attempt jal jata tha. Ab wajah captured
-                # mein hai aur infra alt-error par wait hoga.
                 if isinstance(alt_result, dict) \
                         and alt_result.get("error"):
                     captured["alt_language_error"] = str(
@@ -566,23 +612,18 @@ def _verify_song_vocals(audio_path, lines, env, audio_report=None):
                         "alt-language ASR empty-words")
                 if isinstance(alt_words, list) and alt_words:
                     captured["alt_transcript_words"] = len(alt_words)
-                if isinstance(alt_words, list) and alt_words:
-                    try:
-                        alt_score = _lm(list(lines), alt_words).get("score")
-                    except Exception:
-                        alt_score = None
+                    _alt_match = _match(alt_words)
+                    alt_score = _alt_match.get("score") \
+                        if isinstance(_alt_match, dict) else None
                     captured["lyric_score_alternate_language"] = alt_score
-                    if isinstance(alt_score, (int, float)) and \
-                            alt_score > _score:
+                    if _rank(_alt_match) > _rank(_primary_match):
                         tr, _words, _score, best_env = (
                             alt_result, alt_words, alt_score, alt_env)
-
-            # Run #79 jad: WHISPER_PROMPT expected lyrics bhej kar ASR se
-            # wahi shabd wapas bulwata tha — prompted transcript gate pass
-            # kara sakta hai, isliye gate ka score KABHI prompted nahi hoga.
-            # Gate sirf bina-prompt transcription (ya alternate language
-            # bina-prompt) par khada hai. Prompted score sirf jaanch ke liye
-            # nahi banaya jata — answer push karna hi band.
+                        captured.pop("alt_language_error", None)
+            # Run #79 jad: WHISPER_PROMPT expected lyrics bhej kar
+            # ASR se wahi shabd wapas bulwata tha — gate ka score
+            # KABHI prompted nahi hoga, sirf bina-prompt (primary
+            # ya alternate language) transcript saboot hai.
             if isinstance(_words, list):
                 captured["transcript_words"] = len(_words)
                 captured["transcript_snippet"] = " ".join(
@@ -852,10 +893,14 @@ def _compact_vocal_qa(report, alignment=None):
         if (isinstance(score, (int, float))
                 and not isinstance(score, bool) and math.isfinite(score)):
             compact_match["score"] = round(score, 4)
-        for key in ("matched_words", "expected_words"):
+        for key in ("matched_words", "expected_words", "extra_words"):
             value = match.get(key)
             if isinstance(value, int) and not isinstance(value, bool):
                 compact_match[key] = max(0, value)
+        if isinstance(match.get("extra_ratio"), (int, float)) \
+                and not isinstance(match.get("extra_ratio"), bool):
+            compact_match["extra_ratio"] = round(
+                match["extra_ratio"], 4)
         missing = match.get("missing_lines")
         if isinstance(missing, list):
             compact_match["missing_lines"] = [
@@ -870,7 +915,9 @@ def _compact_vocal_qa(report, alignment=None):
                     "matched_words": line.get("matched_words"),
                     "expected_words": line.get("expected_words"),
                 }
-                for line in line_matches[:4]
+                # Guarantee2-A: 8-line gaane ki aakhiri linein
+                # summary se gum thi (sirf pehli 4) — 12 tak rakho.
+                for line in line_matches[:12]
                 if isinstance(line, dict)
                 and isinstance(line.get("matched_words"), int)
                 and not isinstance(line.get("matched_words"), bool)
@@ -896,6 +943,16 @@ def _compact_vocal_qa(report, alignment=None):
         compact["whisper_transcript_words"] = report["whisper_transcript_words"]
     if isinstance(alignment, dict):
         compact["alignment_status"] = str(alignment.get("status") or "")[:40]
+        _aprobs = alignment.get("problems")
+        if isinstance(_aprobs, list) and _aprobs:
+            compact["alignment_problems"] = [
+                str(x)[:160] for x in _aprobs[:4] if x]
+    if report.get("asr_infra_wait"):
+        compact["asr_infra_wait"] = str(
+            report["asr_infra_wait"])[:80]
+    if report.get("asr_alt_language_error"):
+        compact["asr_alt_language_error"] = str(
+            report["asr_alt_language_error"])[:200]
     return compact
 
 
@@ -909,6 +966,15 @@ def _ace_fallback(payload, out_dir, env):
     if _dir not in _sys.path:
         _sys.path.insert(0, _dir)
     import ace_spaces
+    # Guarantee2-A: QA-fail retry agle Space par jayega — order
+    # payload ke _fallback_order se, sirf jaane-pehchane naam.
+    _order = payload.get("_fallback_order") \
+        if isinstance(payload, dict) else None
+    if isinstance(_order, list) and _order and all(
+            isinstance(x, str) and x in ace_spaces.SPACES
+            for x in _order):
+        return ace_spaces.submit_with_fallback(
+            payload, out_dir, order=list(_order), env=env)
     return ace_spaces.submit_with_fallback(payload, out_dir, env=env)
 
 
@@ -1029,7 +1095,8 @@ def song_reserve_minutes(env):
     baad HF fallback 3 Space, 6 take vocal jaanch, photo/render/
     derivative — kul 55 se zyada, gaana deadline par queued reh
     jata ya step-kill khata tha. Reserve env caps se banta hai:
-    kaggle poll (cap 2100s) + HF fallback (3 x per-space cap, sirf
+    kaggle poll (cap 2100s) + HF fallback (4 x per-space cap:
+    3 Space pehla pass + QA-fail par agla Space ek retry, sirf
     configured ho toh) + vocal jaanch 6 + photo/render 12.
     Escalation batch ismein nahi hai — woh deadline guard se tabhi
     chalega jab bacha samay uske worst-case ke liye kaafi ho."""
@@ -1041,7 +1108,7 @@ def song_reserve_minutes(env):
             and (str(env.get("HF_TOKEN") or "").strip()
                  or str(env.get("ACE_ANONYMOUS") or "").strip().lower()
                  == "true"):
-        hf = 3 * min(_env_float(env, "ACE_FALLBACK_TIMEOUT", 180.0),
+        hf = 4 * min(_env_float(env, "ACE_FALLBACK_TIMEOUT", 180.0),
                      600.0) / 60.0
     return int(math.ceil(kaggle + hf + 6 + 12))
 
@@ -1461,10 +1528,14 @@ def _run_song(item, out_dir, env):
             _seeds = [_base_seed]
             _bi = 1
             while len(_seeds) < _best_of:
+                # Guarantee2-A: base seed (attempt_total se badalta
+                # hai) best-of seed mein bhi jodo — warna pehle ke
+                # alawa baaki 5 seed har cycle bilkul wahi dohrate
+                # the, wahi fail take baar-baar banta tha.
                 _bs = song_factory.deterministic_seed(
                     payload.get("lyrics"), payload.get("style"),
                     payload.get("bpm"), payload.get("duration"),
-                    "bestof", str(_bi))
+                    "bestof", str(_base_seed), str(_bi))
                 _bi += 1
                 if _bs not in _seeds:
                     _seeds.append(_bs)
@@ -1507,14 +1578,41 @@ def _run_song(item, out_dir, env):
                 kres.get("takes"), list) else None
             _cands = []
             if _takes:
-                for _t in _takes:
+                for _ti, _t in enumerate(_takes):
                     if (isinstance(_t, dict)
                             and _t.get("status") == "audio-ready"
                             and _nonempty_audio_artifact(
                                 _t.get("audio_file"))):
                         _cands.append(_t)
+                    else:
+                        # Guarantee2-A: har fail take ki wajah log
+                        # mein — pehle sirf aakhiri QA wajah bachta
+                        # tha, baaki take gum ho jate the.
+                        _tw = ""
+                        if isinstance(_t, dict):
+                            _tw = str(_t.get("error")
+                                      or _t.get("status") or "")
+                            if _t.get("status") == "audio-ready":
+                                _tw = "audio-ready par file missing/empty"
+                        attempts.append(
+                            f"kaggle take {_ti + 1} fail: "
+                            + _tw[:240])
             elif _nonempty_audio_artifact(kres.get("audio_file")):
                 _cands.append(kres)
+            if not _cands:
+                # Guarantee2-A: status audio-ready par file
+                # missing/empty/corrupt takes — ye provider fail
+                # hai, HF backup chalega. Pehle status audio-ready
+                # dekh kar fallback ruk jata tha aur gaana wahi
+                # khatm ho jata tha.
+                kaggle_result["status"] = "error"
+                kaggle_result["error"] = (
+                    "Kaggle audio-ready par usable audio file "
+                    "missing/empty hai — provider fail, HF backup "
+                    "try hoga")
+                attempts.append("kaggle: " + kaggle_result["error"])
+                return None, _kaggle_jobs_file(
+                    item, payload, out_dir) or ""
             _done_takes = []
             _last_qa = None
             for _t in _cands:
@@ -1531,6 +1629,11 @@ def _run_song(item, out_dir, env):
                     _done_takes.append(_d)
                 else:
                     _last_qa = _d
+                    attempts.append(
+                        "kaggle take audio QA fail (seed="
+                        + str(_t.get("seed")) + "): "
+                        + str(_d.get("generation_error")
+                              or "")[:240])
             if _done_takes:
                 _best_take = dict(_done_takes[0])
                 if len(_done_takes) > 1:
@@ -1600,81 +1703,143 @@ def _run_song(item, out_dir, env):
                      or str(env.get("ACE_ANONYMOUS") or "").strip().lower()
                      == "true"))
         if fallback_allowed:
-            try:
-                fallback = ACE_SUBMITTERS["fallback"](
-                    payload, out_dir, env)
-            except Exception as e:
-                fallback = {"status": "error",
-                            "error": str(e)}
-            if not isinstance(fallback, dict):
-                fallback = {"status": "error",
-                            "error": f"invalid fallback result: "
-                                     f"{type(fallback).__name__}"}
-            fallback_status = str(fallback.get("status") or "unknown").lower()
-            fallback_error = str(
-                fallback.get("error") or fallback.get("detail") or "").strip()
-            token = str(env.get("HF_TOKEN") or "")
-            if token:
-                fallback_error = fallback_error.replace(token, "[REDACTED]")
-            fb_attempts = fallback.get("attempts")
-            fallback_attempt_details = []
-            if isinstance(fb_attempts, list) and fb_attempts:
-                for attempt in fb_attempts:
-                    if not isinstance(attempt, dict):
-                        continue
-                    part = "hf fallback " + str(
-                        attempt.get("space") or "space") + ": " + str(
-                            attempt.get("status") or "unknown")
-                    if attempt.get("error"):
-                        attempt_error = str(attempt["error"])
-                        if token:
-                            attempt_error = attempt_error.replace(
-                                token, "[REDACTED]")
-                        part += " — " + attempt_error
-                    fallback_attempt_details.append(part)
-                    attempts.append(part[:420])
-            else:
-                attempts.append("hf fallback: " + fallback_status
-                                + ((" — " + fallback_error[:300])
-                                   if fallback_error else ""))
-            if fallback_status == "audio-ready":
-                fallback_audio = fallback.get("audio_file")
-                if _nonempty_audio_artifact(fallback_audio):
-                    hf_done = _audio_done(
-                        fallback_audio, "ace-step-hf-spaces-fallback",
-                        f"HF Spaces backup after Kaggle failure, "
-                        f"{len(lines)} lyric lines")
-                    if hf_done.get("generation_status") != "done" \
-                            and kaggle_qa_fail:
-                        hf_done["generation_error"] = (
-                            str(hf_done.get("generation_error") or "")
-                            + "; Kaggle audio QA bhi fail tha: "
-                            + str(kaggle_qa_fail.get(
-                                "generation_error") or ""))[:900]
-                        hf_done["attempts"] = attempts
-                    # Idle jaanch 19:57 (22 Dec): Kaggle poll-timeout
-                    # ke baad HF QA fail ho toh kernel version saath
-                    # rakho, warna agla run check-existing nahi
-                    # karega aur duplicate Kaggle push/quota jalega,
-                    # late output orphan rahega. Shart sakht hai:
-                    # sirf running_timeout + HF QA-fail (done nahi)
-                    # par — bina shart version jodne se kharab take
-                    # baar-baar uthne ka loop ban sakta hai.
-                    if kaggle_poll_timeout \
-                            and hf_done.get("generation_status") \
-                            != "done":
+            # Guarantee2-A: HF audio QA fail / file missing par
+            # wahi rukna band — agle Space par naye seed se ek
+            # retry (reserve mein 4th Space gina hai). Provider
+            # error par retry nahi (quota wahi hai), QA gate
+            # dono baar waisa hi sakht hai.
+            _fb_payload = payload
+            _first_hf_qa = None
+            _first_hf_wajah = ""
+            for _fb_try in (1, 2):
+                try:
+                    fallback = ACE_SUBMITTERS["fallback"](
+                        _fb_payload, out_dir, env)
+                except Exception as e:
+                    fallback = {"status": "error",
+                                "error": str(e)}
+                if not isinstance(fallback, dict):
+                    fallback = {"status": "error",
+                                "error": f"invalid fallback result: "
+                                         f"{type(fallback).__name__}"}
+                fallback_status = str(
+                    fallback.get("status") or "unknown").lower()
+                fallback_error = str(
+                    fallback.get("error")
+                    or fallback.get("detail") or "").strip()
+                token = str(env.get("HF_TOKEN") or "")
+                if token:
+                    fallback_error = fallback_error.replace(
+                        token, "[REDACTED]")
+                fb_attempts = fallback.get("attempts")
+                fallback_attempt_details = []
+                if isinstance(fb_attempts, list) and fb_attempts:
+                    for attempt in fb_attempts:
+                        if not isinstance(attempt, dict):
+                            continue
+                        part = "hf fallback " + str(
+                            attempt.get("space") or "space") + ": " \
+                            + str(attempt.get("status") or "unknown")
+                        if attempt.get("error"):
+                            attempt_error = str(attempt["error"])
+                            if token:
+                                attempt_error = attempt_error.replace(
+                                    token, "[REDACTED]")
+                            part += " — " + attempt_error
+                        fallback_attempt_details.append(part)
+                        attempts.append(part[:420])
+                else:
+                    attempts.append(
+                        "hf fallback: " + fallback_status
+                        + ((" — " + fallback_error[:300])
+                           if fallback_error else ""))
+                _hf_qa = None
+                if fallback_status == "audio-ready":
+                    fallback_audio = fallback.get("audio_file")
+                    if _nonempty_audio_artifact(fallback_audio):
+                        hf_done = _audio_done(
+                            fallback_audio,
+                            "ace-step-hf-spaces-fallback",
+                            f"HF Spaces backup after Kaggle failure, "
+                            f"{len(lines)} lyric lines")
+                        if isinstance(_fb_payload.get("seed"), int):
+                            hf_done["seed"] = _fb_payload["seed"]
+                        if hf_done.get("generation_status") == "done":
+                            hf_done["attempts"] = attempts
+                            return hf_done
+                        _hf_qa = hf_done
+                        fallback_error = str(
+                            hf_done.get("generation_error") or "")
+                    else:
+                        fallback_error = (
+                            "audio-ready status par file missing/empty"
+                            + (("; " + fallback_error)
+                               if fallback_error else ""))
+                        _hf_qa = _song_wait(
+                            "QA_FAILED",
+                            "HF fallback " + fallback_error, env,
+                            {"route": "ace-step-hf-spaces-fallback"})
+                if _hf_qa is not None and _fb_try == 1:
+                    _first_hf_qa = _hf_qa
+                    _first_hf_wajah = fallback_error
+                    _spaces = ["openvoicelabs", "tk-ace-step",
+                               "yfc-demo"]
+                    _cur = str(fallback.get("space") or "")
+                    _next = _spaces[(_spaces.index(_cur) + 1) % 3] \
+                        if _cur in _spaces else _spaces[1]
+                    _fb_payload = dict(payload)
+                    _fb_payload["seed"] = \
+                        song_factory.deterministic_seed(
+                            payload.get("lyrics"),
+                            payload.get("style"),
+                            payload.get("seed"), "hf-qa-retry")
+                    _fb_payload["_fallback_order"] = [_next]
+                    attempts.append(
+                        "hf fallback audio QA fail — agle Space "
+                        f"({_next}) par naye seed se retry: "
+                        + fallback_error[:240])
+                    continue
+                fallback_reason = (
+                    fallback_error
+                    or "; ".join(fallback_attempt_details)[:600]
+                    or fallback_status)
+                if _hf_qa is not None:
+                    # Dusri koshish bhi QA fail: QA sach ke saath
+                    # dono wajah, generic blocked mein jad na chhupe.
+                    _out_qa = dict(_hf_qa)
+                    _err = str(_out_qa.get("generation_error") or "")
+                    if _first_hf_wajah:
+                        _err += ("; pehli HF koshish bhi QA fail: "
+                                 + _first_hf_wajah)
+                    if kaggle_qa_fail:
+                        _err += ("; Kaggle audio QA bhi fail tha: "
+                                 + str(kaggle_qa_fail.get(
+                                     "generation_error") or ""))
+                    _out_qa["generation_error"] = _err[:900]
+                    _out_qa["attempts"] = attempts
+                    if kaggle_poll_timeout:
                         _hkv = kaggle_result.get("kernel_version")
                         if isinstance(_hkv, int) \
                                 and not isinstance(_hkv, bool) \
                                 and _hkv > 0:
-                            hf_done["kaggle_kernel_version"] = _hkv
-                    return hf_done
-                fallback_error = (
-                    "audio-ready status par file missing/empty"
-                    + (("; " + fallback_error) if fallback_error else ""))
-            fallback_reason = (fallback_error
-                               or "; ".join(fallback_attempt_details)[:600]
-                               or fallback_status)
+                            _out_qa["kaggle_kernel_version"] = _hkv
+                    return _out_qa
+                break
+            if _first_hf_qa is not None and fallback_reason:
+                # Pehli HF QA fail, retry provider error: QA sach
+                # bacha rahe, retry wajah saath jude.
+                _out_qa = dict(_first_hf_qa)
+                _out_qa["generation_error"] = (
+                    str(_out_qa.get("generation_error") or "")
+                    + "; HF retry bhi fail: "
+                    + fallback_reason)[:900]
+                _out_qa["attempts"] = attempts
+                if kaggle_poll_timeout:
+                    _hkv = kaggle_result.get("kernel_version")
+                    if isinstance(_hkv, int) \
+                            and not isinstance(_hkv, bool) and _hkv > 0:
+                        _out_qa["kaggle_kernel_version"] = _hkv
+                return _out_qa
         else:
             attempts.append(
                 "hf fallback: skipped (ACE_ENABLED=true and HF_TOKEN or "
@@ -3214,13 +3379,39 @@ def _run_reel(item, out_dir, env):
                         or _vr_log.get("transcript_snippet")
                         or "")[:200],
                     "duration_sec": _ar_log.get("duration_seconds"),
+                    # Guarantee2-A log saboot: confidence, extra
+                    # shabd, alignment wajah — pehle sirf score/
+                    # missing tha, kinare wala fail andhere mein tha.
+                    "confidence": _vr_log.get("singing_confidence"),
+                    "extra_words": (_lm_best.get("extra_words")
+                                    if isinstance(_lm_best, dict)
+                                    else None),
+                    "alignment_status": str(
+                        (_voc.get("alignment") or {}).get("status")
+                        or "")[:40]
+                    if isinstance(_voc.get("alignment"), dict)
+                    else "",
+                    "alignment_problems": [
+                        str(x)[:160] for x in
+                        ((_voc.get("alignment") or {}).get(
+                            "problems") or [])[:3]]
+                    if isinstance(_voc.get("alignment"), dict)
+                    else [],
+                    "asr_infra_wait": str(
+                        _voc.get("asr_infra_wait") or "")[:80],
                     "reason": str(_voc.get("reason") or "")[:300],
                 })
                 if _voc.get("status") == "WAITING_FOR_FREE_QUOTA":
-                    # ASR quota/route wait infra hai, gaane ki koshish
-                    # nahi — attempt nahi jalta, agli run dobara.
-                    _asr_wait = (_voc, _cand_f)
-                    break
+                    # ASR quota/route wait infra hai, gaane ki
+                    # koshish nahi — attempt nahi jalta. Guarantee2-A:
+                    # batch yahi mat todo — agle take ka transcript
+                    # cache mein ho sakta hai aur woh bina quota
+                    # pass ho sakta hai. Koi pass na ho toh neeche
+                    # infra wait hi lautega, attempt phir bhi nahi
+                    # jalega.
+                    if _asr_wait is None:
+                        _asr_wait = (_voc, _cand_f)
+                    continue
                 _passed_cand = (_voc.get("vocal_verified") is True
                                 and _voc.get(
                                     "lyric_alignment_verified") is True)
@@ -3231,7 +3422,13 @@ def _run_reel(item, out_dir, env):
                               "score": _bs, "missing_n": _missing_n}
                 if _passed_cand:
                     break
-            if _asr_wait is not None:
+            _round_voc = _round.get("voc") \
+                if isinstance(_round.get("voc"), dict) else {}
+            _round_passed = (
+                _round_voc.get("vocal_verified") is True
+                and _round_voc.get("lyric_alignment_verified")
+                is True)
+            if _asr_wait is not None and not _round_passed:
                 _voc, audio_path = _asr_wait
                 _waiting_res = _waiting(
                     "WAITING_FOR_FREE_QUOTA",

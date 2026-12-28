@@ -319,7 +319,48 @@ def align_reference_lyrics(
     problems: List[str] = []
     clean_words = []
     dropped_words = 0
-    for w in words:
+    # Guarantee2-A: injected/cached words _clean_words se na guzre
+    # hon toh bhi ek entry ke kai shabd ("dil se") samay baant kar
+    # alag karo; pal-bhar negative start 0 par, exact zero-duration
+    # ko chhota antar — sahi shabd timing roop par na ruke.
+    _expanded = []
+    for _w in words:
+        if isinstance(_w, dict) and isinstance(_w.get("word"), str) \
+                and len(_w["word"].split()) > 1 \
+                and isinstance(_w.get("start"), (int, float)) \
+                and not isinstance(_w.get("start"), bool) \
+                and isinstance(_w.get("end"), (int, float)) \
+                and not isinstance(_w.get("end"), bool) \
+                and math.isfinite(_w["start"]) \
+                and math.isfinite(_w["end"]) \
+                and _w["end"] > _w["start"]:
+            _parts = _w["word"].split()
+            _chars = sum(len(p) for p in _parts) or 1
+            _cur = float(_w["start"])
+            for _pi, _part in enumerate(_parts):
+                _pend = float(_w["end"]) if _pi == len(_parts) - 1 \
+                    else _cur + (float(_w["end"]) - float(_w["start"])) \
+                    * len(_part) / _chars
+                _nw = dict(_w)
+                _nw.update(word=_part, start=_cur, end=_pend)
+                _expanded.append(_nw)
+                _cur = _pend
+        elif isinstance(_w, dict):
+            _nw = dict(_w)
+            _s, _e = _nw.get("start"), _nw.get("end")
+            if isinstance(_s, (int, float)) \
+                    and not isinstance(_s, bool) \
+                    and isinstance(_e, (int, float)) \
+                    and not isinstance(_e, bool) \
+                    and math.isfinite(_s) and math.isfinite(_e):
+                if -0.5 <= _s < 0 and _e > 0:
+                    _nw["start"] = 0.0
+                elif _e == _s and _s >= 0.05:
+                    _nw["end"] = _s + 0.08
+            _expanded.append(_nw)
+        else:
+            _expanded.append(_w)
+    for w in _expanded:
         err = _validate_word(w)
         if err:
             # Punct-only (Hindi danda) ya kharab entry lyric
@@ -343,6 +384,25 @@ def align_reference_lyrics(
             w["end"] = dur
         clean_words.append(w)
     clean_words.sort(key=lambda x: (x["start"], x["end"]))
+    # Guarantee2-A: overlap-push se aakhiri shabd duration ke
+    # theek baad (start=dur, end=dur+0.08) ja sakta hai — use
+    # aakhiri tukde mein clamp karo aur pichhle shabd ka ant
+    # wahi rok do, warna sahi gaana "timestamps outside audio
+    # duration" par WAITING hota tha. Bada overshoot (>tol)
+    # ab bhi problem hai.
+    for i in range(len(clean_words)):
+        _w = clean_words[i]
+        if _w["start"] >= dur and _w["end"] <= dur + _DURATION_EDGE_TOLERANCE_SEC \
+                and dur > 0.08:
+            _nw = dict(_w)
+            _nw["start"] = round(dur - 0.08, 3)
+            _nw["end"] = dur
+            clean_words[i] = _nw
+            if i > 0 and clean_words[i - 1]["end"] > _nw["start"] \
+                    and clean_words[i - 1]["start"] < _nw["start"]:
+                _pv = dict(clean_words[i - 1])
+                _pv["end"] = _nw["start"]
+                clean_words[i - 1] = _pv
     for i in range(len(clean_words)):
         w = clean_words[i]
         if i > 0 and w["start"] < clean_words[i - 1]["end"] \
@@ -355,8 +415,15 @@ def align_reference_lyrics(
 
     # Nightly #42: poora milan ek baar DP se (vocal jaanch wala
     # hi sach), phir har line ki timing usi assignment se.
-    _tokens_per_line = [normalize_alignment_text(t).split()
-                        for t in lines]
+    # Guarantee2-A: section header ([Verse]) ke token nahi hain —
+    # normalize use "verse" bana deta tha aur line missing
+    # ginati thi; vocal gate bhi header ko expected nahi ginata.
+    _section_re = re.compile(
+        r"^\[(verse|chorus|bridge|intro|outro|hook|pre-chorus)\]$",
+        re.I)
+    _tokens_per_line = [
+        [] if _section_re.match(t.strip())
+        else normalize_alignment_text(t).split() for t in lines]
     _flat = []
     _flat_pos = []
     for _li, _toks in enumerate(_tokens_per_line):
@@ -385,10 +452,16 @@ def align_reference_lyrics(
     _global_score = (_global_matched / len(_flat)) if _flat else 0.0
     _exempt_words = 0
 
+    _any_alignable = any(_tokens_per_line)
     for idx, display_text in enumerate(lines):
         tokens = _tokens_per_line[idx]
         if not tokens:
-            problems.append(f"line {idx} has no alignable words")
+            # Guarantee2-A: section header ([Verse]) / khaali line
+            # gayi hi nahi jaati — vocal gate use missing nahi
+            # ginata, alignment bhi problem na banaye (dono gate
+            # ek sach). Koi alignable line hi na ho toh neeche
+            # problem pakka lagega, khaali gaana pass nahi hoga.
+            pass
             out_lines.append(
                 {
                     "line_id": idx,
@@ -605,6 +678,9 @@ def align_reference_lyrics(
              "confidence": None, "matched": False}
             for _i, _tok in enumerate(_toks)]
 
+    if not _any_alignable:
+        problems.append(
+            "koi alignable lyric line nahi hai (no alignable words)")
     # Independent word timestamp validation
     validation_problems = validate_word_timestamps({"lines": out_lines}, dur)
     problems.extend(validation_problems)
