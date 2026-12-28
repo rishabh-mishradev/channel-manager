@@ -117,7 +117,7 @@ class HealthTest(unittest.TestCase):
         self.assertTrue(dead)
         for r in dead:
             self.assertIn("rate limited", r["wajah"])
-            self.assertEqual(r["http"], "429")
+            self.assertEqual(r["http"], 429)  # run89: http int canonical
 
     def test_sab_mare_toh_vision_alive_false(self):
         def probe(provider, model, env):

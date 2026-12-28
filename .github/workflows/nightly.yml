@@ -319,6 +319,7 @@ jobs:
           WHISPER_LOCAL_MODEL: "tiny"
           WHISPER_CACHE_DIR: ${{ github.workspace }}/.cache/whisper
           KAGGLE_POLL_MAX_SECONDS: "2100"  # C20 notebook 2250s ke andar
+          KAGGLE_QUEUE_MAX_SECONDS: "600"  # run89: queued kernel 35min na khaye
           # Har nightly prompt ka thumbnail: Snap FLUX bg + Pillow
           # text, RamTech/FrameWala brand-rang (AI bg wahan BAN).
           THUMBNAIL_NIGHTLY: "true"
@@ -493,6 +494,7 @@ jobs:
           PHOTO_RUN_NEURON_BUDGET: "1200"
           ACE_FALLBACK_TIMEOUT: "180"
           KAGGLE_POLL_MAX_SECONDS: "2100"  # C20 notebook 2250s ke andar
+          KAGGLE_QUEUE_MAX_SECONDS: "600"  # run89: queued kernel 35min na khaye
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}

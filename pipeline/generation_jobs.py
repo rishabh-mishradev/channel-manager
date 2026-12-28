@@ -1311,12 +1311,12 @@ def _run_song(item, out_dir, env):
     # registration rokega).
     kaggle_poll_timeout = (
         str(kaggle_result.get("existing_state") or "").lower()
-        == "running_timeout")
+        in ("running_timeout", "queued_timeout"))
     kaggle_still_running = (
         status in ("queued", "running") and not kaggle_poll_timeout)
     if kaggle_poll_timeout:
         attempts.append(
-            "kaggle poll budget khatm (running_timeout) — "
+            "kaggle poll budget khatm — "
             "HF backup try hoga")
     if (status != "audio-ready" or kaggle_qa_fail) \
             and not kaggle_still_running:
@@ -3220,6 +3220,11 @@ def _run_reel(item, out_dir, env):
             out = _blocked("gaana video gate fail: " + reason)
             out["visual_review_error"] = str(_vr_err or "")[:rf.VISUAL_REVIEW_ERROR_MAX]
             out["visual_reviews"] = job.get("visual_reviews") or []
+            # Run #89: saboot attach na ho toh summary photo
+            # count 0 dikhata tha, asal pair/distance gum.
+            out["photo_manifest"] = (meta.get("photo_manifest")
+                                     or job.get("photo_manifest")
+                                     or [])
             if isinstance(teaser, dict):
                 tf = teaser.get("file")
                 if isinstance(tf, str) and tf:
@@ -3302,6 +3307,9 @@ def _run_reel(item, out_dir, env):
             out["audio_file"] = audio_path
             out["song_outputs"] = outs
             out["visual_reviews"] = job.get("visual_reviews") or []
+            out["photo_manifest"] = _photo_manifest
+            out["photo_report"] = _photo_report
+            out["derivative_report"] = _deriv
             return _with_snap_plan(out, job)
 
         _mp3 = _mp3_early
@@ -3315,6 +3323,9 @@ def _run_reel(item, out_dir, env):
             out["audio_file"] = audio_path
             out["song_outputs"] = outs
             out["visual_reviews"] = job.get("visual_reviews") or []
+            out["photo_manifest"] = _photo_manifest
+            out["photo_report"] = _photo_report
+            out["derivative_report"] = _deriv
             return _with_snap_plan(out, job)
         outs = dict(outs)
         outs["mp3"] = _mp3

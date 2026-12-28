@@ -19,8 +19,12 @@ MIN_DIMENSION = 512
 MAX_ASPECT_RATIO = 2.5
 MAX_PIXELS = 40_000_000
 MAX_DIMENSION = 20_000
-# B21: ek dup kasauti — media_novelty IMAGE_DUP_DIST=10 ke
-# barabar (avg-hash par bhi wahi seema, sakhti kam nahi).
+# Run #89 jad: ek kasauti matlab ek hash bhi. Pehle yahan
+# aHash par dHash wala threshold 10 lag raha tha — alag scene
+# ki portrait photo (bright upar, dark neeche) aHash mein
+# near-duplicate ban jati thi, jabki intra-reel dHash use
+# pass kar chuka tha. Ab wahi dHash jo baaki system use
+# karta hai; threshold 10 barkarar, kasauti dheeli nahi.
 try:
     from media_novelty import IMAGE_DUP_DIST as \
         NEAR_DUPLICATE_HAMMING_THRESHOLD  # B21 ek kasauti
@@ -99,22 +103,26 @@ def _sha256_file(path: str) -> str:
     return h.hexdigest()
 
 
-def _avg_hash(path: str) -> Optional[int]:
-    """Return a 64-bit average hash (int) or None on failure."""
+def _dhash_file(path: str) -> Optional[int]:
+    """media_novelty wala hi 64-bit dHash (int), solid par None.
+
+    Solid photo perceptual dup se bahar hai (media_novelty /
+    intra-reel wahi niyam) — use real-photo/visual gate rokega,
+    near-duplicate ka jhootha ilzaam nahi lagega (run #89:
+    solid laal vs neela aHash distance 0 aata tha)."""
     try:
         from PIL import Image  # type: ignore
+        try:
+            import media_novelty as _mn  # type: ignore
+        except Exception:  # noqa: BLE001
+            from pipeline import media_novelty as _mn  # type: ignore
     except Exception:  # noqa: BLE001
         return None
     try:
         with Image.open(path) as im:
-            im = im.convert("L").resize((8, 8), Image.BILINEAR)
-            pixels = list(im.getdata())
-            mean = sum(pixels) / len(pixels)
-            hash_int = 0
-            for i, p in enumerate(pixels):
-                if p > mean:
-                    hash_int |= 1 << i
-            return hash_int
+            if _mn._is_solid(im):
+                return None
+            return int(_mn._dhash(im), 16)
     except Exception:  # noqa: BLE001
         return None
 
@@ -297,7 +305,7 @@ def validate_song_photos(manifest: List[Dict[str, Any]], lines: List[str]) -> Di
                         and width <= MAX_DIMENSION
                         and height <= MAX_DIMENSION
                     ):
-                        h_avg = _avg_hash(path)
+                        h_avg = _dhash_file(path)
                         if h_avg is not None:
                             occ["avg_hash"] = h_avg
 
@@ -311,9 +319,21 @@ def validate_song_photos(manifest: List[Dict[str, Any]], lines: List[str]) -> Di
                 continue
             ha = occurrences[i].get("avg_hash")
             hb = occurrences[j].get("avg_hash")
-            if ha is not None and hb is not None and _hamming(ha, hb) <= NEAR_DUPLICATE_HAMMING_THRESHOLD:
-                occurrences[i]["problems"].append("near-duplicate photo")
-                occurrences[j]["problems"].append("near-duplicate photo")
+            if ha is not None and hb is not None:
+                _dist = _hamming(ha, hb)
+                if _dist <= NEAR_DUPLICATE_HAMMING_THRESHOLD:
+                    # Pair + distance saboot mein — regen kis line
+                    # ka ho, ye bina andaza lagta tha (run #89).
+                    for _a, _b in ((i, j), (j, i)):
+                        occurrences[_a]["problems"].append(
+                            "near-duplicate photo")
+                        occurrences[_a].setdefault(
+                            "near_dup", []).append({
+                                "line_id": occurrences[_a]["line_id"],
+                                "other_line_id":
+                                    occurrences[_b]["line_id"],
+                                "distance": _dist,
+                                "hash": "dhash"})
 
     # Finalize problems and ok flags
     all_problems = set()

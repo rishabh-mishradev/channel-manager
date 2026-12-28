@@ -162,7 +162,7 @@ def active_vision_routes(env=None, preflight_results=None):
         st = str(row.get("status") or "").strip().lower()
         if st == "alive":
             continue
-        http = row.get("http")
+        http = _http_code(row)
         wajah = str(row.get("wajah") or "").lower()
         _hard_429 = (http == 429 and any(
             x in wajah for x in ("quota", "billing", "daily limit",
@@ -213,7 +213,7 @@ def active_vision_routes(env=None, preflight_results=None):
             hard = {(str(r.get("provider") or "").strip().lower(),
                      str(r.get("model") or "").strip())
                     for r in results if isinstance(r, dict)
-                    and (r.get("http") in (401, 403, 404, 410)
+                    and (_http_code(r) in (401, 403, 404, 410)
                          or (str(r.get("status") or "").strip().lower()
                              == "missing"
                              and str(r.get("provider") or "").strip().lower()
@@ -239,6 +239,17 @@ def active_vision_routes(env=None, preflight_results=None):
             # alive saboot aaye tabhi wapas aayega.
             hard |= {pm for pm in (missing & KNOWN_DEAD_MODELS)
                      if pm not in alive_exact}
+            # 401/403 provider-level hai (key mari) — teeno
+            # sibling bahar, sirf probe hua model nahi.
+            _auth_dead = {p for (p, _m) in hard
+                          if any(_http_code(r) in (401, 403)
+                                 for r in results
+                                 if isinstance(r, dict)
+                                 and str(r.get("provider") or "")
+                                 .strip().lower() == p)}
+            hard |= {(provider, model)
+                     for _route, provider, model in routes
+                     if provider in _auth_dead}
             hard -= alive_exact
             rescue = [route for route, provider, model in routes
                       if route not in exact
@@ -262,6 +273,12 @@ def active_vision_routes(env=None, preflight_results=None):
         # zhipu/cloudflare/openrouter ko live-call ke liye rakhta hai.
         if (provider, model) in missing:
             continue
+        if any(_http_code(r) in (401, 403, 404, 410)
+               for r in results if isinstance(r, dict)
+               and str(r.get("provider") or "").strip().lower()
+               == provider
+               and str(r.get("model") or "").strip() == model):
+            continue  # hard-dead, koi alive na ho tab bhi bahar
         if provider in ("zhipu", "cloudflare", "openrouter"):
             if (provider in alive or not results
                     or (provider, model) in transient_dead):
@@ -295,6 +312,18 @@ def is_model_missing_in_preflight(provider, model, preflight_results=None,
 # andaze se badalna band hai. Lane tabhi chalegi jab preflight
 # live probe use alive sabit kare — warna MODEL_DEAD/VISION_DEAD
 # wajah ke saath band, backup route chalega, chup-chaap fail nahi.
+def _http_code(row):
+    """Row ka http int mein — purani json ki string "403" bhi."""
+    v = row.get("http") if isinstance(row, dict) else None
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, int):
+        return v
+    if isinstance(v, str) and v.strip().isdigit():
+        return int(v.strip())
+    return None
+
+
 KNOWN_DEAD_MODELS = {
     ("agnes", "agnes-video-v2.0"),
     ("zhipu", ZHIPU_VISION_MODEL),
@@ -324,7 +353,7 @@ def model_dead(provider, model, preflight_results=None, env=None):
                 or str(row.get("model") or "").strip() != m):
             continue
         statuses.add(str(row.get("status") or "").strip().lower())
-        if row.get("http") in (401, 403, 404, 410):
+        if _http_code(row) in (401, 403, 404, 410):
             hard_http = True
     if "alive" in statuses:
         return False
@@ -347,13 +376,25 @@ def lane_band(provider, model, preflight_results=None, env=None):
     if (p, m) not in KNOWN_DEAD_MODELS:
         return False
     results = _load_preflight_results(preflight_results, env)
+    _list_ok = _dead = False
     for row in results:
-        if (isinstance(row, dict)
+        if not (isinstance(row, dict)
                 and str(row.get("provider") or "").strip().lower() == p
-                and str(row.get("model") or "").strip() == m
-                and str(row.get("status") or "").strip().lower()
-                == "alive"):
+                and str(row.get("model") or "").strip() == m):
+            continue
+        _st = str(row.get("status") or "").strip().lower()
+        if _st == "alive":
             return False
+        if _st == "ok":
+            _list_ok = True
+        if _st in ("dead", "missing") or _http_code(row) in (
+                401, 403, 404, 410):
+            _dead = True
+    # Model list mein wapas aaya aur dead saboot nahi — ek asal
+    # attempt ka raasta khula (warna lane hamesha band rehti,
+    # live probe agnes-video ka hai hi nahi). Guess nahi hai.
+    if _list_ok and not _dead:
+        return False
     return True
 
 

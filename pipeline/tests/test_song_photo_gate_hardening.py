@@ -182,7 +182,7 @@ class TestSongPhotoGate(unittest.TestCase):
         px = img.load()
         for y in range(800):
             for x in range(600):
-                px[x, y] = (0, int(255 * x / 600), 0)
+                px[x, y] = (0, 255 if (x // 150 + y // 150) % 2 else 0, int(255 * x / 600))  # run89 dHash: checker alag scene
         img.save(grad2, format='PNG')
         manifest = [
             self._manifest_entry(0, path=grad1),

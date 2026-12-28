@@ -155,7 +155,7 @@ def test_default_route_is_kaggle_primary_with_hf_backup():
     step = get_step(wf, "ACE-Step generation")
     assert "HF_TOKEN" in (step.get("env") or {})
     assert "ACE_MODEL_DATASET_SLUG" in (step.get("env") or {})
-    assert step["env"]["KAGGLE_POLL_MAX_SECONDS"] == "2400"
+    assert step["env"]["KAGGLE_POLL_MAX_SECONDS"] == "2100"
 
 
 def test_only_workflow_dispatch():
@@ -272,7 +272,7 @@ def test_workflow_contains_hardening():
     assert "MAX_LYRICS_LINES = 40" in run_script
     assert "MAX_LYRICS_CHARS = 8000" in run_script
     assert "TOTAL_BUDGET = 4200" in run_script
-    assert "KAGGLE_BUDGET = 2400" in run_script
+    assert "KAGGLE_BUDGET = 2100" in run_script
     assert "HF_BUDGET = 1200" in run_script
     assert "FALLBACK_BUDGET = 600" in run_script
     assert "GITHUB_STEP_SUMMARY" in run_script

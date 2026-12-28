@@ -1666,8 +1666,18 @@ def _live_preflight_report(env):
     vision_alive_rows = sorted({
         f"{_prov(r)}:{_mod(r)}" for r in rows
         if _prov(r) in vision_providers and _st(r) == "alive"})
+    def _hc(r):
+        v = r.get("http")
+        if isinstance(v, int) and not isinstance(v, bool):
+            return v
+        return int(v) if isinstance(v, str) and v.strip().isdigit() else None
+    _alive_pm = {(_prov(r), _mod(r)) for r in rows
+                 if _st(r) == "alive"}
     dead_models = sorted({
-        f"{_prov(r)}:{_mod(r)}" for r in rows if _st(r) == "missing"})
+        f"{_prov(r)}:{_mod(r)}" + (f":{_hc(r)}" if _hc(r) else "")
+        for r in rows
+        if (_st(r) == "missing" or _hc(r) in (401, 403, 404, 410))
+        and (_prov(r), _mod(r)) not in _alive_pm})
     vision_flag = (data.get("vision_alive")
                    if isinstance(data, dict) else None)
     if not isinstance(vision_flag, bool):

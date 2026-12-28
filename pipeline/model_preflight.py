@@ -763,7 +763,38 @@ def run(env=None):
                 "status": "ok" if _m in _or_names else "missing",
                 "wajah": "" if _m in _or_names else
                          "models-list mein naam nahi"})
+    _list_status = {}
+    for _r in results:
+        if isinstance(_r, dict):
+            _list_status.setdefault(
+                (str(_r.get("provider") or "").lower(),
+                 str(_r.get("model") or "")), set()).add(
+                     str(_r.get("status") or "").lower())
+    try:
+        from vision_models import KNOWN_DEAD_MODELS as _KDM
+    except Exception:  # noqa: BLE001
+        from pipeline.vision_models import KNOWN_DEAD_MODELS as _KDM
+    _auth_dead_providers = set()
     for provider, model in live_models:
+        # Known-dead + list-missing: probe bekaar call hai.
+        # Naam list mein wapas aaye toh probe apne-aap chalega.
+        if ((provider, model) in _KDM and "missing" in
+                _list_status.get((provider, model), set())):
+            results.append({
+                "provider": provider, "model": model,
+                "status": "dead", "http": None, "http_calls": 0,
+                "verified": False,
+                "wajah": "MODEL_DEAD list-missing — probe skip, "
+                         "quota nahi jala"})
+            continue
+        if provider in _auth_dead_providers:
+            results.append({
+                "provider": provider, "model": model,
+                "status": "dead", "http": 403, "http_calls": 0,
+                "verified": False,
+                "wajah": "provider auth dead (401/403) — sibling "
+                         "probe skip, quota nahi jala"})
+            continue
         if _past_deadline(deadline):
             results.append({
                 "provider": provider, "model": model,
@@ -776,6 +807,8 @@ def run(env=None):
             probe=lambda p, m, e, opener=None:
                 live_probe_result(p, m, e, opener=opener,
                                   deadline=deadline))
+        if row.get("http") in (401, 403):
+            _auth_dead_providers.add(provider)
         results.append({
             "provider": provider, "model": model,
             "status": row.get("live"),
@@ -855,7 +888,16 @@ def _route_plan_line(results):
     ag_ok = any(_S(r) in ("ok", "alive") for r in ag_photo)
     planned = ([("cloudflare")] if cf_ok else []) \
         + (["agnes"] if ag_ok else [])
-    dead = [f"{_P(r)}:{_M(r)}" for r in rows if _S(r) == "missing"]
+    def _hc(r):
+        v = r.get("http")
+        if isinstance(v, int) and not isinstance(v, bool):
+            return v
+        return int(v) if isinstance(v, str) and v.strip().isdigit() else None
+    _alive_pm = {(_P(r), _M(r)) for r in rows if _S(r) == "alive"}
+    dead = sorted({f"{_P(r)}:{_M(r)}" + (f":{_hc(r)}" if _hc(r) else "")
+                   for r in rows
+                   if (_S(r) == "missing" or _hc(r) in (401, 403, 404, 410))
+                   and (_P(r), _M(r)) not in _alive_pm})
     photo_txt = ", ".join(
         f"{_P(r)}:{_M(r)}={_S(r)}" for r in (cf_photo + ag_photo))
     # Quota haal bhi wahi line mein (provider_quota/gen_images cap
@@ -865,7 +907,7 @@ def _route_plan_line(results):
     _kaggle = bool(str(os.environ.get("KAGGLE_USERNAME") or "").strip()
                    and str(os.environ.get("KAGGLE_KEY") or "").strip())
     _quota429 = sorted({f"{_P(r)}:{_M(r)}" for r in rows
-                        if r.get("http") == 429})
+                        if _hc(r) == 429})
     return ("preflight-summary: vision_alive="
             + ("true" if alive else "false")
             + " alive_routes=" + (",".join(alive) or "none")
@@ -925,9 +967,17 @@ def main():
                     flush=True)
             print(_route_plan_line(results), flush=True)
             return 0
+        _dead_pm = {(str(x.get('provider') or '').lower(),
+                     str(x.get('model') or ''))
+                    for x in results if isinstance(x, dict)
+                    and str(x.get('status') or '').lower() == 'dead'}
         for r in results:
             if not isinstance(r, dict):
                 continue
+            _st = str(r.get('status') or '').lower()
+            if _st == 'ok' and (str(r.get('provider') or '').lower(),
+                                str(r.get('model') or '')) in _dead_pm:
+                continue  # list=ok par live DEAD — bare OK jhooth
             line = (f"model-preflight: {r.get('provider')} "
                     f"{r.get('model')} "
                     f"{str(r.get('status') or '').upper()}")

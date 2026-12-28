@@ -95,7 +95,8 @@ jobs:
           ACE_DURATION: ${{ inputs.duration }}
           ACE_STYLE: ${{ inputs.style }}
           ACE_ROUTE: ${{ inputs.route }}
-          KAGGLE_POLL_MAX_SECONDS: "2400"
+          KAGGLE_POLL_MAX_SECONDS: "2100"
+          KAGGLE_QUEUE_MAX_SECONDS: "600"
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
         run: |
@@ -189,7 +190,7 @@ jobs:
           #   Fallback Spaces: 600s (10 min)
           #   Total: 2400+1200+600 = 4200s <= 4200s ✓
           TOTAL_BUDGET = 4200
-          KAGGLE_BUDGET = 2400
+          KAGGLE_BUDGET = 2100
           HF_BUDGET = 1200
           FALLBACK_BUDGET = 600
           start = time.time()

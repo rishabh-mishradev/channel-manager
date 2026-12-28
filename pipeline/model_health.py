@@ -58,7 +58,7 @@ def wanted_models(env):
         "cloudflare": [CLOUDFLARE_VISION_MODEL_DEFAULT,
                        CLOUDFLARE_PHOTO_MODEL],
         "groq": list(GROQ_WANTED),
-        "agnes": ["agnes-image-2.5-flash"],
+        "agnes": ["agnes-image-2.5-flash", "agnes-video-v2.0"],
     }
 
 
@@ -161,6 +161,13 @@ def _wajah_from_probe_log(text):
         m = re.search(r"status=dead\s+wajah=(.*)$", line)
         if m:
             wajah = m.group(1).strip()
+    # Run #89 jad: http string "403" aata tha, consumer int
+    # check karte the — hard-dead exclusion kabhi chalta hi
+    # nahi tha, mara NVIDIA route rescue mein wapas ghusta tha.
+    try:
+        http = int(http) if str(http).strip().isdigit() else None
+    except Exception:  # noqa: BLE001
+        http = None
     return http, _pf._scrub_main(wajah)
 
 

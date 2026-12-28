@@ -59,6 +59,36 @@ MAX_JOB_DEPTH = 20
 MAX_ZIP_ENTRIES = 1000
 MAX_TOTAL_UNCOMPRESSED = 500 * 1024 * 1024  # 500 MB
 MAX_POLL_SECONDS = 2100  # C20: notebook timeout 2250s ke andar
+# Run #89 jad: queued (kabhi start hi nahi) aur running ek hi
+# 2100s budget khaate the — dono attempt 35-35 min queue mein,
+# fallback ne bachaya. Queued ko chhota budget, running ko
+# poora max_seconds. Env KAGGLE_QUEUE_MAX_SECONDS se badal
+# sakte ho, hard cap 900 (typo se 2100 wapas na khule).
+QUEUE_MAX_SECONDS = 600
+QUEUE_HARD_CAP_SECONDS = 900
+_QUEUE_DEAD_UNTIL = 0.0
+_QUEUE_DEAD_KERNEL_VERSION = None
+
+
+def _reset_queue_dead():
+    global _QUEUE_DEAD_UNTIL, _QUEUE_DEAD_KERNEL_VERSION
+    _QUEUE_DEAD_UNTIL = 0.0
+    _QUEUE_DEAD_KERNEL_VERSION = None
+
+
+def _mark_queue_dead(kernel_version=None, ttl=3600.0):
+    global _QUEUE_DEAD_UNTIL, _QUEUE_DEAD_KERNEL_VERSION
+    _QUEUE_DEAD_UNTIL = time.monotonic() + ttl
+    if kernel_version is not None:
+        _QUEUE_DEAD_KERNEL_VERSION = kernel_version
+
+
+def _queue_dead_active(env):
+    if isinstance(env, collections.abc.Mapping) and str(
+            env.get("KAGGLE_QUEUE_DEAD_BYPASS") or ""
+    ).strip().lower() in ("1", "true", "yes"):
+        return False
+    return time.monotonic() < _QUEUE_DEAD_UNTIL
 MIN_AUDIO_BYTES = 10000
 _MAX_ERROR_ECHO = 300
 _VALID_ASCII = frozenset(
@@ -1276,6 +1306,16 @@ def check_existing_kernel_output(job_id, out_dir, env=None, opener=None,
                 "error": "poll_seconds/max_seconds positive finite "
                          "number hone chahiye"}
     max_seconds = min(max_seconds, MAX_POLL_SECONDS)
+    _qraw = env.get("KAGGLE_QUEUE_MAX_SECONDS") if isinstance(
+        env, collections.abc.Mapping) else None
+    try:
+        queue_max = min(float(_qraw), float(QUEUE_HARD_CAP_SECONDS)) \
+            if _qraw not in (None, "") else float(QUEUE_MAX_SECONDS)
+        if queue_max <= 0:
+            queue_max = float(QUEUE_MAX_SECONDS)
+    except (TypeError, ValueError):
+        queue_max = float(QUEUE_MAX_SECONDS)
+    queue_max = min(queue_max, max_seconds)
     poll_seconds = min(poll_seconds, max_seconds)
     ver_note = (f" expected_version={expected_version}"
                 if expected_version is not None else "")
@@ -1284,6 +1324,7 @@ def check_existing_kernel_output(job_id, out_dir, env=None, opener=None,
           flush=True)
     waited = 0
     _t0 = time.monotonic()
+    seen_running = False
     try:
         while True:
             waited = max(waited, time.monotonic() - _t0)
@@ -1292,6 +1333,9 @@ def check_existing_kernel_output(job_id, out_dir, env=None, opener=None,
                     env, opener=opener, version=expected_version),
                 sleep, "status")
             status, detail = info["status"], info["detail"]
+            if status == "running":
+                seen_running = True
+            _deadline = max_seconds if seen_running else queue_max
             line = (f"[kaggle] existing job={job_id} status={status} "
                     f"waited={waited:.0f}s/{max_seconds:.0f}s")
             if info.get("inferred_default"):
@@ -1315,16 +1359,20 @@ def check_existing_kernel_output(job_id, out_dir, env=None, opener=None,
                 return {"status": "error", "existing_state": "error",
                         "error": f"unknown Kaggle status: "
                                  f"{_cap_text(status)}"}
-            if waited >= max_seconds:
+            if waited >= _deadline:
+                if not seen_running:
+                    _mark_queue_dead(expected_version)
                 return {"status": "error",
-                        "existing_state": "running_timeout",
+                        "existing_state": ("running_timeout"
+                                           if seen_running
+                                           else "queued_timeout"),
                         "kaggle_status": status,
+                        "kernel_version": expected_version,
                         "error": f"existing kernel run ab bhi "
                                  f"{status} hai, poll budget "
-                                 f"{max_seconds:.0f}s khatm — dusra "
-                                 "push mat karo, baad mein phir "
-                                 "existing output check karo"}
-            sleep_amount = min(poll_seconds, max_seconds - waited)
+                                 f"{_deadline:.0f}s khatm — dusra "
+                                 "push mat karo, fallback chalao"}
+            sleep_amount = min(poll_seconds, _deadline - waited)
             sleep(sleep_amount)
             waited += sleep_amount
         zip_bytes = _retry_readonly(
@@ -1508,6 +1556,36 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
                                  "positive number hona chahiye, mila: "
                                  f"{_cap_text(str(raw_grace), 60)!r}"}
             grace_seconds = min(grace, 900.0)
+    queue_max = float(QUEUE_MAX_SECONDS)
+    if isinstance(env, collections.abc.Mapping):
+        raw_q = env.get("KAGGLE_QUEUE_MAX_SECONDS")
+        if raw_q is not None and str(raw_q).strip() != "":
+            try:
+                qv = float(raw_q)
+            except (TypeError, ValueError):
+                qv = None
+            if qv is None or not _positive_finite(qv):
+                return {"status": "error",
+                        "error": "KAGGLE_QUEUE_MAX_SECONDS positive "
+                                 "number hona chahiye, mila: "
+                                 f"{_cap_text(str(raw_q), 60)!r}"}
+            queue_max = min(qv, float(QUEUE_HARD_CAP_SECONDS))
+    queue_max = min(queue_max, max_seconds)
+    # Queue-dead yaad: pichhla attempt queued timeout par gaya
+    # toh dusra push bhi queue hi khayega (run #89 attempt 2).
+    # Bina push turant wahi wajah — caller fallback chalega,
+    # duplicate queued kernel/quota bhi bacha.
+    if _queue_dead_active(env):
+        return {"status": "error", "job_id": _cap_text(
+                    str(job.get("id") or "ace-song"), 80),
+                "error": "Kaggle queue poll budget pehle attempt "
+                         "mein khatm (kernel start hi nahi hua) — "
+                         "queue-dead yaad se dusra push roka, "
+                         "fallback chalao",
+                "existing_state": "queued_timeout",
+                "queue_dead_cached": True,
+                "kaggle_status": "queued",
+                "kernel_version": _QUEUE_DEAD_KERNEL_VERSION}
     poll_seconds = min(poll_seconds, max_seconds)
     if not callable(sleep):
         return {"status": "error",
@@ -1533,7 +1611,8 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
             batch_jobs=batch_jobs, expected_lyrics_sha256=_lyr_sha)
         if existing.get("status") == "audio-ready":
             return existing
-        if existing.get("existing_state") == "running_timeout":
+        if existing.get("existing_state") in (
+                "running_timeout", "queued_timeout"):
             # Run ab bhi chal raha hai — dusra push = dusra run =
             # dugna quota. Yahi rukna sahi hai.
             return existing
@@ -1556,6 +1635,7 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
               flush=True)
         waited = 0
         _t0 = time.monotonic()
+        seen_running = False
         last_status, last_detail = "", ""
         while True:
             # Wall-clock budget: status call ka samay bhi ginna hai,
@@ -1568,10 +1648,13 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
                 sleep, "status")
             status, detail = info["status"], info["detail"]
             last_status, last_detail = status, detail
+            if status == "running":
+                seen_running = True
+            _deadline = max_seconds if seen_running else queue_max
             # Har poll log mein: waiting/queued/running asal haal
             # dikhe, session atka hai ya chal raha hai saaf pata chale.
             line = (f"[kaggle] job={job_id} status={status} "
-                    f"waited={waited:.0f}s/{max_seconds:.0f}s")
+                    f"waited={waited:.0f}s/{_deadline:.0f}s")
             if info.get("inferred_default"):
                 line += " (khaali response = proto default QUEUED)"
             if detail:
@@ -1580,7 +1663,7 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
             if status in ("complete", "completed"):
                 break
             if status in ("error", "cancelled", "canceled"):
-                if waited < grace_seconds and waited < max_seconds:
+                if waited < grace_seconds and waited < _deadline:
                     # Purane version ka status race ho sakta hai —
                     # naya run shuru ho raha hai, turant fail karke
                     # uska output phenkna hi dhoka tha. Poll jaari.
@@ -1606,21 +1689,33 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
             elif status not in _NON_TERMINAL_STATUSES:
                 return {"status": "error",
                         "error": f"unknown Kaggle status: {_cap_text(status)}"}
-            if waited >= max_seconds:
-                wajah = (f"Kaggle poll budget max_seconds="
-                         f"{max_seconds:.0f} khatm, "
-                         f"aakhri status={last_status} — session Kaggle "
-                         "par ab bhi chal sakta hai par output is run "
-                         "mein download nahi hoga; KAGGLE_POLL_MAX_SECONDS "
-                         "/ step timeout badhao ya notebook error dekho")
+            if waited >= _deadline:
+                if seen_running:
+                    wajah = (f"Kaggle poll budget max_seconds="
+                             f"{max_seconds:.0f} khatm, "
+                             f"aakhri status={last_status} — session "
+                             "Kaggle par ab bhi chal sakta hai par "
+                             "output is run mein download nahi hoga; "
+                             "KAGGLE_POLL_MAX_SECONDS / step timeout "
+                             "badhao ya notebook error dekho")
+                    _estate = "running_timeout"
+                else:
+                    wajah = (f"Kaggle queue poll budget "
+                             f"queue_max_seconds={queue_max:.0f} "
+                             f"khatm, kernel start hi nahi hua, "
+                             f"aakhri status={last_status} — fallback "
+                             "chalao, queue mein aur samay nahi")
+                    _estate = "queued_timeout"
+                    _mark_queue_dead(kernel_version)
                 if last_detail:
                     wajah += f" | detail={last_detail}"
                 return {"status": "error", "error": wajah,
-                        "existing_state": "running_timeout",
+                        "existing_state": _estate,
                         "kaggle_status": last_status,
+                        "seen_running": seen_running,
+                        "waited_seconds": waited,
                         "kernel_version": kernel_version}
-            # Cap sleep to not exceed max_seconds
-            sleep_amount = min(poll_seconds, max_seconds - waited)
+            sleep_amount = min(poll_seconds, _deadline - waited)
             sleep(sleep_amount)
             waited += sleep_amount
         print(f"[kaggle] job={job_id} complete — output download "
