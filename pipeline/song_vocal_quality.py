@@ -618,6 +618,19 @@ def _token_match(a: str, b: str) -> bool:
     return False
 
 
+# Extra-gate filler (28 Dec guarantee chunk A): humming/alap ke
+# dohraaye roop — lalala, hmmmmm, aah, oho, na-na, ha-ha, heyy.
+# Sirf poora shabd inhi tukdon se bana ho tabhi filler hai;
+# hawa/mama/jana jaise asal shabd is pattern mein nahi aate.
+_FILLER_RE = re.compile(
+    r"^(?:(?:la+|na+|ha+|ho+|oh+|ah+|eh+|hey+|yeah+|oho+|aha+)+"
+    r"|h+m+|m+|a+h*|o+h*|e+h*)$")
+
+
+def _is_filler_word(w: str) -> bool:
+    return bool(_FILLER_RE.match(str(w or "")))
+
+
 def _lyric_match(expected_lines: List[str], words: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Sequence-aware lyric matching.
 
@@ -658,7 +671,8 @@ def _lyric_match(expected_lines: List[str], words: List[Dict[str, Any]]) -> Dict
 
     # One assignment is the source of truth for both global score and the
     # timestamped alignment gate; do not let separate DP tie-breaks disagree.
-    from song_lyric_alignment import _dp_assign, line_is_sung
+    from song_lyric_alignment import (
+        _dp_assign, line_is_sung, short_line_exempt)
     matched_expected_indices = set()
     _assignments = _dp_assign(expected_words, observed_words)
     for expected_index, consumed_expected, _, _ in _assignments:
@@ -677,15 +691,16 @@ def _lyric_match(expected_lines: List[str], words: List[Dict[str, Any]]) -> Dict
     for _ei, _ce, _oj, _co in _assignments:
         _consumed_observed.update(range(_oj, _oj + _co))
     _expected_set = set(expected_words)
-    _filler = {"la", "na", "ho", "oh", "aa", "hmm", "hey", "o", "a"}
     extra_words = sum(
         1 for _j, _w in enumerate(observed_words)
         if _j not in _consumed_observed
-        and _w not in _expected_set and _w not in _filler)
+        and _w not in _expected_set and not _is_filler_word(_w))
     extra_ratio = extra_words / max(1, len(expected_words))
     score = matched_total / len(expected_words)
 
     missing_lines = []
+    short_line_exempt_lines = []
+    _exempt_words = 0
     line_matches = []
     idx = 0
     for line, count in zip(expected_lines, line_word_counts):
@@ -699,9 +714,16 @@ def _lyric_match(expected_lines: List[str], words: List[Dict[str, Any]]) -> Dict
         })
         # Shared line_is_sung (alignment gate wala hi niyam,
         # run #86 calibration) — copy wala 2/3 yahan tha, wahi
-        # partein kholta tha.
+        # partein kholta tha. 1-2 shabd line global >=0.85 par
+        # missing nahi (shared short_line_exempt, chhota gaana
+        # savdhaan) — alignment gate bhi yahi maanta hai.
         if not line_is_sung(line_matched, count):
-            missing_lines.append(line)
+            if short_line_exempt(count, score,
+                                 len(expected_words), _exempt_words):
+                _exempt_words += count
+                short_line_exempt_lines.append(line)
+            else:
+                missing_lines.append(line)
         idx += count
 
     return {
@@ -712,6 +734,7 @@ def _lyric_match(expected_lines: List[str], words: List[Dict[str, Any]]) -> Dict
         "extra_gate_pass": extra_ratio <= 0.4,
         "expected_words": len(expected_words),
         "missing_lines": missing_lines,
+        "short_line_exempt_lines": short_line_exempt_lines,
         "line_matches": line_matches,
     }
 

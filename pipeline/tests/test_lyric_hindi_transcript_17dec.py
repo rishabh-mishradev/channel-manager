@@ -173,16 +173,18 @@ try:
         "words": [], "text": "", "route": "fake"}
     empty_words = generation_jobs._verify_song_vocals(
         audio, LINES, {}, audio_report=report)
-    check("empty word list remains unverified",
-          empty_words["status"] == "WAITING_FOR_VOCAL_REVIEW"
+    # 28 Dec guarantee chunk A: empty-words ASR infra wait hai,
+    # gaane ki koshish nahi jalegi — phir bhi unverified rahega.
+    check("empty word list infra wait, unverified",
+          empty_words["status"] == "WAITING_FOR_FREE_QUOTA"
           and empty_words["vocal_verified"] is False)
 
     whisper_captions.transcribe_words = lambda *a, **k: {
         "error": "Whisper ne shabd-timing nahi di"}
     no_transcription = generation_jobs._verify_song_vocals(
         audio, LINES, {}, audio_report=report)
-    check("transcription error remains unverified",
-          no_transcription["status"] == "WAITING_FOR_VOCAL_REVIEW"
+    check("transcription empty-words infra wait, unverified",
+          no_transcription["status"] == "WAITING_FOR_FREE_QUOTA"
           and no_transcription["vocal_verified"] is False)
 finally:
     whisper_captions.transcribe_words = orig_transcribe

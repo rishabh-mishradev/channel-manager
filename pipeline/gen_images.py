@@ -1041,7 +1041,8 @@ _ROUTE_DEFAULTS = {
 }
 
 
-def generate(prompt, out_path, seed=42, prefer_route=None):
+def generate(prompt, out_path, seed=42, prefer_route=None,
+             exclude_routes=None):
     """Try each free route in order; save first success. Returns route name."""
     if isinstance(prompt, bool) or not isinstance(prompt, str):
         raise TypeError("prompt must be str")
@@ -1075,6 +1076,16 @@ def generate(prompt, out_path, seed=42, prefer_route=None):
 
     try:
         route_entries = list(ROUTES)
+        # Guarantee-C: quota route-switch runner padhe — jis route
+        # ka quota 100% khatm (switched_from) woh try hi nahi hoga,
+        # pasandeeda (quota_route) sabse pehle chalega.
+        _excl = {str(x).strip().lower() for x in (exclude_routes or [])
+                 if isinstance(x, str) and x.strip()}
+        if _excl:
+            route_entries = [e for e in route_entries
+                             if not (isinstance(e, (list, tuple))
+                                     and e and str(e[0]).lower()
+                                     in _excl)]
         if prefer_route:
             route_entries.sort(
                 key=lambda e: 0 if e[0] == prefer_route else 1)
@@ -1273,7 +1284,8 @@ def generate(prompt, out_path, seed=42, prefer_route=None):
             _dead_routes.pop("agnes", None)
             _dead_route_ttls.pop("agnes", None)
             return generate(prompt, out_path, seed=seed,
-                            prefer_route=prefer_route)
+                            prefer_route=prefer_route,
+                            exclude_routes=exclude_routes)
         finally:
             generate._agnes_retrying = False
     raise RuntimeError("all routes failed: " + " | ".join(errors))

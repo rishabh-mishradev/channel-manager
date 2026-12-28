@@ -341,6 +341,32 @@ def _song_verify_inputs(voc):
     return al, vr, problems
 
 
+def _asr_infra_wait_label(error_text):
+    """ASR error infra wait hai ya gaane ki galti? (28 Dec
+    guarantee chunk A) Groq 401/403 (key/permission/account rok),
+    429/quota, aur empty-words (ASR ne shabd hi nahi diye) gaane
+    ki koshish nahi jalayenge — WAITING_FOR_FREE_QUOTA infra wait,
+    buffer ka 7-din owner-review anant chakkar rokega. Asal galat
+    transcript (shabd aaye, score kam) yahan nahi aata."""
+    low = str(error_text or "").lower()
+    if not low:
+        return None
+    if "http 401" in low or "groq_api_key" in low:
+        return "Groq 401/key rok"
+    if "http 403" in low:
+        return "Groq 403 permission/account rok"
+    if any(s in low for s in (
+            "http 429", "429", "quota", "rate limit",
+            "too many requests", "daily limit", "exceeded",
+            "din cap")):
+        return "Groq quota/rate limit"
+    if any(s in low for s in (
+            "shabd-timing nahi di", "shabd nahi diye",
+            "ne shabd nahi", "empty words", "words khaali")):
+        return "ASR empty-words"
+    return None
+
+
 def _verify_song_vocals(audio_path, lines, env, audio_report=None):
     """Ek hi vocal jaanch: song_vocal_quality.validate_song_vocals
     (audio_report pass, double inspect nahi) + asal word timestamps
@@ -418,7 +444,20 @@ def _verify_song_vocals(audio_path, lines, env, audio_report=None):
                 alt_result = _request_transcription(path, alt_env)
                 alt_words = alt_result.get("words") \
                     if isinstance(alt_result, dict) else None
-                if isinstance(alt_words, list):
+                # Alt error record (28 Dec): pehle alt quota/401
+                # chup-chaap nigal jata tha aur primary ke kam
+                # score par attempt jal jata tha. Ab wajah captured
+                # mein hai aur infra alt-error par wait hoga.
+                if isinstance(alt_result, dict) \
+                        and alt_result.get("error"):
+                    captured["alt_language_error"] = str(
+                        alt_result["error"])[:300]
+                elif isinstance(alt_words, list) and not alt_words:
+                    captured["alt_language_error"] = (
+                        "alt-language ASR empty-words")
+                if isinstance(alt_words, list) and alt_words:
+                    captured["alt_transcript_words"] = len(alt_words)
+                if isinstance(alt_words, list) and alt_words:
                     try:
                         alt_score = _lm(list(lines), alt_words).get("score")
                     except Exception:
@@ -482,26 +521,43 @@ def _verify_song_vocals(audio_path, lines, env, audio_report=None):
     _asr_local = (captured.get("local_fallback") is True
                   or captured.get("route") == "faster-whisper-local"
                   or vocal.get("whisper_local_fallback") is True)
-    _asr_err_low = str(captured.get("error") or "").lower()
-    _asr_quota = any(s in _asr_err_low for s in (
-        "429", "quota", "rate limit", "too many requests",
-        "daily limit", "exceeded"))
+    # 28 Dec guarantee chunk A: Groq 401/403/empty-words aur
+    # alt-language quota bhi infra wait hai, attempt nahi jalega.
+    # Alt error primary score se alag jaancha jata hai — alt
+    # transcript pass kara sakta tha, uske bina faisla adhura hai.
+    _asr_infra = (
+        _asr_infra_wait_label(captured.get("error"))
+        or _asr_infra_wait_label(captured.get("alt_language_error"))
+        or ("ASR empty-words"
+            if captured.get("words") == []
+            and not captured.get("alt_transcript_words") else None))
+    if captured.get("alt_language_error"):
+        vocal["asr_alt_language_error"] = str(
+            captured["alt_language_error"])[:300]
+    if _asr_infra:
+        vocal["asr_infra_wait"] = _asr_infra
     _v_reasons_low = " ".join(
         str(x) for x in (vocal.get("reasons") or [])).lower()
     _audio_reject = (vstatus == "REJECT" and any(
         s in _v_reasons_low for s in (
             "silent", "no voiced frames", "pure tone", "test tone",
             "insufficient singing")))
-    if (_asr_local or _asr_quota) and not _audio_reject:
+    if (_asr_local or _asr_infra) and not _audio_reject:
+        _infra_wajah = _asr_infra or "local Whisper fallback"
+        _alt_wajah = (" | alt-language error: "
+                      + str(captured["alt_language_error"])[:200]
+                      if captured.get("alt_language_error") else "")
         return {"voice": False, "vocal_verified": False,
                 "lyric_alignment_verified": False,
                 "status": "WAITING_FOR_FREE_QUOTA",
                 "vocal_report": vocal,
                 "asr_local_fallback": _asr_local,
+                "asr_infra_wait": _infra_wajah,
                 "reason_code": "QUOTA_WAIT",
-                "reason": ("ASR free quota/route wait — local base "
+                "reason": (f"ASR infra wait ({_infra_wajah}) — "
+                           "gaane ki koshish nahi jali, local base "
                            "transcript gate ke liye istemal nahi "
-                           "hoga: " + reasons)[:600]}
+                           "hoga: " + reasons + _alt_wajah)[:700]}
     if vstatus == "REJECT":
         return {**fail, "status": "QA_FAILED", "vocal_report": vocal,
                 "reason": reasons or "vocal reject"}
@@ -849,6 +905,98 @@ SONG_VOCAL_STYLE_ADDITION = (
 )
 
 
+def _env_float(env, name, default):
+    try:
+        v = float(str((env or {}).get(name) or "").strip())
+        return v if math.isfinite(v) and v > 0 else default
+    except (TypeError, ValueError):
+        return default
+
+
+def song_reserve_minutes(env):
+    """Gaane ka asal worst-case reserve (Guarantee-C 28 Dec).
+
+    Purana 55 min andaza tha: Kaggle poll cap hi 35 min hai, uske
+    baad HF fallback 3 Space, 6 take vocal jaanch, photo/render/
+    derivative — kul 55 se zyada, gaana deadline par queued reh
+    jata ya step-kill khata tha. Reserve env caps se banta hai:
+    kaggle poll (cap 2100s) + HF fallback (3 x per-space cap, sirf
+    configured ho toh) + vocal jaanch 6 + photo/render 12.
+    Escalation batch ismein nahi hai — woh deadline guard se tabhi
+    chalega jab bacha samay uske worst-case ke liye kaafi ho."""
+    env = env if hasattr(env, "get") else {}
+    kaggle = min(_env_float(env, "KAGGLE_POLL_MAX_SECONDS", 2100.0),
+                 2100.0) / 60.0
+    hf = 0.0
+    if str(env.get("ACE_ENABLED") or "").strip().lower() == "true" \
+            and (str(env.get("HF_TOKEN") or "").strip()
+                 or str(env.get("ACE_ANONYMOUS") or "").strip().lower()
+                 == "true"):
+        hf = 3 * min(_env_float(env, "ACE_FALLBACK_TIMEOUT", 180.0),
+                     600.0) / 60.0
+    return int(math.ceil(kaggle + hf + 6 + 12))
+
+
+def _song_escalation_guard(env, item):
+    """Usi-run escalation batch ka quota/deadline guard.
+
+    (ok, wajah): deadline bacha samay escalation worst-case
+    (kaggle poll + vocal/render buffer) se kam ho toh nahi;
+    nightly quota gate ne quota_escalation_allowed=False likha ho
+    (route cap mein doosra push nahi samaata) toh nahi."""
+    env = env if hasattr(env, "get") else {}
+    item = item if isinstance(item, dict) else {}
+    if item.get("quota_escalation_allowed") is False:
+        return False, ("quota cap mein escalation batch ka doosra "
+                       "push nahi samaata")
+    try:
+        epoch = float(env.get("GENERATION_DEADLINE_EPOCH") or 0)
+    except (TypeError, ValueError):
+        epoch = 0
+    if epoch > 0:
+        import time as _tm
+        remaining_min = (epoch - _tm.time()) / 60.0
+        need_min = min(_env_float(
+            env, "KAGGLE_POLL_MAX_SECONDS", 2100.0), 2100.0) / 60.0 + 12
+        if remaining_min < need_min:
+            return False, (f"deadline mein {remaining_min:.0f} min "
+                           f"bache, escalation worst-case "
+                           f"{need_min:.0f} min chahiye")
+    return True, ""
+
+
+# Ledger route naam -> runner route naam (quota gate item par
+# quota_route/quota_switched_from likhta hai, runner yahi padhega).
+_QUOTA_ROUTE_RUNNER = {
+    "cloudflare_flux": "cloudflare", "cloudflare": "cloudflare",
+    "agnes": "agnes", "pixabay": "pixabay", "kaggle": "kaggle",
+    "hf_zerogpu": "hf_zerogpu", "local": "local",
+    "gemini": "gemini", "groq": "groq", "nvidia": "nvidia",
+}
+
+
+def _quota_route_names(item):
+    """(pasandeeda, band) runner route naam item ke quota faisle se."""
+    item = item if isinstance(item, dict) else {}
+    pref = _QUOTA_ROUTE_RUNNER.get(
+        str(item.get("quota_route") or "").strip().lower())
+    banned = _QUOTA_ROUTE_RUNNER.get(
+        str(item.get("quota_switched_from") or "").strip().lower())
+    if banned == pref:
+        banned = None
+    return pref, banned
+
+
+def _ordered_photo_routes(item, routes):
+    """Photo route kram quota faisle se: switched_from band,
+    quota_route sabse pehle, baaki purana kram."""
+    pref, banned = _quota_route_names(item)
+    out = [(n, f) for n, f in routes if n != banned]
+    if pref:
+        out.sort(key=lambda e: 0 if e[0] == pref else 1)
+    return out
+
+
 def _song_improvement_from_vocal(voc, attempt=1, *, lyrics_sha256="",
                                  attempt_total=1, winner_seed=None):
     """Vocal/alignment fail -> agli koshish ka asal escalation.
@@ -1056,12 +1204,14 @@ def _run_song(item, out_dir, env):
         # 26 Dec jad: 35/32s cap 4-line (21 shabd) gaane ke liye
         # tha; weekly 8-line 58-80 shabd par wahi cap shabd
         # thoons deta tha — escalation koshish hamesha mumbling.
-        # Duration shabd-ginati ke floor se neeche kabhi nahi.
-        _words = sum(len(str(_ln).split())
-                     for _ln in (_singing or lines))
-        _floor = min(180, round(_words / 1.5
-                                + len(_singing or lines) * 2 + 6))
-        _dur = max(_dur, _floor)
+        _dur = max(_dur, song_factory.word_duration_floor(
+            _singing or lines, cap=180))
+    elif isinstance(_dur, int) and not isinstance(_dur, bool):
+        # Guarantee-C: item duration bina escalation ke bhi
+        # shabd-floor se neeche nahi jayegi (ace_payload bhi yahi
+        # kasauti dohrata hai, yahan item sach saaf dikhe).
+        _dur = max(_dur, song_factory.word_duration_floor(
+            _singing or lines))
     _seed_in = _esc.get("seed") if isinstance(
         _esc.get("seed"), int) and not isinstance(
         _esc.get("seed"), bool) else None
@@ -1293,8 +1443,23 @@ def _run_song(item, out_dir, env):
 
     # Exactly one Kaggle attempt. On provider failure, only an explicitly
     # enabled/authenticated HF Spaces backup may run; audio QA remains same.
+    # Guarantee-C: quota gate ne kaggle 100% par hf_zerogpu switch
+    # kiya ho toh runner wahi padhega — Kaggle push hi nahi hoga,
+    # seedha HF backup chalega (pehle switch kagaz par tha, runner
+    # phir bhi Kaggle quota jalata tha).
     kaggle_file = ""
-    done, kaggle_file = _try_kaggle()
+    _q_pref, _q_banned = _quota_route_names(item)
+    if _q_pref == "hf_zerogpu" and _q_banned == "kaggle":
+        kaggle_result.update({
+            "status": "error",
+            "error": "quota route switch: kaggle quota 100% khatm "
+                     "— hf_zerogpu par switch, Kaggle push roka"})
+        attempts.append("kaggle: quota switch se roka "
+                        "(hf_zerogpu pasandeeda)")
+        done = None
+        kaggle_file = _kaggle_jobs_file(item, payload, out_dir) or ""
+    else:
+        done, kaggle_file = _try_kaggle()
     if done is not None:
         return done
     status = str(kaggle_result.get("status") or "").lower()
@@ -1528,7 +1693,9 @@ def _run_image(item, out_dir, env):
 
     errors = []
     attempts = []
-    for name, fn in gen_images.ROUTES:
+    # Guarantee-C: quota route-switch runner padhe (band route
+    # try nahi, pasandeeda pehle).
+    for name, fn in _ordered_photo_routes(item, gen_images.ROUTES):
         if name not in gen_images.PHOTO_QUALITY_ROUTES:
             continue
         # Gate by available credentials
@@ -2177,7 +2344,7 @@ def _run_photo_post(item, out_dir, env):
 
 # ---------------- thumbnail: FLUX bg + Pillow text ----------------
 
-def _flux_bg(prompt, out_dir, env, seed=42):
+def _flux_bg(prompt, out_dir, env, seed=42, item=None):
     """1280x720 asal-photo background, sirf photo-quality route
     (sirf Cloudflare FLUX). Painting draft route yahan bhi band.
     Wapas (path, route) ya (None, wajah)."""
@@ -2229,7 +2396,7 @@ def _flux_bg(prompt, out_dir, env, seed=42):
             return 'webp'
         return None
 
-    for name, fn in gen_images.ROUTES:
+    for name, fn in _ordered_photo_routes(item, gen_images.ROUTES):
         if name not in gen_images.PHOTO_QUALITY_ROUTES:
             continue
         if name == "cloudflare" and not has_cf:
@@ -2333,7 +2500,7 @@ def _run_thumbnail(item, out_dir, env):
                     item.get("id") or title).encode()).hexdigest()[:8],
                     16) % 100000
                 bg_path, route_or_err = _flux_bg(
-                    scene, out_dir, env, seed=_seed)
+                    scene, out_dir, env, seed=_seed, item=item)
             except Exception as e:
                 return _blocked(f"flux bg failed: {e}")
             if bg_path:
@@ -2834,10 +3001,16 @@ def _run_reel(item, out_dir, env):
         # aakhiri wajah/file hoga, aakhiri wala nahi.
         _best = {"rank": None, "score": -1.0, "voc": None,
                  "file": None}
-        for _song_try in range(3):
+        # Guarantee-C: best-of-6 fail par usi run escalation batch
+        # (3 take, badli recipe) — pehle ek batch fail = poori raat
+        # khatm, escalation agle run par dhakel di jati thi.
+        _esc_batch_done = False
+        _env_try = env
+        job["song_escalation_batch"] = {"tried": False, "wajah": ""}
+        for _song_try in range(4):
             lines = list(_base_lines)
             try:
-                song = _run_song(_item_try, out_dir, env)
+                song = _run_song(_item_try, out_dir, _env_try)
             except Exception as e:
                 return _with_snap_plan(
                     _blocked("song runner crash: " + _safe_err(e)), job)
@@ -3036,9 +3209,11 @@ def _run_reel(item, out_dir, env):
             _win_seed = None
             if isinstance(job.get("song_winner"), dict):
                 _win_seed = job["song_winner"].get("seed")
+            _imp_attempt = (2 if len(_cands) > 1
+                            and not _esc_batch_done else _att)
             _imp = _song_improvement_from_vocal(
                 _best["voc"] if isinstance(_best.get("voc"), dict)
-                else _voc, attempt=_att,
+                else _voc, attempt=_imp_attempt,
                 lyrics_sha256=_lyr_sha, attempt_total=_total,
                 winner_seed=_win_seed)
             job["song_improvement"] = _imp
@@ -3049,7 +3224,33 @@ def _run_reel(item, out_dir, env):
                 _item_try["vocal_attempts_lyrics_sha"] = _lyr_sha
                 _item_try["vocal_attempts_total"] = _total
                 _item_try["song_improvement"] = _imp
+                _env_try = env
                 continue
+            if len(_cands) > 1 and not _esc_batch_done:
+                _esc_ok, _esc_wajah = _song_escalation_guard(
+                    env, _item_try)
+                job["song_escalation_batch"] = {
+                    "tried": bool(_esc_ok), "wajah": _esc_wajah,
+                    "batch_size": 3 if _esc_ok else 0}
+                if _esc_ok:
+                    _esc_batch_done = True
+                    _item_try = dict(_item_try)
+                    _item_try["vocal_attempts"] = 2
+                    _item_try["vocal_attempts_lyrics_sha"] = _lyr_sha
+                    _item_try["vocal_attempts_total"] = _total
+                    _item_try["song_improvement"] = _imp
+                    # Purana kernel output nayi recipe ka saboot
+                    # nahi — check-existing band, naya push hoga.
+                    _item_try.pop("kaggle_kernel_version", None)
+                    _env_try = dict(env) if isinstance(
+                        env, dict) else {}
+                    _env_try["ACE_BEST_OF"] = "3"
+                    print("[song-qa] best-of fail — usi run "
+                          "escalation batch (3 take, badli recipe) "
+                          "chalega", flush=True)
+                    continue
+                print("[song-qa] escalation batch roka: "
+                      + _esc_wajah, flush=True)
             break
         if not (job["vocal_verified"]
                 and job["lyric_alignment_verified"]):
@@ -3076,6 +3277,8 @@ def _run_reel(item, out_dir, env):
             _blk["song_improvement"] = job.get("song_improvement")
             _blk["song_winner"] = job.get("song_winner")
             _blk["song_attempt_log"] = _song_attempt_log
+            _blk["song_escalation_batch"] = job.get(
+                "song_escalation_batch")
             _blk["file"] = audio_path
             _blk["audio_file"] = audio_path
             _blk["artifact"] = os.path.basename(audio_path)
@@ -5497,7 +5700,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 or kind in ("photo_post", "photo-post")
                 or is_song
                 or str(cid).startswith("test-reel-"))
-            _need_min = (55 if is_song else
+            _need_min = (song_reserve_minutes(env) if is_song else
                          20 if kind == "agnes_video" else
                          12 if kind in ("reel", "template") else 5)
             _deadline_hit = (

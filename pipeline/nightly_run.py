@@ -834,7 +834,18 @@ def ensure_weekly_song_buffer(state, env, moment=None):
                         "attempts": attempts,
                         "wajah": "quota/GPU wait 7 din se zyada;"
                                  " owner review required"}
-        if not _infra_wait and attempts >= SONG_BUFFER_MAX_ATTEMPTS:
+        # 28 Dec guarantee chunk A takraav: vocal cycle 3 fail par
+        # generation_jobs naya cycle shuru karne ko taiyaar tha
+        # (vocal_attempts>=3 -> reset), par buffer yahin attempts
+        # >=3 par owner-review band kar deta tha — naya cycle kabhi
+        # shuru hi nahi hota tha. Vocal/alignment wait par 3 =
+        # cycle khatm, owner-review nahi: requeue karke naya cycle
+        # shuru karo (attempts reset, cycle ginati sach ke liye).
+        _vocal_wait = waiting in ("waiting_for_vocal_review",
+                                  "waiting_for_lyric_alignment")
+        _cycle_reset = _vocal_wait and attempts >= SONG_BUFFER_MAX_ATTEMPTS
+        if not _infra_wait and not _vocal_wait \
+                and attempts >= SONG_BUFFER_MAX_ATTEMPTS:
             for item in entries:
                 item["song_buffer_exhausted"] = True
                 item["generation_error"] = (
@@ -851,6 +862,16 @@ def ensure_weekly_song_buffer(state, env, moment=None):
             item["generation_status"] = "queued"
             item["status"] = "queued"
             item["song_wait_status"] = ""
+            if _cycle_reset:
+                item["vocal_attempts"] = 0
+                _cyc = item.get("song_buffer_cycles")
+                item["song_buffer_cycles"] = (
+                    _cyc + 1 if isinstance(_cyc, int)
+                    and not isinstance(_cyc, bool) and _cyc >= 0
+                    else 1)
+                item["generation_error"] = (
+                    "vocal cycle khatm (3 koshish) — naya cycle "
+                    "badli recipe se shuru")
             if not _infra_wait:
                 item.pop("waiting_since", None)
             # Infra wait par waiting_since preserve: quota-stop
@@ -863,7 +884,11 @@ def ensure_weekly_song_buffer(state, env, moment=None):
                 item["song_buffer_attempts"] = next_attempt
             item["song_buffer_exhausted"] = False
         return {"seeded": False, "id": week_id, "status": "REQUEUED",
-                "attempts": attempts if _infra_wait else next_attempt}
+                "attempts": (attempts if _infra_wait
+                             else 0 if _cycle_reset else next_attempt),
+                **({"cycle_reset": True,
+                    "wajah": "vocal cycle reset — naya cycle shuru"}
+                   if _cycle_reset else {})}
 
     # Existing work for this week takes precedence. A completed Saturday
     # song lets Sunday's run fill next week's cloud buffer.
@@ -1497,6 +1522,23 @@ def _provider_quota_gate(state, env):
                     _reserved.get(decision["route"], 0) + _amt)
                 entry["reserved_amount"] = _amt
                 item["quota_route"] = decision["route"]
+                # Guarantee-C: route-switch ka faisla item par —
+                # runner quota_switched_from wala route try hi
+                # nahi karega (pehle switch sirf summary mein tha).
+                if decision.get("switched_from"):
+                    item["quota_switched_from"] = \
+                        decision["switched_from"]
+                else:
+                    item.pop("quota_switched_from", None)
+                if kind == "song":
+                    # Escalation batch = doosra push; cap mein
+                    # samaaye tabhi runner ko haan milegi.
+                    _cap_r = _pq.route_cap(decision["route"], env)
+                    _used_r = _eff_usage.get(decision["route"], 0)
+                    item["quota_escalation_allowed"] = bool(
+                        _used_r + 2 <= _cap_r)
+                    entry["quota_escalation_allowed"] = \
+                        item["quota_escalation_allowed"]
                 # B14: reel ke andar vision (har line) + script
                 # kharch bhi reserve — dusra job cap paar na kare.
                 if kind == "reel":
@@ -3064,18 +3106,17 @@ def gate_verdict(summary, event="schedule"):
 
 
 
-# Teen-fix 22 Dec: gaana deadline/pre-phase. Deadline ghadi
-# run-shuru se 100 min barkarar hai (step-kill 110 min; ghadi
-# generation se shuru karne par step-kill summary/state kha
-# jayega). Gaane ko 55 min reserve chahiye, matlab minute 45
-# tak shuru lazmi — par non-proof pre-phase (thumbnails,
-# storage cleanup, competitors, analytics) 45 min kha jaye
-# toh prio-0 gaana bhi deadline-blocked queued reh jata tha
-# (run #68). Ilaaj: gaana pending ho aur 20 min paar hon toh
-# non-proof pre-phase skip; weekly/seed/quota/proof raaste
-# barkarar. Har phase ka samay summary mein, taaki asal
-# eater andhere mein na rahe.
-_SONG_PREPHASE_SKIP_AFTER_MIN = 20.0
+# Teen-fix 22 Dec + Guarantee-C 28 Dec: gaana deadline/pre-phase.
+# Deadline ghadi run-shuru se 100 min barkarar hai (step-kill
+# 110 min). Gaane ka reserve ab asal worst-case hai
+# (generation_jobs.song_reserve_minutes: kaggle poll 35 + HF
+# fallback 9 + vocal 6 + render 12 = 62 min), matlab minute ~38
+# tak shuru lazmi. Non-proof pre-phase (thumbnails, storage
+# cleanup, competitors, analytics) ka HARD CAP 8 min hai: gaana
+# pending ho aur 8 min paar hon toh har non-proof phase skip —
+# pehle 20 min cap par ek phase 19ve minute shuru hokar reserve
+# kha jata tha. Weekly/seed/quota/proof raaste barkarar.
+_SONG_PREPHASE_SKIP_AFTER_MIN = 8.0
 
 
 def _song_pending(state, env):
@@ -3113,7 +3154,7 @@ def _song_pending(state, env):
 
 
 def _prephase_skip(state, env, started_monotonic):
-    """Gaana pending + 20 min paar = non-proof pre-phase skip."""
+    """Gaana pending + hard-cap 8 min paar = non-proof skip."""
     try:
         if not _song_pending(state, env):
             return False

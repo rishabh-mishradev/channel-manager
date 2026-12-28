@@ -599,6 +599,19 @@ import song_factory as _sf
 _PRONUNCIATION = _sf.LINE_PRONUNCIATION
 _WORD_PRONUNCIATION = _sf.WORD_PRONUNCIATION
 
+def _quota_photo_routes(job):
+    """Quota gate ka faisla (item quota_route/quota_switched_from)
+    photo runner padhe: (pasandeeda, band-list). Ledger naam
+    cloudflare_flux -> runner naam cloudflare."""
+    job = job if isinstance(job, dict) else {}
+    _map = {"cloudflare_flux": "cloudflare", "cloudflare": "cloudflare",
+            "agnes": "agnes", "pixabay": "pixabay"}
+    pref = _map.get(str(job.get("quota_route") or "").strip().lower())
+    banned = _map.get(
+        str(job.get("quota_switched_from") or "").strip().lower())
+    return pref, ([banned] if banned and banned != pref else [])
+
+
 def ace_lyrics_pronunciation(lines):
     if lines is None:
         return []
@@ -668,24 +681,18 @@ def ace_payload(lyrics_lines, bpm=None, duration=None, style=None,
     if duration is None:
         duration = env.get("ACE_DURATION")
         if duration is None:
-            # Run #81 jad: 42 shabd 60s mein phaila — beech mein
-            # humming/mumbling, lyric match 0.50, confidence
-            # 0.47. Duration shabd-ginati se bandho: ~2 shabd/
-            # second gaya hua + har line par saans, chorus
-            # repeat dugna. 30 se 300 ke beech.
-            _words = sum(len(_ln.split()) for _ln in sung)
-            if chorus_repeat is True:
-                _words *= 2
-            # 26 Dec jad: 2 shabd/second Hindi ballad ke liye tez
-            # tha — 80 shabd 62s mein bhi ACE aadhe shabd kha
-            # gaya (run #84 score 0.34). 1.5 shabd/second + har
-            # line saans + intro/outro jagah.
-            duration = max(30, min(300, round(
-                _words / 1.5 + len(sung) * 2 + 6)))
+            duration = _sf.word_duration_floor(
+                sung, chorus_repeat=chorus_repeat is True)
         else:
             duration = _strict_int(duration, "ACE_DURATION", 5, 300)
     else:
         duration = _strict_int(duration, "duration", 5, 300)
+    # Guarantee-C (28 Dec): item/env duration shabd-floor se neeche
+    # ho toh floor jeetega — pehle sirf default duration bandhi thi,
+    # item duration 20 par 80 shabd thoons kar mumbling banti thi.
+    # (Run #81/#84: 1.5 shabd/second + line saans, wahi formula.)
+    duration = max(duration, _sf.word_duration_floor(
+        sung, chorus_repeat=chorus_repeat is True))
 
     if style is None:
         style = env.get("ACE_STYLE", ACE_STYLE)
@@ -3282,8 +3289,10 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
                 prompt += _regen_feedback_extra(
                     job.get("_regen_line_feedback"))
             try:
+                _q_pref, _q_banned = _quota_photo_routes(job)
                 route = gen_images.generate(
-                    prompt, ai_path,
+                    prompt, ai_path, prefer_route=_q_pref,
+                    exclude_routes=_q_banned,
                     # Run #72 jad: yahan _line_force defined hi nahi
                     # tha (woh line-photo loop ka local hai) — har
                     # FrameWala AI-photo koshish NameError par girti
@@ -3776,11 +3785,13 @@ def backgrounds(job, n_lines, out_dir, lines=None):
         if src is None and not no_net:
             try:
                 import gen_images
+                _q_pref, _q_banned = _quota_photo_routes(job)
                 route = gen_images.generate(
                     prompt, line_path,
-                    prefer_route=("agnes" if int(
+                    prefer_route=(_q_pref or ("agnes" if int(
                         job.get("_regen_attempt") or 0) >= 3
-                        else None),
+                        and "agnes" not in _q_banned else None)),
+                    exclude_routes=_q_banned,
                     seed=int(hashlib.sha256(
                         (safe_job_id + "|line" + str(i + 1) + "|"
                          + (str(job.get("_photo_seed_salt") or "")

@@ -63,6 +63,41 @@ def line_is_sung(matched: int, count: int) -> bool:
     needed = min(count, max(2, -(-count // 2)))
     return matched >= needed
 
+
+# 28 Dec guarantee chunk A: 1-2 shabd wali chhoti line (hook/intro)
+# ASR aksar poori gira deta hai — global score >=0.85 pass ho toh
+# sirf usi chhoti line par poora gaana missing nahi mana jayega.
+# Savdhaani (chhota gaana): kul expected shabd <20 hon toh chhoot
+# nahi (2 shabd hi gaane ka bada hissa hai), aur ek gaane mein
+# kul chhoot wale shabd 4 se zyada nahi (hook baar-baar gayab ho
+# toh woh asal missing hai, chhoot nahi). Dono gate (vocal +
+# alignment) yahi ek helper istemal karte hain.
+_SHORT_LINE_MIN_TOTAL_WORDS = 20
+_SHORT_LINE_MAX_EXEMPT_WORDS = 4
+_SHORT_LINE_MIN_GLOBAL_SCORE = 0.85
+
+
+def short_line_exempt(count, global_score, total_expected,
+                      already_exempt_words=0) -> bool:
+    """1-2 shabd line global pass par missing na mani jaye?"""
+    if not isinstance(count, int) or isinstance(count, bool) \
+            or count not in (1, 2):
+        return False
+    if not isinstance(global_score, (int, float)) \
+            or isinstance(global_score, bool) \
+            or not math.isfinite(global_score) \
+            or global_score < _SHORT_LINE_MIN_GLOBAL_SCORE:
+        return False
+    if not isinstance(total_expected, int) \
+            or isinstance(total_expected, bool) \
+            or total_expected < _SHORT_LINE_MIN_TOTAL_WORDS:
+        return False
+    if not isinstance(already_exempt_words, int) \
+            or isinstance(already_exempt_words, bool) \
+            or already_exempt_words < 0:
+        return False
+    return already_exempt_words + count <= _SHORT_LINE_MAX_EXEMPT_WORDS
+
 def normalize_alignment_text(text: str) -> str:
     """Normalize text for comparison only (keeps author spelling untouched)."""
     if not isinstance(text, str):
@@ -344,6 +379,11 @@ def align_reference_lyrics(
 
     out_lines = []
     saw_missing = False
+    # Global score wahi jo vocal gate dekhta hai (mile expected /
+    # kul expected) — chhoti-line chhoot ka faisla isi par hai.
+    _global_matched = sum(len(v) for v in _assign_by_line.values())
+    _global_score = (_global_matched / len(_flat)) if _flat else 0.0
+    _exempt_words = 0
 
     for idx, display_text in enumerate(lines):
         tokens = _tokens_per_line[idx]
@@ -396,15 +436,24 @@ def align_reference_lyrics(
         # (banjayegi) mein 1 observed = 2 expected, isliye mile
         # expected shabd = tokens - missing_count se naapo.
         _matched_tokens = len(tokens) - missing_count
+        _short_exempt = False
         if not line_is_sung(_matched_tokens, len(tokens)):
-            missing_in_line = True
-            saw_missing = True
-            problems.append(
-                f"line {idx} mein mile shabd bahut kam "
-                f"({_matched_tokens}/{len(tokens)})")
-            for _mt in missing_tokens:
+            if short_line_exempt(len(tokens), _global_score,
+                                 len(_flat), _exempt_words):
+                # Chhoti line global pass par missing nahi —
+                # timing neeche bandhe antar se milegi,
+                # matched=False sach barkarar rahega.
+                _short_exempt = True
+                _exempt_words += len(tokens)
+            else:
+                missing_in_line = True
+                saw_missing = True
                 problems.append(
-                    f"unmatched expected word: {_mt} (line {idx})")
+                    f"line {idx} mein mile shabd bahut kam "
+                    f"({_matched_tokens}/{len(tokens)})")
+                for _mt in missing_tokens:
+                    problems.append(
+                        f"unmatched expected word: {_mt} (line {idx})")
         if missing_in_line or not line_hits:
             out_lines.append(
                 {
@@ -413,6 +462,8 @@ def align_reference_lyrics(
                     "start": None,
                     "end": None,
                     "words": [],
+                    **({"_short_line_exempt_tokens": list(tokens)}
+                       if _short_exempt else {}),
                 }
             )
             continue
@@ -506,8 +557,53 @@ def align_reference_lyrics(
                 "start": start,
                 "end": end,
                 "words": assigned_words,
+                **({"short_line_exempt": True}
+                   if _short_exempt else {}),
             }
         )
+
+    # Chhoti exempt line jiska ek bhi shabd nahi mila: timing
+    # pichhli/agali timed line ke beech bandha antar (missing
+    # token wala hi niyam, matched=False — saboot nahi banta).
+    # Kinare par padosi se chipka 0.8s antar; jagah hi na ho
+    # toh sach ke saath WAITING, jhoothi timing nahi.
+    for _pos, _ol in enumerate(out_lines):
+        _toks = _ol.pop("_short_line_exempt_tokens", None)
+        if _toks is None:
+            continue
+        _prev_end = next(
+            (x["end"] for x in reversed(out_lines[:_pos])
+             if isinstance(x.get("end"), (int, float))), None)
+        _next_start = next(
+            (x["start"] for x in out_lines[_pos + 1:]
+             if isinstance(x.get("start"), (int, float))), None)
+        if _prev_end is not None and _next_start is not None \
+                and _next_start > _prev_end:
+            _s, _e = _prev_end, _next_start
+        elif _prev_end is not None and _prev_end < dur:
+            _s, _e = _prev_end, min(dur, _prev_end + 0.8)
+        elif _next_start is not None and _next_start > 0:
+            _s, _e = max(0.0, _next_start - 0.8), _next_start
+        else:
+            _s = _e = None
+        if _s is None or _e <= _s:
+            saw_missing = True
+            problems.append(
+                f"line {_ol['line_id']} chhoti exempt line ke liye "
+                "bandha antar nahi mila")
+            continue
+        _display_tokens = _ol["display_text"].split()
+        _step = (_e - _s) / max(1, len(_toks))
+        _ol["start"], _ol["end"] = _s, _e
+        _ol["short_line_exempt"] = True
+        _ol["words"] = [
+            {"display_word": (_display_tokens[_i]
+                              if len(_display_tokens) == len(_toks)
+                              else _tok),
+             "start": _s + _i * _step,
+             "end": _s + (_i + 1) * _step,
+             "confidence": None, "matched": False}
+            for _i, _tok in enumerate(_toks)]
 
     # Independent word timestamp validation
     validation_problems = validate_word_timestamps({"lines": out_lines}, dur)

@@ -47,8 +47,10 @@ p = rf.ace_payload(["अभी शौक के लिए लिखता हू
                    env={}, chorus_repeat=True, seed=7703, duration=40, bpm=76)
 check("payload chorus repeat", "[Chorus]" in p["lyrics"]
       and p["lyrics"].count("अभी शौक") == 2)
+# Guarantee-C: item duration 40 shabd-floor (42 shabd chorus
+# samet -> 42s) se neeche hai, floor jeetega.
 check("payload seed/duration/bpm",
-      (p["seed"], p["duration"], p["bpm"]) == (7703, 40, 76))
+      (p["seed"], p["duration"], p["bpm"]) == (7703, 42, 76))
 check("contract seed ok", sf.ace_payload_contract(p) == [])
 try:
     rf.ace_payload(["line"], env={}, seed="x"); check("galat seed reject", False)

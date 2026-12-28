@@ -240,16 +240,19 @@ class BestOfN(unittest.TestCase):
                      "lines": self.LINES}, td, {})
             finally:
                 gj._run_song, gj._verify_song_vocals = orig_run, orig_ver
-        self.assertEqual(len(calls), 1)  # ek batch, 3 alag push nahi
+        # Guarantee-C 28 Dec: best-of fail par usi run escalation
+        # batch (doosra push, 3 take) — kul 2 batch call.
+        self.assertEqual(len(calls), 2)
         self.assertEqual(out.get("generation_status"),
                          "WAITING_FOR_VOCAL_REVIEW")
         self.assertEqual(out.get("file"), files[1])
         self.assertEqual(
             out["vocal_report"]["lyric_match"]["score"], 0.9)
         log = out.get("song_attempt_log") or []
-        self.assertEqual(len(log), 3)
-        self.assertEqual([x["seed"] for x in log], [10, 20, 30])
-        self.assertEqual(out.get("vocal_attempts_total"), 3)
+        self.assertEqual(len(log), 6)
+        self.assertEqual([x["seed"] for x in log],
+                         [10, 20, 30, 10, 20, 30])
+        self.assertEqual(out.get("vocal_attempts_total"), 6)
 
     def test_kaggle_api_batch_notebook_aur_extract(self):
         import kaggle_api as ka

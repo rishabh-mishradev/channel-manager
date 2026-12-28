@@ -66,29 +66,42 @@ MAX_POLL_SECONDS = 2100  # C20: notebook timeout 2250s ke andar
 # sakte ho, hard cap 900 (typo se 2100 wapas na khule).
 QUEUE_MAX_SECONDS = 600
 QUEUE_HARD_CAP_SECONDS = 900
-_QUEUE_DEAD_UNTIL = 0.0
-_QUEUE_DEAD_KERNEL_VERSION = None
+# Guarantee-C (28 Dec): queue-dead yaad PER-KERNEL hai (username+
+# slug) — ek account/kernel ki mari queue doosre account ke push
+# ko nahi rokegi, aur check-existing ke baad hi push roka jayega
+# (maujooda kernel baad mein complete ho gaya ho toh uska output
+# queue-dead yaad ke peeche chhupna nahi chahiye).
+_QUEUE_DEAD = {}  # kernel_key -> (until_monotonic, version)
+
+
+def _kernel_key(env):
+    user = ""
+    if isinstance(env, collections.abc.Mapping):
+        user = str(env.get("KAGGLE_USERNAME") or "").strip().lower()
+    return f"{user or 'unknown'}/{KERNEL_SLUG}"
 
 
 def _reset_queue_dead():
-    global _QUEUE_DEAD_UNTIL, _QUEUE_DEAD_KERNEL_VERSION
-    _QUEUE_DEAD_UNTIL = 0.0
-    _QUEUE_DEAD_KERNEL_VERSION = None
+    _QUEUE_DEAD.clear()
 
 
-def _mark_queue_dead(kernel_version=None, ttl=3600.0):
-    global _QUEUE_DEAD_UNTIL, _QUEUE_DEAD_KERNEL_VERSION
-    _QUEUE_DEAD_UNTIL = time.monotonic() + ttl
-    if kernel_version is not None:
-        _QUEUE_DEAD_KERNEL_VERSION = kernel_version
+def _mark_queue_dead(kernel_version=None, ttl=3600.0, env=None):
+    _QUEUE_DEAD[_kernel_key(env)] = (
+        time.monotonic() + ttl, kernel_version)
 
 
-def _queue_dead_active(env):
+def _queue_dead_entry(env):
+    """(active, version) is kernel ke liye; bypass env par band."""
     if isinstance(env, collections.abc.Mapping) and str(
             env.get("KAGGLE_QUEUE_DEAD_BYPASS") or ""
     ).strip().lower() in ("1", "true", "yes"):
-        return False
-    return time.monotonic() < _QUEUE_DEAD_UNTIL
+        return False, None
+    until, version = _QUEUE_DEAD.get(_kernel_key(env), (0.0, None))
+    return time.monotonic() < until, version
+
+
+def _queue_dead_active(env):
+    return _queue_dead_entry(env)[0]
 MIN_AUDIO_BYTES = 10000
 _MAX_ERROR_ECHO = 300
 _VALID_ASCII = frozenset(
@@ -112,6 +125,29 @@ _NON_TERMINAL_STATUSES = frozenset({
     "queued", "running", "pending", "waiting", "unknown",
     "cancel_requested", "new_script",
 })
+# Guarantee-C (28 Dec): seen_running sirf "running" naam par tha —
+# Kaggle/SDK roop badle (in_progress/executing/started...) toh
+# chalta kernel queued samajh kar queue-budget par kaat diya jata
+# aur queue-dead bhi lag jata tha. Naam canonical roop mein badlo,
+# phir started kasauti ek jagah. cancel_requested bhi started hai
+# (session tha tabhi cancel maanga gaya) — queue-dead nahi lagega.
+_STATUS_ALIASES = {
+    "in_progress": "running", "in-progress": "running",
+    "inprogress": "running", "executing": "running",
+    "started": "running", "processing": "running",
+    "active": "running", "run": "running",
+    "kernel_running": "running", "session_running": "running",
+    "in_queue": "queued", "in-queue": "queued", "queue": "queued",
+    "scheduled": "queued", "created": "queued",
+    "succeeded": "complete", "success": "complete",
+    "finished": "complete", "done": "complete",
+    "failed": "error", "failure": "error",
+}
+_STARTED_STATUSES = frozenset({"running", "cancel_requested"})
+
+
+def _is_started_status(status):
+    return status in _STARTED_STATUSES
 
 
 def _cap_text(t, limit=_MAX_ERROR_ECHO):
@@ -576,6 +612,7 @@ def kernel_status_detail(env, opener=None, version=None):
         status = str(raw_status or "").strip().lower()
         # Enum naam kabhi KernelWorkerStatus.COMPLETE roop mein
         status = status.rsplit(".", 1)[-1]
+        status = _STATUS_ALIASES.get(status, status)
     if not status:
         # Missing status + missing failureMessage is proto3 default
         # QUEUED, even if a generic message/error field exists. Keep
@@ -1333,7 +1370,7 @@ def check_existing_kernel_output(job_id, out_dir, env=None, opener=None,
                     env, opener=opener, version=expected_version),
                 sleep, "status")
             status, detail = info["status"], info["detail"]
-            if status == "running":
+            if _is_started_status(status):
                 seen_running = True
             _deadline = max_seconds if seen_running else queue_max
             line = (f"[kaggle] existing job={job_id} status={status} "
@@ -1361,7 +1398,7 @@ def check_existing_kernel_output(job_id, out_dir, env=None, opener=None,
                                  f"{_cap_text(status)}"}
             if waited >= _deadline:
                 if not seen_running:
-                    _mark_queue_dead(expected_version)
+                    _mark_queue_dead(expected_version, env=env)
                 return {"status": "error",
                         "existing_state": ("running_timeout"
                                            if seen_running
@@ -1571,21 +1608,6 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
                                  f"{_cap_text(str(raw_q), 60)!r}"}
             queue_max = min(qv, float(QUEUE_HARD_CAP_SECONDS))
     queue_max = min(queue_max, max_seconds)
-    # Queue-dead yaad: pichhla attempt queued timeout par gaya
-    # toh dusra push bhi queue hi khayega (run #89 attempt 2).
-    # Bina push turant wahi wajah — caller fallback chalega,
-    # duplicate queued kernel/quota bhi bacha.
-    if _queue_dead_active(env):
-        return {"status": "error", "job_id": _cap_text(
-                    str(job.get("id") or "ace-song"), 80),
-                "error": "Kaggle queue poll budget pehle attempt "
-                         "mein khatm (kernel start hi nahi hua) — "
-                         "queue-dead yaad se dusra push roka, "
-                         "fallback chalao",
-                "existing_state": "queued_timeout",
-                "queue_dead_cached": True,
-                "kaggle_status": "queued",
-                "kernel_version": _QUEUE_DEAD_KERNEL_VERSION}
     poll_seconds = min(poll_seconds, max_seconds)
     if not callable(sleep):
         return {"status": "error",
@@ -1601,13 +1623,23 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
     # par wahi output uth jayega, GPU quota dobara nahi jalega.
     # Default band: aam raat mein purana output uthane ka khatra nahi
     # (manifest job_id exact match raksha hai, phir bhi opt-in hi).
+    _t_overall = time.monotonic()
     if isinstance(env, collections.abc.Mapping) and str(
             env.get("KAGGLE_CHECK_EXISTING_FIRST") or "").strip().lower() \
             in ("1", "true", "yes"):
+        # Queue-dead wahi kernel/version ho toh check-existing ko
+        # chhota budget: complete ho gaya ho toh output uth jayega,
+        # ab bhi queued ho toh poora queue budget dobara nahi jalega.
+        _qd_pre, _qd_pre_ver = _queue_dead_entry(env)
+        _existing_budget = max_seconds
+        if _qd_pre and (expected_version is None
+                        or expected_version == _qd_pre_ver):
+            _existing_budget = min(max_seconds, 180.0)
         existing = check_existing_kernel_output(
             job.get("id"), out_dir, env=env, opener=opener,
             sleep=sleep, poll_seconds=poll_seconds,
-            max_seconds=max_seconds, expected_version=expected_version,
+            max_seconds=_existing_budget,
+            expected_version=expected_version,
             batch_jobs=batch_jobs, expected_lyrics_sha256=_lyr_sha)
         if existing.get("status") == "audio-ready":
             return existing
@@ -1620,6 +1652,36 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
               f"({existing.get('existing_state')}: "
               f"{_cap_text(str(existing.get('error')), 160)}) — "
               "naya push chalega", flush=True)
+        # Guarantee-C: kul poll budget ek hi hai — check-existing
+        # mein gaya samay naye push ke budget se katega, warna
+        # worst-case 2x2100s deadline reserve ko jhootha karta tha.
+        _spent = time.monotonic() - _t_overall
+        if _spent > 0:
+            max_seconds = max_seconds - _spent
+            if max_seconds < 60:
+                return {"status": "error", "job_id": job_id,
+                        "existing_state": "queued_timeout",
+                        "error": "Kaggle kul poll budget check-"
+                                 "existing mein khatm — naya push "
+                                 "is run mein nahi, fallback chalao"}
+            queue_max = min(queue_max, max_seconds)
+            poll_seconds = min(poll_seconds, max_seconds)
+    # Queue-dead yaad CHECK-EXISTING KE BAAD (Guarantee-C): pichhla
+    # attempt queued timeout par gaya toh dusra push bhi queue hi
+    # khayega (run #89), par maujooda kernel baad mein complete ho
+    # gaya ho toh uska output pehle uthna chahiye — pehle ye check
+    # check-existing ko bhi rok deta tha. Per-kernel yaad hai.
+    _qd_active, _qd_version = _queue_dead_entry(env)
+    if _qd_active:
+        return {"status": "error", "job_id": job_id,
+                "error": "Kaggle queue poll budget pehle attempt "
+                         "mein khatm (kernel start hi nahi hua) — "
+                         "queue-dead yaad se dusra push roka, "
+                         "fallback chalao",
+                "existing_state": "queued_timeout",
+                "queue_dead_cached": True,
+                "kaggle_status": "queued",
+                "kernel_version": _qd_version}
     try:
         push_out = push_kernel(env, job, opener=opener)
         kernel_version = push_version(push_out)
@@ -1648,7 +1710,7 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
                 sleep, "status")
             status, detail = info["status"], info["detail"]
             last_status, last_detail = status, detail
-            if status == "running":
+            if _is_started_status(status):
                 seen_running = True
             _deadline = max_seconds if seen_running else queue_max
             # Har poll log mein: waiting/queued/running asal haal
@@ -1706,7 +1768,7 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
                              f"aakhri status={last_status} — fallback "
                              "chalao, queue mein aur samay nahi")
                     _estate = "queued_timeout"
-                    _mark_queue_dead(kernel_version)
+                    _mark_queue_dead(kernel_version, env=env)
                 if last_detail:
                     wajah += f" | detail={last_detail}"
                 return {"status": "error", "error": wajah,

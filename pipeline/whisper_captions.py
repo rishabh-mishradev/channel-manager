@@ -36,6 +36,12 @@ WHISPER_CACHE=0 se band. Hit/miss/corrupt/store-fail ki wajah
 stderr log + result ke cache/cache_wajah mein milti hai. Cache
 kharab ho ya likhna fail ho toh asal transcription fallback barkarar
 hai; error kabhi cache nahi hota (agli baar phir koshish hogi).
+Local Whisper transcript cache mein KABHI nahi jayega (28 Dec
+guarantee chunk A): cache key route nahi jaanti, isliye Groq quota
+par gira local base transcript cache ho jaye toh quota khulne ke
+baad bhi wahi zeher transcript har run gate ko atkayega. Local
+result store band hai aur purana cached local route bhi hit nahi
+mana jayega — Groq dobara chalega.
 """
 import hashlib
 import json
@@ -621,12 +627,23 @@ def _cache_load(cache_path, key):
     if not (isinstance(route, str) and _SAFE_MODEL.match(route)
             and isinstance(model, str) and _SAFE_MODEL.match(model)):
         return None, "cache route/model galat hai"
+    if route == "faster-whisper-local":
+        # Purana zeher cache: local transcript hit nahi mana
+        # jayega, asal (Groq) transcription dobara chalegi.
+        return None, ("cache local Whisper transcript hai — "
+                      "istemal nahi, Groq dobara chalega")
     return {"words": words, "text": text, "route": route,
             "model": model}, "hash mil gaya"
 
 
 def _cache_store(cache_path, key, result):
-    """Atomic likho (aadhi file kabhi nahi). (ok, wajah)."""
+    """Atomic likho (aadhi file kabhi nahi). (ok, wajah).
+    Local Whisper transcript kabhi store nahi (zeher cache)."""
+    if isinstance(result, dict) and (
+            result.get("route") == "faster-whisper-local"
+            or result.get("local_fallback") is True):
+        return False, ("local Whisper transcript cache mein nahi "
+                       "jayega (zeher cache band)")
     if os.path.islink(cache_path):
         return False, "cache file symlink hai — likha nahi"
     folder = os.path.dirname(cache_path)
@@ -731,7 +748,13 @@ def transcribe_words(audio_path, env=None, opener=None):
             if cache_path:
                 ok, store_wajah = _cache_store(
                     cache_path, cache_key, result)
-                result["cache"] = "miss-stored" if ok else "miss-store-fail"
+                if ok:
+                    result["cache"] = "miss-stored"
+                elif result.get("route") == "faster-whisper-local" \
+                        or result.get("local_fallback") is True:
+                    result["cache"] = "miss-local-no-store"
+                else:
+                    result["cache"] = "miss-store-fail"
                 result["cache_wajah"] = f"{cache_wajah}; {store_wajah}"
                 _cache_log(f"{result['cache']} — {store_wajah} "
                            f"({os.path.basename(cache_path)})")
