@@ -145,7 +145,10 @@ class TestNightlyWiring(unittest.TestCase):
         # 17 Dec: image ek hi route — cap khatm toh image WAITING,
         # baaki job queued barkarar (run rukta nahi).
         state = self._state({"cloudflare_flux": 25})
-        decisions = nr._provider_quota_gate(state, CF)
+        # Guarantee2-C: song key (Kaggle) bina gaana WAITING hoga,
+        # isliye switch parkhne ke liye Kaggle key saath hai.
+        decisions = nr._provider_quota_gate(
+            state, dict(CF, **KAGGLE))
         img = [d for d in decisions if d["id"] == "i1"][0]
         self.assertEqual(img["status"], "WAITING_FOR_FREE_QUOTA")
         by_id = {j["id"]: j for j in state["generation_jobs"]}

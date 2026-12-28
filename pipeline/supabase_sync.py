@@ -2334,16 +2334,37 @@ def auto_resume_waiting(state, env=None, now=None, min_wait_hours=12):
                     "WAITING_FOR_MEDIA_REVIEW"):
                 continue
             if _safe_counter(job.get("resume_count")) >= 3:
-                # 4th trial A5: resume seema paar job hamesha
-                # WAITING atka rehta tha, gate use pass+warning
-                # manta tha. Ab blocked + saaf wajah, owner dekhe.
-                job["generation_status"] = "blocked"
-                job["generation_lifecycle"] = "blocked"
-                job["generation_error"] = (
-                    "WAITING resume seema (3) paar — wajah quota "
-                    "nahi lagti, khud dekh kar faisla karo: "
-                    + str(job.get("generation_error") or "")[:400])
-                continue
+                # Guarantee2-C: gaana quota-wait cycle reset —
+                # resume seema par blocked owner-review hamesha ki
+                # bandish thi, quota khulne par bhi gaana nahi
+                # uthta tha. Song job naya cycle lega (reset
+                # boundary/provider shartein neeche waisi hi);
+                # baaki job par purani seema barkarar.
+                _kind_rs = str(
+                    job.get("generation_kind") or job.get("kind")
+                    or job.get("reel_kind") or "").strip().lower()
+                if _kind_rs in ("song", "song_reel", "song_master",
+                                "song_video", "gaana",
+                                "gaana_video") or str(
+                        job.get("id") or "").startswith(
+                        "snap-song-"):
+                    _cyc_rs = job.get("resume_cycles")
+                    job["resume_cycles"] = (
+                        _cyc_rs + 1 if isinstance(_cyc_rs, int)
+                        and not isinstance(_cyc_rs, bool)
+                        and _cyc_rs >= 0 else 1)
+                    job["resume_count"] = 0
+                else:
+                    # 4th trial A5: resume seema paar job hamesha
+                    # WAITING atka rehta tha, gate use pass+warning
+                    # manta tha. Ab blocked + saaf wajah, owner dekhe.
+                    job["generation_status"] = "blocked"
+                    job["generation_lifecycle"] = "blocked"
+                    job["generation_error"] = (
+                        "WAITING resume seema (3) paar — wajah quota "
+                        "nahi lagti, khud dekh kar faisla karo: "
+                        + str(job.get("generation_error") or "")[:400])
+                    continue
             raw = str(job.get("waiting_since") or "")
             try:
                 since = _dt.datetime.fromisoformat(

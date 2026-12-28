@@ -853,10 +853,14 @@ def _write_preflight_json(results, vision_alive):
     for _name in ("model-preflight.json", "model-health.json"):
         try:
             with open(_name, "w", encoding="utf-8") as fh:
+                import datetime as _dt_pf
                 json.dump({"results": results,
                            "preflight_calls":
                                preflight_call_count(results),
-                           "vision_alive": bool(vision_alive)},
+                           "vision_alive": bool(vision_alive),
+                           "generated_at": _dt_pf.datetime.now(
+                               _dt_pf.timezone.utc).isoformat(
+                               timespec="seconds")},
                           fh, ensure_ascii=False)
         except OSError:
             pass  # C49:BEST-EFFORT-WRITE

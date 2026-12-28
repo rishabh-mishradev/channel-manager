@@ -1161,6 +1161,19 @@ def song_reserve_minutes(env):
     return int(math.ceil(kaggle + hf + 6 + 12))
 
 
+def _deadline_remaining_minutes(env):
+    """Generation deadline tak bache minute, ya None (deadline nahi)."""
+    env = env if hasattr(env, "get") else {}
+    try:
+        epoch = float(env.get("GENERATION_DEADLINE_EPOCH") or 0)
+    except (TypeError, ValueError):
+        return None
+    if epoch <= 0:
+        return None
+    import time as _tm
+    return (epoch - _tm.time()) / 60.0
+
+
 def _song_escalation_guard(env, item):
     """Usi-run escalation batch ka quota/deadline guard.
 
@@ -1173,15 +1186,13 @@ def _song_escalation_guard(env, item):
     if item.get("quota_escalation_allowed") is False:
         return False, ("quota cap mein escalation batch ka doosra "
                        "push nahi samaata")
-    try:
-        epoch = float(env.get("GENERATION_DEADLINE_EPOCH") or 0)
-    except (TypeError, ValueError):
-        epoch = 0
-    if epoch > 0:
-        import time as _tm
-        remaining_min = (epoch - _tm.time()) / 60.0
-        need_min = min(_env_float(
-            env, "KAGGLE_POLL_MAX_SECONDS", 2100.0), 2100.0) / 60.0 + 12
+    remaining_min = _deadline_remaining_minutes(env)
+    if remaining_min is not None:
+        # Guarantee2-C: purana need kaggle+12 tha — HF fallback,
+        # vocal ASR aur photo/render/derivative buffer ginati se
+        # bahar the, escalation deadline paar step-kill khata tha.
+        # Need ab poora reserve hai (song_reserve_minutes).
+        need_min = float(song_reserve_minutes(env))
         if remaining_min < need_min:
             return False, (f"deadline mein {remaining_min:.0f} min "
                            f"bache, escalation worst-case "
@@ -1200,12 +1211,19 @@ _QUOTA_ROUTE_RUNNER = {
 
 
 def _quota_route_names(item):
-    """(pasandeeda, band) runner route naam item ke quota faisle se."""
+    """(pasandeeda, band) runner route naam item ke quota faisle se.
+
+    Guarantee2-C: photo ka alag faisla quota_photo_route mein hai
+    (gaane ka quota_route Kaggle hai, photo route usse alag) —
+    photo kram wahi padhega, band route quota_photo_switched_from."""
     item = item if isinstance(item, dict) else {}
     pref = _QUOTA_ROUTE_RUNNER.get(
-        str(item.get("quota_route") or "").strip().lower())
+        str(item.get("quota_photo_route")
+            or item.get("quota_route") or "").strip().lower())
     banned = _QUOTA_ROUTE_RUNNER.get(
-        str(item.get("quota_switched_from") or "").strip().lower())
+        str(item.get("quota_photo_switched_from")
+            or item.get("quota_switched_from") or "")
+        .strip().lower())
     if banned == pref:
         banned = None
     return pref, banned
@@ -1708,7 +1726,11 @@ def _run_song(item, out_dir, env):
     # seedha HF backup chalega (pehle switch kagaz par tha, runner
     # phir bhi Kaggle quota jalata tha).
     kaggle_file = ""
-    _q_pref, _q_banned = _quota_route_names(item)
+    # Gaana route faisla quota_route se hi (photo route alag hai).
+    _q_pref = _QUOTA_ROUTE_RUNNER.get(
+        str(item.get("quota_route") or "").strip().lower())
+    _q_banned = _QUOTA_ROUTE_RUNNER.get(
+        str(item.get("quota_switched_from") or "").strip().lower())
     if _q_pref == "hf_zerogpu" and _q_banned == "kaggle":
         kaggle_result.update({
             "status": "error",
@@ -3394,9 +3416,44 @@ def _run_reel(item, out_dir, env):
             _asr_wait = None
             for _ci, _cand in enumerate(_cands):
                 _cand_f = _cand.get("file")
-                _voc = _verify_song_vocals(
-                    _cand_f, lines, env,
-                    audio_report=_cand.get("audio_report"))
+                # Guarantee2-C: ASR budget deadline se bandha —
+                # per-take 600s x 3 request x 6 take worst-case
+                # reserve se kahin zyada tha, step-kill pakka.
+                # Photo/render reserve (12 min) bacha kar bacha
+                # samay hi ASR ko milega; na samaaye toh infra
+                # WAITING (attempt nahi jalega), kill nahi.
+                _rem_asr = _deadline_remaining_minutes(env)
+                if _rem_asr is not None and _rem_asr < 14:
+                    _voc = {
+                        "voice": False, "vocal_verified": False,
+                        "lyric_alignment_verified": False,
+                        "status": "WAITING_FOR_FREE_QUOTA",
+                        "reason": (
+                            "deadline mein sirf "
+                            f"{_rem_asr:.0f} min bache — ASR + "
+                            "photo/render nahi samaata, agle run "
+                            "mein wahi take jaanchega"),
+                        "vocal_report": {}, "alignment": {}}
+                else:
+                    _env_asr = env
+                    if _rem_asr is not None:
+                        _env_asr = dict(env) if isinstance(
+                            env, dict) else {}
+                        _takes_left = max(
+                            1, len(_cands) - _ci)
+                        _budget_s = max(60.0, min(
+                            600.0,
+                            (_rem_asr - 12) * 60.0 / _takes_left))
+                        try:
+                            _cur_b = float(_env_asr.get(
+                                "WHISPER_TOTAL_BUDGET_S") or 600)
+                        except (TypeError, ValueError):
+                            _cur_b = 600.0
+                        _env_asr["WHISPER_TOTAL_BUDGET_S"] = str(
+                            int(min(_cur_b, _budget_s)))
+                    _voc = _verify_song_vocals(
+                        _cand_f, lines, _env_asr,
+                        audio_report=_cand.get("audio_report"))
                 try:
                     _vr = _voc.get("vocal_report") or {}
                     _al = _voc.get("alignment") or {}
@@ -3514,6 +3571,12 @@ def _run_reel(item, out_dir, env):
                 _waiting_res["asr_local_fallback"] = (
                     _voc.get("asr_local_fallback") is True)
                 _waiting_res["song_attempt_log"] = _song_attempt_log
+                if "deadline" in str(_voc.get("reason") or ""):
+                    _waiting_res["song_escalation_batch"] = {
+                        "tried": False,
+                        "wajah": str(_voc.get("reason"))[:300]}
+                    job["song_escalation_batch"] = \
+                        _waiting_res["song_escalation_batch"]
                 _prev = _item_try.get("vocal_attempts")
                 _waiting_res["vocal_attempts"] = (
                     _prev if isinstance(_prev, int)
@@ -3597,6 +3660,23 @@ def _run_reel(item, out_dir, env):
             job["song_improvement"] = _imp
             job["song_attempt_log"] = _song_attempt_log
             if _att < 3:
+                # Guarantee2-C: single-take retry dusra/teesra
+                # Kaggle push hai — deadline guard bina 3 push
+                # 105 min tak ja sakte the (step-kill, saboot
+                # gayab). Poora reserve na samaaye toh WAITING
+                # (attempt/improvement record ke saath), kill nahi.
+                _rem_retry = _deadline_remaining_minutes(env)
+                if _rem_retry is not None and _rem_retry < \
+                        song_reserve_minutes(env):
+                    job["song_escalation_batch"] = {
+                        "tried": False,
+                        "wajah": (
+                            f"deadline mein {_rem_retry:.0f} min "
+                            "bache, agli koshish worst-case "
+                            f"{song_reserve_minutes(env)} min "
+                            "chahiye — agle run mein badli "
+                            "recipe se chalegi")}
+                    break
                 _item_try = dict(_item_try)
                 _item_try["vocal_attempts"] = _att
                 _item_try["vocal_attempts_lyrics_sha"] = _lyr_sha
@@ -3639,12 +3719,17 @@ def _run_reel(item, out_dir, env):
                 _voc = _best["voc"]
                 if _best.get("file"):
                     audio_path = _best["file"]
+            _dl_note = ""
+            _esc_b = job.get("song_escalation_batch") or {}
+            if _esc_b.get("wajah") and not _esc_b.get("tried"):
+                _dl_note = " [" + str(_esc_b["wajah"])[:220] + "]"
             _blk = _blocked(
                 f"gaana {_att} baar vocal/lyric jaanch fail "
                 "(usi run mein escalation ke saath) — agle "
                 "initiation mein badli recipe se retry hoga, "
                 "ready package isse nahi rukenge: "
-                + str(_voc.get("reason") or "unknown")[:600])
+                + str(_voc.get("reason") or "unknown")[:600]
+                + _dl_note)
             _blk["generation_status"] = "WAITING_FOR_VOCAL_REVIEW"
             _blk["song_wait_status"] = "WAITING_FOR_VOCAL_REVIEW"
             _blk["vocal_attempts"] = _att
@@ -3932,6 +4017,37 @@ def _run_reel(item, out_dir, env):
                 _plan = _song_package_regen_plan(
                     _pkg_reasons, _photo_report, _photo_manifest,
                     _pkg_regen_attempt)
+                _rem_regen = _deadline_remaining_minutes(env)
+                if _plan is not None and _rem_regen is not None \
+                        and _rem_regen < 6:
+                    # Guarantee2-C: photo regen+render deadline
+                    # paar step-kill khata tha, jeeta gaana/MP3
+                    # saboot gayab. WAITING mein sab preserved —
+                    # agla run package wahi se uthayega.
+                    _out = _waiting(
+                        "WAITING_FOR_MEDIA_REVIEW",
+                        f"deadline mein {_rem_regen:.0f} min bache "
+                        "— photo regen/render agle run mein, "
+                        "package wajah: "
+                        + _safe_join(_pkg_reasons)[:400])
+                    _out["file"] = teaser["file"]
+                    _out["artifact"] = os.path.basename(
+                        teaser["file"])
+                    _out["audio_file"] = audio_path
+                    if isinstance(_mp3_early, dict) and \
+                            not _mp3_early.get("error"):
+                        outs = dict(outs)
+                        outs["mp3"] = _mp3_early
+                    _out["song_outputs"] = outs
+                    _out["visual_reviews"] = \
+                        job.get("visual_reviews") or []
+                    _out["photo_manifest"] = _photo_manifest
+                    _out["photo_report"] = _photo_report
+                    _out["derivative_report"] = _deriv
+                    _out["song_winner"] = job.get("song_winner")
+                    _out["vocal_verified"] = True
+                    _out["lyric_alignment_verified"] = True
+                    return _with_snap_plan(_out, job)
                 if _plan is not None:
                     _pkg_regen_attempt += 1
                     job["_force_regen_photo"] = True
@@ -5652,6 +5768,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
     import re as _re
     if not isinstance(state, dict):
         state = {}
+    _env_origin = env
     if env is None:
         env = dict(os.environ)  # purana contract: env na mile toh asal env
     elif isinstance(env, dict):
@@ -5660,6 +5777,16 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
         env = dict(env)          # pehle env={} ho jata tha, saari key gayab
     else:
         env = {}
+    # Guarantee2-C: copy mein likha deadline epoch / songs-carry
+    # pass-2 tak pahunchta hi nahi tha (pass-2 naya deadline clock
+    # + dusra gaana cap se bahar). Asal mapping mein wapas likho.
+    def _env_writeback(_k, _v):
+        for _tgt in (_env_origin, env):
+            try:
+                if _tgt is not None and hasattr(_tgt, "__setitem__"):
+                    _tgt[_k] = _v
+            except Exception:
+                pass  # C49:OPTIONAL-FEATURE
     ALLOWED = {"done", "blocked", "queued", "waiting", "failed", "rendered",
                "running", "uploaded", "WAITING_FOR_FREE_GPU",
                "WAITING_FOR_FREE_QUOTA", "waiting_for_free_gpu",
@@ -5924,9 +6051,12 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
         # Current-week ke asal weekly jobs (song/snap/editing/ramtech)
         # pehle — warna test-reel/photo_post/purana W51 backlog slot
         # kha jata tha aur W52 media banti hi nahi thi (run #63).
+        # Guarantee2-C: gaano ke beech current-week gaana sabse
+        # pehle — manual/anjaan-hafta gaana song_cap (1/raat) kha
+        # kar weekly gaana bhukha nahi rakhega.
         try:
             if not isinstance(e, dict) or not isinstance(e.get("item"), dict):
-                return 6
+                return (6, 0)
             it = e["item"]
             i = str(it.get("id") or "")
             kind = str(it.get("generation_kind") or it.get("kind")
@@ -5937,19 +6067,21 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                                 "audio", "ace")
                     or str(it.get("reel_kind") or "").strip().lower()
                     == "song"):
-                return 0
+                _rel = _week_relation(it, _cur_week_priority)
+                return (0, 0 if _rel == "current"
+                        else 2 if _rel in ("old", "future") else 1)
             if i.startswith("test-reel-"):
-                return 2
+                return (2, 0)
             if kind in ("photo_post", "photo-post"):
-                return 3
+                return (3, 0)
             if _week_relation(it, _cur_week_priority) in (
                     "old", "future"):
-                return 7
+                return (7, 0)
             if it.get("seed_placeholder"):
-                return 1
-            return 4
+                return (1, 0)
+            return (4, 0)
         except Exception:
-            return 6
+            return (6, 0)
     queued.sort(key=_prio)
     # Run #66 jad: ye channel-blind tha — ek channel ka queued
     # core har channel ka test-reel skip kar deta tha, missing-core
@@ -6046,11 +6178,9 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                 env.get("GENERATION_DEADLINE_MINUTES") or 0)
             if _dl_min > 0:
                 _deadline_s = _time_mod.monotonic() + _dl_min * 60
-                try:
-                    env["GENERATION_DEADLINE_EPOCH"] = str(
-                        _time_mod.time() + _dl_min * 60)
-                except Exception:
-                    pass  # C49:OPTIONAL-FEATURE
+                _env_writeback(
+                    "GENERATION_DEADLINE_EPOCH",
+                    str(_time_mod.time() + _dl_min * 60))
     except Exception:
         _deadline_s = None
     try:
@@ -6388,7 +6518,8 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             if is_song:
                 _songs_run += 1
                 try:
-                    env["_SONGS_RUN_CARRY"] = str(_songs_run)
+                    _env_writeback("_SONGS_RUN_CARRY",
+                                   str(_songs_run))
                 except Exception:
                     pass  # C49:OPTIONAL-FEATURE
 

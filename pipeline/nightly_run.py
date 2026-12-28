@@ -826,18 +826,34 @@ def ensure_weekly_song_buffer(state, env, moment=None):
                 if (now - _since).total_seconds() > 7 * 86400:
                     _too_long = True
             if _too_long:
+                # Guarantee2-C: 7 din quota wait par owner-review
+                # hamesha ki bandish thi — quota khulne ke baad bhi
+                # gaana kabhi uthta nahi tha. Ab cycle reset karke
+                # requeue: quota gate asal haal phir parkhega, khula
+                # ho toh gaana chalega, band ho toh WAITING sach
+                # wajah ke saath wapas aayega. Umr wajah mein sach.
                 for item in entries:
-                    item["song_buffer_exhausted"] = True
+                    item["generation_status"] = "queued"
+                    item["status"] = "queued"
+                    item["song_wait_status"] = ""
+                    item["song_buffer_exhausted"] = False
+                    _cyc = item.get("song_buffer_cycles")
+                    item["song_buffer_cycles"] = (
+                        _cyc + 1 if isinstance(_cyc, int)
+                        and not isinstance(_cyc, bool) and _cyc >= 0
+                        else 1)
+                    item["waiting_since"] = now.astimezone(
+                        datetime.timezone.utc).isoformat(
+                        timespec="seconds")
                     item["generation_error"] = (
-                        str(item.get("generation_error") or "")[:220]
-                        + " — quota/GPU wait 7 din se zyada;"
-                          " owner review required"
-                    ).strip(" —")
+                        "quota/GPU wait 7 din se zyada tha — naya "
+                        "cycle, quota gate phir parkhega")
                 return {"seeded": False, "id": week_id,
-                        "status": "WAITING_FOR_OWNER_REVIEW",
-                        "attempts": attempts,
-                        "wajah": "quota/GPU wait 7 din se zyada;"
-                                 " owner review required"}
+                        "status": "REQUEUED",
+                        "attempts": attempts, "cycle_reset": True,
+                        "wajah": "quota/GPU wait 7 din se zyada — "
+                                 "naya cycle requeue, quota gate "
+                                 "asal haal parkhega"}
         # 28 Dec guarantee chunk A takraav: vocal cycle 3 fail par
         # generation_jobs naya cycle shuru karne ko taiyaar tha
         # (vocal_attempts>=3 -> reset), par buffer yahin attempts
@@ -894,6 +910,105 @@ def ensure_weekly_song_buffer(state, env, moment=None):
                     "wajah": "vocal cycle reset — naya cycle shuru"}
                    if _cycle_reset else {})}
 
+
+    def _requeue_blocked(entries, week_id):
+        """Guarantee2-C: blocked/failed/QA-fail weekly gaana agle
+        IST din badli cycle se requeue — pehle owner-review mein
+        hamesha atka rehta tha (photo/derivative/upload jad fix
+        hone ke baad bhi gaana kabhi nahi uthta tha). Veto
+        (rights-red/duplicate/legacy/corrupt/owner) ab bhi rukega;
+        usi din dobara nahi (quota-loop band); 3 blocked par cycle
+        reset + photo seed salt badla, owner-review nahi."""
+        statuses = {
+            str(item.get("generation_status")
+                or item.get("status") or "").strip().lower()
+            for item in entries}
+        if not statuses & {"blocked", "failed", "qa_failed"}:
+            return None
+        _veto_words = ("rights red", "rights_red", "duplicate",
+                       "legacy", "corrupt", "owner review",
+                       "owner_review", "manual intervention")
+        for item in entries:
+            _err = str(item.get("generation_error")
+                       or item.get("error") or "").lower()
+            if (str(item.get("rights") or "").strip().lower()
+                    == "red"
+                    or any(item.get(f) for f in (
+                        "legacy", "duplicate_of", "owner_review",
+                        "manual_intervention"))
+                    or any(w in _err for w in _veto_words)):
+                return {"seeded": False, "id": week_id,
+                        "status": "WAITING_FOR_OWNER_REVIEW",
+                        "wajah": "weekly song blocked (veto: "
+                                 "rights/duplicate/legacy/owner) — "
+                                 "existing work preserved"}
+        # Usi IST din blocked hua gaana aaj dobara nahi chalega.
+        for item in entries:
+            for _f in ("finished_at", "generated_at"):
+                _raw = str(item.get(_f) or "")
+                if not _raw:
+                    continue
+                try:
+                    _dt = datetime.datetime.fromisoformat(
+                        _raw.replace("Z", "+00:00"))
+                    if _dt.tzinfo is None:
+                        _dt = _dt.replace(
+                            tzinfo=datetime.timezone.utc)
+                except ValueError:
+                    continue
+                if _dt.astimezone(now.tzinfo).date() == now.date():
+                    return {"seeded": False, "id": week_id,
+                            "status": "BLOCKED_TODAY",
+                            "wajah": "weekly song aaj hi blocked "
+                                     "hua — agle din badli cycle "
+                                     "se requeue hoga"}
+                break
+        attempts = max(
+            (item.get("song_buffer_attempts")
+             if isinstance(item.get("song_buffer_attempts"), int)
+             and not isinstance(item.get("song_buffer_attempts"),
+                                bool)
+             else 1) for item in entries)
+        _cycle_reset = attempts >= SONG_BUFFER_MAX_ATTEMPTS
+        for item in entries:
+            item["generation_status"] = "queued"
+            item["status"] = "queued"
+            item["song_wait_status"] = ""
+            item["song_buffer_exhausted"] = False
+            item.pop("waiting_since", None)
+            item.pop("approval_pending", None)
+            item["package_ready"] = False
+            item["remote_verified"] = False
+            item["preview_only"] = False
+            _rc = item.get("retry_count")
+            item["retry_count"] = (
+                _rc + 1 if isinstance(_rc, int)
+                and not isinstance(_rc, bool) and _rc >= 0 else 1)
+            if _cycle_reset:
+                _cyc = item.get("song_buffer_cycles")
+                _cyc = (_cyc + 1 if isinstance(_cyc, int)
+                        and not isinstance(_cyc, bool)
+                        and _cyc >= 0 else 1)
+                item["song_buffer_cycles"] = _cyc
+                item["song_buffer_attempts"] = 1
+                item["_photo_seed_salt"] = (
+                    str(item.get("_photo_seed_salt") or "")
+                    + f"|buffer-cycle-{_cyc}")
+                item["generation_error"] = (
+                    "blocked cycle khatm (3 koshish) — naya cycle "
+                    "badle photo seed se shuru")
+            else:
+                item["song_buffer_attempts"] = attempts + 1
+                item["generation_error"] = (
+                    "blocked gaana agle din requeue — jad fix/"
+                    "badli koshish se chalega")
+        return {"seeded": False, "id": week_id,
+                "status": "REQUEUED",
+                "attempts": 1 if _cycle_reset else attempts + 1,
+                **({"cycle_reset": True} if _cycle_reset else {}),
+                "wajah": "blocked weekly song requeue (agle din, "
+                         "badli cycle)"}
+
     # Existing work for this week takes precedence. A completed Saturday
     # song lets Sunday's run fill next week's cloud buffer.
     entries = _entries(current_id, current_week)
@@ -911,10 +1026,10 @@ def ensure_weekly_song_buffer(state, env, moment=None):
         waiting_for_lyrics = bool(statuses & {
             "waiting_for_lyrics", "waiting"})
         if not waiting_for_lyrics and now.weekday() != 6:
-            if statuses & {"blocked", "failed"}:
-                return {"seeded": False, "id": current_id,
-                        "status": "WAITING_FOR_OWNER_REVIEW",
-                        "wajah": "weekly song is blocked; existing work preserved"}
+            if statuses & {"blocked", "failed", "qa_failed"}:
+                _rb = _requeue_blocked(entries, current_id)
+                if _rb:
+                    return _rb
             return {"seeded": False, "id": current_id, "status": "EXISTS"}
         if waiting_for_lyrics:
             target = now
@@ -944,10 +1059,10 @@ def ensure_weekly_song_buffer(state, env, moment=None):
             .strip().lower() for item in entries
         }
         if not statuses & {"waiting_for_lyrics", "waiting"}:
-            if statuses & {"blocked", "failed"}:
-                return {"seeded": False, "id": target_week_id,
-                        "status": "WAITING_FOR_OWNER_REVIEW",
-                        "wajah": "buffered song is blocked; existing work preserved"}
+            if statuses & {"blocked", "failed", "qa_failed"}:
+                _rb = _requeue_blocked(entries, target_week_id)
+                if _rb:
+                    return _rb
             return {"seeded": False, "id": target_week_id,
                     "status": "EXISTS"}
 
@@ -965,9 +1080,9 @@ def ensure_weekly_song_buffer(state, env, moment=None):
         return {"seeded": False, "id": target_week_id,
                 "status": "blocked",
                 "wajah": "weekly song attempt counter malformed"}
-    # Guarantee2-A: purani state mein attempts>=3 pada ho toh bhi
-    # owner-review band nahi — neeche LLM ek aur mauka + local
-    # fallback rescue chalega, gaana seed hokar aage badhega.
+    # Guarantee2-A/C: purani state mein attempts>=3 pada ho toh bhi
+    # owner-review hamesha ki bandish nahi — neeche local original
+    # fallback lyrics seed hongi, gaana seed hokar aage badhega.
 
     # Lyrics freeze (run #87 jad): is hafte ke lyrics pehle se tay
     # hon (asal lines maujood) toh LLM se nayi lyrics bana kar
@@ -1004,11 +1119,12 @@ def ensure_weekly_song_buffer(state, env, moment=None):
 
     def _failed(reason):
         count = record_attempts + 1
-        attempts_map[target_week_id] = count
-        status = ("WAITING_FOR_OWNER_REVIEW"
-                  if count >= SONG_BUFFER_MAX_ATTEMPTS
-                  else "RETRY_NEXT_NIGHT")
-        return {"seeded": False, "id": target_week_id, "status": status,
+        # Fallback bhi fail ho toh cycle reset — owner-review
+        # hamesha ki bandish nahi, LLM agle cycle phir try hoga.
+        attempts_map[target_week_id] = (
+            0 if count >= SONG_BUFFER_MAX_ATTEMPTS else count)
+        return {"seeded": False, "id": target_week_id,
+                "status": "RETRY_NEXT_NIGHT",
                 "attempts": count,
                 "wajah": _scrub_secrets(str(reason))[:240]}
 
@@ -1038,7 +1154,9 @@ def ensure_weekly_song_buffer(state, env, moment=None):
         "of these earlier lyric lines: "
         + json.dumps(sorted(used_lines)[:80], ensure_ascii=False)
     )
-    _fallback_allowed = _env_get(env, "ENSURE_REEL_JOB") == "true"
+    _fallback_allowed = (
+        _env_get(env, "ENSURE_REEL_JOB") == "true"
+        or record_attempts + 1 >= SONG_BUFFER_MAX_ATTEMPTS)
     record = None
     provider = ""
     _llm_error = ""
@@ -1484,9 +1602,44 @@ def _provider_quota_gate(state, env):
             wajah = str(decision.get("wajah") or "")
             cap_stop = wajah.startswith("quota_100") \
                 or "ledger corrupt" in wajah
+            # Guarantee2-C: gaana key hi na ho (Kaggle+HF dono
+            # gayab) toh job chal kar blocked hota tha aur buffer
+            # owner-review mein atak jata tha. Asal haal intezaar
+            # hai — WAITING, attempt nahi jalega.
+            if kind == "song" and wajah == "no_route_available":
+                cap_stop = True
             key_stop = kind in ("image", "script") \
                 and decision.get("status") not in (
                     _pq.READY_STATUS, "not_applicable")
+            # Guarantee2-C: gaana/reel photo-dependent hai par gate
+            # sirf Kaggle/local cap parkhta tha — photo quota
+            # khatm ho toh Kaggle 35 min jalne ke BAAD package
+            # photo par rukta tha. Photo route pehle parkho:
+            # saare route khatm/keyless = WAITING (Kaggle bacha),
+            # bacha route reserve + item par quota_photo_route.
+            _photo_decision = None
+            _photo_needed = 0
+            if not (cap_stop or key_stop) and kind in (
+                    "song", "reel") and _photo_dependent(item):
+                _lnp = item.get("lines") or item.get("lyrics")
+                _photo_needed = (
+                    len(_lnp) if isinstance(_lnp, list) and _lnp
+                    else 8 if kind == "song" else 6) + 2
+                _photo_decision = _pq.gate_with_ledger(
+                    "image", env, _led)
+                if _photo_decision.get("status") != \
+                        _pq.READY_STATUS:
+                    cap_stop = True
+                    decision = {
+                        "status": "WAITING_FOR_FREE_QUOTA",
+                        "route": None}
+                    wajah = (
+                        "photo quota_100/key nahi: saare photo "
+                        "route (cloudflare/agnes/pixabay) khatm ya "
+                        "keyless — gaana Kaggle jalne se pehle "
+                        "WAITING, photo reset par chalega ("
+                        + str(_photo_decision.get("wajah") or "")
+                        + ")")
             entry = {"id": str(item.get("id") or ""),
                      "container": container, "kind": kind,
                      "status": decision.get("status"),
@@ -1548,7 +1701,7 @@ def _provider_quota_gate(state, env):
                         item["quota_escalation_allowed"]
                 # B14: reel ke andar vision (har line) + script
                 # kharch bhi reserve — dusra job cap paar na kare.
-                if kind == "reel":
+                if kind in ("reel", "song"):
                     _ln2 = item.get("lines") or item.get("lyrics")
                     _n2 = len(_ln2) if isinstance(
                         _ln2, list) and _ln2 else 6
@@ -1556,6 +1709,18 @@ def _provider_quota_gate(state, env):
                         _reserved.get("gemini", 0) + _n2 + 1)
                     entry["reserved_vision_script"] = _n2 + 1
                     item["quota_reserved_vision_script"] = _n2 + 1
+                if _photo_decision and _photo_decision.get("route"):
+                    _pr = _photo_decision["route"]
+                    _reserved[_pr] = (
+                        _reserved.get(_pr, 0) + _photo_needed)
+                    entry["quota_photo_route"] = _pr
+                    entry["reserved_photo_amount"] = _photo_needed
+                    item["quota_photo_route"] = _pr
+                    if _photo_decision.get("switched_from"):
+                        item["quota_photo_switched_from"] = \
+                            _photo_decision["switched_from"]
+                    else:
+                        item.pop("quota_photo_switched_from", None)
     return decisions
 
 
@@ -1646,6 +1811,37 @@ def _live_preflight_report(env):
     if not isinstance(rows, list):
         rows = []
     rows = [r for r in rows if isinstance(r, dict)]
+    # Guarantee2-C: purani preflight file (pichhle run ki) mara
+    # vision dikha kar har run hamesha block kar sakti thi.
+    # generated_at 6 ghante se purana = stale sach, unknown —
+    # block nahi, wajah saaf. Bina timestamp purana vyavhaar.
+    _gen_at = data.get("generated_at") if isinstance(
+        data, dict) else None
+    if isinstance(_gen_at, str) and _gen_at.strip():
+        try:
+            _gdt = datetime.datetime.fromisoformat(
+                _gen_at.strip().replace("Z", "+00:00"))
+            if _gdt.tzinfo is None:
+                _gdt = _gdt.replace(
+                    tzinfo=datetime.timezone.utc)
+            _age_h = (datetime.datetime.now(
+                datetime.timezone.utc) - _gdt).total_seconds() / 3600
+            if _age_h > 6:
+                return {"status": "unknown", "blocked": False,
+                        "block_reason": "",
+                        "wajah": f"model-preflight stale hai "
+                                 f"({_age_h:.0f} ghante purani) — "
+                                 "route haal anjaan, purani file "
+                                 "par block nahi",
+                        "photo_routes": [], "vision_alive": None,
+                        "vision_alive_routes": [],
+                        "dead_models": [], "warnings": [
+                            "preflight stale — taaza preflight "
+                            "chalao"],
+                        "song_route_ok": None,
+                        "asr_route_ok": None}
+        except ValueError:
+            pass  # C49:PARSE-GUARD
     vision_providers = {"gemini", "zhipu", "nvidia", "openrouter",
                         "cloudflare"}
 
@@ -1738,6 +1934,30 @@ def _live_preflight_report(env):
         warnings.append("dead/missing model: " + m)
     if quota_wajah:
         warnings.append("cloudflare quota: " + str(quota_wajah)[:200])
+    # Guarantee2-C: preflight sirf photo/vision bolta tha — Kaggle/
+    # HF/Groq key gayab hon toh bhi summary "ready" tha aur gaana
+    # beech mein marta tha. Song/ASR route sach yahin.
+    _kaggle_key = bool(
+        str(_env_get(env, "KAGGLE_USERNAME") or "").strip()
+        and str(_env_get(env, "KAGGLE_KEY") or "").strip())
+    _hf_key = bool(str(_env_get(env, "HF_TOKEN") or "").strip()
+                   or str(_env_get(env, "ACE_ANONYMOUS") or "")
+                   .strip().lower() == "true")
+    song_route_ok = bool(_kaggle_key or _hf_key)
+    if not song_route_ok:
+        warnings.append(
+            "song route band: kaggle key nahi aur HF_TOKEN bhi "
+            "nahi — gaana WAITING_FOR_FREE_GPU rahega")
+    elif not _kaggle_key:
+        warnings.append(
+            "kaggle key nahi — gaana sirf HF backup par chalega")
+    _groq_key = bool(str(_env_get(env, "GROQ_API_KEY") or "")
+                     .strip())
+    asr_route_ok = bool(_groq_key)
+    if not _groq_key:
+        warnings.append(
+            "groq key nahi — ASR sirf local whisper par, vocal "
+            "jaanch dheemi/WAITING ho sakti hai")
     blocks = []
     if vision_flag is False:
         blocks.append(
@@ -1762,6 +1982,8 @@ def _live_preflight_report(env):
             "vision_alive_routes": vision_alive_rows,
             "dead_models": dead_models,
             "warnings": warnings,
+            "song_route_ok": song_route_ok,
+            "asr_route_ok": asr_route_ok,
             "quota_wajah": quota_wajah}
 
 
@@ -1838,6 +2060,25 @@ def _apply_cloudflare_quota_stop(state, env):
         .lower() not in ("false", "0", "no"))
     _pixabay_ok = bool(
         str(_env_get(env, "PIXABAY_API_KEY") or "").strip())
+    # Guarantee2-C: backup key hai par roz ledger cap khatm hai
+    # toh backup jhooth hai — gaana Kaggle jalakar photo par
+    # rukta tha. Cap bacha ho tabhi backup mana jayega.
+    try:
+        import provider_quota as _pq_cf
+        _led_cf = _usage_ledger(state)
+        _usage_cf = _led_cf.get("usage") or {}
+        def _cap_bacha(_route):
+            _u = _usage_cf.get(_route, 0)
+            if isinstance(_u, dict):
+                _u = _u.get("calls")
+            return isinstance(_u, int) and not isinstance(
+                _u, bool) and _u < _pq_cf.route_cap(_route, env)
+        if _agnes_ok and not _cap_bacha("agnes"):
+            _agnes_ok = False
+        if _pixabay_ok and not _cap_bacha("pixabay"):
+            _pixabay_ok = False
+    except Exception:
+        pass  # C49:OPTIONAL-FEATURE ledger na padhe toh key-based haal
     if _agnes_ok or _pixabay_ok:
         _backup = "agnes" if _agnes_ok else "pixabay"
         return {"exhausted": True, "waiting": [],
@@ -2532,7 +2773,7 @@ def gate_verdict(summary, event="schedule"):
     # A14: gate summary ke daave ko final state se parkhe — state
     # mein wahi id reviewable na ho toh state jeetega, summary nahi.
     _state_jobs = summary.get("state_jobs")
-    if isinstance(_state_jobs, list) and _state_jobs:
+    if isinstance(_state_jobs, list):
         _state_by_id = {str(x.get("id") or ""): x
                         for x in _state_jobs if isinstance(x, dict)}
         for _j in jobs:
@@ -2593,16 +2834,27 @@ def gate_verdict(summary, event="schedule"):
     # https media). Pehle yahan adhoora _approval_ready_ok + media_url
     # ginta tha aur carry/cleanup se milta nahi tha — run #80 mein
     # approval_ready=3 par koi bhi package_ready nahi tha.
-    approval_ready = sum(1 for j in jobs if _ready_reviewable_item(j))
+    # Guarantee2-C: duplicate row (carry+pass merge) ek hi package
+    # do baar gin deti thi — ginati asal reviewable id se.
+    approval_ready = len({
+        str(j.get("id") or "") for j in jobs
+        if _ready_reviewable_item(j) and str(j.get("id") or "")}) \
+        + sum(1 for j in jobs if _ready_reviewable_item(j)
+              and not str(j.get("id") or ""))
     # preview_ready sirf preview-only cards — jo approval_ready mein
     # gin gaye woh dobara nahi ginenge (ginati takraye nahi).
-    preview_ready = sum(
+    def _preview_ok(j):
+        return ((_st(j) in ("done", "rendered")
+                 or _st(j).startswith("waiting"))
+                and j.get("preview_only") is True
+                and str(j.get("media_url") or "").startswith(
+                    "https://")
+                and not _ready_reviewable_item(j))
+    preview_ready = len({
+        str(j.get("id") or "") for j in jobs
+        if str(j.get("id") or "") and _preview_ok(j)}) + sum(
         1 for j in jobs
-        if (_st(j) in ("done", "rendered")
-            or _st(j).startswith("waiting"))
-        and j.get("preview_only") is True
-        and str(j.get("media_url") or "").startswith("https://")
-        and not _ready_reviewable_item(j))
+        if not str(j.get("id") or "") and _preview_ok(j))
     if summary.get("proof_bundle_required") is True:
         missing = []
 
@@ -3079,10 +3331,27 @@ def gate_verdict(summary, event="schedule"):
         _done_ch = {_channel_of(j) for j in done}
         _gayab = [c for c in ("snap", "editing", "ramtech")
                   if c not in _done_ch]
-        return {"exit_code": 0, "verdict": "pass",
+        # Guarantee2-C (Mercury audit): channel gayab / gaana
+        # waiting-queued par bhi "pass" aata tha aur wajah
+        # annotation mein jaati hi nahi thi — atka package green
+        # ke peeche chhup jata tha. Ab partial_pass (exit 0,
+        # warning annotation, per-job wajah saath).
+        _atke = waiting + queued
+        _atke_wajah = "; ".join(
+            str(j.get("id") or "?") + " "
+            + str(j.get("generation_status") or "?") + ": "
+            + str(j.get("ready_blocked_wajah") or j.get("error")
+                  or j.get("generation_error") or "")[:220]
+            for j in _atke[:6])
+        _partial = bool(_gayab or _atke)
+        return {"exit_code": 0,
+                "verdict": "partial_pass" if _partial else "pass",
                 "wajah": (f"{len(done)} done, {len(waiting)} waiting, "
+                          f"{len(queued)} queued, "
                           + (f"channel gayab: {','.join(_gayab)}; "
                              if _gayab else "")
+                          + (f"atke: {_atke_wajah}; "
+                             if _atke_wajah else "")
                           + f"Approval READY "
                           f"{approval_ready}, preview-review "
                           f"{preview_ready} — generation aage "
@@ -3092,12 +3361,20 @@ def gate_verdict(summary, event="schedule"):
                 "approval_ready": approval_ready,
                 "preview_ready": preview_ready}
     if waiting or queued:
+        _w_wajah = "; ".join(
+            str(j.get("id") or "?") + " "
+            + str(j.get("generation_status") or "?") + ": "
+            + str(j.get("ready_blocked_wajah") or j.get("error")
+                  or j.get("generation_error") or "")[:220]
+            for j in (waiting + queued)[:6])
         return {"exit_code": 0, "verdict": "waiting",
                 "wajah": (f"koi done nahi, Approval READY 0, par "
                           f"{len(waiting)} waiting/{len(queued)} queued "
                           f"hai, preview-review {preview_ready} — "
                           "intezaar fail nahi, agla run chalega; "
-                          "asal wajah har job ke error mein hai"),
+                          + (f"atke: {_w_wajah}" if _w_wajah
+                             else "asal wajah har job ke error "
+                                  "mein hai")),
                 "mp4_required": False, "song_waiting": song_waiting,
                 "approval_ready": 0, "preview_ready": preview_ready}
     # Koi job hi nahi: dispatch par saboot maanga gaya tha toh fail,
@@ -3160,11 +3437,17 @@ def _song_pending(state, env):
     return False
 
 
-def _prephase_skip(state, env, started_monotonic):
-    """Gaana pending + hard-cap 8 min paar = non-proof skip."""
+def _prephase_skip(state, env, started_monotonic, immediate=False):
+    """Gaana pending + hard-cap 8 min paar = non-proof skip.
+
+    immediate=True (thumbnails): FLUX quota gaane ki photo ka hai,
+    thumbnail pehle jalaye toh gaana photo par rukta tha — song
+    pending ho toh thumbnail shuru se skip, cap ka intezaar nahi."""
     try:
         if not _song_pending(state, env):
             return False
+        if immediate:
+            return True
         _elapsed_min = (time.monotonic() - started_monotonic) / 60.0
         return _elapsed_min > _SONG_PREPHASE_SKIP_AFTER_MIN
     except Exception:
@@ -3235,6 +3518,11 @@ def run(env=None, pack=None, client=None, runners=None,
             # state mein likhega. Queue khaali = koi LLM quota nahi.
             _aiq = state.get("aiQueue") if isinstance(
                 state.get("aiQueue"), list) else []
+            # Guarantee2-C: Chotu jawab LLM quota/samaya gaane se
+            # pehle khata tha — gaana pending ho toh queue agle
+            # run tak, gaana pehle.
+            if _aiq and _song_pending(state, env):
+                _aiq = []
             pack = build_pack(history=hashes, hook_history=hooks,
                               history_source="supabase-state",
                               posts=state.get("posts"),
@@ -3330,7 +3618,7 @@ def run(env=None, pack=None, client=None, runners=None,
     if not isinstance(out_dir, str) or not out_dir:
         out_dir = "output/generation"
     _mark("fetch_pack_done_s")
-    if _prephase_skip(state, env, _run_started):
+    if _prephase_skip(state, env, _run_started, immediate=True):
         summary["thumbnails"] = []
         summary["prephase_skipped"] = ["thumbnails"]
     else:
@@ -3417,7 +3705,13 @@ def run(env=None, pack=None, client=None, runners=None,
         summary["supabase"] = {"synced": False,
                                "first_upsert_error": _err_wajah(e)["error"]}
     _renew = getattr(client, "renew_signed_url", None)
-    if callable(_renew):
+    if callable(_renew) and _prephase_skip(
+            state, env, _run_started):
+        summary["signed_url_renewal"] = {
+            "skipped": "gaana deadline — non-proof pre-phase skip"}
+        summary.setdefault("prephase_skipped", []).append(
+            "signed_url_renewal")
+    elif callable(_renew):
         try:
             summary["signed_url_renewal"] = supabase_sync.renew_signed_urls(state, _renew)
         except Exception as e:  # noqa: BLE001
@@ -4095,7 +4389,8 @@ def _gate_annotation(gate):
     Sirf wajah + ginati, koi URL/secret nahi (scrub pehle)."""
     if not isinstance(gate, dict) or (
             not gate.get("exit_code")
-            and gate.get("verdict") != "partial_pass"):
+            and gate.get("verdict") not in (
+                "partial_pass", "waiting")):
         return ""
     # Run #78: 1500 cap par gaane ki wajah (aakhiri hissa) kat jati
     # thi. Har hissa alag cap, gaana pehle — koi wajah gayab nahi.
@@ -4108,6 +4403,8 @@ def _gate_annotation(gate):
              .replace("\n", "%0A"))
     _lvl = ("::warning title=Nightly partial pass, retry baaki::"
             if gate.get("verdict") == "partial_pass"
+            else "::warning title=Nightly waiting, retry baaki::"
+            if gate.get("verdict") == "waiting"
             else "::error title=Nightly gate fail::")
     return (_lvl + wajah
             + " | approval_ready=" + str(gate.get("approval_ready"))
@@ -4122,7 +4419,8 @@ def _gate_annotations(gate, chunk_limit=850):
     """
     if not isinstance(gate, dict) or (
             not gate.get("exit_code")
-            and gate.get("verdict") != "partial_pass"):
+            and gate.get("verdict") not in (
+                "partial_pass", "waiting")):
         return []
     _raw = str(_scrub_recursive(gate.get("wajah") or "", max_len=12000))
     _parts = [x.strip() for x in _raw.split("; ") if x.strip()]
@@ -4173,6 +4471,8 @@ def _gate_annotations(gate, chunk_limit=850):
         _chunks[-1] = _chunks[-1] + _counts
     _prefix = ("::warning title=Nightly partial pass, retry baaki::"
                if gate.get("verdict") == "partial_pass"
+               else "::warning title=Nightly waiting, retry baaki::"
+               if gate.get("verdict") == "waiting"
                else "::error title=Nightly gate fail::")
     return [_prefix + c.replace("%", "%25").replace("\r", "%0D")
             .replace("\n", "%0A") for c in _chunks]

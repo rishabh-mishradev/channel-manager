@@ -98,17 +98,26 @@ class TestNightlyGate(unittest.TestCase):
         self.assertEqual(by_id["img1"]["generation_status"],
                          "WAITING_FOR_FREE_QUOTA")
         self.assertIn("paid route band", by_id["img1"]["generation_error"])
-        for jid in ("song1", "thumb1", "reel1"):
-            self.assertEqual(by_id[jid]["generation_status"], "queued")
+        # Guarantee2-C: key hi na ho toh gaana (Kaggle/HF) aur
+        # photo-dependent reel bhi WAITING — beech mein blocked
+        # hokar attempt nahi jalega. Thumbnail local raasta queued.
+        self.assertEqual(by_id["song1"]["generation_status"],
+                         "WAITING_FOR_FREE_GPU")
+        self.assertEqual(by_id["reel1"]["generation_status"],
+                         "WAITING_FOR_FREE_QUOTA")
+        self.assertEqual(by_id["thumb1"]["generation_status"],
+                         "queued")
         self.assertEqual(state["posts"][0]["generation_status"],
                          "WAITING_FOR_FREE_QUOTA")
-        self.assertEqual({d["id"] for d in decisions}, {"img1", "img2"})
+        self.assertEqual({d["id"] for d in decisions},
+                         {"img1", "img2", "song1", "reel1"})
 
     def test_image_ready_stays_queued(self):
         state = self._state()
         decisions = nr._provider_quota_gate(
             state, {"CLOUDFLARE_ACCOUNT_ID": "a",
-                    "CLOUDFLARE_API_TOKEN": "t"})
+                    "CLOUDFLARE_API_TOKEN": "t",
+                    "KAGGLE_USERNAME": "u", "KAGGLE_KEY": "k"})
         self.assertTrue(all(d["status"] == "ready" for d in decisions))
         self.assertTrue(all(
             j["generation_status"] == "queued"

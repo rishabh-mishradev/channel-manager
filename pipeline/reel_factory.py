@@ -3734,6 +3734,10 @@ def _photo_excluded(job, line_path):
                for old in hash_set)
 
 
+class _DeadlinePhotoSkip(Exception):
+    """Deadline ke paas photo generation skip — fail nahi, WAITING."""
+
+
 def backgrounds(job, n_lines, out_dir, lines=None):
     n_lines = _strict_int(n_lines, "n_lines", 1, 60)  # 4th trial: gaana 25+ line par pakka blocked tha
 
@@ -3916,7 +3920,42 @@ def backgrounds(job, n_lines, out_dir, lines=None):
             else:
                 missing_for_line = f"cached route {route} not photo-quality"
         if src is None and not no_net:
+            # Guarantee2-all: photo phase ke andar deadline check
+            # nahi tha — pehla render attempt per-line photo
+            # (route timeout 180s tak) reserve paar karke step-kill
+            # kha sakta tha, jeeta gaana saboot gayab. Deadline mein
+            # 4 min se kam bache hon toh nayi photo generation shuru
+            # hi nahi hogi (cached photo upar chal chuki hai);
+            # missing wajah deadline ke saath record hogi, package
+            # WAITING mein preserved rahega, agla run uthayega.
+            _dl_epoch = 0.0
             try:
+                _dl_epoch = float(os.environ.get(
+                    "GENERATION_DEADLINE_EPOCH") or 0)
+            except (TypeError, ValueError):
+                _dl_epoch = 0.0
+            if _dl_epoch > 0:
+                import time as _dl_time
+                _dl_remain = (_dl_epoch - _dl_time.time()) / 60.0
+                if _dl_remain < 4:
+                    missing_for_line = (
+                        f"deadline mein {_dl_remain:.0f} min bache "
+                        "— photo generation agle run mein "
+                        "(step-kill se bachav)")
+                    src = None
+                    # neeche manifest/missing wiring chalegi
+                    if snap_mode:
+                        pass
+                    # generation block skip: no_net jaisa vyavhaar
+                    # sirf is line ke liye
+                    _skip_gen = True
+                else:
+                    _skip_gen = False
+            else:
+                _skip_gen = False
+            try:
+                if _skip_gen:
+                    raise _DeadlinePhotoSkip(missing_for_line)
                 import gen_images
                 _q_pref, _q_banned = _quota_photo_routes(job)
                 for _ex_try in range(3):
@@ -3956,6 +3995,8 @@ def backgrounds(job, n_lines, out_dir, lines=None):
                 # photo ban jaye toh purani missing wajah saaf —
                 # warna safal generation par bhi WAITING uth jata tha.
                 missing_for_line = None
+            except _DeadlinePhotoSkip:
+                pass  # missing_for_line upar deadline wajah ke saath set hai
             except Exception as e:
                 errs.append(_scrub_secrets(
                     f"line{i + 1}: {type(e).__name__}: {e}")[:300])

@@ -443,9 +443,15 @@ class TestStaleAurWaiting(unittest.TestCase):
         out = ss.auto_resume_waiting(
             state, env={"KAGGLE_USERNAME": "u", "KAGGLE_KEY": "k"},
             now=NOW)
-        self.assertEqual(out["resumed"], [])
-        for j in state["generation_jobs"]:
-            self.assertNotEqual(j["generation_status"], "queued")
+        # Guarantee2-C: gaana resume seema par naya cycle lega
+        # (w1 queued), alignment wait owner ka barkarar (w2 nahi).
+        self.assertEqual(out["resumed"], ["w1"])
+        self.assertEqual(
+            state["generation_jobs"][0]["generation_status"],
+            "queued")
+        self.assertNotEqual(
+            state["generation_jobs"][1]["generation_status"],
+            "queued")
 
 
 class TestPreviewAurPackage(unittest.TestCase):

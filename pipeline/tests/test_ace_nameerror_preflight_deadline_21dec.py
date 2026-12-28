@@ -131,8 +131,11 @@ try:
             with open(os.path.join(_td, _name)) as _fh:
                 _data = json.load(_fh)
             # B17: preflight_calls kharch ginati bhi json mein hai
-            assert _data == {"results": [], "preflight_calls": 0,
-                             "vision_alive": False}, _data
+            # Guarantee2-C: generated_at stale-jaanch ke liye.
+            assert _data["results"] == [] and \
+                _data["preflight_calls"] == 0 and \
+                _data["vision_alive"] is False and \
+                _data.get("generated_at"), _data
         # Alive row: vision_alive True json mein.
         mp.run = lambda env=None: [{
             "provider": "gemini", "model": "m", "status": "alive"}]

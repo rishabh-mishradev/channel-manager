@@ -179,6 +179,11 @@ def test_nightly_proof_test_reel_ek_hi_baar_chale():
         out = nr.run(
             env={"ENSURE_REEL_JOB": "true",
                  "GENERATION_PROOF_BUNDLE": "true",
+                 # Guarantee2-C quota gate photo/song key parkhta
+                 # hai — asal run jaisi key yahan bhi.
+                 "CLOUDFLARE_ACCOUNT_ID": "a",
+                 "CLOUDFLARE_API_TOKEN": "t",
+                 "KAGGLE_USERNAME": "u", "KAGGLE_KEY": "k",
                  "MODEL_PREFLIGHT_PATH": os.path.join(
                      d, "preflight-nahi.json")},
             pack={"posts": []}, client=Client(),
@@ -300,6 +305,11 @@ def test_nightly_quota_par_test_reel_na_chale_wajah_saaf():
         out = nr.run(
             env={"ENSURE_REEL_JOB": "true",
                  "GENERATION_PROOF_BUNDLE": "true",
+                 # Guarantee2-C quota gate photo/song key parkhta
+                 # hai — asal run jaisi key yahan bhi.
+                 "CLOUDFLARE_ACCOUNT_ID": "a",
+                 "CLOUDFLARE_API_TOKEN": "t",
+                 "KAGGLE_USERNAME": "u", "KAGGLE_KEY": "k",
                  "MODEL_PREFLIGHT_PATH": p},
             pack={"posts": []}, client=Client(),
             runners={"reel": fake_reel}, out_dir=d,
@@ -666,8 +676,9 @@ def test_quota_resume_ist_now_par_bhi():
 
 
 def test_song_buffer_infra_wait_7din_owner_review():
-    # Quota kabhi na khule toh anant chakkar nahi: 7 din se
-    # zyada infra wait owner review mein jayega.
+    # Guarantee2-C: 7 din se zyada infra wait par naya cycle
+    # requeue (owner-review hamesha ki bandish nahi); quota gate
+    # asal haal phir parkhega.
     now = datetime.datetime(2026, 12, 19, 6, 0,
                             tzinfo=datetime.timezone.utc)
     week = f"{now.isocalendar()[0]}-W{now.isocalendar()[1]:02d}"
@@ -681,7 +692,8 @@ def test_song_buffer_infra_wait_7din_owner_review():
         "generation_jobs": []}
     out = nr.ensure_weekly_song_buffer(
         state, {"WEEKLY_QUEUE_ENABLED": "true"}, moment=now)
-    assert out.get("status") == "WAITING_FOR_OWNER_REVIEW", out
+    assert out.get("status") == "REQUEUED", out
+    assert state["posts"][0]["generation_status"] == "queued"
 
 if __name__ == "__main__":
     fns = [(n, f) for n, f in sorted(globals().items())

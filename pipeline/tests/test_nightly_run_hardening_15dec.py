@@ -496,16 +496,18 @@ class TestWeeklySongBuffer(unittest.TestCase):
 
         self.assertEqual(first["status"], "RETRY_NEXT_NIGHT")
         self.assertEqual(second["status"], "RETRY_NEXT_NIGHT")
-        self.assertEqual(third["status"], "WAITING_FOR_OWNER_REVIEW")
-        self.assertEqual(fourth["status"], "WAITING_FOR_OWNER_REVIEW")
-        self.assertEqual(state["generation_jobs"], [])
+        # Guarantee2-C: 3 LLM fail par owner-review hamesha ki
+        # bandish nahi — local fallback lyrics se seed hoga.
+        self.assertTrue(third["seeded"], third)
+        self.assertNotEqual(fourth["status"],
+                            "WAITING_FOR_OWNER_REVIEW")
 
     def test_kaggle_wait_requeue_attempts_nahi_khata(self):
         # Run #51 nayi sach (2ed06aa): quota/GPU wait infra ka
         # intezaar hai, gaane ki koshish nahi -- requeue par
         # song_buffer_attempts nahi badhega aur 3 attempts par
-        # bhi gaana owner-review mein nahi atkega. Sirf 7 din
-        # se zyada wait par owner review hoga.
+        # bhi gaana owner-review mein nahi atkega. 7 din se
+        # zyada wait par naya cycle requeue hoga (Guarantee2-C).
         job_id = "snap-song-2026-W52"
         state = {
             "posts": [{"id": job_id, "generation_status":
@@ -542,11 +544,14 @@ class TestWeeklySongBuffer(unittest.TestCase):
             item["waiting_since"] = "2026-12-12T20:30:00+00:00"
         exhausted = nightly_run.ensure_weekly_song_buffer(
             state, self.env, monday)
-        self.assertEqual(exhausted["status"], "WAITING_FOR_OWNER_REVIEW")
-        self.assertTrue(state["generation_jobs"][0]["song_buffer_exhausted"])
+        # Guarantee2-C: 7 din quota wait = cycle requeue,
+        # owner-review hamesha ki bandish nahi.
+        self.assertEqual(exhausted["status"], "REQUEUED")
+        self.assertFalse(
+            state["generation_jobs"][0]["song_buffer_exhausted"])
         self.assertEqual(
             state["generation_jobs"][0]["generation_status"],
-            "WAITING_FOR_FREE_QUOTA")
+            "queued")
 
 
 class TestWriteFunction(unittest.TestCase):
