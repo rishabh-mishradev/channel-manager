@@ -50,7 +50,8 @@ def test_gate_hardcode_hata():
         src = _read(rel)
         assert "APPROVED_PROVIDER_MODELS" in src, rel
     src = _read("pipeline/generation_jobs.py")
-    assert '("cloudflare", "agnes")' in src
+    # guarantee2-B: Pixabay rescue route gate mein juda
+    assert '("cloudflare", "agnes", "pixabay")' in src
     yml = _read(".github/workflows/nightly.yml")
     assert yml.count("AGNES_API_KEY: ${{ secrets.AGNES_API_KEY }}") >= 3
 

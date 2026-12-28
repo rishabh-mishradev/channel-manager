@@ -3996,7 +3996,7 @@ def backgrounds(job, n_lines, out_dir, lines=None):
                 # warna safal generation par bhi WAITING uth jata tha.
                 missing_for_line = None
             except _DeadlinePhotoSkip:
-                pass  # missing_for_line upar deadline wajah ke saath set hai
+                pass  # C49:OPTIONAL-FEATURE missing_for_line deadline wajah ke saath set hai
             except Exception as e:
                 errs.append(_scrub_secrets(
                     f"line{i + 1}: {type(e).__name__}: {e}")[:300])

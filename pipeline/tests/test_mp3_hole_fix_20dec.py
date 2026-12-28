@@ -13,7 +13,9 @@ SRC = open(os.path.join(os.path.dirname(__file__), "..",
 assert 'result["audio_url"] = _o["media_url"]' in SRC
 # C: dono blocked return MP3 attach karte hain
 assert SRC.count('_out["song_outputs"] = {"mp3": _mp3_early}') == 2
-assert SRC.count('_out["audio_file"] = audio_path') == 2
+# guarantee2-C: deadline WAITING branch bhi audio_file preserved
+# rakhta hai — teesri jagah wahi sach hai, ginati 3.
+assert SRC.count('_out["audio_file"] = audio_path') == 3
 
 # B: primary WAV upload fail, MP3 preview phir bhi upload
 with tempfile.TemporaryDirectory() as tmp:

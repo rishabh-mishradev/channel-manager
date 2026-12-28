@@ -615,7 +615,7 @@ def _phonetic_fold(w: str) -> str:
     # Guarantee2-A: aakhir wala a girne ke baad n phir girao —
     # sapna (spn) vs swapn/sapn (sp) ek roop, warna Devanagari
     # roop kabhi roman se milta nahi tha.
-    if len(w) > 2 and w.endswith("n"):
+    if len(w) > 2 and w.endswith("pn"):
         w = w[:-1]
     return w
 

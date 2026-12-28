@@ -392,7 +392,8 @@ def align_reference_lyrics(
     # ab bhi problem hai.
     for i in range(len(clean_words)):
         _w = clean_words[i]
-        if _w["start"] >= dur and _w["end"] <= dur + _DURATION_EDGE_TOLERANCE_SEC \
+        if dur <= _w["start"] <= dur + 0.08 \
+                and _w["end"] <= dur + _DURATION_EDGE_TOLERANCE_SEC \
                 and dur > 0.08:
             _nw = dict(_w)
             _nw["start"] = round(dur - 0.08, 3)

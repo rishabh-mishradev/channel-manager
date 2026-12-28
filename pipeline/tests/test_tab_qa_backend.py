@@ -432,11 +432,16 @@ def main():
         # Batch26 quota gate: image job free key bina
         # WAITING_FOR_FREE_QUOTA mein rukta hai, run nahi hota —
         # baaki 3 chale, kul hisaab 4 ka 4.
+        # guarantee2-C: gaana keyless = WAITING_FOR_FREE_GPU,
+        # photo keyless reel = WAITING_FOR_FREE_QUOTA — dono
+        # intezaar hain, attempt nahi jalta, kul hisaab 4 ka 4.
         _waiting = [d for d in summ.get("provider_quota_gate", [])
-                    if d.get("status") == "WAITING_FOR_FREE_QUOTA"]
+                    if d.get("status") in (
+                        "WAITING_FOR_FREE_QUOTA",
+                        "WAITING_FOR_FREE_GPU")]
         check("chakkar mein queued job chale",
-              len(summ["generation_jobs"]) == 3
-              and len(_waiting) == 1
+              len(summ["generation_jobs"]) == 1
+              and len(_waiting) == 3
               and len(summ["generation_jobs"]) + len(_waiting) == 4)
         check("secret kahin print nahi hua", SECRET not in printed)
         check("redact secret hata deta hai",
