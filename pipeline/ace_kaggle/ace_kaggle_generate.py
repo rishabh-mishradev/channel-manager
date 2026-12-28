@@ -18,7 +18,10 @@ shift=3.0 (turbo ka documented shift; GenerationParams default 1.0
 base/SFT ke liye hai aur turbo par khud sudharta NAHI — 28 Dec tak
 yeh gayab tha, gaana galat timestep schedule par ban raha tha),
 lm_temperature=0.7 (consistency range ka neeche wala sira),
-use_cot_caption=false (frozen caption LM dobara nahi likhega).
+use_cot_caption=false (frozen caption LM dobara nahi likhega),
+use_cot_language=false (vocal_language=hi pakka), timesignature=4,
+lm_cfg_scale=2.0, guidance_scale=1.0 (turbo maan) — recipe poori
+freeze, upstream default badle toh gaana nahi badlega.
 T4 16GB par 1.7B LM aaram se aata hai; backend 'pt' (PyTorch) rakha hai
 kyunki vLLM/flash-attn Kaggle par install mein phansta hai aur T4
 (Turing) par flash-attn chalta bhi nahi.
@@ -36,7 +39,13 @@ os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 DEFAULT_STYLE = ("Emotional Indian Punjabi-Hindi romantic sad acoustic "
                  "ballad, soulful male vocal, soft acoustic guitar, warm "
                  "piano, subtle tabla, mellow strings, intimate studio mix")
-ACE_REPO = "https://github.com/ACE-Step/ACE-Step-1.5.git"
+# Official org ab ACE-Music hai (Dec 2026 README/articles); purana
+# ACE-Step naam sirf GitHub redirect se chalta tha — redirect kabhi
+# toote ya naam koi aur le le toh kernel galat code clone karega.
+ACE_REPO = "https://github.com/ACE-Music/ACE-Step-1.5.git"
+# Floating main = har run alag upstream aa sakta hai. Pakka pin
+# chahiye toh ACE_REPO_REF mein commit SHA do; bina pin ke bhi
+# asal SHA manifest mein likha jayega (provenance, andaza nahi).
 # Kaggle quota session khula rehne par bhi kat-ta hai — generation ki
 # hard seema. Notebook ka akhiri cell iske baad session khud band
 # karta hai; koi insaan band karne aaye, is par bharosa nahi.
@@ -81,10 +90,14 @@ DEFAULT_JOBS = [
 def load_jobs(path):
     """Jobs JSON: list, ya {'jobs': [...]}. Har job mein id+lyrics pakke."""
     if not path:
-        return [dict(j) for j in DEFAULT_JOBS]
-    with open(path, encoding="utf-8") as f:
-        data = json.load(f)
-    jobs = data["jobs"] if isinstance(data, dict) else data
+        # Default raasta bhi wahi defaults/validation se guzre:
+        # pehle DEFAULT_JOBS bina thinking/instrumental ke lautta
+        # tha aur generate() KeyError par har take gira deta tha.
+        jobs = [dict(j) for j in DEFAULT_JOBS]
+    else:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        jobs = data["jobs"] if isinstance(data, dict) else data
     if not isinstance(jobs, list) or not jobs:
         raise ValueError("jobs file mein kam se kam 1 job chahiye")
     seen = set()
@@ -127,6 +140,23 @@ def load_jobs(path):
             raise ValueError(
                 f"{j['id']}: lyrics {len(str(j['lyrics']))} akshar, "
                 "documented seema 4096 — kate shabd nahi chalenge")
+        # Seed/language/bool bhi load par hi parkho: galat type
+        # generation ke beech mein girta tha (quota jala) ya
+        # bool("false")=True bankar thinking ulta chala deta tha.
+        if isinstance(j["seed"], bool) or not isinstance(
+                j["seed"], int) or not (-1 <= j["seed"] <= 2147483647):
+            raise ValueError(
+                f"{j['id']}: seed -1 ya 0..2147483647 int ho, "
+                f"mila {j['seed']!r}")
+        if not isinstance(j["vocal_language"], str) or not re.fullmatch(
+                r"[a-z]{2,3}|unknown", j["vocal_language"]):
+            raise ValueError(
+                f"{j['id']}: vocal_language ISO code ho (hi/en/"
+                f"unknown), mila {j['vocal_language']!r}")
+        for _flag in ("thinking", "instrumental"):
+            if not isinstance(j[_flag], bool):
+                raise ValueError(
+                    f"{j['id']}: {_flag} bool ho, mila {j[_flag]!r}")
     return jobs
 
 
@@ -337,8 +367,10 @@ _PRE_AMPERE_PATCHES = {
     "acestep/core/generation/handler/init_service_orchestrator.py": [
         ("                    self.dtype = torch.float16\n",
          "                    self.dtype = torch.float32  # pre-Ampere NaN patch\n"),
+        # Sirf log-line hai — wording badle toh gaana nahi rukega.
         ('"using float16 instead of bfloat16."',
-         '"using float32 instead of bfloat16 (pre-Ampere NaN patch)."'),
+         '"using float32 instead of bfloat16 (pre-Ampere NaN patch)."',
+         False),
     ],
     "acestep/core/generation/handler/memory_utils.py": [
         ("            if cuda_supports_bfloat16(_cuda_device_index(target_device)):\n"
@@ -381,18 +413,29 @@ def patch_pre_ampere(repo_dir, capability=None):
     for rel, pairs in _PRE_AMPERE_PATCHES.items():
         path = os.path.join(repo_dir, rel)
         if not os.path.exists(path):
-            _log(f"pre-Ampere patch: {rel} nahi mili — upstream badla "
-                 "hoga, NaN aaye toh yahi pehle jaancho")
-            continue
+            # Fail-closed: T4 par patch bina gaana NaN/mumbling
+            # banega aur quota jalega — pehle sirf log hota tha,
+            # generation aage badh jati thi. Upstream badla hai toh
+            # wajah manifest mein saaf mile, bekar take nahi.
+            raise RuntimeError(
+                f"pre-Ampere float32 patch: {rel} nahi mili — "
+                "upstream badla hoga; T4 par bina patch NaN gaana "
+                "banega, isliye generation roki gayi")
         src = open(path, encoding="utf-8").read()
         new = src
-        for old, repl in pairs:
+        for pair in pairs:
+            old, repl = pair[0], pair[1]
+            critical = len(pair) < 3 or pair[2]
             if repl in new:
                 continue  # pehle se patched
             if old not in new:
-                _log(f"pre-Ampere patch: {rel} mein ummeed wala code "
-                     "nahi mila — upstream badla hoga")
-                continue
+                if not critical:
+                    continue
+                raise RuntimeError(
+                    f"pre-Ampere float32 patch: {rel} mein ummeed "
+                    "wala code nahi mila — upstream badla hoga; "
+                    "T4 par bina patch NaN gaana banega, isliye "
+                    "generation roki gayi")
             new = new.replace(old, repl, 1)
         if new != src:
             open(path, "w", encoding="utf-8").write(new)
@@ -409,6 +452,17 @@ def ensure_repo(repo_dir):
     if not os.path.isdir(os.path.join(repo_dir, "acestep")):
         subprocess.run(["git", "clone", "--depth", "1", ACE_REPO, repo_dir],
                        check=True)
+        ref = os.environ.get("ACE_REPO_REF", "").strip()
+        if ref:
+            if not re.fullmatch(r"[0-9a-fA-F]{7,64}", ref):
+                raise RuntimeError(
+                    "ACE_REPO_REF commit SHA hona chahiye, mila "
+                    f"{ref[:40]!r} — galat pin par generation nahi")
+            subprocess.run(["git", "-C", repo_dir, "fetch", "--depth",
+                            "1", "origin", ref], check=True)
+            subprocess.run(["git", "-C", repo_dir, "checkout", "-q",
+                            "FETCH_HEAD"], check=True)
+            _log(f"upstream ACE-Step pin laga: {ref}")
     # v2 marker: purane marker wale session mein bhi naye saaf deps
     # ek baar phir lagein (purana run torch downgrade kar chuka tha).
     marker = os.path.join(repo_dir, ".ace_deps_installed_v2")
@@ -525,6 +579,20 @@ def prepare_model_cache(repo_dir, cache_dir=None):
     return True
 
 
+def _upstream_sha(repo_dir):
+    """Cloned upstream ka asal commit SHA (manifest provenance).
+    Floating main par har run ka code alag ho sakta hai — kaun sa
+    code chala, ye manifest mein dikhna chahiye, andaza nahi."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", repo_dir, "rev-parse", "HEAD"],
+            capture_output=True, text=True, timeout=30)
+        sha = out.stdout.strip()
+        return sha if re.fullmatch(r"[0-9a-f]{40}", sha) else None
+    except Exception:
+        return None  # C49:OPTIONAL-IMPORT
+
+
 def _init_ok(result):
     """initialize_* ka nateeja sakhti se padho: False, (False, wajah),
     {'success': False} ya error-wali string = fail. None/True = theek
@@ -534,6 +602,14 @@ def _init_ok(result):
     if result is False:
         return False
     if isinstance(result, (tuple, list)):
+        # Upstream initialize_service Tuple[str, bool] lautata hai
+        # (status_msg, True/False) — bool hi asal faisla hai. Pehle
+        # sirf string padhi jati thi: ("CUDA out of memory", False)
+        # jaisi wajah mein fail/error shabd na ho toh init safal
+        # maan liya jata tha aur 6 take mare model par jalte the.
+        for item in reversed(result):
+            if isinstance(item, bool):
+                return item
         return bool(result) and _init_ok(result[0])
     if isinstance(result, dict):
         if "success" in result:
@@ -577,12 +653,130 @@ def build_generation_params(params_cls, job, llm_present):
         seed=int(job["seed"]))
     if "lm_temperature" in fields:
         kwargs["lm_temperature"] = 0.7
-    if "use_cot_caption" in fields:
-        kwargs["use_cot_caption"] = False
+    # Frozen caption recipe ka dil hai: field gayab ho toh LM caption
+    # dobara likhega aur freeze jhootha ho jayega — shift ki tarah
+    # fail-loud, chup-chaap mumbling nahi.
+    if "use_cot_caption" not in fields:
+        raise RuntimeError(
+            "upstream GenerationParams mein use_cot_caption field "
+            "nahi mila — frozen caption LM dobara likh dega, "
+            "recipe sach bina gaana nahi banega")
+    kwargs["use_cot_caption"] = False
+    # Baaki recipe bhi freeze karo, upstream default par mat chhodo:
+    # - use_cot_language=False: vocal_language=hi pakka hai, LM
+    #   detection use badal nahi sakta.
+    # - use_cot_metas=True: keyscale/timesignature ke liye LM
+    #   chahiye, par bpm/duration hamare diye hue preserve hote
+    #   hain (LM sirf missing metas bharta hai).
+    # - timesignature="4": HF raasta bhi "4" bhejta hai; Kaggle par
+    #   khaali tha, LM har take mein 3/4 bhi chun sakta tha aur
+    #   4-line ballad ki taal bigadti thi.
+    # - lm_cfg_scale=2.0 / guidance_scale=1.0: documented default /
+    #   turbo ka auto-corrected maan — explicit taaki manifest
+    #   sach dikhaye aur upstream default badle toh recipe na badle.
+    for name, value in (("use_cot_language", False),
+                        ("use_cot_metas", True),
+                        ("timesignature", "4"),
+                        ("lm_cfg_scale", 2.0),
+                        ("guidance_scale", 1.0)):
+        if name in fields:
+            kwargs[name] = value
     return params_cls(**kwargs)
 
 
-def generate(jobs, out_dir, repo_dir, audio_format="wav"):
+def validate_audio_file(path):
+    """Bani file asal audio hai ya khaali/silent/NaN — kernel ke
+    andar hi parkho. Pehle sirf file-maujoodgi + success flag tha:
+    silent ya NaN-latent wala take bhi audio-ready bankar zip mein
+    jata tha, quota jala aur wajah downstream QA tak chhupi rehti
+    thi. WAV ko stdlib RIFF parse se jaancho (soundfile par
+    nirbhar nahi); flac/mp3 decode yahan nahi hota, un par
+    {'checked': False} lautata hai aur downstream QA hi kasauti hai.
+    Lautata hai dict; kharab ho toh ValueError wajah ke saath."""
+    import array as _array
+    import math as _math
+    import struct as _struct
+    if not path.lower().endswith(".wav"):
+        return {"checked": False, "format": os.path.splitext(path)[1]}
+    with open(path, "rb") as f:
+        blob = f.read()
+    if len(blob) < 44 or blob[:4] != b"RIFF" or blob[8:12] != b"WAVE":
+        raise ValueError("wav header kharab hai (RIFF/WAVE nahi mila)")
+    fmt = None
+    data = None
+    pos = 12
+    while pos + 8 <= len(blob):
+        chunk_id = blob[pos:pos + 4]
+        size = _struct.unpack_from("<I", blob, pos + 4)[0]
+        body = blob[pos + 8:pos + 8 + size]
+        if chunk_id == b"fmt " and len(body) >= 16:
+            fmt = _struct.unpack_from("<HHIIHH", body, 0)
+        elif chunk_id == b"data":
+            data = body
+            break
+        pos += 8 + size + (size % 2)
+    if fmt is None or data is None:
+        raise ValueError("wav mein fmt/data chunk nahi mila")
+    audio_format, channels, sample_rate, _br, _ba, bits = fmt
+    if channels < 1 or sample_rate < 8000 or bits not in (16, 24, 32):
+        raise ValueError(
+            f"wav fmt ajeeb hai: channels={channels} "
+            f"sample_rate={sample_rate} bits={bits}")
+    frame_bytes = channels * (bits // 8)
+    frames = len(data) // frame_bytes
+    seconds = frames / float(sample_rate)
+    if seconds < 9.0:
+        raise ValueError(
+            f"audio sirf {seconds:.1f}s hai, documented seema "
+            "10-600s — kata/khaali take audio-ready nahi hoga")
+    # RMS/peak: silent (sab zero) aur NaN-latent dono pakde jayein.
+    # -80 dBFS se neeche RMS = asal mein khaamoshi; dheema ballad
+    # bhi isse kahin upar hota hai.
+    total_sq = 0.0
+    peak = 0.0
+    count = 0
+    if audio_format == 3 and bits == 32:  # IEEE float
+        samples = _array.array("f")
+        samples.frombytes(data[:frames * frame_bytes])
+        for s in samples:
+            if not _math.isfinite(s):
+                raise ValueError(
+                    "audio mein NaN/Inf sample hai — latent kharab "
+                    "tha, take audio-ready nahi hoga")
+            total_sq += s * s
+            peak = max(peak, abs(s))
+            count += 1
+    elif audio_format == 1 and bits == 16:
+        samples = _array.array("h")
+        samples.frombytes(data[:frames * frame_bytes])
+        for s in samples:
+            v = s / 32768.0
+            total_sq += v * v
+            peak = max(peak, abs(v))
+            count += 1
+    elif audio_format == 1 and bits == 32:
+        samples = _array.array("i")
+        samples.frombytes(data[:frames * frame_bytes])
+        for s in samples:
+            v = s / 2147483648.0
+            total_sq += v * v
+            peak = max(peak, abs(v))
+            count += 1
+    else:
+        return {"checked": False, "format": f"wav-{audio_format}-{bits}",
+                "seconds": round(seconds, 2),
+                "sample_rate": sample_rate, "channels": channels}
+    rms = _math.sqrt(total_sq / count) if count else 0.0
+    if rms < 1e-4 or peak <= 0.0:
+        raise ValueError(
+            f"audio khaamosh hai (rms={rms:.2e}, peak={peak:.2e}) — "
+            "silent take audio-ready nahi hoga")
+    return {"checked": True, "seconds": round(seconds, 2),
+            "sample_rate": sample_rate, "channels": channels,
+            "rms": round(rms, 6), "peak": round(peak, 4)}
+
+
+def generate(jobs, out_dir, repo_dir, audio_format="wav", deadline=None):
     """Asal generation. Model pehli baar ~9-10GB download hoga (public,
     bina token). Har take alag folder + manifest.json mein sach status."""
     # Manifest SHURU mein hi likho: pehle manifest sirf pehle job ke
@@ -605,7 +799,12 @@ def generate(jobs, out_dir, repo_dir, audio_format="wav"):
                           "shift": j.get("shift", 3.0),
                           "thinking": j.get("thinking", True),
                           "lm_temperature": 0.7,
-                          "use_cot_caption": False}
+                          "lm_cfg_scale": 2.0,
+                          "guidance_scale": 1.0,
+                          "timesignature": "4",
+                          "use_cot_caption": False,
+                          "use_cot_language": False,
+                          "use_cot_metas": True}
                          for j in jobs]}
     try:
         _write_manifest(out_dir, manifest)
@@ -613,7 +812,7 @@ def generate(jobs, out_dir, repo_dir, audio_format="wav"):
         pass  # manifest na bane toh bhi generation roko mat  # C49:BEST-EFFORT-WRITE
     try:
         return _generate_inner(jobs, out_dir, repo_dir, audio_format,
-                               manifest)
+                               manifest, deadline=deadline)
     except Exception as e:
         manifest["status"] = "error"
         manifest["error"] = f"{type(e).__name__}: {e}"[:800]
@@ -628,13 +827,32 @@ def generate(jobs, out_dir, repo_dir, audio_format="wav"):
         raise
 
 
-def _generate_inner(jobs, out_dir, repo_dir, audio_format, manifest):
+def _generate_inner(jobs, out_dir, repo_dir, audio_format, manifest,
+                    deadline=None):
     info = check_env()
     if not info["gpu"]:
         raise RuntimeError("GPU nahi mila — generation shuru hi nahi "
                            "kiya (fail-fast). " + info.get("note", ""))
+    manifest["gpu"] = info["gpu"]
+    # GPU gate download se PEHLE: Kaggle API enableGpu par kaun sa
+    # card milega, push payload mein pakka nahi hai (P100 zamane mein
+    # API default P100 tha, cc 6.0 — modern torch us par chalta hi
+    # nahi). Galat card mile toh 10GB download + deps ke baad deep
+    # crash ki jagah yahi saaf wajah ke saath ruko, quota bache.
+    capability = _gpu_capability()
+    if capability is not None:
+        manifest["gpu_capability"] = list(capability)
+        if tuple(capability) < (7, 5):
+            raise RuntimeError(
+                f"GPU {info['gpu'].get('name')} cc "
+                f"{capability[0]}.{capability[1]} hai, T4 (7.5) se "
+                "neeche — ACE-Step/modern torch is par nahi chalega; "
+                "download se pehle roka gaya, Kaggle accelerator "
+                "GPU T4 x2 pakka karo")
     _log("repo/deps jaanch shuru")
     ensure_repo(repo_dir)
+    manifest["upstream_sha"] = _upstream_sha(repo_dir)
+    manifest["upstream_repo"] = ACE_REPO
     cache_used = prepare_model_cache(repo_dir)
     # C21: cache hit/miss manifest/summary mein sach dikhe.
     manifest["model_cache"] = "hit" if cache_used else "miss-download"
@@ -684,6 +902,20 @@ def _generate_inner(jobs, out_dir, repo_dir, audio_format, manifest):
     for job in jobs:
         t0 = time.time()
         entry = {"id": job["id"], "status": "error"}
+        # Deadline har job se pehle: SIGALRM ek-baari hai aur
+        # upstream generate_music use nigal bhi sakta hai — uske
+        # baad batch budget paar karke chalta rehta tha aur bahari
+        # timeout beech-file mein kaat deta tha. Ab bache take
+        # wajah ke saath error, bane take zip mein surakshit.
+        if deadline is not None and time.monotonic() >= deadline:
+            entry.update(
+                error="deadline paar — ye take shuru hi nahi hua "
+                      "(quota raksha), bane take zip mein hain",
+                seconds=0.0)
+            manifest["jobs"].append(entry)
+            print(json.dumps(entry, ensure_ascii=False))
+            _write_manifest(out_dir, manifest)
+            continue
         try:
             seed = int(job["seed"])
             params = build_generation_params(
@@ -733,6 +965,14 @@ def _generate_inner(jobs, out_dir, repo_dir, audio_format, manifest):
                     f"generate_music success={getattr(result, 'success', '?')} "
                     f"files={len(files)} error="
                     f"{getattr(result, 'error', '')!r:.300}")
+            # Bani file asal audio parkho: silent/NaN/kata take
+            # audio-ready nahi banega, wajah yahi manifest mein.
+            audio_checks = []
+            for _f in files:
+                _check = validate_audio_file(
+                    os.path.join(out_dir, _f["file"]))
+                _check["file"] = _f["file"]
+                audio_checks.append(_check)
             entry.update(status="audio-ready", files=files,
                          seed=seed,
                          lyrics_sha256=hashlib.sha256(
@@ -743,7 +983,11 @@ def _generate_inner(jobs, out_dir, repo_dir, audio_format, manifest):
                          steps=int(job.get("steps", 8)),
                          shift=float(job.get("shift", 3.0)),
                          thinking=bool(job["thinking"]) and bool(llm),
-                         lm_temperature=0.7, use_cot_caption=False,
+                         lm_temperature=0.7, lm_cfg_scale=2.0,
+                         guidance_scale=1.0, timesignature="4",
+                         use_cot_caption=False,
+                         use_cot_language=False, use_cot_metas=True,
+                         audio_checks=audio_checks,
                          seconds=round(time.time() - t0, 1))
         except Exception as e:
             entry.update(error=f"{type(e).__name__}: {e}"[:800],
@@ -787,9 +1031,12 @@ def main(argv=None):
               file=sys.stderr)
         return 2
     old = arm_timeout(a.max_seconds)
+    deadline = (time.monotonic() + a.max_seconds
+                if a.max_seconds and a.max_seconds > 0 else None)
     try:
         manifest = generate(jobs, a.out or default_out(),
-                            a.repo_dir or default_repo_dir(), a.format)
+                            a.repo_dir or default_repo_dir(), a.format,
+                            deadline=deadline)
     except GenerationTimeout as e:
         print(str(e), file=sys.stderr)
         return 3

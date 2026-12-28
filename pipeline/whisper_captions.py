@@ -307,7 +307,27 @@ def _clean_words(raw):
     return words
 
 
-def _halki_copy(path):
+def _budget_remaining_s(env):
+    """transcribe_words ke kul budget mein bacha samay (ya None).
+
+    Output-pipe jaanch 28 Dec: budget sirf route ke beech jaancha
+    jata tha — Groq route ke andar halki copy 600s x 3 bitrate aur
+    HTTP 180s budget se bandhe hi nahi the, deadline paar step-kill
+    jeeta gaana gum kar sakta tha. Deadline env mein monotonic
+    roop mein aata hai; recursive retry (model/original) wahi
+    deadline share karega."""
+    import time as _t
+    raw = _env_get(env, "_WHISPER_DEADLINE_MONO")
+    try:
+        deadline = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(deadline) or deadline <= 0:
+        return None
+    return deadline - _t.monotonic()
+
+
+def _halki_copy(path, env=None):
     """ASR copy: 16kHz mono + highpass + loudnorm (timing barkarar,
     trim nahi — alignment timestamps na bigdein). ACE full-mix mein
     bass/music awaaz dabata tha, transcript shuruaat garbled aati
@@ -316,6 +336,10 @@ def _halki_copy(path):
     # speech copy; Groq bada model hi chalega, tiny par girna
     # sirf tab jab compressed copy bhi cap mein na aaye.
     for _br in ("64k", "32k", "16k"):
+        _rem = _budget_remaining_s(env)
+        if _rem is not None and _rem < 5:
+            return None, False
+        _timeout = 600 if _rem is None else max(5.0, min(600.0, _rem))
         fd, tmp = tempfile.mkstemp(suffix=".mp3", prefix="whisper-")
         os.close(fd)
         try:
@@ -323,7 +347,7 @@ def _halki_copy(path):
                 ["ffmpeg", "-y", "-v", "error", "-i", path, "-vn",
                  "-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11",
                  "-ac", "1", "-ar", "16000", "-b:a", _br, tmp],
-                check=True, capture_output=True, timeout=600)
+                check=True, capture_output=True, timeout=_timeout)
             size = os.path.getsize(tmp)
         except Exception:
             size = 0
@@ -410,9 +434,9 @@ def _groq_words(path, env, opener=None):
     # asal file seema ke andar ho toh asal file hi fallback hai.
     if _safe_env_value(env, "_ASR_ORIGINAL"):
         send_path, is_temp = (path, False) if size <= MAX_BYTES \
-            else _halki_copy(path)
+            else _halki_copy(path, env)
     else:
-        send_path, is_temp = _halki_copy(path)
+        send_path, is_temp = _halki_copy(path, env)
     if not send_path:
         if size > MAX_BYTES:
             return None, ("file 25MB se badi hai aur ffmpeg halki copy "
@@ -446,6 +470,10 @@ def _groq_words(path, env, opener=None):
                  "Content-Type: application/octet-stream\r\n\r\n"
                  ).encode() + data
         body += f"\r\n--{boundary}--\r\n".encode()
+        _rem_call = _budget_remaining_s(env)
+        if _rem_call is not None and _rem_call < 5:
+            return None, ("Whisper kul budget paar — Groq call "
+                          "deadline ke andar nahi samaati")
         # Asal call yahi hai — ginati ab jalegi, pehle nahi.
         if _pq16 is not None:
             _pq16.shared_call_record("groq")
@@ -468,6 +496,9 @@ def _groq_words(path, env, opener=None):
                     or 180)))
             except Exception:
                 _wtimeout = 180.0
+            _rem_http = _budget_remaining_s(env)
+            if _rem_http is not None:
+                _wtimeout = max(5.0, min(_wtimeout, _rem_http))
             with urllib.request.urlopen(req, timeout=_wtimeout) as r:
                 raw = r.read(_MAX_RESP_BYTES + 1)
                 if len(raw) > _MAX_RESP_BYTES:
@@ -565,10 +596,13 @@ def _local_words(path, env):
             except Exception as _e31:
                 _box31["err"] = _e31
         try:
-            _budget31 = max(10.0, float(
+            _budget31 = max(5.0, float(
                 env.get("WHISPER_TOTAL_BUDGET_S") or 600))
         except Exception:
             _budget31 = 600.0
+        _rem_local = _budget_remaining_s(env)
+        if _rem_local is not None:
+            _budget31 = max(5.0, min(_budget31, _rem_local))
         _th = _th31.Thread(target=_run31, daemon=True)
         _th.start()
         _th.join(_budget31)
@@ -775,11 +809,17 @@ def transcribe_words(audio_path, env=None, opener=None):
     # B31: kul samay budget — dheema route dusre ko anant nahi rokega.
     import time as _t31
     try:
-        _budget31 = max(10.0, float(
+        _budget31 = max(5.0, float(
             env.get("WHISPER_TOTAL_BUDGET_S") or 600))
     except Exception:
         _budget31 = 600.0
     _deadline31 = _t31.monotonic() + _budget31
+    # Deadline route ke andar bhi jayega (halki copy/HTTP/local
+    # thread wahi bandhenge) — sirf route ke beech jaanch kaafi
+    # nahi thi. Cache key upar asal env se bani hai, is internal
+    # key se nahi badlegi.
+    _route_env = dict(env)
+    _route_env["_WHISPER_DEADLINE_MONO"] = repr(_deadline31)
     wajah = []
     for fn in kram:
         if _t31.monotonic() >= _deadline31:
@@ -788,11 +828,11 @@ def transcribe_words(audio_path, env=None, opener=None):
                 "baaki route nahi chalaya")
             break
         if fn is _groq_words:
-            result, err = fn(audio_path, env, opener=opener)
+            result, err = fn(audio_path, _route_env, opener=opener)
         else:
             if opener is not None:
                 continue        # test stub sirf Groq raaste ke liye hai
-            result, err = fn(audio_path, env)
+            result, err = fn(audio_path, _route_env)
         if result:
             if cache_path:
                 ok, store_wajah = _cache_store(

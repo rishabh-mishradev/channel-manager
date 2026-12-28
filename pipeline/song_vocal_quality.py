@@ -970,6 +970,15 @@ def validate_song_vocals(
     if _is_number(pitch.get("confidence")):
         confidence = float(pitch["confidence"])
     else:
+        # Output-pipe jaanch: legacy fallback v2-calibrated
+        # threshold par parkha jata hai — ye saboot mein saaf
+        # dikhe, chhupa na rahe (numpy pinned hai, ye sirf
+        # crash-fallback par aayega).
+        warnings.append(
+            "legacy pitch analyzer (v2 nahi) — confidence "
+            "v2-calibrated threshold par parkha gaya")
+        pitch = dict(pitch)
+        pitch["analyzer"] = "legacy-fullmix"
         voice_score = voiced_ratio
         sustain_score = sustained
         movement_score = min(1.0, movement / 0.5) if movement >= 0 else 0.0

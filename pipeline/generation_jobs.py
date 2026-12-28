@@ -575,6 +575,17 @@ def _verify_song_vocals(audio_path, lines, env, audio_report=None):
     _env.pop("WHISPER_PROMPT", None)
     _transcription_requests = 0
     _transcription_request_limit = 3
+    # Output-pipe jaanch: teen request har ek ko poora budget
+    # milta tha (3 x 600s) — deadline guard ke bawjud ASR
+    # step-kill kha sakta tha. Ab ek kul budget, har request ko
+    # sirf bacha samay.
+    import time as _time_asr
+    try:
+        _asr_budget_s = max(10.0, float(
+            _env.get("WHISPER_TOTAL_BUDGET_S") or 600))
+    except (TypeError, ValueError):
+        _asr_budget_s = 600.0
+    _asr_deadline = _time_asr.monotonic() + _asr_budget_s
 
     def _request_transcription(path, request_env):
         nonlocal _transcription_requests
@@ -582,10 +593,19 @@ def _verify_song_vocals(audio_path, lines, env, audio_report=None):
         for _attempt in (1, 2):
             if _transcription_requests >= _transcription_request_limit:
                 break
+            _remaining = _asr_deadline - _time_asr.monotonic()
+            if _remaining < 5:
+                tr = {"error": "Whisper kul budget paar — "
+                               "transcription deadline ke andar "
+                               "nahi samaati"}
+                break
             _transcription_requests += 1
+            _req_env = dict(request_env) \
+                if isinstance(request_env, dict) else {}
+            _req_env["WHISPER_TOTAL_BUDGET_S"] = str(_remaining)
             try:
                 import whisper_captions
-                tr = whisper_captions.transcribe_words(path, env=request_env)
+                tr = whisper_captions.transcribe_words(path, env=_req_env)
             except Exception as e:
                 tr = {"error": f"transcribe crash: {e}"[:300]}
             if not isinstance(tr, dict):
@@ -1532,10 +1552,18 @@ def _run_song_inner(item, out_dir, env):
             item.get("song_winner"), dict) else {}
         _wseed = _win.get("seed")
         _wsha = _win.get("lyrics_sha256")
+        # Output-pipe jaanch 28 Dec: winner store display-lyrics
+        # sha karta tha (_lyr_sha_base) aur yahan singing
+        # (Devanagari) sha se milan hota tha — dono kabhi barabar
+        # nahi, jeeta seed kabhi reuse hi nahi hota tha. Ab store
+        # singing sha karega, aur purane persisted winner ke liye
+        # display sha bhi qabool hai (dono isi record ke hain,
+        # lyrics badli ho toh dono mismatch — galat seed nahi).
         if (isinstance(_wseed, int) and not isinstance(_wseed, bool)
                 and 0 <= _wseed <= 2147483647
                 and isinstance(_wsha, str) and _wsha
-                and _wsha == record.get("singing_lyrics_sha256")):
+                and _wsha in (record.get("singing_lyrics_sha256"),
+                              record.get("display_lyrics_sha256"))):
             _seed_in = _wseed
     payload = rf.ace_payload(
         _singing or lines,
@@ -3719,7 +3747,12 @@ def _run_reel(item, out_dir, env):
                     "seed": _song_best.get("seed"),
                     "style_sha256": _song_best.get(
                         "style_sha256") or "",
-                    "lyrics_sha256": _lyr_sha_base,
+                    # Singing sha hi store ho — _run_song_inner
+                    # wahi parkhta hai (display sha store karne
+                    # se winner kabhi milta hi nahi tha).
+                    "lyrics_sha256": (
+                        _song_best.get("lyrics_sha256")
+                        or _lyr_sha_base),
                     "attempt": _song_try + 1,
                     "score": round(_bs, 4) if _bs >= 0 else None,
                 }
@@ -4139,13 +4172,22 @@ def _run_reel(item, out_dir, env):
                 _plan = _song_package_regen_plan(
                     _pkg_reasons, _photo_report, _photo_manifest,
                     _pkg_regen_attempt)
+                _replan = None
+                if _plan is None:
+                    _replan = _song_package_rerender_plan(
+                        _pkg_reasons, _pkg_rerender_attempt)
                 _rem_regen = _deadline_remaining_minutes(env)
-                if _plan is not None and _rem_regen is not None \
+                if (_plan is not None or _replan is not None) \
+                        and _rem_regen is not None \
                         and _rem_regen < 6:
                     # Guarantee2-C: photo regen+render deadline
                     # paar step-kill khata tha, jeeta gaana/MP3
                     # saboot gayab. WAITING mein sab preserved —
                     # agla run package wahi se uthayega.
+                    # Output-pipe jaanch: re-render par bhi wahi
+                    # guard — pehle sirf photo regen par tha,
+                    # derivative/acceptance re-render deadline
+                    # paar jaakar step-kill kha sakta tha.
                     _out = _waiting(
                         "WAITING_FOR_MEDIA_REVIEW",
                         f"deadline mein {_rem_regen:.0f} min bache "
@@ -4188,8 +4230,6 @@ def _run_reel(item, out_dir, env):
                         job.get("_regen_attempt") or 0) + 1
                     _song_render_errors.append(_plan["wajah"])
                     continue
-                _replan = _song_package_rerender_plan(
-                    _pkg_reasons, _pkg_rerender_attempt)
                 if _replan is not None:
                     _pkg_rerender_attempt += 1
                     job["_render_simple"] = True
@@ -4235,7 +4275,14 @@ def _run_reel(item, out_dir, env):
                      {"route": meta.get("background_source") or "",
                       "audio_file": audio_path,
                       "audio_mp3_file": _mp3["file"],
-                      "audio_report": song.get("audio_report"),
+                      # Jeete take ka hi audio_report — song
+                      # pehle take ka hai, winner teesra take ho
+                      # toh report doosre audio ki jaati thi.
+                      "audio_report": (
+                          _song_best.get("audio_report")
+                          if isinstance(_song_best, dict)
+                          and _song_best.get("audio_report")
+                          else song.get("audio_report")),
                       "vocal_report": _voc.get("vocal_report"),
                       "alignment": _voc.get("alignment"),
                       "photo_manifest": _photo_manifest,

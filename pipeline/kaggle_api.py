@@ -53,6 +53,13 @@ NOTEBOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                         "ace_kaggle", "ace_kaggle.ipynb")
 
 MAX_RAW_RESPONSE = 64 * 1024 * 1024  # 64 MB
+# Output-pipe jaanch 28 Dec: signed ace_out.zip par 64MB cap
+# best-of batch ko maar sakta tha — 8 take x 76s s16 stereo
+# 48kHz WAV ~117MB raw, deflate ke baad bhi ~100MB. Sahi gaana
+# "output file bahut badi hai" par gum hota. Signed download
+# (allowlisted host, auth header nahi) ki alag seema 256MB;
+# uncompressed kul cap 500MB barkarar, API raw cap waisa hi.
+MAX_SIGNED_DOWNLOAD = 256 * 1024 * 1024  # 256 MB
 MAX_JSON_RESPONSE = 2 * 1024 * 1024  # 2 MB
 MAX_JOB_JSON = 200_000
 MAX_JOB_DEPTH = 20
@@ -661,12 +668,12 @@ def _download_signed(url, opener=None):
     req = urllib.request.Request(url, method="GET")
     try:
         with open_(req, timeout=300) as resp:
-            body = resp.read(MAX_RAW_RESPONSE + 1)
+            body = resp.read(MAX_SIGNED_DOWNLOAD + 1)
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"HTTP {e.code}: output download fail")
     except Exception as e:
         raise RuntimeError("network error: " + _cap_text(e))
-    if len(body) > MAX_RAW_RESPONSE:
+    if len(body) > MAX_SIGNED_DOWNLOAD:
         raise RuntimeError("output file bahut badi hai")
     return body
 
@@ -773,7 +780,7 @@ def download_output(env, opener=None, version=None):
         for norm, url in wanted:
             data = _download_signed(url, opener=opener)
             total += len(data)
-            if total > MAX_RAW_RESPONSE:
+            if total > MAX_SIGNED_DOWNLOAD:
                 raise RuntimeError("output kul size cap se bada — hard fail")
             z.writestr(norm, data)
     return buf.getvalue()
