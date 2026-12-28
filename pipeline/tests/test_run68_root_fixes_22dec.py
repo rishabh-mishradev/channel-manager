@@ -236,12 +236,12 @@ def _prompt_sha(prompt):
 
 with tempfile.TemporaryDirectory() as td:
     img_path = os.path.join(td, "line1.jpg")
-    Image.new("RGB", (300, 500), (120, 130, 140)).save(img_path)
+    Image.new("RGB", (576, 1024), (120, 130, 140)).save(img_path)
     raw = open(img_path, "rb").read()
     sidecar = {
         "version": 2, "route": "cloudflare",
         "model": "flux-2-klein-4b", "provider": "cloudflare-workers-ai",
-        "width": 300, "height": 500,
+        "width": 576, "height": 1024,
         "sha256": hashlib.sha256(raw).hexdigest(),
         "bytes": len(raw), "prompt_sha256": _prompt_sha(PROMPT_A),
         "source": "generated",

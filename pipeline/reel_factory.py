@@ -88,6 +88,14 @@ def _build_regen_feedback_suffix(review_feedback=None):
     if any(k in low for k in ("face_status", "cropped", "missing")):
         hints.append("frame head and shoulders fully inside shot with "
                      "comfortable headroom")
+    if any(k in low for k in ("duplicate", "near-duplicate", "near dup",
+                              "too similar", "same photo")):
+        # Package-gate near-dup regen (Guarantee-B item 6): nayi
+        # photo pichhli se asal mein alag dikhe, sirf seed badalna
+        # kaafi nahi tha — scene/composition/background teeno badlo.
+        hints.append("completely different location, background, "
+                     "composition, pose and colour palette from "
+                     "every other photo in this set")
     if not hints:
         return _REGEN_PHOTO_SUFFIX
     return _REGEN_PHOTO_SUFFIX + " Focus fix: " + "; ".join(hints) + "."
@@ -1895,40 +1903,98 @@ def _font(kind, size, text=None):
 CAPTION_Y0 = 1344
 
 
+def _caption_rows_max(size):
+    """CAPTION_Y0 se safe_y1 tak is size par kitni row aa sakti hain."""
+    line_h = max(1, int(size * 1.32))
+    return max(1, (SAFE["y1"] - CAPTION_Y0) // line_h)
+
+
+def _split_word_chunks(word, probe, font, max_w):
+    """Ek akela shabd max_w se chauda ho toh tukdo mein kaato.
+
+    Sirf aakhri raasta hai (font 24 tak ghata kar bhi na fit ho):
+    crash/overflow se behtar hai caption tukdo mein dikhe. Har
+    tukda apne asal shabd ka word_index rakhta hai, taaki
+    word-timing usi shabd ke samay par lage.
+    """
+    chunks, cur = [], ""
+    for ch in word:
+        trial = cur + ch
+        if cur and probe.textlength(trial, font=font) > max_w:
+            chunks.append(cur)
+            cur = ch
+        else:
+            cur = trial
+    if cur:
+        chunks.append(cur)
+    return chunks or [word]
+
+
+def _caption_tokens(words, probe, font, max_w, allow_split):
+    """[(text, word_index, width)] ya None agar koi shabd na fit ho."""
+    tokens = []
+    for wi, word in enumerate(words):
+        ww = probe.textlength(word, font=font)
+        if ww <= max_w:
+            tokens.append((word, wi, ww))
+        elif allow_split:
+            for chunk in _split_word_chunks(word, probe, font, max_w):
+                tokens.append((chunk, wi,
+                               probe.textlength(chunk, font=font)))
+        else:
+            return None
+    return tokens
+
+
+def _caption_rows(tokens, space, max_w):
+    rows, cur, cur_w = [], [], 0.0
+    for tok in tokens:
+        add = tok[2] if not cur else cur_w + space + tok[2]
+        if cur and add > max_w:
+            rows.append((cur, cur_w))
+            cur, cur_w = [tok], tok[2]
+        else:
+            cur.append(tok)
+            cur_w = add
+    if cur:
+        rows.append((cur, cur_w))
+    return rows
+
+
 def caption_size_for(lines, kind):
     """Poori reel ke liye EK font size — sabse lambi line ke hisaab
-    se sabse bada size jisme har line <=2 row mein fit ho. Pehle har
-    line apna size chun-ti thi (82, phir 64...), font chhota-bada
-    hota dikhta tha."""
+    se sabse bada size jisme har line safe zone ke andar fit ho.
+
+    Guarantee-B 28 Dec: pehle <=2 row ki shart thi aur 30 se neeche
+    size jaata hi nahi tha — lambi line par 30 return hota tha,
+    layout safe zone se bahar jaata tha aur quality gate har
+    regen par wahi wajah dohrata tha. Ab font chhota hota hai
+    (24 tak) aur row badhti hai (CAPTION_Y0..safe_y1 ke andar
+    jitni aayein). Usse bhi lambi line par 24 return hoga aur
+    _fit_layout us line ko akele aur chhota/split karke fit
+    karega — crash kabhi nahi.
+    """
     from PIL import Image, ImageDraw
     probe = ImageDraw.Draw(Image.new("RGB", (10, 10)))
     max_w = SAFE["x1"] - SAFE["x0"] - 40
-    clean = [_clean_text(ln, 300).split() for ln in (lines or [])]
+    clean = [_clean_text(ln, 300).split() for ln in (lines or [])
+             if isinstance(ln, str)]
     clean = [w for w in clean if w] or [[""]]
-    for size in range(82, 29, -3):
-        font = _font(kind, size, " ".join(ln for ln in (lines or [])))
+    for size in range(82, 23, -3):
+        font = _font(kind, size, " ".join(
+            ln for ln in (lines or []) if isinstance(ln, str)))
         space = probe.textlength(" ", font=font)
         ok = True
         for words in clean:
-            rows, cur_w = 1, 0.0
-            for word in words:
-                ww = probe.textlength(word, font=font)
-                if ww > max_w:
-                    ok = False
-                    break
-                if cur_w and cur_w + space + ww > max_w:
-                    rows += 1
-                    cur_w = ww
-                elif cur_w:
-                    cur_w += space + ww
-                else:
-                    cur_w = ww
-            if not ok or rows > 2:
+            tokens = _caption_tokens(words, probe, font, max_w,
+                                     allow_split=False)
+            if tokens is None or len(_caption_rows(
+                    tokens, space, max_w)) > _caption_rows_max(size):
                 ok = False
                 break
         if ok:
             return size
-    return 30
+    return 24
 
 
 def layout_line(line, kind, size=None):
@@ -2001,8 +2067,17 @@ def _hero_variants(hero_path, n, start=0, scrim=True):
         i = start + j
         fx, fy, fz = crops[i % len(crops)]
         cw, ch = src.width * fz, src.height * fz
-        box = (int(src.width * fx), int(src.height * fy),
-               int(src.width * fx + cw), int(src.height * fy + ch))
+        # Guarantee-B: square (Agnes 1024x1024) photo ko portrait
+        # frame mein stretch nahi karna — cover-crop W:H aspect
+        # par hoga. Portrait asal photo par hisaab jyon ka tyon.
+        _aspect = W / H
+        if cw / ch > _aspect:
+            cw = ch * _aspect
+        else:
+            ch = cw / _aspect
+        _x = min(src.width * fx, max(0.0, src.width - cw))
+        _y = min(src.height * fy, max(0.0, src.height - ch))
+        box = (int(_x), int(_y), int(_x + cw), int(_y + ch))
         img = src.crop(box).resize((W, H), Image.LANCZOS)
         bright, color = grades[i % len(grades)]
         import numpy as np
@@ -3573,9 +3648,16 @@ def _verify_cached_line_photo(line_path, route, allowed_routes,
         if not _want_prompt_sha or prompt_sha.lower() != _want_prompt_sha:
             return False, "prompt mismatch"
     w, h = obj.get("width"), obj.get("height")
+    # Guarantee-B 28 Dec: EK kasauti — Agnes square 1024x1024
+    # generate() aur song_photo_gate (w>h reject, min 512) dono
+    # mein pass tha, par yahan w<h lazmi tha, isliye har square
+    # photo verify par gir kar regen loop mein phans jaati thi.
+    # Ab portrait YA square, par min-dim 512 wahi jo song gate
+    # maangta hai — chhoti photo square ke naam par nahi ghusegi,
+    # landscape ab bhi band hai.
     if isinstance(w, bool) or isinstance(h, bool) or \
             not isinstance(w, int) or not isinstance(h, int) or \
-            w <= 0 or h <= 0 or not (w < h):
+            w < 512 or h < 512 or w > h:
         return False, "sidecar dims invalid"
     try:
         iw, ih = _image_portrait_dims(line_path)
@@ -3583,8 +3665,8 @@ def _verify_cached_line_photo(line_path, route, allowed_routes,
         return False, "photo khuli nahi"
     if iw != w or ih != h:
         return False, "dims mismatch"
-    if iw >= ih:
-        return False, "actual image not portrait"
+    if iw > ih or min(iw, ih) < 512:
+        return False, "actual image not portrait/square"
     b = obj.get("bytes")
     if isinstance(b, bool) or not isinstance(b, int) or b <= 0:
         return False, "sidecar bytes invalid"
@@ -3599,6 +3681,57 @@ def _verify_cached_line_photo(line_path, route, allowed_routes,
 
 def _backfill_cached_line_photo(line_path, route, allowed_routes):
     return False, "legacy photo has no verifiable FLUX.2 proof; regenerate"
+
+
+def _photo_excluded(job, line_path):
+    """Package-gate fail wali photo dobara toh nahi aa gayi?
+
+    Guarantee-B item 6: regen plan fail line ki sha256 + dHash
+    job mein exclusion ke roop mein rakhta hai. Nayi photo exact
+    sha se mile ya dHash distance <= IMAGE_DUP_DIST (wahi ek
+    kasauti) par near-duplicate ho toh woh photo qabool nahi —
+    caller nayi seed se dobara banayega. Exclusion list na ho /
+    malformed ho toh False (purana vyavhaar), solid photo par
+    sirf exact sha (media_novelty ka wahi niyam).
+    """
+    if not isinstance(job, dict):
+        return False
+    excl_sha = job.get("_photo_exclude_sha256")
+    excl_hash = job.get("_photo_exclude_dhash")
+    sha_set = ({str(x).lower() for x in excl_sha
+                if isinstance(x, str)
+                and re.fullmatch(r"[a-fA-F0-9]{64}", x)}
+               if isinstance(excl_sha, (list, tuple, set)) else set())
+    hash_set = set()
+    if isinstance(excl_hash, (list, tuple, set)):
+        for x in excl_hash:
+            if isinstance(x, str) and re.fullmatch(
+                    r"[a-fA-F0-9]{16}", x):
+                hash_set.add(int(x, 16))
+            elif isinstance(x, int) and not isinstance(x, bool) \
+                    and 0 <= x < (1 << 64):
+                hash_set.add(x)
+    if not sha_set and not hash_set:
+        return False
+    try:
+        if sha_set and _file_sha256_hex(line_path).lower() in sha_set:
+            return True
+    except Exception:
+        return False
+    if not hash_set:
+        return False
+    try:
+        from PIL import Image
+        import media_novelty as _mn_ex
+        with Image.open(line_path) as im:
+            if _mn_ex._is_solid(im):
+                return False
+            dist_max = _mn_ex.IMAGE_DUP_DIST
+            new_hash = int(_mn_ex._dhash(im), 16)
+    except Exception:
+        return False
+    return any(bin(new_hash ^ old).count("1") <= dist_max
+               for old in hash_set)
 
 
 def backgrounds(job, n_lines, out_dir, lines=None):
@@ -3786,29 +3919,38 @@ def backgrounds(job, n_lines, out_dir, lines=None):
             try:
                 import gen_images
                 _q_pref, _q_banned = _quota_photo_routes(job)
-                route = gen_images.generate(
-                    prompt, line_path,
-                    prefer_route=(_q_pref or ("agnes" if int(
-                        job.get("_regen_attempt") or 0) >= 3
-                        and "agnes" not in _q_banned else None)),
-                    exclude_routes=_q_banned,
-                    seed=int(hashlib.sha256(
-                        (safe_job_id + "|line" + str(i + 1) + "|"
-                         + (str(job.get("_photo_seed_salt") or "")
-                            if _line_force else "")
-                         + "|nv" + str(job.get("novelty_variation") or 0)
-                         ).encode("utf-8")).hexdigest()[:8], 16)
-                    % gen_images.MAX_SEED)
-                line_route = route
-                if snap_mode and route not in allowed_routes:
-                    raise RuntimeError(f"draft route {route} used")
-                if snap_mode:
-                    ok_gen, why_gen = _verify_cached_line_photo(
-                        line_path, route, allowed_routes,
-                        expected_prompt=prompt)
-                    if not ok_gen:
+                for _ex_try in range(3):
+                    route = gen_images.generate(
+                        prompt, line_path,
+                        prefer_route=(_q_pref or ("agnes" if int(
+                            job.get("_regen_attempt") or 0) >= 3
+                            and "agnes" not in _q_banned else None)),
+                        exclude_routes=_q_banned,
+                        seed=int(hashlib.sha256(
+                            (safe_job_id + "|line" + str(i + 1) + "|"
+                             + (str(job.get("_photo_seed_salt") or "")
+                                if _line_force else "")
+                             + (f"|excl{_ex_try}" if _ex_try else "")
+                             + "|nv"
+                             + str(job.get("novelty_variation") or 0)
+                             ).encode("utf-8")).hexdigest()[:8], 16)
+                        % gen_images.MAX_SEED)
+                    line_route = route
+                    if snap_mode and route not in allowed_routes:
+                        raise RuntimeError(f"draft route {route} used")
+                    if snap_mode:
+                        ok_gen, why_gen = _verify_cached_line_photo(
+                            line_path, route, allowed_routes,
+                            expected_prompt=prompt)
+                        if not ok_gen:
+                            raise RuntimeError(
+                                f"generated sidecar verify fail: {why_gen}")
+                    if not _photo_excluded(job, line_path):
+                        break
+                    if _ex_try >= 2:
                         raise RuntimeError(
-                            f"generated sidecar verify fail: {why_gen}")
+                            "intra-reel duplicate excluded photo "
+                            "dobara aayi (near-duplicate exclusion)")
                 src = f"generated-line-photo via {route} (prov)"
                 # 4th trial A2: cached verify fail ke baad nayi
                 # photo ban jaye toh purani missing wajah saaf —
@@ -6248,6 +6390,38 @@ def ensure_visual_reviews(job, bg_images, lines, env=None, opener=None):
     return False
 
 
+def _prompt_includes_lyric(prompt, line):
+    """Prompt mein line ka wohi roop hai jo line_prompt banata hai?
+
+    Guarantee-B 28 Dec: line_prompt lyric ko sanitize karke
+    "Scene meaning: <sanitized>." mein rakhta hai — banned shabd
+    (cartoon->real-life photo), aakhir ka comma/period strip aur
+    double-space collapse ke baad asal line prompt mein shabd-shah
+    milti hi nahi thi, isliye exact-lyric jaanch har regen par
+    wahi fail dohrati thi. Jaanch ab sanitize-roop par hai:
+    asal line mile toh pass, warna Scene-meaning anchor ke saath
+    sanitized roop, warna (anchor bina bane prompt par) ghair-
+    generic sanitized roop ka substring. Sirf "real-life photo"
+    jaisa generic tukda bina anchor ke pass nahi hoga — woh har
+    prompt mein hota hai, linkage ka saboot nahi hai.
+    """
+    if not isinstance(prompt, str) or not isinstance(line, str):
+        return False
+    if line and line in prompt:
+        return True
+    try:
+        sanitized = sanitize_banned_style(line.strip())
+    except Exception:
+        return False
+    if not sanitized:
+        return False
+    if f"Scene meaning: {sanitized}" in prompt:
+        return True
+    if sanitized in ("real-life photo",) or len(sanitized.split()) < 2:
+        return False
+    return sanitized in prompt
+
+
 def _photo_manifest_problems(photo_manifest, lines):
     if photo_manifest is None:
         return []
@@ -6294,7 +6468,7 @@ def _photo_manifest_problems(photo_manifest, lines):
                 not re.fullmatch(r"[a-fA-F0-9]{64}", photo_sha):
             reasons.append(f"line {i}: photo SHA-256 proof missing")
         prompt = entry.get("prompt")
-        if not isinstance(prompt, str) or lines[i] not in prompt:
+        if not _prompt_includes_lyric(prompt, lines[i]):
             reasons.append(f"line {i}: prompt does not include its exact lyric")
             continue
         import gen_images as _gen_images
@@ -6723,8 +6897,38 @@ def _drawtext_chain(job, line, duration, tmp, timings=None, start_time=0.0,
     if timings is None:
         timings = word_timings(line, duration)
     flat = [b for row in rows for b in row]
-    if len(flat) != len(timings):
-        raise ValueError(f"timings count {len(timings)} != words {len(flat)}")
+    words = line.split()
+    # Guarantee-B: split hue lambe shabd ke tukde flat mein zyada
+    # hote hain, timing asal shabd ki hai — box apne word_index
+    # ki timing lega. Timings shabd se kam hon (word_timings cap /
+    # awaaz ke shabd kam) toh bache shabd bache samay mein pace
+    # se bandhenge, crash nahi; galat shabd wali timing ab bhi
+    # fail-closed hai.
+    if len(timings) != len(words):
+        _prefix_ok = len(timings) < len(words) and all(
+            isinstance(tm, dict) and tm.get("word") == words[i]
+            for i, tm in enumerate(timings))
+        if not _prefix_ok:
+            raise ValueError(
+                f"timings count {len(timings)} != words {len(words)}")
+        _last_end = float(timings[-1]["end"]) if timings else 0.25
+        if not timings or _last_end >= duration - 1e-9:
+            _step = (duration * 0.72) / len(words)
+            timings = [{
+                "word": w,
+                "start": round(0.25 + i * _step, 3),
+                "end": round(duration if i + 1 == len(words)
+                             else 0.25 + (i + 1) * _step, 3),
+            } for i, w in enumerate(words)]
+        else:
+            _n_pad = len(words) - len(timings)
+            _step = (duration - _last_end) / _n_pad
+            timings = list(timings) + [{
+                "word": words[len(timings) + j],
+                "start": round(_last_end + j * _step, 3),
+                "end": round(duration if j + 1 == _n_pad
+                             else _last_end + (j + 1) * _step, 3),
+            } for j in range(_n_pad)]
 
     # Validate timings
     for i, tm in enumerate(timings):
@@ -6736,12 +6940,19 @@ def _drawtext_chain(job, line, duration, tmp, timings=None, start_time=0.0,
             raise ValueError(f"timing[{i}] missing/ bad start/end")
         if not math.isfinite(s) or not math.isfinite(e) or s < 0 or e > duration or s >= e:
             raise ValueError(f"timing[{i}] invalid interval: ({s},{e})")
-        if "word" not in tm or tm["word"] != flat[i]["word"]:
+        if "word" not in tm or tm["word"] != words[i]:
             raise ValueError(f"timing[{i}] word mismatch")
+    box_timings = []
+    for i, box in enumerate(flat):
+        wi = box.get("word_index", i) if isinstance(box, dict) else i
+        if isinstance(wi, bool) or not isinstance(wi, int) \
+                or not (0 <= wi < len(timings)):
+            raise ValueError(f"box[{i}] word_index galat hai")
+        box_timings.append(timings[wi])
 
     font = _caption_font_path(job["kind"], line)
     parts = []
-    for i, (box, tm) in enumerate(zip(flat, timings)):
+    for i, (box, tm) in enumerate(zip(flat, box_timings)):
         start = float(tm["start"]) + start_time
         end = float(tm["end"]) + start_time
         tf = os.path.join(tmp, f"{text_prefix}w{i}.txt")
@@ -7621,151 +7832,59 @@ def _atomic_write_bytes(path, data):
 
 
 def _fit_layout(line, kind, size=None):
+    """Line ko caption zone mein fit karo — crash kabhi nahi.
+
+    Guarantee-B 28 Dec: lambi line par pehle ya toh akela lamba
+    shabd ValueError deta tha, ya 30 size par row safe zone se
+    bahar nikal jaati thi (quality gate fail, regen bekaar).
+    Ab kram hai: diya gaya size pehle (reel-bhar ek size), fit
+    na ho toh font chhota (24 tak, phir 16 tak), row zone ke
+    andar badha kar, aur akela shabd phir bhi chauda ho toh use
+    tukdo mein split karke (word_index se timing bandha rahega).
+    Aakhri haal mein bhi boxes bante hain, exception nahi.
+    """
     from PIL import Image, ImageDraw
 
     probe = ImageDraw.Draw(Image.new("RGB", (10, 10)))
     safe_x0, safe_x1 = SAFE["x0"], SAFE["x1"]
-    safe_y0, safe_y1 = SAFE["y0"], SAFE["y1"]
     max_w = safe_x1 - safe_x0 - 40
 
-    text = _clean_text(line, 300)
-    words = text.split()
-    if not words:
-        words = [""]
-
-    min_font = _font(kind, 30, line)
-    for word in words:
-        if probe.textlength(word, font=min_font) > max_w:
-            raise ValueError(
-                f"word {word!r} does not fit inside safe zone even at "
-                "minimum font size")
-
-    chosen_font = None
-    chosen_rows = None
-    chosen_size = None
+    text = _clean_text(line, 300) if isinstance(line, str) else ""
+    words = text.split() or [""]
 
     if size is not None:
-        # Reel-bhar ka ek size (caption_size_for) — is line ke liye
-        # dobara size nahi chunna, warna font phir upar-neeche hoga.
-        size = _strict_int(size, "caption size", 30, 82)
-        font = _font(kind, size, line)
+        start_size = _strict_int(size, "caption size", 16, 82)
+        candidates = [start_size] + [
+            s for s in range(min(start_size - 1, 82), 15, -2)]
+    else:
+        candidates = list(range(82, 15, -3))
+    chosen = None
+    for cand in candidates:
+        font = _font(kind, cand, line)
         space = probe.textlength(" ", font=font)
-        rows, cur, cur_w = [], [], 0.0
-        for word in words:
-            word_w = probe.textlength(word, font=font)
-            if cur and cur_w + space + word_w > max_w:
-                rows.append((cur, cur_w))
-                cur, cur_w = [word], word_w
-            elif cur:
-                cur.append(word)
-                cur_w += space + word_w
-            else:
-                cur.append(word)
-                cur_w = word_w
-        if cur:
-            rows.append((cur, cur_w))
-        chosen_font, chosen_rows, chosen_size = font, rows, size
-        line_h = int(chosen_size * 1.32)
-        y = CAPTION_Y0
-        out = []
-        for row, row_w in chosen_rows:
-            x = (safe_x0 + safe_x1) / 2 - row_w / 2
-            placed = []
-            for word in row:
-                word_w = probe.textlength(word, font=chosen_font)
-                placed.append({"word": word, "x": round(x), "y": y,
-                               "w": round(word_w), "h": line_h})
-                x += word_w + space
-            out.append(placed)
-            y += line_h
-        return out, chosen_size
-
-    for size in range(82, 28, -3):
-        font = _font(kind, size, line)
-        space = probe.textlength(" ", font=font)
-
-        word_widths = [probe.textlength(word, font=font) for word in words]
-        if any(ww > max_w for ww in word_widths):
+        tokens = _caption_tokens(words, probe, font, max_w,
+                                 allow_split=cand <= 24)
+        if tokens is None:
             continue
-
-        rows = []
-        cur = []
-        cur_w = 0.0
-
-        for word, word_w in zip(words, word_widths):
-            if cur and cur_w + space + word_w > max_w:
-                rows.append((cur, cur_w))
-                cur, cur_w = [word], word_w
-            elif cur:
-                cur.append(word)
-                cur_w += space + word_w
-            else:
-                cur.append(word)
-                cur_w = word_w
-
-        if cur:
-            rows.append((cur, cur_w))
-
-        rows = [row for row in rows if row[0]]
-        if len(rows) > 2:
-            continue
-
-        line_h = int(size * 1.32)
-        if safe_y1 - line_h * len(rows) >= safe_y0:
-            chosen_font = font
-            chosen_rows = rows
-            chosen_size = size
+        rows = _caption_rows(tokens, space, max_w)
+        chosen = (cand, font, space, rows)
+        if len(rows) <= _caption_rows_max(cand):
             break
-
-    if chosen_font is None:
-        chosen_size = 30
-        chosen_font = _font(kind, chosen_size, line)
-        space = probe.textlength(" ", font=chosen_font)
-        word_widths = [probe.textlength(word, font=chosen_font)
-                       for word in words]
-        rows = []
-        cur = []
-        cur_w = 0.0
-
-        for word, word_w in zip(words, word_widths):
-            if cur and cur_w + space + word_w > max_w:
-                rows.append((cur, cur_w))
-                cur, cur_w = [word], word_w
-            elif cur:
-                cur.append(word)
-                cur_w += space + word_w
-            else:
-                cur.append(word)
-                cur_w = word_w
-
-        if cur:
-            rows.append((cur, cur_w))
-        chosen_rows = rows or [([""], 0.0)]
-
-    line_h = int(chosen_size * 1.32)
-    y = CAPTION_Y0  # bottom-anchor nahi — seedhi baseline (upar dekho)
+    cand, font, space, rows = chosen
+    line_h = int(cand * 1.32)
+    y = CAPTION_Y0
     out = []
-
-    for row, row_w in chosen_rows:
-        if not row_w:
-            row_w = sum(probe.textlength(word, font=chosen_font)
-                        for word in row) + space * (len(row) - 1)
+    for row, row_w in rows:
         x = (safe_x0 + safe_x1) / 2 - row_w / 2
         placed = []
-        for word in row:
-            word_w = probe.textlength(word, font=chosen_font)
-            placed.append({
-                "word": word,
-                "x": round(x),
-                "y": y,
-                "w": round(word_w),
-                "h": line_h,
-            })
+        for word, wi, word_w in row:
+            placed.append({"word": word, "word_index": wi,
+                           "x": round(x), "y": y,
+                           "w": round(word_w), "h": line_h})
             x += word_w + space
         out.append(placed)
         y += line_h
-
-    return out, chosen_size
+    return out, cand
 
 
 _MAX_IMAGE_FILE = 80 * 1024 * 1024

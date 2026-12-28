@@ -320,6 +320,115 @@ def _snap_wait_response(e, job):
     return _with_snap_plan(out, job)
 
 
+def _song_package_regen_plan(pkg_reasons, photo_report, photo_manifest,
+                             attempt, max_regen=2):
+    """Package gate fail par usi run wajah-sudhaar regen ka plan.
+
+    Guarantee-B item 6 (run #89: near-duplicate photo + derivative
+    verify fail par gaana QA_FAILED mein atak gaya, usi run mein
+    sudhaar ka koi raasta nahi tha). Plan sirf tab banta hai jab
+    fail asal mein photo se hai aur regen use sudhaar sakta hai:
+    - photo_report ke occurrence problems wali line hi regen hogi
+      (near-dup jodi mein baad wali line, pehli wali bachegi);
+    - fail photo ki sha256 + dHash exclusion mein jayegi, taaki
+      wahi/near-duplicate photo dobara qabool na ho
+      (reel_factory._photo_excluded);
+    - quota fail par plan nahi (quota jalana band), vocal/
+      alignment/acceptance/mp3 wajah par bhi nahi (photo regen
+      unhe sudhaarta nahi);
+    - hadd max_regen baar, uske baad purana QA_FAILED raasta.
+    Return None ya {regen_line_ids, feedback, exclude_sha256,
+    exclude_dhash, wajah}.
+    """
+    if not isinstance(attempt, int) or isinstance(attempt, bool) \
+            or attempt >= max_regen:
+        return None
+    if not isinstance(photo_report, dict):
+        return None
+    if photo_report.get("status") == "WAITING_FOR_FREE_QUOTA":
+        return None
+    joined = " ".join(str(r) for r in (pkg_reasons or [])).lower()
+    if any(k in joined for k in ("vocal", "alignment", "acceptance",
+                                 "mp3", "loudness")):
+        return None
+    occurrences = photo_report.get("occurrences")
+    if not isinstance(occurrences, list) or not occurrences:
+        return None
+    occ_by_id = {}
+    for occ in occurrences:
+        if isinstance(occ, dict) and isinstance(
+                occ.get("line_id"), int) \
+                and not isinstance(occ.get("line_id"), bool):
+            occ_by_id[occ["line_id"]] = occ
+    manifest_by_id = {}
+    if isinstance(photo_manifest, list):
+        for entry in photo_manifest:
+            if isinstance(entry, dict) and isinstance(
+                    entry.get("line_id"), int) \
+                    and not isinstance(entry.get("line_id"), bool):
+                manifest_by_id[entry["line_id"]] = entry
+    regen_ids, feedback = set(), {}
+    exclude_sha, exclude_dhash = set(), set()
+
+    def _exclude(line_id):
+        entry = manifest_by_id.get(line_id) or {}
+        sha = entry.get("sha256")
+        if isinstance(sha, str) and len(sha) == 64:
+            exclude_sha.add(sha.lower())
+        avg = (occ_by_id.get(line_id) or {}).get("avg_hash")
+        if isinstance(avg, int) and not isinstance(avg, bool) \
+                and 0 <= avg < (1 << 64):
+            exclude_dhash.add("%016x" % avg)
+
+    for occ in occurrences:
+        if not isinstance(occ, dict):
+            continue
+        problems = [str(x) for x in (occ.get("problems") or []) if x]
+        if not problems:
+            continue
+        if any("quota" in x.lower() for x in problems):
+            return None
+        line_id = occ.get("line_id")
+        if not isinstance(line_id, int) or isinstance(line_id, bool):
+            continue
+        near = occ.get("near_dup")
+        handled_near = False
+        if isinstance(near, list):
+            for pair in near:
+                if not isinstance(pair, dict):
+                    continue
+                other = pair.get("other_line_id")
+                if not isinstance(other, int) \
+                        or isinstance(other, bool):
+                    continue
+                handled_near = True
+                later = max(line_id, other)
+                regen_ids.add(later)
+                feedback[later] = (
+                    "near-duplicate photo: pichhli photo se bilkul "
+                    "alag scene, composition aur background rakho")
+                _exclude(later)
+                _exclude(other)
+        other_problems = [x for x in problems
+                          if "near-duplicate" not in x]
+        if other_problems or not handled_near:
+            regen_ids.add(line_id)
+            feedback[line_id] = "; ".join(problems)[:400]
+            _exclude(line_id)
+    if not regen_ids:
+        return None
+    return {
+        "regen_line_ids": sorted(regen_ids),
+        "feedback": feedback,
+        "exclude_sha256": sorted(exclude_sha),
+        "exclude_dhash": sorted(exclude_dhash),
+        "wajah": ("package gate photo fail line "
+                  + ",".join(str(i + 1) for i in sorted(regen_ids))
+                  + " — usi run wajah-sudhaar regen, fail photo "
+                    "exclusion ke saath"),
+    }
+
+
 def _song_verify_inputs(voc):
     """Song gate ko sirf verified vocal/alignment do (Run #79).
 
@@ -3291,229 +3400,300 @@ def _run_reel(item, out_dir, env):
         _mp3_early = _make_mp3_derivative(
             audio_path, out_dir, str(item.get("id") or job_id))
         _song_render_errors = []
-        meta = None
-        for _attempt in range(1, 3):
-            try:
-                meta = song_video.render_song_outputs(
-                    job, lines, out_dir, audio_path,
-                    vocal_report=_voc.get("vocal_report"),
-                    alignment=_voc.get("alignment"))
-            except rf.SnapPhotoUnavailable as e:
-                return _snap_wait_response(e, job)
-            except Exception as e:
+        # Guarantee-B item 6: package gate (photo/derivative/
+        # acceptance) fail par usi run wajah-sudhaar regen —
+        # plan sirf photo-wajah par banta hai, hadd 2 baar,
+        # fail photo exclusion ke saath. Baaki wajah par purana
+        # QA_FAILED raasta jyon ka tyon hai.
+        _pkg_regen_attempt = 0
+        while True:
+            meta = None
+            for _attempt in range(1, 3):
+                try:
+                    meta = song_video.render_song_outputs(
+                        job, lines, out_dir, audio_path,
+                        vocal_report=_voc.get("vocal_report"),
+                        alignment=_voc.get("alignment"))
+                except rf.SnapPhotoUnavailable as e:
+                    # Guarantee-B: intra-reel dup par gaana seedha band
+                    # nahi — dup line usi run naye salt se dobara
+                    # (backgrounds ne _regen_line_ids set kar diye
+                    # hain), pass line cached rahegi. Quota/missing
+                    # mila-jula ho toh purana wait/blocked raasta.
+                    _dup_reasons = [str(r) for r in
+                                    (getattr(e, "reasons", []) or [])]
+                    if _attempt < 2 and _dup_reasons and all(
+                            "intra-reel duplicate" in r
+                            for r in _dup_reasons):
+                        job["_force_regen_photo"] = True
+                        job["_photo_seed_salt"] = (
+                            str(job.get("_photo_seed_salt") or "")
+                            + f"|song-dup-regen-{_attempt}")
+                        job["_regen_attempt"] = int(
+                            job.get("_regen_attempt") or 0) + 1
+                        _song_render_errors.append(
+                            f"attempt {_attempt} intra-reel dup — "
+                            "usi run naye seed se regen")
+                        meta = None
+                        continue
+                    return _snap_wait_response(e, job)
+                except Exception as e:
+                    _song_render_errors.append(
+                        f"attempt {_attempt} render crash: {_safe_err(e)}")
+                    if _attempt == 1:
+                        # Doosra attempt pehle se alag: saral concat raasta.
+                        job["_render_simple"] = True
+                    meta = None
+                    continue
+                if isinstance(meta, dict) and meta.get("status") == \
+                        "preview-ready":
+                    break
+                _attempt_reasons = []
+                if isinstance(meta, dict):
+                    _quality = meta.get("quality")
+                    if isinstance(_quality, dict) and isinstance(
+                            _quality.get("reasons"), list):
+                        _attempt_reasons.extend(
+                            str(x) for x in _quality["reasons"] if x)
+                    _attempt_reasons.append(
+                        f"status not preview-ready: {meta.get('status')!r}")
+                else:
+                    _attempt_reasons.append(
+                        f"render returned {type(meta).__name__}")
                 _song_render_errors.append(
-                    f"attempt {_attempt} render crash: {_safe_err(e)}")
-                if _attempt == 1:
-                    # Doosra attempt pehle se alag: saral concat raasta.
-                    job["_render_simple"] = True
-                meta = None
-                continue
-            if isinstance(meta, dict) and meta.get("status") == \
-                    "preview-ready":
+                    f"attempt {_attempt}: "
+                    + _safe_join(_attempt_reasons,
+                                 fallback="render result invalid"))
+                # 4th trial A6: quality-gate fail par gaane mein
+                # regeneration hoti hi nahi thi (break). Bigdi photo
+                # wajah-sudhaar ke saath dobara — non-song jaisa.
+                if _attempt < 2:
+                    job["_force_regen_photo"] = True
+                    # Guarantee-B: package-regen ke per-line ids
+                    # bache rahein, par visual-review fail line bhi
+                    # regen set mein aaye — warna cached bigdi
+                    # photo wahi quality fail dohrati rahegi.
+                    _vr_fail = {
+                        rv["line_id"] for rv in
+                        (job.get("visual_reviews") or [])
+                        if isinstance(rv, dict)
+                        and isinstance(rv.get("line_id"), int)
+                        and not isinstance(rv.get("line_id"), bool)
+                        and (any(rv.get(f) is not True for f in (
+                            "subject_match", "photorealistic",
+                            "detail_ok", "natural_appearance",
+                            "anatomy_ok", "text_free"))
+                             or rv.get("face_status") not in (
+                                 "not_present", "uncropped"))}
+                    if _vr_fail:
+                        job["_regen_line_ids"] = sorted(
+                            set(job.get("_regen_line_ids") or [])
+                            | _vr_fail)
+                    job["_photo_seed_salt"] = (
+                        str(job.get("_photo_seed_salt") or "")
+                        + f"|song-regen-{_attempt}")
+                    meta = None
+                    continue
                 break
-            _attempt_reasons = []
-            if isinstance(meta, dict):
+
+            if not isinstance(meta, dict):
+                _out = _blocked(f"song_video render failed after "
+                                f"{len(_song_render_errors)} attempts: "
+                                + _safe_join(
+                                    _song_render_errors,
+                                    fallback="render returned non-dict"))
+                _out["file"] = audio_path
+                _out["audio_file"] = audio_path
+                if isinstance(_mp3_early, dict) and not _mp3_early.get("error"):
+                    _out["song_outputs"] = {"mp3": _mp3_early}
+                return _with_snap_plan(_out, job)
+
+            outs = meta.get("outputs")
+            if not isinstance(outs, dict):
+                _output_reasons = [
+                    f"song_video outputs missing/malformed after "
+                    f"{len(_song_render_errors)} render attempts"]
                 _quality = meta.get("quality")
                 if isinstance(_quality, dict) and isinstance(
                         _quality.get("reasons"), list):
-                    _attempt_reasons.extend(
+                    _output_reasons.extend(
                         str(x) for x in _quality["reasons"] if x)
-                _attempt_reasons.append(
-                    f"status not preview-ready: {meta.get('status')!r}")
-            else:
-                _attempt_reasons.append(
-                    f"render returned {type(meta).__name__}")
-            _song_render_errors.append(
-                f"attempt {_attempt}: "
-                + _safe_join(_attempt_reasons,
-                             fallback="render result invalid"))
-            # 4th trial A6: quality-gate fail par gaane mein
-            # regeneration hoti hi nahi thi (break). Bigdi photo
-            # wajah-sudhaar ke saath dobara — non-song jaisa.
-            if _attempt < 2:
-                job["_force_regen_photo"] = True
-                job["_photo_seed_salt"] = (
-                    str(job.get("_photo_seed_salt") or "")
-                    + f"|song-regen-{_attempt}")
-                meta = None
-                continue
-            break
+                _output_reasons.extend(_song_render_errors)
+                _out = _blocked(_safe_join(
+                    _output_reasons,
+                    fallback="song_video outputs missing/malformed"))
+                _out["file"] = audio_path
+                _out["audio_file"] = audio_path
+                if isinstance(_mp3_early, dict) and not _mp3_early.get("error"):
+                    _out["song_outputs"] = {"mp3": _mp3_early}
+                return _with_snap_plan(_out, job)
 
-        if not isinstance(meta, dict):
-            _out = _blocked(f"song_video render failed after "
-                            f"{len(_song_render_errors)} attempts: "
-                            + _safe_join(
-                                _song_render_errors,
-                                fallback="render returned non-dict"))
-            _out["file"] = audio_path
-            _out["audio_file"] = audio_path
-            if isinstance(_mp3_early, dict) and not _mp3_early.get("error"):
-                _out["song_outputs"] = {"mp3": _mp3_early}
-            return _with_snap_plan(_out, job)
+            teaser = outs.get("teaser")
+            long_ = outs.get("long")
+            reasons = []
 
-        outs = meta.get("outputs")
-        if not isinstance(outs, dict):
-            _output_reasons = [
-                f"song_video outputs missing/malformed after "
-                f"{len(_song_render_errors)} render attempts"]
-            _quality = meta.get("quality")
-            if isinstance(_quality, dict) and isinstance(
-                    _quality.get("reasons"), list):
-                _output_reasons.extend(
-                    str(x) for x in _quality["reasons"] if x)
-            _output_reasons.extend(_song_render_errors)
-            _out = _blocked(_safe_join(
-                _output_reasons,
-                fallback="song_video outputs missing/malformed"))
-            _out["file"] = audio_path
-            _out["audio_file"] = audio_path
-            if isinstance(_mp3_early, dict) and not _mp3_early.get("error"):
-                _out["song_outputs"] = {"mp3": _mp3_early}
-            return _with_snap_plan(_out, job)
+            # Visual producer wajah SABSE PEHLE (nightly #40): yehi
+            # asal jad hai (kis route, HTTP kitna, parse fail) — baaki
+            # generic reasons ke peeche dabne se har run andha raha.
+            _vr_err_early = job.get("visual_review_error")
+            if isinstance(_vr_err_early, str) and _vr_err_early.strip():
+                reasons.append("visual review producer fail: "
+                               + _vr_err_early.strip()[:rf.VISUAL_REVIEW_ERROR_MAX])
+            if meta.get("status") != "preview-ready":
+                reasons.append(f"status not preview-ready: {meta.get('status')!r}")
+                reasons.extend(_song_render_errors)
 
-        teaser = outs.get("teaser")
-        long_ = outs.get("long")
-        reasons = []
+            for label, section in (("teaser", teaser), ("long", long_)):
+                if not isinstance(section, dict):
+                    reasons.append(f"{label} output missing")
+                    continue
+                path = section.get("file")
+                if not isinstance(path, str) or not os.path.isfile(path) or os.path.getsize(path) == 0:
+                    reasons.append(f"{label} file absent/empty")
+                probe = section.get("probe")
+                if not isinstance(probe, dict):
+                    reasons.append(f"{label} probe non-dict")
+                elif probe.get("ok") is not True:
+                    reasons.append(f"{label} probe ok not exactly True")
+                sha = section.get("sha256")
+                if not isinstance(sha, str) or not sha:
+                    reasons.append(f"{label} sha256 missing/empty")
 
-        # Visual producer wajah SABSE PEHLE (nightly #40): yehi
-        # asal jad hai (kis route, HTTP kitna, parse fail) — baaki
-        # generic reasons ke peeche dabne se har run andha raha.
-        _vr_err_early = job.get("visual_review_error")
-        if isinstance(_vr_err_early, str) and _vr_err_early.strip():
-            reasons.append("visual review producer fail: "
-                           + _vr_err_early.strip()[:rf.VISUAL_REVIEW_ERROR_MAX])
-        if meta.get("status") != "preview-ready":
-            reasons.append(f"status not preview-ready: {meta.get('status')!r}")
-            reasons.extend(_song_render_errors)
+            t_sha = teaser.get("sha256") if isinstance(teaser, dict) else None
+            l_sha = long_.get("sha256") if isinstance(long_, dict) else None
+            if isinstance(t_sha, str) and isinstance(l_sha, str) and t_sha == l_sha:
+                reasons.append("sha256 same")
 
-        for label, section in (("teaser", teaser), ("long", long_)):
-            if not isinstance(section, dict):
-                reasons.append(f"{label} output missing")
-                continue
-            path = section.get("file")
-            if not isinstance(path, str) or not os.path.isfile(path) or os.path.getsize(path) == 0:
-                reasons.append(f"{label} file absent/empty")
-            probe = section.get("probe")
-            if not isinstance(probe, dict):
-                reasons.append(f"{label} probe non-dict")
-            elif probe.get("ok") is not True:
-                reasons.append(f"{label} probe ok not exactly True")
-            sha = section.get("sha256")
-            if not isinstance(sha, str) or not sha:
-                reasons.append(f"{label} sha256 missing/empty")
+            # Visual review producer fail ki wajah yahan bhi (song_video
+            # gate reasons meta mein hain par pehle generation_error
+            # tak aati hi nahi thi — sirf 'status not preview-ready').
+            _vr_err = job.get("visual_review_error")
+            _mq = meta.get("quality")
+            if isinstance(_mq, dict) and isinstance(
+                    _mq.get("reasons"), list):
+                reasons.extend(
+                    str(x) for x in _mq["reasons"] if x and not (
+                        _vr_err_early and str(x).startswith(
+                            "visual review producer fail:")))
+            if reasons:
+                reason = _safe_join(reasons, fallback="gaana video gate fail")
+                out = _blocked("gaana video gate fail: " + reason)
+                out["visual_review_error"] = str(_vr_err or "")[:rf.VISUAL_REVIEW_ERROR_MAX]
+                out["visual_reviews"] = job.get("visual_reviews") or []
+                # Run #89: saboot attach na ho toh summary photo
+                # count 0 dikhata tha, asal pair/distance gum.
+                out["photo_manifest"] = (meta.get("photo_manifest")
+                                         or job.get("photo_manifest")
+                                         or [])
+                if isinstance(teaser, dict):
+                    tf = teaser.get("file")
+                    if isinstance(tf, str) and tf:
+                        out["file"] = tf
+                        out["artifact"] = os.path.basename(tf)
+                if isinstance(_mp3_early, dict) and not _mp3_early.get("error"):
+                    outs = dict(outs); outs["mp3"] = _mp3_early
+                out["audio_file"] = audio_path
+                out["song_outputs"] = outs
+                return _with_snap_plan(out, job)
 
-        t_sha = teaser.get("sha256") if isinstance(teaser, dict) else None
-        l_sha = long_.get("sha256") if isinstance(long_, dict) else None
-        if isinstance(t_sha, str) and isinstance(l_sha, str) and t_sha == l_sha:
-            reasons.append("sha256 same")
-
-        # Visual review producer fail ki wajah yahan bhi (song_video
-        # gate reasons meta mein hain par pehle generation_error
-        # tak aati hi nahi thi — sirf 'status not preview-ready').
-        _vr_err = job.get("visual_review_error")
-        _mq = meta.get("quality")
-        if isinstance(_mq, dict) and isinstance(
-                _mq.get("reasons"), list):
-            reasons.extend(
-                str(x) for x in _mq["reasons"] if x and not (
-                    _vr_err_early and str(x).startswith(
-                        "visual review producer fail:")))
-        if reasons:
-            reason = _safe_join(reasons, fallback="gaana video gate fail")
-            out = _blocked("gaana video gate fail: " + reason)
-            out["visual_review_error"] = str(_vr_err or "")[:rf.VISUAL_REVIEW_ERROR_MAX]
-            out["visual_reviews"] = job.get("visual_reviews") or []
-            # Run #89: saboot attach na ho toh summary photo
-            # count 0 dikhata tha, asal pair/distance gum.
-            out["photo_manifest"] = (meta.get("photo_manifest")
-                                     or job.get("photo_manifest")
-                                     or [])
-            if isinstance(teaser, dict):
-                tf = teaser.get("file")
-                if isinstance(tf, str) and tf:
-                    out["file"] = tf
-                    out["artifact"] = os.path.basename(tf)
-            if isinstance(_mp3_early, dict) and not _mp3_early.get("error"):
-                outs = dict(outs); outs["mp3"] = _mp3_early
-            out["audio_file"] = audio_path
-            out["song_outputs"] = outs
-            return _with_snap_plan(out, job)
-
-        # Phase5 package gate: photo manifest, derivative verify,
-        # independent media acceptance — ek fail toh READY nahi
-        _photo_manifest = meta.get("photo_manifest") or \
-            job.get("photo_manifest") or []
-        _pkg_reasons = []
-        _photo_report = None
-        _al_in, _vr_in, _verify_probs = _song_verify_inputs(_voc)
-        _pkg_reasons.extend(_verify_probs)
-        if not _photo_manifest:
-            # Run #79: khaali manifest par PASS jhooth tha — per-line
-            # photo proof ke bina song package approval-ready nahi.
-            _pkg_reasons.append(
-                "photo manifest khaali — per-line photo proof nahi, PASS nahi")
-        if _photo_manifest:
-            try:
-                from song_photo_gate import validate_song_photos
-                _photo_report = validate_song_photos(
-                    _photo_manifest, lines)
-                if not (isinstance(_photo_report, dict)
-                        and _photo_report.get("status") == "PASS"):
-                    _pkg_reasons.append(
-                        "photo gate: " + "; ".join(
-                            str(x) for x in
-                            (_photo_report or {}).get("problems") or
-                            ["fail"])[:300])
-            except Exception as e:
-                _pkg_reasons.append(f"photo gate crash: {e}"[:200])
-        _deriv = None
-        try:
-            from song_derivative_verify import verify_song_derivatives
-            _deriv = verify_song_derivatives(
-                meta, audio_path=audio_path,
-                song_master_id=str(item.get("id") or job_id),
-                alignment=_al_in,
-                photo_report=_photo_report,
-                vocal_report=_vr_in,
-                mp3=_mp3_early if isinstance(_mp3_early, dict)
-                and not _mp3_early.get("error") else None)
-            if not (isinstance(_deriv, dict)
-                    and _deriv.get("status") == "READY_FOR_OWNER_REVIEW"):
+            # Phase5 package gate: photo manifest, derivative verify,
+            # independent media acceptance — ek fail toh READY nahi
+            _photo_manifest = meta.get("photo_manifest") or \
+                job.get("photo_manifest") or []
+            _pkg_reasons = []
+            _photo_report = None
+            _al_in, _vr_in, _verify_probs = _song_verify_inputs(_voc)
+            _pkg_reasons.extend(_verify_probs)
+            if not _photo_manifest:
+                # Run #79: khaali manifest par PASS jhooth tha — per-line
+                # photo proof ke bina song package approval-ready nahi.
                 _pkg_reasons.append(
-                    "derivative verify: " + "; ".join(
-                        str(x) for x in
-                        (_deriv or {}).get("problems") or ["fail"])[:300])
-        except Exception as e:
-            _pkg_reasons.append(f"derivative verify crash: {e}"[:200])
-        _accept = {}
-        try:
-            from song_media_acceptance import (accept_song_long,
-                                               accept_song_master_audio,
-                                               accept_song_teaser)
-            _accept = {"master": accept_song_master_audio(audio_path),
-                       "long": accept_song_long(long_["file"]),
-                       "teaser": accept_song_teaser(teaser["file"])}
-            for _k, _r in _accept.items():
-                if not (isinstance(_r, dict) and _r.get("ok") is True):
+                    "photo manifest khaali — per-line photo proof nahi, PASS nahi")
+            if _photo_manifest:
+                try:
+                    from song_photo_gate import validate_song_photos
+                    _photo_report = validate_song_photos(
+                        _photo_manifest, lines)
+                    if not (isinstance(_photo_report, dict)
+                            and _photo_report.get("status") == "PASS"):
+                        _pkg_reasons.append(
+                            "photo gate: " + "; ".join(
+                                str(x) for x in
+                                (_photo_report or {}).get("problems") or
+                                ["fail"])[:300])
+                except Exception as e:
+                    _pkg_reasons.append(f"photo gate crash: {e}"[:200])
+            _deriv = None
+            try:
+                from song_derivative_verify import verify_song_derivatives
+                _deriv = verify_song_derivatives(
+                    meta, audio_path=audio_path,
+                    song_master_id=str(item.get("id") or job_id),
+                    alignment=_al_in,
+                    photo_report=_photo_report,
+                    vocal_report=_vr_in,
+                    mp3=_mp3_early if isinstance(_mp3_early, dict)
+                    and not _mp3_early.get("error") else None)
+                if not (isinstance(_deriv, dict)
+                        and _deriv.get("status") == "READY_FOR_OWNER_REVIEW"):
                     _pkg_reasons.append(
-                        f"acceptance {_k}: " + "; ".join(
+                        "derivative verify: " + "; ".join(
                             str(x) for x in
-                            (_r or {}).get("problems") or ["fail"])[:200])
-        except Exception as e:
-            _pkg_reasons.append(f"media acceptance crash: {e}"[:200])
-        if _pkg_reasons:
-            out = _song_wait("QA_FAILED",
-                             "song package gate fail: "
-                             + _safe_join(_pkg_reasons), env)
-            out["file"] = teaser["file"]
-            out["artifact"] = os.path.basename(teaser["file"])
-            out["audio_file"] = audio_path
-            out["song_outputs"] = outs
-            out["visual_reviews"] = job.get("visual_reviews") or []
-            out["photo_manifest"] = _photo_manifest
-            out["photo_report"] = _photo_report
-            out["derivative_report"] = _deriv
-            return _with_snap_plan(out, job)
+                            (_deriv or {}).get("problems") or ["fail"])[:300])
+            except Exception as e:
+                _pkg_reasons.append(f"derivative verify crash: {e}"[:200])
+            _accept = {}
+            try:
+                from song_media_acceptance import (accept_song_long,
+                                                   accept_song_master_audio,
+                                                   accept_song_teaser)
+                _accept = {"master": accept_song_master_audio(audio_path),
+                           "long": accept_song_long(long_["file"]),
+                           "teaser": accept_song_teaser(teaser["file"])}
+                for _k, _r in _accept.items():
+                    if not (isinstance(_r, dict) and _r.get("ok") is True):
+                        _pkg_reasons.append(
+                            f"acceptance {_k}: " + "; ".join(
+                                str(x) for x in
+                                (_r or {}).get("problems") or ["fail"])[:200])
+            except Exception as e:
+                _pkg_reasons.append(f"media acceptance crash: {e}"[:200])
+            if _pkg_reasons:
+                _plan = _song_package_regen_plan(
+                    _pkg_reasons, _photo_report, _photo_manifest,
+                    _pkg_regen_attempt)
+                if _plan is not None:
+                    _pkg_regen_attempt += 1
+                    job["_force_regen_photo"] = True
+                    job["_regen_line_ids"] = _plan["regen_line_ids"]
+                    job["_regen_line_feedback"] = _plan["feedback"]
+                    job["_photo_exclude_sha256"] = sorted(
+                        set(job.get("_photo_exclude_sha256") or [])
+                        | set(_plan["exclude_sha256"]))
+                    job["_photo_exclude_dhash"] = sorted(
+                        set(job.get("_photo_exclude_dhash") or [])
+                        | set(_plan["exclude_dhash"]))
+                    job["_photo_seed_salt"] = (
+                        str(job.get("_photo_seed_salt") or "")
+                        + f"|pkg-regen-{_pkg_regen_attempt}")
+                    job["_regen_attempt"] = int(
+                        job.get("_regen_attempt") or 0) + 1
+                    _song_render_errors.append(_plan["wajah"])
+                    continue
+                out = _song_wait("QA_FAILED",
+                                 "song package gate fail: "
+                                 + _safe_join(_pkg_reasons), env)
+                out["file"] = teaser["file"]
+                out["artifact"] = os.path.basename(teaser["file"])
+                out["audio_file"] = audio_path
+                out["song_outputs"] = outs
+                out["visual_reviews"] = job.get("visual_reviews") or []
+                out["photo_manifest"] = _photo_manifest
+                out["photo_report"] = _photo_report
+                out["derivative_report"] = _deriv
+                return _with_snap_plan(out, job)
+
+            break
 
         _mp3 = _mp3_early
         if not isinstance(_mp3, dict) or _mp3.get("error"):

@@ -550,18 +550,38 @@ def check_media(state, fp, job_id, channel, role):
         reg = []
     if not isinstance(reg, list):
         return _blocked("media registry kharab hai — jaanch band")
-    # A32: ek kharab entry sab channel band nahi karegi — woh
-    # quarantine mein wajah samet, baaki jaanch chalegi. Apni
-    # (candidate job ki) kharab entry fail-closed rahegi.
+    # A32 + Guarantee-B item 5: ek kharab entry sab channel /
+    # har gaana band nahi karegi — woh quarantine mein wajah
+    # samet, baaki jaanch chalegi, apne channel ki ho tab bhi.
+    # Apni (candidate job ki) kharab entry fail-closed rahegi,
+    # aur candidate se exact-sha / near-duplicate milti kharab
+    # entry bhi quarantine nahi hogi — woh repeat chhupa sakti
+    # hai, wahan block barkarar hai.
     _bad = [e for e in reg if not _valid_entry(e)]
     if _bad:
         if any(isinstance(e, dict) and e.get("job_id") == job_id
                for e in _bad):
             return _blocked("apni media registry entry kharab hai")
-        if any(isinstance(e, dict) and e.get("channel") == channel
-               for e in _bad):
-            return _blocked(
-                "apne channel ki media registry entry kharab hai")
+        for _e in _bad:
+            _fp = _e.get("fp") if isinstance(_e, dict) else None
+            if not isinstance(_fp, dict):
+                continue
+            if fp.get("sha256") and _fp.get("sha256") == fp["sha256"]:
+                return _blocked(
+                    "media registry entry kharab hai par exact sha "
+                    "candidate se milta hai — repeat band")
+            _hashes = _fp.get("hashes")
+            if isinstance(_hashes, list) and _hashes and all(
+                    isinstance(x, str) and _HEX16_RE.match(x)
+                    for x in _hashes) and not fp.get("solid"):
+                try:
+                    if _dist(fp["hashes"], _hashes) <= IMAGE_DUP_DIST:
+                        return _blocked(
+                            "media registry entry kharab hai par "
+                            "photo candidate se near-duplicate hai "
+                            "— repeat band")
+                except Exception:
+                    pass  # C49:quarantine-near-dup-probe
         quar = state.get("noveltyQuarantine")
         if not isinstance(quar, list):
             quar = []

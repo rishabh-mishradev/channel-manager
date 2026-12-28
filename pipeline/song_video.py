@@ -148,10 +148,10 @@ def _frame(img, w, h):
     return frame
 
 
-def _validate_label_safe(label, field="label"):
+def _validate_label_safe(label, field="label", max_len=MAX_LABEL_LEN):
     if not isinstance(label, str):
         raise ValueError(f"{field} must be string")
-    if len(label) > MAX_LABEL_LEN:
+    if len(label) > max_len:
         raise ValueError(f"{field} too long")
     if any(ord(c) < 32 and c not in "\n\t" for c in label):
         raise ValueError(f"{field} contains control characters")
@@ -212,13 +212,22 @@ def _pill(frame, label):
 
 def _word_layout(line, w, h):
     """Line ke shabd target frame ke caption zone mein, centre.
-    Returns (boxes, fontsize); box = {word,x,y}."""
+    Returns (boxes, fontsize); box = {word,word_index,x,y}.
+
+    Guarantee-B 28 Dec: lambi line par pehle size 42 par ruk kar
+    "lyrics line too long" crash hota tha, aur akela lamba shabd
+    pehle hi size par "word too long" de deta tha (chhota font
+    try hi nahi hota tha). Ab font chhota hota hai (16 tak),
+    row caption zone ke andar badhti hai, akela shabd phir bhi
+    chauda ho toh tukdo mein split hota hai (word_index se
+    timing bandha rahega) — layout crash kabhi nahi.
+    """
     import reel_factory as rf
     from PIL import Image, ImageDraw, ImageFont
 
     if not isinstance(line, str) or not line.strip():
         raise ValueError("empty lyrics line")
-    _validate_label_safe(line.strip(), "lyrics line")
+    _validate_label_safe(line.strip(), "lyrics line", max_len=2000)
     if isinstance(w, bool) or isinstance(h, bool):
         raise ValueError("layout dimensions invalid")
     if not isinstance(w, int) or not isinstance(h, int) or w <= 0 or h <= 0:
@@ -226,6 +235,9 @@ def _word_layout(line, w, h):
 
     probe = ImageDraw.Draw(Image.new("RGB", (10, 10)))
     base = 82 if h > w else 64
+    # Devanagari par wahi font jo reel caption use karta hai,
+    # warna square (tofu) aata tha.
+    font_path = rf._caption_font_path("song", line)
 
     if h > w:
         from safe_zones import ZONES_9X16
@@ -234,45 +246,47 @@ def _word_layout(line, w, h):
         zone_x, zone_y = round(zx * sx), round(zy * sy)
         zone_w, zone_h = round(zw * sx), round(zh * sy)
         max_w = int(zone_w * 0.96)
+        avail_h = zone_h
     else:
         zone_x, zone_y = 0, 0
         zone_w, zone_h = w, h
         max_w = int(w * 0.86)
+        avail_h = int(h * 0.36)
 
     words = line.split()
     if not words:
         raise ValueError("empty lyrics line")
 
-    rows = None
-    for size in range(base, 39, -4):
-        font = ImageFont.truetype(rf.SERIF, size)
+    chosen = None
+    for size in range(base, 15, -2):
+        font = ImageFont.truetype(font_path, size)
         space = probe.textlength(" ", font=font)
-        rows, cur, cur_w = [], [], 0.0
-        for word in words:
-            ww = probe.textlength(word, font=font)
-            if ww > max_w:
-                raise ValueError("word too long for frame")
-            add = ww if not cur else cur_w + space + ww
-            if cur and add > max_w:
-                rows.append((cur, cur_w))
-                cur, cur_w = [(word, ww)], ww
-            else:
-                cur.append((word, ww))
-                cur_w = add
-        rows.append((cur, cur_w))
-        if len(rows) <= 2:
+        tokens = rf._caption_tokens(words, probe, font, max_w,
+                                    allow_split=size <= 24)
+        if tokens is None:
+            continue
+        rows = rf._caption_rows(tokens, space, max_w)
+        chosen = (size, space, rows)
+        line_h = int(size * 1.32)
+        if len(rows) <= max(2, avail_h // max(1, line_h)):
             break
-    else:
-        raise ValueError("lyrics line too long for caption zone")
-
+    size, space, rows = chosen
     line_h = int(size * 1.32)
     y = (zone_y + (zone_h - line_h * len(rows)) // 2
          if h > w else int(h * 0.76) - line_h * len(rows) // 2)
+    # Zone se bahar kabhi nahi: aakhri haal mein upar se chipka do
+    # (rows zone se zyada hon toh neeche ka hissa zone ke andar
+    # rakhna upar wale se zyada zaroori hai — caption padhna hai).
+    if h > w:
+        y = max(zone_y, min(y, zone_y + zone_h - line_h * len(rows)))
+    else:
+        y = max(0, y)
     boxes = []
     for row, row_w in rows:
         x = zone_x + (zone_w - row_w) / 2
-        for word, ww in row:
-            boxes.append({"word": word, "x": round(x), "y": y})
+        for word, wi, ww in row:
+            boxes.append({"word": word, "word_index": wi,
+                          "x": round(x), "y": y})
             x += ww + space
         y += line_h
     return boxes, size
@@ -351,6 +365,51 @@ def _xfade_filter(durations):
     return ";".join(parts) + f";[{prev}]format=yuv420p[vout]", total
 
 
+def _merge_short_segments(raw):
+    """<=0.4s segment padosi mein milao (Guarantee-B item 4).
+
+    raw = [(line_idx, dur, word_timings_or_None), ...] kram mein.
+    Chhota segment akela xfade (0.30s) ke saath hisaab bigaadta
+    tha: strict long par poora gaana ValueError se band, teaser
+    par line chup-chaap gayab aur total window se kam (desync).
+    Ab lagatar segment tab tak ek group mein judte hain jab tak
+    group >0.4s na ho; group ka caption/photo uski aakhri line
+    ka hoga aur uske shabd-samay group ke andar sahi offset par
+    khiskenge. Aakhir ke bache chhote hisse pichhle segment mein
+    milenge. Kul samay jyon ka tyon rehta hai — koi samay gayab
+    nahi, koi crash nahi. Return [(idx, dur, timings_or_None)].
+    """
+    merged, group, group_dur = [], [], 0.0
+    for idx, dur, timings in raw:
+        if dur <= 0:
+            continue
+        group.append((idx, dur, timings))
+        group_dur += dur
+        if group_dur > 0.4:
+            last_idx, last_dur, last_timings = group[-1]
+            shift = group_dur - last_dur
+            if last_timings is not None and shift > 0:
+                dur_r = round(group_dur, 3)
+                last_timings = [{
+                    "start": round(min(max(
+                        float(t["start"]) + shift, 0.0), dur_r), 3),
+                    "end": round(min(max(
+                        float(t["end"]) + shift, 0.0), dur_r), 3),
+                } for t in last_timings]
+            merged.append((last_idx, round(group_dur, 3),
+                           last_timings))
+            group, group_dur = [], 0.0
+    if group:
+        if merged:
+            idx, dur, timings = merged[-1]
+            merged[-1] = (idx, round(dur + group_dur, 3), timings)
+        else:
+            last_idx, _last_dur, last_timings = group[-1]
+            merged.append((last_idx, round(group_dur, 3),
+                           last_timings))
+    return merged
+
+
 def _aligned_segments(lines, alignment, audio_dur, window_sec,
                       strict_all=False, offset_sec=0.0):
     """Asal alignment se segment timing, ya None agar alignment
@@ -424,7 +483,7 @@ def _aligned_segments(lines, alignment, audio_dur, window_sec,
     if offset_sec + window_sec > audio_dur + 1e-6:
         return None
     win_start, win_end = offset_sec, offset_sec + window_sec
-    segs, acc, seg_words = [], 0.0, {}
+    raw = []
     for i in range(len(lines)):
         seg_start = 0.0 if i == 0 else starts[i]
         seg_end = starts[i + 1] if i + 1 < len(lines) else audio_dur
@@ -434,19 +493,22 @@ def _aligned_segments(lines, alignment, audio_dur, window_sec,
             break
         cut_start = max(seg_start, win_start)
         dur = min(seg_end, win_end) - cut_start
-        if strict_all and dur <= 0.4:
-            raise ValueError("lyrics line segment too short for long video")
-        if dur > 0.4:
-            dur_r = round(dur, 3)
-            segs.append((i, dur_r))
-            acc += dur
-            seg_words[i] = [
-                {"start": round(min(max(ws - cut_start, 0.0), dur_r), 3),
-                 "end": round(min(max(we - cut_start, 0.0), dur_r), 3)}
-                for ws, we in word_map[i]]
-    if not segs:
+        if dur <= 0:
+            continue
+        dur_r = round(dur, 3)
+        raw.append((i, dur, [
+            {"start": round(min(max(ws - cut_start, 0.0), dur_r), 3),
+             "end": round(min(max(we - cut_start, 0.0), dur_r), 3)}
+            for ws, we in word_map[i]]))
+    # <=0.4s segment padosi mein milega, poora gaana band nahi
+    # hoga (strict_all par bhi) — kul samay aur baaki line ka
+    # sync jyon ka tyon rehta hai.
+    merged = _merge_short_segments(raw)
+    if not merged:
         return None
-    return segs, round(acc, 3), seg_words
+    segs = [(i, dur) for i, dur, _t in merged]
+    seg_words = {i: t for i, _dur, t in merged if t is not None}
+    return segs, round(sum(dur for _i, dur in segs), 3), seg_words
 
 
 def _drawtext_chain(line, duration, tmp, w, h, word_timings=None):
@@ -475,8 +537,33 @@ def _drawtext_chain(line, duration, tmp, w, h, word_timings=None):
     timings = (word_timings if word_timings is not None
                else rf.word_timings(line, duration))
 
-    if not isinstance(timings, list) or len(timings) != len(boxes):
+    # Guarantee-B: split hue lambe shabd ke tukde boxes mein zyada
+    # hote hain; timing asal shabd ki hai, box word_index se
+    # bandhega. Timings shabd se kam hon (estimated cap) toh
+    # bache shabd bache samay mein pace se bandhenge, crash nahi.
+    words = line.split()
+    if not isinstance(timings, list) or len(timings) > len(words):
         raise ValueError("word timings mismatch")
+    if len(timings) < len(words):
+        _last_end = 0.25
+        if timings and isinstance(timings[-1], dict) and isinstance(
+                timings[-1].get("end"), (int, float)):
+            _last_end = float(timings[-1]["end"])
+        if not timings or _last_end >= duration - 1e-9:
+            _step = (duration * 0.72) / len(words)
+            timings = [{
+                "start": round(0.25 + i * _step, 3),
+                "end": round(duration if i + 1 == len(words)
+                             else 0.25 + (i + 1) * _step, 3),
+            } for i in range(len(words))]
+        else:
+            _n_pad = len(words) - len(timings)
+            _step = (duration - _last_end) / _n_pad
+            timings = list(timings) + [{
+                "start": round(_last_end + j * _step, 3),
+                "end": round(duration if j + 1 == _n_pad
+                             else _last_end + (j + 1) * _step, 3),
+            } for j in range(_n_pad)]
     for idx, tm in enumerate(timings):
         if not isinstance(tm, dict):
             raise ValueError("word timing malformed")
@@ -491,10 +578,18 @@ def _drawtext_chain(line, duration, tmp, w, h, word_timings=None):
                 and start_f <= end_f):
             raise ValueError("word timing out of bounds")
 
+    box_timings = []
+    for i, box in enumerate(boxes):
+        wi = box.get("word_index", i) if isinstance(box, dict) else i
+        if isinstance(wi, bool) or not isinstance(wi, int) \
+                or not (0 <= wi < len(timings)):
+            raise ValueError("box word_index galat hai")
+        box_timings.append(timings[wi])
+
     # Unique run identifier to avoid collisions across segments
     uid = uuid.uuid4().hex
     parts = []
-    for i, (box, tm) in enumerate(zip(boxes, timings)):
+    for i, (box, tm) in enumerate(zip(boxes, box_timings)):
         tf = os.path.join(tmp, f"w{w}x{h}_{uid}_{i}.txt")
         try:
             fd = os.open(tf, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -505,7 +600,8 @@ def _drawtext_chain(line, duration, tmp, w, h, word_timings=None):
 
         _regular_file_size(tf)
 
-        base = (f"drawtext=fontfile={_ff_path(rf.SERIF, tmp)}"
+        base = (f"drawtext=fontfile="
+                f"{_ff_path(rf._caption_font_path('song', line), tmp)}"
                 f":textfile={_ff_path(tf, tmp)}"
                 f":fontsize={size}:x={box['x']}:y={box['y']}"
                 ":shadowcolor=black@0.85:shadowx=3:shadowy=4"
@@ -526,9 +622,10 @@ def _segments_for(lines, audio_dur, window_sec, strict_all=False,
     """(line_idx, duration) list window ke andar. Line ka hissa
     window se bahar ho toh kata hua hissa hi chalega.
 
-    strict_all=True is used for the long video: every lyric line must
-    appear even if its computed segment is shorter than 0.4s. In that
-    case we raise instead of silently dropping the line.
+    strict_all=True is used for the long video. Guarantee-B:
+    <=0.4s segment par poora gaana band nahi hoga — woh padosi
+    segment mein mil jayega (_merge_short_segments), kul samay
+    jyon ka tyon rahega.
     """
     if not isinstance(lines, list) or not lines:
         raise ValueError("lines must be a non-empty list")
@@ -552,7 +649,7 @@ def _segments_for(lines, audio_dur, window_sec, strict_all=False,
     if offset_sec + window_sec > audio_dur + 1e-6:
         raise ValueError("offset+window audio duration se bahar hai")
     each = audio_dur / len(lines)
-    segs, acc = [], 0.0
+    raw = []
     for i in range(len(lines)):
         start, end = i * each, (i + 1) * each
         if end <= offset_sec:
@@ -560,12 +657,11 @@ def _segments_for(lines, audio_dur, window_sec, strict_all=False,
         if start >= offset_sec + window_sec:
             break
         dur = min(end, offset_sec + window_sec) - max(start, offset_sec)
-        if strict_all and dur <= 0.4:
-            raise ValueError("lyrics line segment too short for long video")
-        if dur > 0.4:
-            segs.append((i, round(dur, 3)))
-            acc += dur
-    return segs, round(acc, 3)
+        if dur > 0:
+            raw.append((i, dur, None))
+    merged = _merge_short_segments(raw)
+    segs = [(i, dur) for i, dur, _t in merged]
+    return segs, round(sum(dur for _i, dur in segs), 3)
 
 
 
@@ -887,6 +983,24 @@ def _validate_photo_manifest(manifest):
     return result
 
 
+def _segment_vf(w, h, pan_x, pan_y, caption_chain):
+    """Segment ka vf filter — khaali caption chain par bhi sahi.
+
+    Guarantee-B: sanitize ke baad caption khaali ho (hook/meta
+    line) toh _drawtext_chain "" deta hai; pehle vf mein
+    "crop...,,unsharp..." banta tha aur ffmpeg khaali filter par
+    crash hota tha. Ab khaali chain caption-skip hai, baaki
+    filter jyon ke tyon chalte hain.
+    """
+    parts = [f"crop={w}:{h}:x='{pan_x}':y='{pan_y}'"]
+    if isinstance(caption_chain, str) and caption_chain.strip():
+        parts.append(caption_chain)
+    parts.append("unsharp=5:5:0.55:5:5:0.0")
+    parts.append("eq=saturation=1.06:contrast=1.02")
+    parts.append("format=yuv420p")
+    return ",".join(parts)
+
+
 def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
                 audio_dur, label, alignment=None):
     # Real spec key -> expected exact spec values.
@@ -1005,11 +1119,10 @@ def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
                 # transition asal line-seema par pade, total wahi.
                 seg_dur = dur + (XFADE if n < len(segs) - 1 else 0)
                 pan_x, pan_y = _pan_expressions(n, seg_dur)
-                vf = (f"crop={w}:{h}:x='{pan_x}':y='{pan_y}',"
-                      + _drawtext_chain(lines[idx], dur, tmp, w, h,
-                                        word_timings=seg_words.get(idx))
-                      + ",unsharp=5:5:0.55:5:5:0.0,"
-                        "eq=saturation=1.06:contrast=1.02,format=yuv420p")
+                vf = _segment_vf(
+                    w, h, pan_x, pan_y,
+                    _drawtext_chain(lines[idx], dur, tmp, w, h,
+                                    word_timings=seg_words.get(idx)))
                 cmd = ["ffmpeg", "-y", "-v", "error", "-loop", "1",
                        "-framerate", "24", "-t", str(seg_dur), "-i", png,
                        "-vf", vf, "-c:v", "libx264", "-crf", "17",
@@ -1193,7 +1306,7 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
         s = raw.strip()
         if not s:
             continue
-        _validate_label_safe(s, "lyrics line")
+        _validate_label_safe(s, "lyrics line", max_len=2000)
         cleaned_lines.append(s)
     if not cleaned_lines:
         raise ValueError("lyrics lines nahi — gaana video band")

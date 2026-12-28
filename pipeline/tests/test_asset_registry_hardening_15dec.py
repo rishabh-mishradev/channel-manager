@@ -78,11 +78,15 @@ class TestCheck(unittest.TestCase):
         self.assertEqual(r["status"], "blocked")
 
     def test_check_blocked_malformed_entry(self):
-        # Probe 3: junk entry → blocked, not skipped
+        # Guarantee-B 28 Dec: junk entry quarantine hogi, har
+        # package band nahi hoga (candidate sha wali malformed
+        # entry ab bhi blocked hai — guarantee_b test dekho).
         st = _make_state(["junk", 123, None, {"sha": "bad"}])
         r = ar.check(st, VALID_SHA, "job1", "snap")
-        self.assertFalse(r["ok"])
-        self.assertEqual(r["status"], "blocked")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["quarantined"], 4)
+        self.assertEqual(st["assetRegistry"], [])
+        self.assertEqual(len(st["noveltyQuarantine"]), 4)
 
     def test_check_blocked_malformed_sha(self):
         st = _make_state()

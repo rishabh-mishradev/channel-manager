@@ -24,8 +24,12 @@ class T(unittest.TestCase):
                 sv._render_one("long", spec, os.path.join(td,"a.wav"), ["a"],
                                [Image.new("RGB",(10,10))], td, "s", 1000, "x")
     def test_layout_overflow(self):
-        with self.assertRaises(ValueError):
-            sv._word_layout(" ".join(["word"]*40), 1080, 1920)
+        # Guarantee-B 28 Dec: lambi line crash nahi — font chhota,
+        # row badha kar caption zone mein fit hogi.
+        boxes, size = sv._word_layout(" ".join(["word"]*40), 1080, 1920)
+        self.assertEqual(len(boxes), 40)
+        self.assertLess(size, 82)
+        self.assertLessEqual(max(b["y"] for b in boxes), 1240 + 240)
     def test_layout_normal(self):
         boxes, size = sv._word_layout("abhi shok ke liye likhta hu", 1080, 1920)
         self.assertEqual(len(boxes), 6)

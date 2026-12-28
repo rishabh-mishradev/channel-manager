@@ -229,11 +229,25 @@ def check(state, sha, job_id="", channel=None):
     if not isinstance(reg, list):
         return {"ok": False, "status": "blocked",
                 "wajah": "asset registry nahi mila — register band"}
+    # Guarantee-B item 5: ek malformed entry har gaana/package
+    # hamesha ke liye band kar deti thi, recovery ka raasta hi
+    # nahi tha. Ab malformed entry noveltyQuarantine mein wajah
+    # samet alag hogi (delete nahi) aur baaki jaanch chalegi —
+    # par candidate ke exact sha wali ya candidate ki apni job
+    # wali malformed entry quarantine nahi hogi: woh repeat
+    # chhupa sakti hai, wahan fail-closed block barkarar hai.
+    _bad = []
     for e in reg:
         valid, err = _valid_entry(e)
         if not valid:
-            return {"ok": False, "status": "blocked",
-                    "wajah": f"registry entry malformed: {err}"}
+            if isinstance(e, dict) and (
+                    _normalize_sha(e.get("sha")) == norm_sha
+                    or (job_id.strip()
+                        and e.get("job_id") == job_id)):
+                return {"ok": False, "status": "blocked",
+                        "wajah": f"registry entry malformed: {err}"}
+            _bad.append((e, err))
+            continue
         if _normalize_sha(e.get("sha")) != norm_sha:
             continue
         # Same sha found — check job/channel
@@ -248,6 +262,24 @@ def check(state, sha, job_id="", channel=None):
                     "wajah": f"exact asset repeat (pehle job "
                              f"{_cap_text(e_job)}, channel "
                              f"{_cap_text(e_chan)})"}
+    if _bad:
+        quar = state.get("noveltyQuarantine")
+        if quar is None:
+            quar = []
+        if not isinstance(quar, list) \
+                or len(quar) + len(_bad) > 200:
+            return {"ok": False, "status": "blocked",
+                    "wajah": "quarantine bhara hai — "
+                             "owner_clear_quarantine chalao, "
+                             "asset jaanch band"}
+        _bad_ids = {id(e) for e, _err in _bad}
+        state["assetRegistry"] = [e for e in reg
+                                  if id(e) not in _bad_ids]
+        quar.extend({"entry": e,
+                     "wajah": f"asset registry entry malformed: {err}"}
+                    for e, err in _bad)
+        state["noveltyQuarantine"] = quar
+        return {"ok": True, "quarantined": len(_bad)}
     return {"ok": True}
 
 

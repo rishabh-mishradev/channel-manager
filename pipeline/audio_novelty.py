@@ -449,10 +449,36 @@ def check_and_register(state, fp, job_id, channel, role, env=None):
                       else "channel/role" if entry.get("channel")
                       not in CHANNELS or entry.get("role") not in ROLES
                       else "fp")
-            if entry.get("channel") == channel or \
-                    entry.get("channel") not in CHANNELS:
-                return _blocked(
-                    f"audio registry entry malformed ({_field})")
+            # Guarantee-B item 5: apne/anjaan channel ki malformed
+            # entry har gaana band nahi karegi — quarantine hogi.
+            # Par candidate se milti-julti (duplicate sim) entry
+            # quarantine nahi hogi: woh repeat chhupa sakti hai,
+            # wahan fail-closed block barkarar hai.
+            _efp = entry.get("fp")
+            # Malformed duration/kind ke peeche wahi tokens chhupe
+            # hon toh bhi duplicate pakda jaye: tokens ka saaf
+            # roop bana kar similarity naapo.
+            if isinstance(_efp, dict) and isinstance(
+                    _efp.get("tokens"), list) and _efp["tokens"]:
+                _clean = {"kind": "audio", "version": FP_VERSION,
+                          "duration_sec": (len(_efp["tokens"]) - 1)
+                          * 0.25 + 0.5,
+                          "tokens": _efp["tokens"]}
+                if isinstance(_efp.get("legacy_tokens"), list):
+                    _clean["legacy_tokens"] = _efp["legacy_tokens"]
+                _efp = _clean
+            if _valid_fp(_efp):
+                try:
+                    _sim = (similarity_fine(fp, _efp)
+                            if role == "bgm"
+                            or entry.get("role") == "bgm"
+                            else similarity(fp, _efp))
+                except Exception:
+                    _sim = 0.0
+                if _sim >= SIM_WAIT:
+                    return _blocked(
+                        f"audio registry entry malformed ({_field})"
+                        f" + duplicate audio sim={_sim:.3f}")
             _bad_audio.append(entry); continue
         total_audio_entries += 1
         if entry.get("job_id") == job_id:

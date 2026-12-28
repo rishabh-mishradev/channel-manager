@@ -106,8 +106,12 @@ class ReelGate(unittest.TestCase):
 
 class SongGate(unittest.TestCase):
     def test_segments_strict_all_loud(self):
-        with self.assertRaises(ValueError):
-            sv._segments_for(["a"] * 100, 30.0, 30.0, strict_all=True)
+        # Guarantee-B 28 Dec: <=0.4s segment padosi mein milega,
+        # poora gaana band nahi hoga; kul samay wahi rahega.
+        segs, total = sv._segments_for(
+            ["a"] * 100, 30.0, 30.0, strict_all=True)
+        self.assertEqual(total, 30.0)
+        self.assertTrue(all(dur > 0.4 for _i, dur in segs))
 
     def test_segments_teaser_window(self):
         segs, total = sv._segments_for(["a", "b"], 60.0, 30.0)

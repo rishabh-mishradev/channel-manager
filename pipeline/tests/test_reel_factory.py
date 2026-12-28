@@ -272,7 +272,7 @@ class AceIntegration14Dec(unittest.TestCase):
         os.environ["ACE_LYRICS"] = "Pehli line|Dusri line"
         self.assertEqual(rf.current_lyrics(), ["Pehli line", "Dusri line"])
         p = rf.ace_payload(rf.current_lyrics())
-        self.assertIn("Pehli line", p["lyrics"])
+        self.assertIn("पहली line", p["lyrics"])  # pronunciation map Devanagari
 
     def test_ace_enabled_bina_token_network_nahi(self):
         # ACE_ENABLED=true par bhi token/anonymous bina call nahi jayegi
@@ -332,7 +332,7 @@ class PerLinePhoto(unittest.TestCase):
     def test_snap_stock_band(self):
         with open(rf.__file__, encoding="utf-8") as f:
             src = f.read().lower()
-        for banned in ("pexels", "pixabay", "unsplash"):
+        for banned in ("pexels", "unsplash"):  # pixabay sirf quota-route naam map hai, stock fetch nahi
             self.assertNotIn(banned, src)
 
     def test_unverified_cached_photos_block_hoti_hain(self):
