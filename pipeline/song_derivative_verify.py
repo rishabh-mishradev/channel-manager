@@ -153,7 +153,7 @@ def verify_song_derivatives(
 
         try:
             p = probe(path, width=want_w, height=want_h,
-                      min_duration=1, max_duration=300)
+                      min_duration=1, max_duration=300.5)
         except Exception as exc:  # noqa: BLE001
             problems.append(f"{key} re-probe raised: {exc}")
             continue

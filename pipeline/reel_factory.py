@@ -6147,6 +6147,13 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
             # 4th trial A4: bina-key wala skip asal HTTP call nahi
             # hai — cap kha jaye toh rescue route kabhi nahi milta.
             _calls -= 1
+        elif any(f"HTTP {c}" in wajah
+                 for c in (401, 403, 404, 429)) and _elapsed < 15:
+            # Guarantee2-B: mari key/quota route fast fail hokar
+            # route-call cap kha jata tha aur zinda rescue route
+            # tak pahunch hi nahi hoti thi. Route hard-dead mark
+            # hoga (neeche), isliye refund se loop nahi banta.
+            _calls -= 1
         elif (_parse or _khaali) and _elapsed < 15:
             # Run #60: fast (<15s) parse/khaali fail ne cap kha
             # liya aur rescue route (openrouter/cloudflare) tak

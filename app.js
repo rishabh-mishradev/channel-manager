@@ -1014,7 +1014,7 @@ function cleanImageRouteProof(v){
  const hex=x=>typeof x==="string"&&/^[0-9a-f]{64}$/.test(x);
  const pos=x=>Number.isSafeInteger(x)&&x>0;
  if(v.version!==1||v.verified!==true||v.source!=="generated"||
-  !["cloudflare","agnes","zhipu"].includes(v.route)||
+  !["cloudflare","agnes","pixabay"].includes(v.route)||
   typeof v.model!=="string"||!v.model.trim()||
   !hex(v.source_sha256)||!hex(v.prompt_sha256)||!hex(v.final_sha256)||
   !hex(v.caption_lines_sha256)||

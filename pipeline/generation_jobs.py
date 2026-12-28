@@ -348,8 +348,11 @@ def _song_package_regen_plan(pkg_reasons, photo_report, photo_manifest,
     if photo_report.get("status") == "WAITING_FOR_FREE_QUOTA":
         return None
     joined = " ".join(str(r) for r in (pkg_reasons or [])).lower()
-    if any(k in joined for k in ("vocal", "alignment", "acceptance",
-                                 "mp3", "loudness")):
+    # Guarantee2-B: acceptance/loudness wajah photo regen ko
+    # nahi rokegi (kaali photo acceptance black bhi deti hai;
+    # re-render usi loop mein hoga). Vocal/alignment/mp3 asal
+    # alag jad hai — wahan photo quota jalana band barkarar.
+    if any(k in joined for k in ("vocal", "alignment", "mp3")):
         return None
     occurrences = photo_report.get("occurrences")
     if not isinstance(occurrences, list) or not occurrences:
@@ -427,6 +430,36 @@ def _song_package_regen_plan(pkg_reasons, photo_report, photo_manifest,
                   + " — usi run wajah-sudhaar regen, fail photo "
                     "exclusion ke saath"),
     }
+
+
+def _song_package_rerender_plan(pkg_reasons, attempt, max_rerender=1):
+    """Derivative/acceptance render-wajah par usi run re-render.
+
+    Guarantee2-B: teaser/long/MP3 banne ke baad derivative verify
+    ya acceptance (probe/loudness/black/duration/sha) gire toh
+    seedha QA_FAILED tha — sudhaar loop tha hi nahi. Render-fixable
+    wajah par ek baar saral raaste se dobara render (photo cached,
+    quota nahi jalega). Vocal/alignment/photo/mp3/quota wajah par
+    plan nahi — woh jad re-render se nahi sudhregi, galat cheez
+    ab bhi QA_FAILED par rukegi."""
+    if not isinstance(attempt, int) or isinstance(attempt, bool) \
+            or attempt >= max_rerender:
+        return None
+    joined = " ".join(str(r) for r in (pkg_reasons or [])).lower()
+    if not joined.strip():
+        return None
+    if any(k in joined for k in ("vocal", "alignment", "photo gate",
+                                 "photo manifest", "mp3", "quota")):
+        return None
+    if any(k in joined for k in (
+            "derivative verify", "acceptance", "probe", "loudness",
+            "black video", "duration", "sha256 mismatch",
+            "luma", "silent", "wrong dimensions",
+            "missing audio stream")):
+        return {"wajah": ("package gate render-wajah — usi run "
+                           "saral raaste se re-render: "
+                           + joined[:300])}
+    return None
 
 
 def _song_verify_inputs(voc):
@@ -811,11 +844,25 @@ def _make_mp3_derivative(audio_path, out_dir, job_id):
         # normalize nahi hoti thi, isliye Approval/listen mein gaana
         # dheema ya tez, video (-14 LUFS) se alag lagta tha. Ab wahi
         # loudnorm chain jo video par lagti hai, 44.1k/192k MP3 par.
-        _sp.run(["ffmpeg", "-y", "-v", "error", "-i", audio_path,
-                 "-vn", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=44100",
-                 "-codec:a", "libmp3lame", "-b:a", "192k",
-                 "-ar", "44100", "-map_metadata", "-1", mp3_path],
-                check=True, capture_output=True, timeout=300)
+        # Guarantee2-B: loudnorm kisi kinare par gire toh seedha
+        # QA_FAILED nahi — plain encode sudhaar raasta hai (MP3
+        # asal hoga, loudnorm_applied=False sach record hoga).
+        _loudnorm_ok = True
+        try:
+            _sp.run(["ffmpeg", "-y", "-v", "error", "-i", audio_path,
+                     "-vn", "-af",
+                     "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=44100,"
+                     "alimiter=limit=0.89",
+                     "-codec:a", "libmp3lame", "-b:a", "192k",
+                     "-ar", "44100", "-map_metadata", "-1", mp3_path],
+                    check=True, capture_output=True, timeout=300)
+        except Exception:
+            _loudnorm_ok = False
+            _sp.run(["ffmpeg", "-y", "-v", "error", "-i", audio_path,
+                     "-vn", "-af", "aresample=44100,alimiter=limit=0.89",
+                     "-codec:a", "libmp3lame", "-b:a", "192k",
+                     "-ar", "44100", "-map_metadata", "-1", mp3_path],
+                    check=True, capture_output=True, timeout=300)
     except Exception as e:
         return {"error": f"MP3 encode fail: {type(e).__name__}"}
     if not os.path.isfile(mp3_path) or os.path.getsize(mp3_path) == 0:
@@ -866,6 +913,7 @@ def _make_mp3_derivative(audio_path, out_dir, job_id):
             "sha256": h.hexdigest(),
             "bytes": os.path.getsize(mp3_path),
             "duration_sec": round(duration, 3),
+            "loudnorm_applied": _loudnorm_ok,
             "probe": {"ok": True, "codec": "mp3"}}
 
 def _compact_vocal_qa(report, alignment=None):
@@ -2036,7 +2084,8 @@ def _run_image(item, out_dir, env):
                 # hokar hamesha reject hota tha, 2.5 mare toh
                 # photo band. 2.1 size ko saaf chhoot.
                 _agnes21 = (w_img, h_img) in ((768, 1024),
-                                              (1024, 768))
+                                              (1024, 768)) or (
+                    w_img == h_img and w_img >= 512)
                 if not _agnes21 and abs(
                         requested_aspect - actual_aspect
                         ) / requested_aspect > 0.25:
@@ -2091,6 +2140,18 @@ def _run_image(item, out_dir, env):
                     attempts.append({"route": name,
                                      "try": _try + 1, "ok": False,
                                      "error": "quota"})
+                    break
+                # Guarantee2-B: mari key/config par wahi route 3
+                # baar ghumana samay barbaad hai — turant agla
+                # route (Agnes/Pixabay rescue ko mauka mile).
+                _el = str(e).lower()
+                if any(k in _el for k in (
+                        "401", "403", "credentials missing",
+                        "api_key missing", "invalid account")):
+                    errors.append(redact(f"{name}: {e}"))
+                    attempts.append({"route": name,
+                                     "try": _try + 1, "ok": False,
+                                     "error": "permanent"})
                     break
                 msg = redact(f"{name} try{_try + 1}: {e}")
                 if len(msg) > 300:
@@ -2282,6 +2343,17 @@ def _run_photo_post(item, out_dir, env):
         return _blocked("photo_post image prompt khaali hai")
     from real_photo_rules import sanitize_banned_style as _sbs10b
     prompt = _sbs10b(prompt)
+    # Guarantee2-B (Mercury audit): photo_post prompt mein channel
+    # pehchan jaati hi nahi thi — teeno channel ek jaisi photo.
+    # Channel recipe suffix prompt mein pakka ghusega (song line
+    # photo par kind suffix pehle se jaata tha, ye raasta bacha tha).
+    try:
+        from quality_recipes import recipe_photo_suffix as _rps
+        _suffix = _rps(channel=channel)
+        if _suffix and _suffix not in prompt:
+            prompt = prompt.rstrip(" .") + ". " + _suffix
+    except Exception:
+        pass  # C49:OPTIONAL-FEATURE
 
     # 18 Dec dusra aadesh: bigdi photo sirf rukni nahi —
     # wajah ke sudhaar ke saath regeneration, fir check, fir
@@ -2340,7 +2412,7 @@ def _run_photo_post(item, out_dir, env):
         image_route = img.get("image_route") or img.get("route")
         image_model = img.get("image_model")
         source_proof = img.get("image_route_proof")
-        if (image_route not in ("cloudflare", "agnes")
+        if (image_route not in ("cloudflare", "agnes", "pixabay")
                 or image_route not in gen_images.PHOTO_QUALITY_ROUTES):
             return _blocked_attempts("photo_post provider proof missing/route not allowed")
         if not isinstance(image_model, str) or not image_model.strip():
@@ -2606,7 +2678,7 @@ def _run_photo_post(item, out_dir, env):
                   "photo_attempts": [
                       a for a in _all_attempts
                       if a.get("route") in ("cloudflare",
-                                             "agnes")],
+                                             "agnes", "pixabay")],
                   "attempts": list(_all_attempts),
                   "regeneration_attempts": _regen_attempts,
                   "dry_run": True,
@@ -3603,6 +3675,7 @@ def _run_reel(item, out_dir, env):
         # fail photo exclusion ke saath. Baaki wajah par purana
         # QA_FAILED raasta jyon ka tyon hai.
         _pkg_regen_attempt = 0
+        _pkg_rerender_attempt = 0
         while True:
             meta = None
             for _attempt in range(1, 3):
@@ -3876,6 +3949,13 @@ def _run_reel(item, out_dir, env):
                     job["_regen_attempt"] = int(
                         job.get("_regen_attempt") or 0) + 1
                     _song_render_errors.append(_plan["wajah"])
+                    continue
+                _replan = _song_package_rerender_plan(
+                    _pkg_reasons, _pkg_rerender_attempt)
+                if _replan is not None:
+                    _pkg_rerender_attempt += 1
+                    job["_render_simple"] = True
+                    _song_render_errors.append(_replan["wajah"])
                     continue
                 out = _song_wait("QA_FAILED",
                                  "song package gate fail: "

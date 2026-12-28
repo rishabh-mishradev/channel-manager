@@ -216,8 +216,8 @@ def _validate_max_duration(max_duration) -> list[str]:
         return ["max_duration must be finite"]
     if max_duration <= 0:
         return ["max_duration must be positive"]
-    if max_duration > 300:
-        return ["max_duration must be <= 300 (C26 ek seema)"]
+    if max_duration > 300.5:
+        return ["max_duration must be <= 300.5 (C26 ek seema + container chhoot)"]
     return []
 
 
@@ -278,7 +278,7 @@ def _base_report(problems, sha, probe, status=None, ok=False):
     }
 
 
-def accept_song_long(path: str, max_duration=300):
+def accept_song_long(path: str, max_duration=300.5):
     """Accept a Song Factory LONG video: 1920x1080, ≥3s, ≤max_duration, audio present,
     not silent, not black, not empty, not symlink."""
     early = _symlink_or_missing(path)
@@ -332,15 +332,18 @@ def accept_song_teaser(path: str):
     if early:
         return _base_report(early, None, {}, status="BLOCKED")
 
+    # Guarantee2-B: EK kasauti — render/derivative container
+    # rounding par 30.5 tak qabool karte the, acceptance 30.0 par
+    # wahi sahi teaser gira deta tha. Content -t 30 par rukta hai.
     probe = probe_media(path, width=1080, height=1920,
-                        min_duration=1, max_duration=30)
+                        min_duration=1, max_duration=30.5)
     problems = _probe_problems_human(probe, "teaser")
     problems += _validate_probe_shape(probe, "teaser")
     if not isinstance(probe, dict):
         probe = {}
 
     problems += _validate_dimensions(probe, 1080, 1920, "teaser")
-    problems += _validate_duration(probe, 1, 30, "teaser")
+    problems += _validate_duration(probe, 1, 30.5, "teaser")
     problems += _validate_streams(probe, "teaser")
     problems += _validate_bytes(probe, "teaser")
     problems += _validate_volume(probe, "teaser")

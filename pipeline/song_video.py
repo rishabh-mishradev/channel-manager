@@ -1002,7 +1002,7 @@ def _segment_vf(w, h, pan_x, pan_y, caption_chain):
 
 
 def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
-                audio_dur, label, alignment=None):
+                audio_dur, label, alignment=None, simple=False):
     # Real spec key -> expected exact spec values.
     expected_kinds = {"long": "song_long", "teaser": "song_teaser"}
     expected_dims = {"long": (1920, 1080), "teaser": (1080, 1920)}
@@ -1125,8 +1125,10 @@ def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
                                     word_timings=seg_words.get(idx)))
                 cmd = ["ffmpeg", "-y", "-v", "error", "-loop", "1",
                        "-framerate", "24", "-t", str(seg_dur), "-i", png,
-                       "-vf", vf, "-c:v", "libx264", "-crf", "17",
-                       "-preset", "superfast", seg]
+                       "-vf", vf, "-c:v", "libx264",
+                       "-crf", "23" if simple else "17",
+                       "-preset", "veryfast" if simple else "superfast",
+                       seg]
                 try:
                     subprocess.run(cmd, check=True, cwd=tmp, timeout=300)
                 except subprocess.TimeoutExpired:
@@ -1151,7 +1153,7 @@ def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
 
             # 27 Dec: teaser beech gaane se kata jata hai — pehle seedha
             # shuru hota tha (click/pop). Halka 0.15s fade-in clarity ke liye.
-            af = ("loudnorm=I=-14:TP=-1.5:LRA=11,"
+            af = ("loudnorm=I=-14:TP=-1.5:LRA=11,alimiter=limit=0.89,"
                   + ("afade=t=in:st=0:d=0.15," if offset_sec > 0 else "")
                   + f"afade=t=out:st={max(total - 1.2, 0):.2f}:d=1.2")
             # Teaser offset par audio bhi wahi se seek: sirf segment
@@ -1168,9 +1170,10 @@ def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
             cmd2 = ["ffmpeg", "-y", "-v", "error", *inputs, *audio_input,
                     "-filter_complex", filt,
                     "-map", "[vout]", "-map", f"{len(seg_files)}:a",
-                    "-c:v", "libx264", "-crf", "19",
+                    "-c:v", "libx264", "-crf", "23" if simple else "19",
                     "-maxrate", str(_mr),
-                    "-bufsize", str(_mr * 2), "-preset", "superfast",
+                    "-bufsize", str(_mr * 2),
+                    "-preset", "veryfast" if simple else "superfast",
                     "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
                     "-af", af, "-t", f"{total:.2f}",
                     "-map_metadata", "-1", "-r", "24",
@@ -1186,7 +1189,7 @@ def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
             probe = probe_media(
                 mp4_tmp, width=w, height=h, min_duration=3,
                 max_duration=(TEASER_PROBE_MAX_SEC if spec_key == "teaser"
-                              else LONG_MAX_SEC))
+                              else LONG_MAX_SEC + 0.5))
             if not isinstance(probe, dict):
                 raise ValueError("video probe returned non-dict")
             if probe.get("ok") is not True:
@@ -1209,7 +1212,10 @@ def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
                 if pdur_f > TEASER_PROBE_MAX_SEC:
                     raise ValueError("teaser duration exceeds limit")
             else:
-                if pdur_f > LONG_MAX_SEC:
+                # Audio cap LONG_MAX_SEC render se pehle hai;
+                # container rounding ki wahi 0.5s chhoot jo
+                # teaser/derivative/acceptance par hai (ek kasauti).
+                if pdur_f > LONG_MAX_SEC + 0.5:
                     raise ValueError("long duration exceeds limit")
 
             try:
@@ -1518,7 +1524,8 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
         futs = {key: pool.submit(_render_one, key, specs[key],
                                  audio_path, lines, bgs, out_dir,
                                  stem, audio_dur, label,
-                                 alignment=alignment)
+                                 alignment=alignment,
+                                 simple=job.get("_render_simple") is True)
                 for key in ("long", "teaser")}
         for key, fut in futs.items():
             try:

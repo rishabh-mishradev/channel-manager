@@ -2697,7 +2697,7 @@ def _photo_route_proof_ok(result):
     # Final jaanch 19 Dec: Agnes backup photo ka proof yahan
     # reject ho raha tha (sirf cloudflare) — CF quota 0 par Agnes
     # se bani photo Approval READY kabhi hoti hi nahi.
-    if (route not in ("cloudflare", "agnes")
+    if (route not in ("cloudflare", "agnes", "pixabay")
             or not isinstance(model, str) or not model.strip()
             or not isinstance(proof, dict)):
         return False

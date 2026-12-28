@@ -567,6 +567,29 @@ def canonical_prompt(prompt):
     return _subject_lock_prompt(sanitize_banned_style(prompt))
 
 
+def _check_geometry_or_square(data, w, h):
+    """EK kasauti: maanga aspect YA square >=512 (Guarantee2-B).
+
+    Downstream (reel_factory verify, song_photo_gate, photo_post
+    render) square >=512 qabool karta hai, par route geometry
+    portrait maang par square API jawab ko yahin gira deti thi —
+    generate() ki square chhoot tak photo pahunchti hi nahi thi.
+    Landscape/chhota square ab bhi fail."""
+    try:
+        return _check_geometry(data, w, h)
+    except ValueError:
+        try:
+            from PIL import Image
+            import io as _io
+            with Image.open(_io.BytesIO(data)) as im:
+                iw, ih = im.size
+        except Exception:
+            raise
+        if iw == ih and iw >= 512:
+            return iw, ih
+        raise
+
+
 def _check_real_photo_image(data, prompt):
     """Output-side gate, fail-closed. Result dict sidecar ke liye."""
     result = validate_real_photo_image(data, prompt)
@@ -669,7 +692,7 @@ def cloudflare(prompt, w=576, h=1024, seed=42):
             raise ValueError("CF response missing result.image") from exc
         img = _b64_strict(img_b64)
         _check_image(img)
-        _check_geometry(img, w, h)
+        _check_geometry_or_square(img, w, h)
         _check_real_photo_image(img, prompt)
         _last_cf_model = CF_PHOTO_MODEL
         _CF_PROMPT_CACHE[_cache_key] = img
@@ -834,7 +857,7 @@ def agnes(prompt, w=736, h=1312, seed=42):
         img = _urlopen(url, timeout=120, max_bytes=MAX_IMAGE_BYTES)
     _check_image(img)
     _ew, _eh = (int(x) for x in size.split("x"))
-    _check_geometry(img, _ew, _eh)
+    _check_geometry_or_square(img, _ew, _eh)
     _check_real_photo_image(img, prompt)
     agnes._provenance_model = _used_model
     return img
@@ -941,15 +964,29 @@ def pixabay(prompt, w=576, h=1024, seed=42):
         raise RuntimeError(
             "pixabay: sahi orientation ki asal photo nahi mili")
     # Seed se chunaav: har line/job alag photo, wahi seed wahi
-    # photo (cache/novelty sach barkarar).
-    url = usable[seed % len(usable)]
-    _verify_url(url)
-    img = _urlopen(url, timeout=120, max_bytes=MAX_IMAGE_BYTES)
-    _check_image(img)
-    img = _crop_to_aspect(img, w, h)
-    _check_geometry(img, w, h)
-    _check_real_photo_image(img, prompt)
-    return img
+    # photo (cache/novelty sach barkarar). Guarantee2-B: chuni
+    # hit download/gate par gire toh agli hit — ek kharab stock
+    # photo poora teesra route band nahi karegi. Gate har hit par
+    # wahi sakht; hadd 8 hit, sab gire toh wajah ke saath fail.
+    _start = seed % len(usable)
+    _last_exc = None
+    for _off in range(min(8, len(usable))):
+        url = usable[(_start + _off) % len(usable)]
+        try:
+            _verify_url(url)
+            img = _urlopen(url, timeout=120,
+                           max_bytes=MAX_IMAGE_BYTES)
+            _check_image(img)
+            img = _crop_to_aspect(img, w, h)
+            _check_geometry_or_square(img, w, h)
+            _check_real_photo_image(img, prompt)
+            return img
+        except Exception as _hit_exc:
+            _last_exc = _hit_exc
+            continue
+    raise RuntimeError(
+        "pixabay: koi hit gate pass nahi hui: "
+        + _redact_exc(_last_exc)) from _last_exc
 
 
 pixabay._provenance_model = PIXABAY_PHOTO_MODEL
@@ -1182,7 +1219,7 @@ def generate(prompt, out_path, seed=42, prefer_route=None,
                         quality_gate.get("reasons") or []))
             dw, dh = _ROUTE_DEFAULTS.get(name, (768, 1344))
             try:
-                _check_geometry(data, dw, dh)
+                _check_geometry_or_square(data, dw, dh)
             except ValueError:
                 if name != "agnes":
                     raise
