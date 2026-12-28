@@ -471,6 +471,25 @@ def sung_lines(lines, chorus_repeat=False):
     return out + out if chorus_repeat is True else out
 
 
+def is_section_header(line) -> bool:
+    """Ek hi section-header niyam har parat par (guarantee3).
+
+    Canonical record poori bracket line ([Verse], [Verse 1],
+    [Pre Chorus], [Chorus x2], [Bridge - soft]) ko gaya-hua
+    nahi maanta, par vocal/alignment/_lines/arrange sirf exact
+    [Verse] jaise naam pehchante the — [Verse 1] wali sahi
+    lyrics vocal mein 2 missing shabd aur alignment mein
+    WAITING (shuruaat par bandha antar hi nahi) ban jati thi,
+    aur caption mein header dikhta tha. Ab sab yahi niyam:
+    poori line bracket mein = section, gaya nahi jata.
+    Bracket ke baad shabd hon ([Verse] dil se) toh woh sung
+    line hai, header nahi."""
+    if not isinstance(line, str):
+        return False
+    s = line.strip()
+    return len(s) >= 2 and s.startswith("[") and s.endswith("]")
+
+
 def canonical_lyrics_record(
     display_lines,
     title: str,
@@ -562,8 +581,7 @@ def canonical_lyrics_record(
                 # hai — supplied blank wahan asal shape hai, singable
                 # line par blank reject.
                 disp = lines[idx].strip()
-                is_section = (len(disp) >= 2 and disp.startswith("[")
-                              and disp.endswith("]"))
+                is_section = is_section_header(disp)
                 if not sl.strip() and not is_section:
                     raise ValueError(f"singing_lines[{idx}] is empty/blank-only")
                 if _CONTROL_RE.search(sl):
@@ -580,11 +598,7 @@ def canonical_lyrics_record(
 
     for order, display_line in enumerate(lines):
         stripped = display_line.strip()
-        if (
-            len(stripped) >= 2
-            and stripped.startswith("[")
-            and stripped.endswith("]")
-        ):
+        if is_section_header(stripped):
             # Section header, e.g. [Verse] / [Chorus] — no singing content.
             section = re.sub(r"[^A-Za-z0-9]+", "_", stripped[1:-1]).lower()
             current_section = section or "verse"
@@ -738,9 +752,7 @@ def _validate_lyrics_record(lyrics_record) -> tuple[bool, str]:
             return False, f"lines[{i}].display_text exceeds {MAX_LINE_LEN} chars"
         total_chars += len(dt)
         display_texts.append(dt)
-        # Non-section line = not starting with '[' and ending with ']'
-        stripped = dt.strip()
-        if not (len(stripped) >= 2 and stripped.startswith("[") and stripped.endswith("]")):
+        if not is_section_header(dt):
             has_singable = True
     if not has_singable:
         return False, "lyrics must contain at least one non-section line"
@@ -1206,10 +1218,14 @@ ACE_MODEL = "acestep-v15-turbo"
 _ACE_ALLOWED_KEYS = {
     "instrumental", "vocal_language", "model", "bpm",
     "duration", "lyrics", "chorus_repeat",
-    "thinking", "steps", "batch_size", "style", "seed",
+    "thinking", "steps", "batch_size", "style", "seed", "shift",
 }
-_ACE_MAX_LYRICS_LEN = 50000
-_ACE_MAX_STYLE_LEN = 2000
+# Documented ACE seemayein (INFERENCE doc): caption max 512,
+# lyrics max 4096 akshar. Isse zyada model chup-chaap kaat deta
+# hai — kata caption/lyrics mumbling ki jad, isliye contract
+# yahin pakdega.
+_ACE_MAX_LYRICS_LEN = 4096
+_ACE_MAX_STYLE_LEN = 512
 
 
 def ace_payload_contract(payload) -> list[str]:
@@ -1261,6 +1277,15 @@ def ace_payload_contract(payload) -> list[str]:
             problems.append("batch_size must be an int if present")
         elif not (1 <= bs <= 16):
             problems.append("batch_size must be within 1..16 if present")
+    # Turbo shift pakka 3.0 (documented); 1.0 base/SFT default
+    # hai aur turbo par khud sudharta nahi — galat shift wala
+    # payload contract par hi ruke, quota jalne ke baad nahi.
+    shift = payload.get("shift")
+    if isinstance(shift, bool) or not isinstance(shift, (int, float)):
+        problems.append("shift must be 3.0 for acestep-v15-turbo")
+    elif float(shift) != 3.0:
+        problems.append(
+            f"shift must be 3.0 for acestep-v15-turbo (got {shift!r})")
     if "style" in payload:
         style = payload["style"]
         if not isinstance(style, str) or not style.strip():
@@ -1393,8 +1418,7 @@ def arrange(lines, chorus_repeat=False):
         if len(x) > MAX_LINE_LEN:
             raise ValueError(f"line exceeds {MAX_LINE_LEN} chars")
         s = x.strip()
-        if s.lower() in ("[verse]", "[chorus]", "[bridge]",
-                         "[intro]", "[outro]", "[hook]"):
+        if is_section_header(s):
             continue
         if s:
             clean.append(s)
@@ -1405,7 +1429,9 @@ def arrange(lines, chorus_repeat=False):
         raise ValueError("lines khaali hain")
     text = "[Verse]\n" + "\n".join(clean)
     if chorus_repeat is True:
-        text += "\n[Chorus]\n" + "\n".join(clean)
+        # Section ke beech khaali line: documented saaf section
+        # separation — bina iske model verse/chorus ghula deta hai.
+        text += "\n\n[Chorus]\n" + "\n".join(clean)
     return text
 
 

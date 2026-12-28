@@ -13,7 +13,12 @@ Chalana (Kaggle notebook ace_kaggle.ipynb yehi karta hai):
   python ace_kaggle_generate.py --check       # GPU + environment jaanch
 
 Recipe wahi pakki wali (docs/ACE-STEP-PLAN.md): acestep-v15-turbo,
-thinking=true, vocal_language=hi, bpm 84, steps 8 (turbo default).
+thinking=true, vocal_language=hi, bpm 84, steps 8 (turbo default),
+shift=3.0 (turbo ka documented shift; GenerationParams default 1.0
+base/SFT ke liye hai aur turbo par khud sudharta NAHI — 28 Dec tak
+yeh gayab tha, gaana galat timestep schedule par ban raha tha),
+lm_temperature=0.7 (consistency range ka neeche wala sira),
+use_cot_caption=false (frozen caption LM dobara nahi likhega).
 T4 16GB par 1.7B LM aaram se aata hai; backend 'pt' (PyTorch) rakha hai
 kyunki vLLM/flash-attn Kaggle par install mein phansta hai aur T4
 (Turing) par flash-attn chalta bhi nahi.
@@ -98,10 +103,30 @@ def load_jobs(path):
         j.setdefault("seed", -1)
         j.setdefault("thinking", True)
         j.setdefault("instrumental", False)
+        j.setdefault("steps", 8)
+        j.setdefault("shift", 3.0)
         if not (10 <= int(j["duration"]) <= 600):
             raise ValueError(f"{j['id']}: duration 10-600 sec ke beech ho")
         if not (30 <= int(j["bpm"]) <= 300):
             raise ValueError(f"{j['id']}: bpm 30-300 ke beech ho")
+        if isinstance(j["steps"], bool) or not isinstance(
+                j["steps"], int) or not (1 <= j["steps"] <= 20):
+            raise ValueError(f"{j['id']}: steps 1-20 int ho (turbo 8)")
+        # Turbo shift sirf 3.0: galat shift quota jalakar mumbling
+        # dega, isliye job load par hi saaf wajah ke saath ruko.
+        if isinstance(j["shift"], bool) or not isinstance(
+                j["shift"], (int, float)) or float(j["shift"]) != 3.0:
+            raise ValueError(
+                f"{j['id']}: shift acestep-v15-turbo ke liye 3.0 "
+                f"pakka hai, mila {j['shift']!r}")
+        if len(str(j["style"])) > 512:
+            raise ValueError(
+                f"{j['id']}: caption {len(str(j['style']))} akshar, "
+                "documented seema 512 — kata caption nahi chalega")
+        if len(str(j["lyrics"])) > 4096:
+            raise ValueError(
+                f"{j['id']}: lyrics {len(str(j['lyrics']))} akshar, "
+                "documented seema 4096 — kate shabd nahi chalenge")
     return jobs
 
 
@@ -528,6 +553,35 @@ def _write_manifest(out_dir, manifest):
         json.dump(manifest, f, ensure_ascii=False, indent=2)
 
 
+def build_generation_params(params_cls, job, llm_present):
+    """GenerationParams pakki recipe ke saath. Upstream field badle
+    toh shift chup-chaap girne nahi dunga: shift field na mile toh
+    saaf fail (galat schedule par gaana banakar quota jalana band).
+    Baaki optional field (lm_temperature/use_cot_caption) signature
+    dekh kar hi jayenge."""
+    import inspect
+    fields = set(inspect.signature(params_cls).parameters)
+    if "shift" not in fields:
+        raise RuntimeError(
+            "upstream GenerationParams mein shift field nahi mila — "
+            "turbo shift=3.0 bina gaana nahi banega (recipe sach "
+            "manifest mein dikhna chahiye, andaza nahi)")
+    kwargs = dict(
+        caption=job["style"], lyrics=job["lyrics"],
+        instrumental=bool(job["instrumental"]),
+        vocal_language=job["vocal_language"], bpm=int(job["bpm"]),
+        duration=int(job["duration"]),
+        thinking=bool(job["thinking"]) and bool(llm_present),
+        inference_steps=int(job.get("steps", 8)),
+        shift=float(job.get("shift", 3.0)),
+        seed=int(job["seed"]))
+    if "lm_temperature" in fields:
+        kwargs["lm_temperature"] = 0.7
+    if "use_cot_caption" in fields:
+        kwargs["use_cot_caption"] = False
+    return params_cls(**kwargs)
+
+
 def generate(jobs, out_dir, repo_dir, audio_format="wav"):
     """Asal generation. Model pehli baar ~9-10GB download hoga (public,
     bina token). Har take alag folder + manifest.json mein sach status."""
@@ -546,7 +600,12 @@ def generate(jobs, out_dir, repo_dir, audio_format="wav"):
                               .encode("utf-8")).hexdigest(),
                           "style": j.get("style"),
                           "bpm": j.get("bpm"),
-                          "duration": j.get("duration")}
+                          "duration": j.get("duration"),
+                          "steps": j.get("steps", 8),
+                          "shift": j.get("shift", 3.0),
+                          "thinking": j.get("thinking", True),
+                          "lm_temperature": 0.7,
+                          "use_cot_caption": False}
                          for j in jobs]}
     try:
         _write_manifest(out_dir, manifest)
@@ -627,13 +686,8 @@ def _generate_inner(jobs, out_dir, repo_dir, audio_format, manifest):
         entry = {"id": job["id"], "status": "error"}
         try:
             seed = int(job["seed"])
-            params = GenerationParams(
-                caption=job["style"], lyrics=job["lyrics"],
-                instrumental=bool(job["instrumental"]),
-                vocal_language=job["vocal_language"], bpm=int(job["bpm"]),
-                duration=int(job["duration"]),
-                thinking=bool(job["thinking"]) and bool(llm),
-                inference_steps=8, seed=seed)
+            params = build_generation_params(
+                GenerationParams, job, bool(llm))
             cfg = GenerationConfig(batch_size=1, audio_format=audio_format,
                                    use_random_seed=(seed < 0))
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",
@@ -686,6 +740,10 @@ def _generate_inner(jobs, out_dir, repo_dir, audio_format, manifest):
                          ).hexdigest(),
                          style=job["style"], bpm=int(job["bpm"]),
                          duration=int(job["duration"]),
+                         steps=int(job.get("steps", 8)),
+                         shift=float(job.get("shift", 3.0)),
+                         thinking=bool(job["thinking"]) and bool(llm),
+                         lm_temperature=0.7, use_cot_caption=False,
                          seconds=round(time.time() - t0, 1))
         except Exception as e:
             entry.update(error=f"{type(e).__name__}: {e}"[:800],

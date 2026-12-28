@@ -2145,13 +2145,74 @@ def _actual_routes_for_job(job, _pq):
     counts = {}
     attempts = job.get("attempts")
     has_attempts = isinstance(attempts, list) and bool(attempts)
+    # Guarantee3-route jad: gaane ke attempts text line (take
+    # fail/QA/ghoshna) bhi "kaggle"/"hf fallback" shabd rakhte
+    # hain — har line ek call ginne se 1 Kaggle push 4 gina
+    # jata tha aur roz cap 4 ek hi gaane mein jhootha khatm
+    # ho jata tha (agla gaana quota-wait mein atak sakta tha).
+    # Ab kram: (1) job["provider_calls"] structured ginati
+    # authoritative; (2) attempts ke provider_call marker;
+    # (3) purane job par sakht pattern — sirf asal status/space
+    # line. Baaki route (photo/script) purani ginati par.
+    _song_routes = ("kaggle", "hf_zerogpu")
+    _structured = None
+    _pc = job.get("provider_calls")
+    if isinstance(_pc, dict):
+        _structured = {}
+        for _r in _song_routes:
+            _n = _pc.get(_r)
+            if isinstance(_n, int) and not isinstance(_n, bool) \
+                    and _n > 0:
+                _structured[_r] = min(_n, 100)
+    if _structured is None and has_attempts:
+        _markers = {}
+        for attempt in attempts:
+            if isinstance(attempt, dict) \
+                    and attempt.get("provider_call") == 1 \
+                    and attempt.get("route") in _song_routes:
+                _markers[attempt["route"]] = \
+                    _markers.get(attempt["route"], 0) + 1
+        if _markers:
+            _structured = _markers
     if has_attempts:
         for attempt in attempts:
+            if isinstance(attempt, dict) \
+                    and attempt.get("provider_call") == 1:
+                continue  # structured ginati neeche judegi
             raw = attempt.get("route") if isinstance(attempt, dict) \
                 else attempt
             route = _pq.canonical_actual_route(raw)
-            if route:
-                counts[route] = counts.get(route, 0) + 1
+            if not route:
+                continue
+            if route in _song_routes:
+                if _structured is not None:
+                    continue
+                # Purana text-only job: sirf asal call line.
+                text = raw.strip().lower() \
+                    if isinstance(raw, str) else ""
+                if route == "kaggle":
+                    # "kaggle: <status>" status line hi push hai;
+                    # take/QA/ghoshna/quota-switch line nahi.
+                    _statuses = (
+                        "audio-ready", "error", "waiting",
+                        "queued", "running", "complete",
+                        "completed", "cancelled", "canceled",
+                        "unknown")
+                    if not any(text.startswith("kaggle: " + s)
+                               for s in _statuses):
+                        continue
+                else:
+                    # "hf fallback <space>: ..." hi asal Space
+                    # call hai; retry/ghoshna line nahi.
+                    if not any(text.startswith(
+                            "hf fallback " + s + ":")
+                            for s in ("openvoicelabs",
+                                      "tk-ace-step", "yfc-demo")):
+                        continue
+            counts[route] = counts.get(route, 0) + 1
+    if _structured:
+        for _r, _n in _structured.items():
+            counts[_r] = counts.get(_r, 0) + _n
     else:
         for field in ("route", "image_route", "script_route"):
             route = _pq.canonical_actual_route(job.get(field))

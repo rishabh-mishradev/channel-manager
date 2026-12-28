@@ -385,9 +385,10 @@ def _groq_words(path, env, opener=None):
     key, key_err = _resolve_groq_key(env)
     if key is None:
         return None, key_err
-    if _pq16 is not None:
-        _pq16.shared_call_record("groq")
-    _WHISPER_DAY_CALLS.append(_now)
+    # Guarantee3: ginati asal HTTP call se theek pehle jalegi
+    # (neeche) — key/model/copy fail par pehle hi din-cap
+    # jal jata tha aur asal wajah "cap khatm" ke peeche chhup
+    # jati thi, har take par wahi repeat.
     # key is never echoed in errors
 
     if os.path.islink(path):
@@ -445,6 +446,10 @@ def _groq_words(path, env, opener=None):
                  "Content-Type: application/octet-stream\r\n\r\n"
                  ).encode() + data
         body += f"\r\n--{boundary}--\r\n".encode()
+        # Asal call yahi hai — ginati ab jalegi, pehle nahi.
+        if _pq16 is not None:
+            _pq16.shared_call_record("groq")
+        _WHISPER_DAY_CALLS.append(_time.time())
         headers = {"Authorization": f"Bearer {key}",
                    "Content-Type": f"multipart/form-data; boundary={boundary}",
                    # Python-urllib default UA Cloudflare par 403 kha sakta

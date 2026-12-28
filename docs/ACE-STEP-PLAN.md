@@ -33,6 +33,9 @@
 - `vocal_language: "hi"` — SAHI parameter, Hindi code hai. Roman Hinglish lyrics [Verse]/[Chorus]/[Outro] tags ke saath Kimi ke Track 2 mein chale; Devanagari test ab bhi baaki.
 - `bpm: 84` — SAHI range (30–300), sad ballad ke liye theek.
 - `steps: 8` — SAHI, turbo ka default/sweet spot.
+- `shift: 3.0` — **28 Dec 2026 jad mili:** turbo ka documented shift 3.0 hai, par GenerationParams ka default 1.0 (base/SFT ke liye) hai aur turbo par khud sudharta NAHI. HF raaston par 3.0 ja raha tha, Kaggle primary par shift jaata hi nahi tha — gaana galat timestep schedule par ban raha tha. Ab har raaste par shift=3.0 pakka, galat shift job load/contract par hi rukta hai.
+- Caption seema 512 akshar (documented), lyrics 4096 — frozen caption 524 thi, vocal tail kat jata tha; ab dedupe karke 449, seema paar par quota se pehle saaf rukawat.
+- `lm_temperature: 0.7` (consistency range 0.7–0.85 ka neeche sira), `use_cot_caption: false` (frozen caption LM har take dobara nahi likhega; LM blueprint/metas phir bhi banayega).
 - `guidance_scale: 7` — **Turbo par IGNORED hai** (CFG distilled, guidance >1 warning ke saath ignore). 7 base/sft ka default hai. Recipe mein likhna galat nahi par asar zero; quality ka asal kaam thinking + style prompt + seed ne kiya. Base/sft par 7 chalega, steps 30–60.
 - Style prompt pakka: "Emotional Indian Punjabi-Hindi romantic sad acoustic ballad, soulful male vocal, soft acoustic guitar, warm piano, subtle tabla, mellow strings, intimate studio mix" — sad romantic gaano ka default preset; mood badle toh style badle, ek preset par chipakna nahi.
 

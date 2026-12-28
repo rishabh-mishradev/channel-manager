@@ -1642,11 +1642,15 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
             expected_version=expected_version,
             batch_jobs=batch_jobs, expected_lyrics_sha256=_lyr_sha)
         if existing.get("status") == "audio-ready":
+            # Guarantee3-route: pushed flag — quota ledger asal
+            # push gine, check-existing output dobara na gine.
+            existing["pushed"] = False
             return existing
         if existing.get("existing_state") in (
                 "running_timeout", "queued_timeout"):
             # Run ab bhi chal raha hai — dusra push = dusra run =
             # dugna quota. Yahi rukna sahi hai.
+            existing["pushed"] = False
             return existing
         print(f"[kaggle] job={job_id} existing output nahi mila "
               f"({existing.get('existing_state')}: "
@@ -1660,6 +1664,7 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
             max_seconds = max_seconds - _spent
             if max_seconds < 60:
                 return {"status": "error", "job_id": job_id,
+                        "pushed": False,
                         "existing_state": "queued_timeout",
                         "error": "Kaggle kul poll budget check-"
                                  "existing mein khatm — naya push "
@@ -1674,6 +1679,7 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
     _qd_active, _qd_version = _queue_dead_entry(env)
     if _qd_active:
         return {"status": "error", "job_id": job_id,
+                "pushed": False,
                 "error": "Kaggle queue poll budget pehle attempt "
                          "mein khatm (kernel start hi nahi hua) — "
                          "queue-dead yaad se dusra push roka, "
@@ -1689,6 +1695,7 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
             # Audit 19 Dec: None par poll purane version ka
             # status/output utha sakta tha -- saaf error.
             return {"status": "error", "job_id": job_id,
+                    "pushed": True,
                     "error": "kaggle push version nahi mila -- "
                              "purana output nahi uthayenge"}
         print(f"[kaggle] job={job_id} notebook push ho gaya "
@@ -1746,10 +1753,11 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
                     if manifest_wajah:
                         wajah += f" | notebook: {manifest_wajah}"
                     return {"status": "error", "error": wajah,
+                            "pushed": True,
                             "kaggle_status": status,
                             "kernel_version": kernel_version}
             elif status not in _NON_TERMINAL_STATUSES:
-                return {"status": "error",
+                return {"status": "error", "pushed": True,
                         "error": f"unknown Kaggle status: {_cap_text(status)}"}
             if waited >= _deadline:
                 if seen_running:
@@ -1772,6 +1780,7 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
                 if last_detail:
                     wajah += f" | detail={last_detail}"
                 return {"status": "error", "error": wajah,
+                        "pushed": True,
                         "existing_state": _estate,
                         "kaggle_status": last_status,
                         "seen_running": seen_running,
@@ -1787,17 +1796,24 @@ def run_song_job(job, out_dir, env=None, opener=None, sleep=time.sleep,
                 env, opener=opener, version=kernel_version),
             sleep, "output-download")
         if batch_jobs:
-            return _extract_batch_takes(
+            _batch = _extract_batch_takes(
                 zip_bytes, out_dir, batch_jobs, _lyr_sha, env,
                 kernel_version, job_id)
+            if isinstance(_batch, dict):
+                _batch["pushed"] = True
+            return _batch
         result = extract_audio(
             zip_bytes,
             out_dir, job_id=job.get("id"),
             expected_lyrics_sha256=_lyr_sha,
             expected_seed=job.get("seed"))
         result["kernel_version"] = kernel_version
+        result["pushed"] = True
         return result
     except Exception as e:
         msg = _redact(_cap_text(str(e)), env)
-        return {"status": "error", "error": f"Kaggle API: {msg}"}
+        # Push ke baad bhi exception aa sakta hai — push land hua
+        # ya nahi anjaan, quota ginati mein 1 conservative gino.
+        return {"status": "error", "pushed": True,
+                "error": f"Kaggle API: {msg}"}
 

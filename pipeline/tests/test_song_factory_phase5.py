@@ -296,6 +296,7 @@ class TestAcePayloadContract(NetworkGuardedCase):
             "instrumental": False,
             "lyrics": "[Verse]\nline one\n[Chorus]\nline one",
             "chorus_repeat": True,
+            "shift": 3.0,  # turbo documented shift (guarantee3)
         }
 
     def test_valid_passes(self):

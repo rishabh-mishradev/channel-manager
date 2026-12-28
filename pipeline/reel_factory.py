@@ -712,6 +712,27 @@ def ace_payload(lyrics_lines, bpm=None, duration=None, style=None,
         style = _strict_nonempty_str(style, "style")
 
     base_style = _clean_text(style, 1000)
+    # Guarantee3-Model (28 Dec): ACE caption ki documented seema 512
+    # akshar hai. Frozen recipe 524 akshar thi — aakhiri hissa
+    # ("clear Hindi pronunciation...") model tak pahunchta hi nahi
+    # tha, aur aadhe phrase base+addition dono mein dohraaye the
+    # (dhyaan bant-ta tha). Phrase dedupe karo; phir bhi 512 paar
+    # ho toh quota jalane se pehle saaf wajah ke saath ruko —
+    # chup-chaap kata caption mumbling ki jad hai.
+    _caption = base_style + \
+        ", clear Hindi pronunciation, every word clearly sung"
+    _seen, _phrases = set(), []
+    for _p in _caption.split(","):
+        _p = _p.strip()
+        if _p and _p.lower() not in _seen:
+            _seen.add(_p.lower())
+            _phrases.append(_p)
+    _caption = ", ".join(_phrases)
+    if len(_caption) > 512:
+        raise ValueError(
+            f"ACE caption {len(_caption)} akshar hai, documented "
+            "seema 512 hai — style chhota karo, kata caption "
+            "quota jala kar mumbling dega")
     if isinstance(seed, bool) or not isinstance(seed, int) \
             or not (-1 <= seed <= 2147483647):
         raise ValueError("seed -1 ya 0..2147483647 int hona chahiye")
@@ -719,7 +740,7 @@ def ace_payload(lyrics_lines, bpm=None, duration=None, style=None,
         # C15: -1 random record-bina tha; ab lyrics+style se pakka
         # seed payload/manifest mein dikhega, wahi job wahi seed.
         seed = __import__("song_factory").deterministic_seed(
-            "\n".join(sung), base_style, bpm, duration)
+            "\n".join(sung), _caption, bpm, duration)
 
     return {
         "seed": seed,
@@ -728,9 +749,14 @@ def ace_payload(lyrics_lines, bpm=None, duration=None, style=None,
         "vocal_language": "hi",
         "bpm": bpm,
         "steps": 8,
+        # Turbo ka documented shift 3.0 hai; GenerationParams ka
+        # default 1.0 base/SFT ke liye hai aur turbo par khud
+        # sudharta NAHI — Kaggle raaste par ye gayab tha, gaana
+        # galat timestep schedule par ban raha tha.
+        "shift": 3.0,
         "duration": duration,
         "batch_size": 1,
-        "style": base_style + ", clear Hindi pronunciation, every word clearly sung",
+        "style": _caption,
         "instrumental": False,
         "chorus_repeat": chorus_repeat is True,
         "lyrics": __import__("song_factory").arrange(
@@ -799,18 +825,27 @@ def ace_gradio_data(payload):
         False,                     # use_adg
         0.0,                       # cfg_interval_start
         1.0,                       # cfg_interval_end
-        3.0,                       # shift
+        # shift payload se (turbo=3.0); galat shift chup-chaap
+        # default par nahi girega — payload contract pakdega.
+        float(payload.get("shift", 3.0)),
         "ode",                     # Inference Method
         "",                        # Custom Timesteps
         "mp3",                     # Audio Format
-        0.85,                      # LM Temperature
+        # LM temperature 0.7: documented consistency range
+        # 0.7-0.85 ka neeche wala sira — planner har take mein
+        # kam bhatkega, diversity seed se aayegi.
+        0.7,                       # LM Temperature
         thinking,                  # Thinking
         2.0,                       # LM CFG Scale
         0,                         # LM Top-K
         0.9,                       # LM Top-P
         "NO USER INPUT",           # LM Negative Prompt
         True,                      # use_cot_metas
-        True,                      # use_cot_caption
+        # use_cot_caption band: frozen caption LM har take mein
+        # dobara likh deta tha (temperature sampling) — freeze
+        # asal mein freeze hi nahi tha. Caption hamara pakka,
+        # LM sirf blueprint/metas banayega.
+        False,                     # use_cot_caption
         True,                      # use_cot_language
         None,                      # gr.State (chhupa input)
         False,                     # constrained_decoding_debug

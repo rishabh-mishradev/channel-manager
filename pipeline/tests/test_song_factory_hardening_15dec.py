@@ -252,6 +252,7 @@ class TestAcePayloadContract(unittest.TestCase):
             'duration': 60,
             'lyrics': '[Verse]\nline one\nline two',
             'chorus_repeat': False,
+            'shift': 3.0,  # turbo documented shift (guarantee3)
         }
 
     def test_fn_index_rejected(self):
@@ -301,6 +302,7 @@ class TestAcePayloadContract(unittest.TestCase):
             'steps': 30,
             'batch_size': 4,
             'style': 'cinematic',
+            'shift': 3.0,
         }
         self.assertEqual(sf.ace_payload_contract(payload), [])
 

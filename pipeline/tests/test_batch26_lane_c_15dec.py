@@ -166,7 +166,7 @@ class SongStructurePlanTests(unittest.TestCase):
         problems = sf.ace_payload_contract(payload)
         self.assertTrue(any("duration" in x for x in problems))
         self.assertNotIn("duration", payload)  # validator mutate nahi karta
-        ok = dict(payload, duration=60, chorus_repeat=False)
+        ok = dict(payload, duration=60, chorus_repeat=False, shift=3.0)
         self.assertEqual(sf.ace_payload_contract(ok), [])
         # Draft ka chorus_repeat=2/1 invented tha: asal contract bool maangta hai.
         bad = dict(payload, duration=30, chorus_repeat=1)
@@ -180,7 +180,7 @@ class SongStructurePlanTests(unittest.TestCase):
                        "model": sf.ACE_MODEL, "bpm": p["bpm"],
                        "duration": p["ace_duration_seconds"],
                        "lyrics": "[Verse]\nline one\n[Chorus]\nline two",
-                       "chorus_repeat": p["chorus_repeat"]}
+                       "chorus_repeat": p["chorus_repeat"], "shift": 3.0}
             self.assertEqual(sf.ace_payload_contract(payload), [])
 
     def test_arrange_and_pronunciation_barkarar(self):

@@ -56,8 +56,14 @@ def space_data(name, payload):
         # timesignature, vocal_language, model, steps, shift, seed,
         # thinking, lm_temperature, lm_cfg_scale, lm_top_p
         # model 'turbo' (2B) — xl-turbo zyada GPU-quota khata hai
+        # shift payload se (turbo pakka 3.0), lm_temperature 0.7
+        # consistency ke liye — Kaggle recipe se ek sach.
+        _shift = payload.get("shift", 3.0)
+        if isinstance(_shift, bool) or not isinstance(
+                _shift, (int, float)) or float(_shift) != 3.0:
+            raise ValueError("shift acestep-v15-turbo ke liye 3.0 pakka hai")
         return [style, lyrics, False, dur, bpm, "", "4", lang, "turbo",
-                8, 3.0, seed, thinking, 0.85, 2.0, 0.9]
+                8, float(_shift), seed, thinking, 0.7, 2.0, 0.9]
     if name == "yfc-demo":
         # caption, lyrics, instrumental, duration, batch_size, seed,
         # thinking, bpm, keyscale, timesignature (batch_size string hai)
@@ -73,12 +79,13 @@ def _headers(token):
     return h
 
 
-def _fn_index(base, endpoint, token):
+def _fn_index(base, endpoint, token, timeout=30):
     """Endpoint ka fn_index /config se; na mile toh None (call-API raasta)."""
     try:
         req = urllib.request.Request(base + "/config",
                                      headers=_headers(token))
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with urllib.request.urlopen(
+                req, timeout=max(1.0, min(30.0, float(timeout)))) as r:
             cfg = json.loads(r.read())
         for i, dep in enumerate(cfg.get("dependencies", [])):
             if "/" + str(dep.get("api_name", "")) == endpoint:
@@ -88,12 +95,31 @@ def _fn_index(base, endpoint, token):
     return None
 
 
-def call_space(name, payload, token=None, timeout=None, env=None):
+def call_space(name, payload, token=None, timeout=None, env=None,
+               deadline=None):
     """Ek Space ko queue raaste se bulao; audio dicts ki list lautao.
-    Fail par RuntimeError exact wajah ke saath (quota/error chhupata nahi)."""
+    Fail par RuntimeError exact wajah ke saath (quota/error chhupata nahi).
+
+    Guarantee3-route: timeout/deadline KUL budget hai —
+    fn-index (30s) + join (60s) + stream pehle budget se bahar
+    the, isliye per-Space 180s ka reserve asal mein 270s+ ja
+    sakta tha aur download ke 180s alag. Ab har hissa bache
+    samay se bandha hai."""
+    import time as _time
+    if deadline is None:
+        _budget = timeout or float(
+            (env if env is not None else os.environ).get(
+                "ACE_TIMEOUT") or 900)
+        deadline = _time.monotonic() + float(_budget)
+    else:
+        _budget = max(0.0, deadline - _time.monotonic())
+
+    def _remaining():
+        return deadline - _time.monotonic()
+
     base, endpoint = SPACES[name]["base"], SPACES[name]["endpoint"]
     data = space_data(name, payload)
-    fn = _fn_index(base, endpoint, token)
+    fn = _fn_index(base, endpoint, token, timeout=_remaining())
     session = uuid.uuid4().hex
     if fn is not None:
         url = base + "/gradio_api/queue/join"
@@ -103,8 +129,13 @@ def call_space(name, payload, token=None, timeout=None, env=None):
         body = {"data": data}
     req = urllib.request.Request(url, data=json.dumps(body).encode(),
                                  headers=_headers(token))
+    if _remaining() <= 0:
+        raise RuntimeError(
+            f"{name}: HF kul budget {_budget:.0f}s fn-index mein "
+            "khatm — join nahi hua")
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with urllib.request.urlopen(
+                req, timeout=max(1.0, min(60.0, _remaining()))) as r:
             join_status = r.getcode()
             join_raw = r.read()
             print(f"[ace-fallback] {name}: join HTTP {join_status}",
@@ -121,21 +152,23 @@ def call_space(name, payload, token=None, timeout=None, env=None):
         data_url = base + f"/gradio_api/queue/data?session_hash={session}"
     else:
         data_url = base + f"/gradio_api/call{endpoint}/{event_id}"
-    timeout = timeout or float(
-        (env if env is not None else os.environ).get("ACE_TIMEOUT") or 900)
     req = urllib.request.Request(data_url, headers=_headers(token))
     seen = []
     # 4th trial B4: socket timeout inactivity ka hai, heartbeat
     # aata rahe toh loop kabhi khatm nahi hota tha. Wall-clock
-    # deadline pakka.
-    import time as _time
-    _deadline = _time.monotonic() + float(timeout)
+    # deadline pakka — ab kul budget wali deadline hi hai.
+    if _remaining() <= 0:
+        raise RuntimeError(
+            f"{name}: HF kul budget {_budget:.0f}s join mein "
+            "khatm — stream nahi khula")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(
+                req, timeout=max(1.0, _remaining())) as r:
             for raw in r:
-                if _time.monotonic() > _deadline:
+                if _time.monotonic() > deadline:
                     raise RuntimeError(
-                        f"{name}: HF stream deadline {timeout}s paar "
+                        f"{name}: HF stream deadline "
+                        f"{_budget:.0f}s paar "
                         f"| queue: {' ; '.join(seen[-3:])[:400]}")
                 line = raw.decode("utf-8", "replace").strip()
                 if not line.startswith("data:"):
@@ -185,7 +218,7 @@ _DOWNLOAD_HOSTS = ("hf.space", "huggingface.co")
 _DOWNLOAD_MAX_BYTES = 100 * 1024 * 1024
 
 
-def _download_audio(url, token, opener=None):
+def _download_audio(url, token, opener=None, timeout=180):
     """C18: sirf HF host se download, token sirf wahi jayega,
     size cap stream mein — bahar host par token kabhi nahi."""
     import urllib.parse
@@ -198,7 +231,7 @@ def _download_audio(url, token, opener=None):
             f"download host allowlist mein nahi: {host or '?'}")
     req = urllib.request.Request(url, headers=_headers(token))
     open_fn = opener or urllib.request.urlopen
-    with open_fn(req, timeout=180) as r:
+    with open_fn(req, timeout=max(1.0, min(180.0, float(timeout)))) as r:
         chunks, total = [], 0
         while True:
             chunk = r.read(1 << 20)
@@ -244,6 +277,11 @@ def submit_with_fallback(payload, out_dir, order=None, env=None):
                   + (f" (timeout {fb_timeout:.0f}s)" if fb_timeout else ""),
                   flush=True)
             try:
+                # Guarantee3-route: per-Space kul budget —
+                # call_space ke andar fn-index/join/stream aur
+                # yahan download, sab ek hi ghadi se.
+                import time as _time_fb
+                _space_start = _time_fb.monotonic()
                 returns = call_space(name, payload, token,
                                      timeout=fb_timeout, env=env)
                 audio = next((a for a in returns
@@ -260,7 +298,18 @@ def submit_with_fallback(payload, out_dir, order=None, env=None):
                     (audio.get("orig_name") or audio.get("path")
                      or "x.mp3").split("?")[0])[1] or ".mp3"
                 dest = os.path.join(out_dir, f"ace-song-{name}{ext}")
-                data = _download_audio(url, token)
+                if fb_timeout:
+                    _left = fb_timeout - (
+                        _time_fb.monotonic() - _space_start)
+                    if _left <= 0:
+                        raise RuntimeError(
+                            f"{name}: HF kul budget "
+                            f"{fb_timeout:.0f}s generation mein "
+                            "khatm — download nahi hua")
+                    data = _download_audio(url, token,
+                                           timeout=_left)
+                else:
+                    data = _download_audio(url, token)
                 if not _is_audio(data):
                     raise RuntimeError(
                         f"download asal audio nahi ({len(data)} bytes)")

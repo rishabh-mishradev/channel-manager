@@ -138,15 +138,20 @@ def _lines(item, limit=6):
     raw = (item.get("lines") or item.get("lyrics")
            or item.get("lyric_line") or item.get("lyrics_lines")
            or item.get("script") or "")
-    _section = re.compile(r"^\[(verse|chorus|bridge|intro|outro|hook|pre-chorus)\]$", re.I)
+    # Guarantee3: canonical wala hi section niyam — poori
+    # bracket line ([Verse 1]/[Chorus x2]) header hai, sung
+    # line nahi. Exact-naam wali soochi [Verse 1] ko lyric
+    # bana kar vocal/alignment mein missing ginati thi.
+    def _is_section(y):
+        return len(y) >= 2 and y.startswith("[") and y.endswith("]")
     if isinstance(raw, list):
         lines = [y for x in raw if isinstance(x, str)
                  for y in (_strip_control(x).strip(),)
-                 if y and not _section.match(y)]
+                 if y and not _is_section(y)]
     elif isinstance(raw, str):
         lines = [y for ln in raw.splitlines() if ln.strip()
                  for y in (_strip_control(ln.strip(" -*#")).strip(),)
-                 if y and not _section.match(y)]
+                 if y and not _is_section(y)]
     else:
         return []
     return lines if limit is None else lines[:limit]
@@ -277,10 +282,17 @@ def _with_snap_plan(out, job):
     if not isinstance(out, dict):
         return out
     plan = job.get("snap_plan") if isinstance(job, dict) else None
-    if not isinstance(plan, dict):
+    # Guarantee3-route: provider_calls ginati blocked/waiting
+    # return par bhi bache — ledger wahi padhega.
+    _pc = job.get("provider_calls") if isinstance(job, dict) else None
+    if not isinstance(plan, dict) and not isinstance(_pc, dict):
         return out
     copied = dict(out)
-    copied["snap_plan"] = dict(plan)
+    if isinstance(plan, dict):
+        copied["snap_plan"] = dict(plan)
+    if isinstance(_pc, dict) \
+            and not isinstance(copied.get("provider_calls"), dict):
+        copied["provider_calls"] = dict(_pc)
     return copied
 
 
@@ -301,6 +313,12 @@ def _snap_wait_response(e, job):
     # Run #79: har missing photo ko WAITING_FOR_FREE_QUOTA kehna band.
     # Sirf asal quota/429/route-limit sandesh wait hai; banned-prompt,
     # dup, config ya code error blocked hai saaf wajah ke saath.
+    # Guarantee3: vocal pass ke baad photo wait/blocked par
+    # jeeta seed gum ho jata tha — agla run wahi gaana dobara
+    # banata tha. Winner + attempt log har return par bachega
+    # (persist parat result se hi padhti hai).
+    _winner = job.get("song_winner") if isinstance(job, dict) else None
+    _alog = job.get("song_attempt_log") if isinstance(job, dict) else None
     _quota_like = bool(getattr(e, "quota_like", False))
     if not _quota_like:
         out = _blocked(
@@ -309,6 +327,10 @@ def _snap_wait_response(e, job):
             + ") — quota sabit nahi, blocked: " + wajah[:2000])
         out["missing_photo_lines"] = list(missing)
         out["quota_like"] = False
+        if isinstance(_winner, dict):
+            out["song_winner"] = _winner
+        if isinstance(_alog, list):
+            out["song_attempt_log"] = _alog
         # Run #81 P0-3: per-line photo_manifest (status/reason_code)
         # gate tak jaye taaki 'photo nahi mili' ki jagah asal wajah dikhe.
         out["photo_manifest"] = list(job.get("photo_manifest") or [])
@@ -316,6 +338,10 @@ def _snap_wait_response(e, job):
     out = _waiting("WAITING_FOR_FREE_QUOTA", wajah)
     out["missing_photo_lines"] = list(missing)
     out["quota_like"] = True
+    if isinstance(_winner, dict):
+        out["song_winner"] = _winner
+    if isinstance(_alog, list):
+        out["song_attempt_log"] = _alog
     out["photo_manifest"] = list(job.get("photo_manifest") or [])
     return _with_snap_plan(out, job)
 
@@ -830,7 +856,14 @@ def _make_mp3_derivative(audio_path, out_dir, job_id):
     liye). Pehle MP3 banta hi nahi tha — sirf WAV+MP4, isliye
     Approval mein MP3 kabhi dikha hi nahi (17 Dec jad).
     -> {file, artifact, sha256, bytes, duration_sec, probe} ya
-    {error: wajah}. Fail-closed: nakli MP3 saboot nahi."""
+    {error: wajah}. Fail-closed: nakli MP3 saboot nahi.
+
+    Guarantee3: loudnorm raasta encode par hi nahi, probe/
+    duration/stream jaanch par bhi gire toh plain encode se
+    ek sudhaar koshish hogi — pehle probe/duration fail par
+    seedha QA_FAILED tha aur jeeta hua gaana poora dobara
+    banta tha, MP3 ki chhoti wajah par. Dono raaste girein
+    toh dono wajah error mein rahengi, nakli MP3 nahi."""
     import hashlib as _hl
     import re as _re2
     import subprocess as _sp
@@ -840,81 +873,79 @@ def _make_mp3_derivative(audio_path, out_dir, job_id):
     mp3_path = os.path.join(out_dir, f"{safe}-gaana.mp3")
     try:
         os.makedirs(out_dir, exist_ok=True)
-        # 27 Dec: MP3 pehle raw ACE WAV ka transcode tha — loudness
-        # normalize nahi hoti thi, isliye Approval/listen mein gaana
-        # dheema ya tez, video (-14 LUFS) se alag lagta tha. Ab wahi
-        # loudnorm chain jo video par lagti hai, 44.1k/192k MP3 par.
-        # Guarantee2-B: loudnorm kisi kinare par gire toh seedha
-        # QA_FAILED nahi — plain encode sudhaar raasta hai (MP3
-        # asal hoga, loudnorm_applied=False sach record hoga).
-        _loudnorm_ok = True
-        try:
-            _sp.run(["ffmpeg", "-y", "-v", "error", "-i", audio_path,
-                     "-vn", "-af",
-                     "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=44100,"
-                     "alimiter=limit=0.89",
-                     "-codec:a", "libmp3lame", "-b:a", "192k",
-                     "-ar", "44100", "-map_metadata", "-1", mp3_path],
-                    check=True, capture_output=True, timeout=300)
-        except Exception:
-            _loudnorm_ok = False
-            _sp.run(["ffmpeg", "-y", "-v", "error", "-i", audio_path,
-                     "-vn", "-af", "aresample=44100,alimiter=limit=0.89",
-                     "-codec:a", "libmp3lame", "-b:a", "192k",
-                     "-ar", "44100", "-map_metadata", "-1", mp3_path],
-                    check=True, capture_output=True, timeout=300)
     except Exception as e:
         return {"error": f"MP3 encode fail: {type(e).__name__}"}
-    if not os.path.isfile(mp3_path) or os.path.getsize(mp3_path) == 0:
-        return {"error": "MP3 file bani nahi/khaali hai"}
-    # ffprobe se asal audio stream + duration verify
-    duration = None
-    try:
-        out = _sp.run(["ffprobe", "-v", "error", "-show_entries",
-                       "stream=codec_type,codec_name",
-                       "-show_entries", "format=duration",
-                       "-of", "json", mp3_path],
-                      check=True, capture_output=True, text=True,
-                      timeout=60)
-        info = json.loads(out.stdout or "{}")
-        streams = info.get("streams") or []
-        if not any(isinstance(x, dict)
-                   and x.get("codec_type") == "audio"
-                   for x in streams):
-            return {"error": "MP3 mein audio stream nahi hai"}
-        duration = float((info.get("format") or {}).get("duration"))
-        if not (duration > 0):
-            return {"error": "MP3 duration sahi nahi hai"}
-        # WAV master se duration milan (Mercury audit): kata hua
-        # MP3 Approval mein na jaye.
-        _src = _sp.run(["ffprobe", "-v", "error", "-show_entries",
-                        "format=duration", "-of", "json", audio_path],
-                       check=True, capture_output=True, text=True,
-                       timeout=60)
-        _src_dur = float((json.loads(_src.stdout or "{}")
-                          .get("format") or {}).get("duration"))
-        if _src_dur > 0 and abs(duration - _src_dur) > max(2.0, _src_dur * 0.05):
-            return {"error": f"MP3 duration master se nahi mili "
-                             f"({duration:.1f}s vs {_src_dur:.1f}s)"}
-    except Exception as e:
-        return {"error": f"MP3 probe fail: {type(e).__name__}"}
-    h = _hl.sha256()
-    with open(mp3_path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    _src_h = _hl.sha256()
-    with open(audio_path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            _src_h.update(chunk)
-    return {"file": mp3_path,
-            "source_audio_sha256": _src_h.hexdigest(),
-            "artifact": os.path.basename(mp3_path),
-            "kind": "song_mp3", "platform": "approval",
-            "sha256": h.hexdigest(),
-            "bytes": os.path.getsize(mp3_path),
-            "duration_sec": round(duration, 3),
-            "loudnorm_applied": _loudnorm_ok,
-            "probe": {"ok": True, "codec": "mp3"}}
+
+    def _attempt(af, loudnorm_ok):
+        """Ek encode+probe koshish -> result dict ya error str."""
+        try:
+            _sp.run(["ffmpeg", "-y", "-v", "error", "-i", audio_path,
+                     "-vn", "-af", af,
+                     "-codec:a", "libmp3lame", "-b:a", "192k",
+                     "-ar", "44100", "-map_metadata", "-1", mp3_path],
+                    check=True, capture_output=True, timeout=300)
+        except Exception as e:
+            return f"MP3 encode fail: {type(e).__name__}"
+        if not os.path.isfile(mp3_path) \
+                or os.path.getsize(mp3_path) == 0:
+            return "MP3 file bani nahi/khaali hai"
+        try:
+            out = _sp.run(["ffprobe", "-v", "error", "-show_entries",
+                           "stream=codec_type,codec_name",
+                           "-show_entries", "format=duration",
+                           "-of", "json", mp3_path],
+                          check=True, capture_output=True, text=True,
+                          timeout=60)
+            info = json.loads(out.stdout or "{}")
+            streams = info.get("streams") or []
+            if not any(isinstance(x, dict)
+                       and x.get("codec_type") == "audio"
+                       for x in streams):
+                return "MP3 mein audio stream nahi hai"
+            duration = float((info.get("format") or {}).get("duration"))
+            if not (duration > 0):
+                return "MP3 duration sahi nahi hai"
+            _src = _sp.run(["ffprobe", "-v", "error", "-show_entries",
+                            "format=duration", "-of", "json",
+                            audio_path],
+                           check=True, capture_output=True, text=True,
+                           timeout=60)
+            _src_dur = float((json.loads(_src.stdout or "{}")
+                              .get("format") or {}).get("duration"))
+            if _src_dur > 0 and abs(duration - _src_dur) > \
+                    max(2.0, _src_dur * 0.05):
+                return (f"MP3 duration master se nahi mili "
+                        f"({duration:.1f}s vs {_src_dur:.1f}s)")
+        except Exception as e:
+            return f"MP3 probe fail: {type(e).__name__}"
+        h = _hl.sha256()
+        with open(mp3_path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                h.update(chunk)
+        _src_h = _hl.sha256()
+        with open(audio_path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                _src_h.update(chunk)
+        return {"file": mp3_path,
+                "source_audio_sha256": _src_h.hexdigest(),
+                "artifact": os.path.basename(mp3_path),
+                "kind": "song_mp3", "platform": "approval",
+                "sha256": h.hexdigest(),
+                "bytes": os.path.getsize(mp3_path),
+                "duration_sec": round(duration, 3),
+                "loudnorm_applied": loudnorm_ok,
+                "probe": {"ok": True, "codec": "mp3"}}
+
+    # 27 Dec: wahi loudnorm chain jo video par lagti hai.
+    _res = _attempt(
+        "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=44100,"
+        "alimiter=limit=0.89", True)
+    if isinstance(_res, dict):
+        return _res
+    _plain = _attempt("aresample=44100,alimiter=limit=0.89", False)
+    if isinstance(_plain, dict):
+        return _plain
+    return {"error": f"{_res} | plain retry bhi fail: {_plain}"}
 
 def _compact_vocal_qa(report, alignment=None):
     """Keep enough bounded vocal evidence in nightly summaries to diagnose waits."""
@@ -1100,6 +1131,11 @@ def _kaggle_jobs_file(item, payload, out_dir):
            "lyrics": payload["lyrics"], "style": payload["style"],
            "bpm": payload["bpm"], "duration": payload["duration"],
            "vocal_language": payload.get("vocal_language", "hi"),
+           # Recipe poori: shift/thinking/steps bina Kaggle script
+           # default par girta tha (shift 1.0 = galat schedule).
+           "thinking": payload.get("thinking", True),
+           "steps": payload.get("steps", 8),
+           "shift": payload.get("shift", 3.0),
            "seed": payload.get("seed", -1)}
     path = os.path.join(out_dir, "ace-kaggle-jobs.json")
     try:
@@ -1363,17 +1399,49 @@ def _align_singing_lines(item, lines):
     if isinstance(raw, str):
         raw = [ln.strip() for ln in raw.splitlines() if ln.strip()]
     if isinstance(raw, list) and len(raw) == len(singing):
-        _sec = re.compile(
-            r"^\[(verse|chorus|bridge|intro|outro|hook|pre-chorus)\]$",
-            re.I)
         kept = [sv for rv, sv in zip(raw, singing)
-                if not (isinstance(rv, str) and _sec.match(rv.strip()))]
+                if not (isinstance(rv, str)
+                        and len(rv.strip()) >= 2
+                        and rv.strip().startswith("[")
+                        and rv.strip().endswith("]"))]
         if len(kept) == len(lines):
             return kept
     return singing
 
 
+def _provider_calls_from_attempts(attempts):
+    """Attempts ke structured marker se asal provider call ginati.
+
+    Sirf {"route":..., "provider_call":1} marker gine jate hain;
+    text line (take/QA/ghoshna) call nahi hai."""
+    counts = {}
+    if isinstance(attempts, list):
+        for entry in attempts:
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("provider_call") != 1:
+                continue
+            route = entry.get("route")
+            if route in ("kaggle", "hf_zerogpu"):
+                counts[route] = counts.get(route, 0) + 1
+    return counts
+
+
 def _run_song(item, out_dir, env):
+    """_run_song_inner + provider_calls ginati har return par.
+
+    Guarantee3-route: quota ledger ko asal call ginati result
+    mein milegi, attempts text ka andaza nahi."""
+    result = _run_song_inner(item, out_dir, env)
+    if isinstance(result, dict) \
+            and not isinstance(result.get("provider_calls"), dict):
+        result = dict(result)
+        result["provider_calls"] = _provider_calls_from_attempts(
+            result.get("attempts"))
+    return result
+
+
+def _run_song_inner(item, out_dir, env):
     """Phase5 order: canonical lyrics -> Kaggle primary, configured HF
     Spaces backup only when Kaggle is unavailable -> audio QA once. Vocal/
     alignment/photo/render/derivative/acceptance/linkage song_reel
@@ -1578,6 +1646,12 @@ def _run_song(item, out_dir, env):
                 "lyrics": payload["lyrics"], "style": payload["style"],
                 "bpm": payload["bpm"], "duration": payload["duration"],
                 "vocal_language": payload.get("vocal_language", "hi"),
+                # Model recipe Kaggle tak poori jaye: shift/thinking/
+                # steps pehle job mein the hi nahi, Kaggle script ke
+                # default par nirbhar tha (shift default 1.0 = galat).
+                "thinking": payload.get("thinking", True),
+                "steps": payload.get("steps", 8),
+                "shift": payload.get("shift", 3.0),
                 "seed": payload.get("seed", -1)}
         # Best-of-N seeds (run #87 jad): 6-8 alag seed ek hi Kaggle
         # job mein, wahi recipe; best take _run_reel mein chuna jata hai.
@@ -1636,7 +1710,16 @@ def _run_song(item, out_dir, env):
         detail = str(kres.get("error") or kres.get("detail") or "").strip()
         line = "kaggle: " + status + ((" — " + detail) if detail else "")
         attempts.append(line[:420])
-        print("[ace-step] " + attempts[-1], flush=True)
+        # Guarantee3-route: asal provider call ka structured
+        # marker — ledger attempts ke text (take/QA/ghoshna
+        # line) gin kar 1 push ko 4 gin leta tha, roz cap 4
+        # ek hi gaane mein jhootha khatm ho jata tha.
+        # pushed=False (check-existing/queue-dead, naya push
+        # nahi) par marker nahi; flag gayab (purana/mock
+        # result) par conservative 1.
+        if kres.get("pushed") is not False:
+            attempts.append({"route": "kaggle", "provider_call": 1})
+        print("[ace-step] " + line[:420], flush=True)
         if status == "audio-ready":
             # Provider status/file presence is not acceptance. Always pass
             # bytes through ffprobe/PCM QA so malformed audio becomes QA_FAILED.
@@ -1818,11 +1901,24 @@ def _run_song(item, out_dir, env):
                             part += " — " + attempt_error
                         fallback_attempt_details.append(part)
                         attempts.append(part[:420])
+                        # Guarantee3-route: har Space try ek asal
+                        # ZeroGPU call hai — structured marker.
+                        attempts.append(
+                            {"route": "hf_zerogpu",
+                             "provider_call": 1,
+                             "space": str(attempt.get("space")
+                                          or "space")})
                 else:
                     attempts.append(
                         "hf fallback: " + fallback_status
                         + ((" — " + fallback_error[:300])
                            if fallback_error else ""))
+                    # Attempts list nahi aayi par fallback asal
+                    # mein chala (dry-run nahi) — 1 call gino.
+                    if fallback_status != "dry-run":
+                        attempts.append(
+                            {"route": "hf_zerogpu",
+                             "provider_call": 1})
                 _hf_qa = None
                 if fallback_status == "audio-ready":
                     fallback_audio = fallback.get("audio_file")
@@ -3374,6 +3470,11 @@ def _run_reel(item, out_dir, env):
         # khatm, escalation agle run par dhakel di jati thi.
         _esc_batch_done = False
         _env_try = env
+        # Guarantee3-route: har try (best-of batch + escalation)
+        # ki asal provider call ginati jod kar job par rakho —
+        # pehle sirf aakhiri try ke attempts bachte the, ledger
+        # kabhi zyada kabhi kam ginata tha.
+        _song_provider_calls = {}
         job["song_escalation_batch"] = {"tried": False, "wajah": ""}
         for _song_try in range(4):
             lines = list(_base_lines)
@@ -3385,8 +3486,20 @@ def _run_reel(item, out_dir, env):
             if not isinstance(song, dict) or "generation_status" not in song:
                 return _with_snap_plan(_blocked(
                     "song runner returned non-dict / no status"), job)
+            _pc = song.get("provider_calls")
+            if isinstance(_pc, dict):
+                for _r, _n in _pc.items():
+                    if _r in ("kaggle", "hf_zerogpu") \
+                            and isinstance(_n, int) \
+                            and not isinstance(_n, bool) and _n > 0:
+                        _song_provider_calls[_r] = \
+                            _song_provider_calls.get(_r, 0) + _n
+            job["provider_calls"] = dict(_song_provider_calls)
             if song["generation_status"] != "done":
-                return _with_snap_plan(song, job)
+                _out_song = dict(song)
+                _out_song["provider_calls"] = dict(
+                    _song_provider_calls)
+                return _with_snap_plan(_out_song, job)
             _takes_in = song.get("takes") if isinstance(
                 song.get("takes"), list) else None
             _cands = []
@@ -3571,6 +3684,8 @@ def _run_reel(item, out_dir, env):
                 _waiting_res["asr_local_fallback"] = (
                     _voc.get("asr_local_fallback") is True)
                 _waiting_res["song_attempt_log"] = _song_attempt_log
+                _waiting_res["provider_calls"] = dict(
+                    _song_provider_calls)
                 if "deadline" in str(_voc.get("reason") or ""):
                     _waiting_res["song_escalation_batch"] = {
                         "tried": False,
@@ -3740,6 +3855,7 @@ def _run_reel(item, out_dir, env):
             _blk["song_improvement"] = job.get("song_improvement")
             _blk["song_winner"] = job.get("song_winner")
             _blk["song_attempt_log"] = _song_attempt_log
+            _blk["provider_calls"] = dict(_song_provider_calls)
             _blk["song_escalation_batch"] = job.get(
                 "song_escalation_batch")
             _blk["file"] = audio_path
@@ -3861,6 +3977,8 @@ def _run_reel(item, out_dir, env):
                 _out["audio_file"] = audio_path
                 if isinstance(_mp3_early, dict) and not _mp3_early.get("error"):
                     _out["song_outputs"] = {"mp3": _mp3_early}
+                _out["song_winner"] = job.get("song_winner")
+                _out["song_attempt_log"] = _song_attempt_log
                 return _with_snap_plan(_out, job)
 
             outs = meta.get("outputs")
@@ -3881,6 +3999,8 @@ def _run_reel(item, out_dir, env):
                 _out["audio_file"] = audio_path
                 if isinstance(_mp3_early, dict) and not _mp3_early.get("error"):
                     _out["song_outputs"] = {"mp3": _mp3_early}
+                _out["song_winner"] = job.get("song_winner")
+                _out["song_attempt_log"] = _song_attempt_log
                 return _with_snap_plan(_out, job)
 
             teaser = outs.get("teaser")
@@ -3949,6 +4069,8 @@ def _run_reel(item, out_dir, env):
                     outs = dict(outs); outs["mp3"] = _mp3_early
                 out["audio_file"] = audio_path
                 out["song_outputs"] = outs
+                out["song_winner"] = job.get("song_winner")
+                out["song_attempt_log"] = _song_attempt_log
                 return _with_snap_plan(out, job)
 
             # Phase5 package gate: photo manifest, derivative verify,
@@ -4084,6 +4206,8 @@ def _run_reel(item, out_dir, env):
                 out["photo_manifest"] = _photo_manifest
                 out["photo_report"] = _photo_report
                 out["derivative_report"] = _deriv
+                out["song_winner"] = job.get("song_winner")
+                out["song_attempt_log"] = _song_attempt_log
                 return _with_snap_plan(out, job)
 
             break
@@ -4102,6 +4226,8 @@ def _run_reel(item, out_dir, env):
             out["photo_manifest"] = _photo_manifest
             out["photo_report"] = _photo_report
             out["derivative_report"] = _deriv
+            out["song_winner"] = job.get("song_winner")
+            out["song_attempt_log"] = _song_attempt_log
             return _with_snap_plan(out, job)
         outs = dict(outs)
         outs["mp3"] = _mp3
@@ -4142,6 +4268,7 @@ def _run_reel(item, out_dir, env):
                       "timing_source": meta.get("timing_source"),
                       "song_winner": job.get("song_winner"),
                       "song_attempt_log": _song_attempt_log,
+                      "provider_calls": dict(_song_provider_calls),
                       "snap_plan": job.get("snap_plan")})
 
     # non-song

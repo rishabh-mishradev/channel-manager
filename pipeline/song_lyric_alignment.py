@@ -419,11 +419,12 @@ def align_reference_lyrics(
     # Guarantee2-A: section header ([Verse]) ke token nahi hain —
     # normalize use "verse" bana deta tha aur line missing
     # ginati thi; vocal gate bhi header ko expected nahi ginata.
-    _section_re = re.compile(
-        r"^\[(verse|chorus|bridge|intro|outro|hook|pre-chorus)\]$",
-        re.I)
+    # Guarantee3: canonical wala hi section niyam (poori
+    # bracket line) — [Verse 1] shuruaat par exempt-antar na
+    # milne se WAITING ho jata tha, beech mein caption banta tha.
     _tokens_per_line = [
-        [] if _section_re.match(t.strip())
+        [] if (len(t.strip()) >= 2 and t.strip().startswith("[")
+               and t.strip().endswith("]"))
         else normalize_alignment_text(t).split() for t in lines]
     _flat = []
     _flat_pos = []

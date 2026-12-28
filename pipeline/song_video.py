@@ -441,7 +441,8 @@ def _aligned_segments(lines, alignment, audio_dur, window_sec,
     for i, (line, aline) in enumerate(zip(lines, alines)):
         if not isinstance(aline, dict):
             return None
-        if aline.get("display_text") != line:
+        _disp = aline.get("display_text")
+        if not isinstance(_disp, str) or _disp.strip() != line.strip():
             return None
         start, end = aline.get("start"), aline.get("end")
         for v in (start, end):
@@ -453,15 +454,31 @@ def _aligned_segments(lines, alignment, audio_dur, window_sec,
         # Alignment duration (audio_report) aur ffprobe duration
         # mein pal-bhar ka antar ho sakta hai — 1s tak ka antar
         # clamp karo, usse zyada asal mismatch hai, None.
-        if end <= start or end > audio_dur + 1.0 or start < prev_end:
+        # Guarantee3: alignment gate 30ms tak line overlap maaf
+        # karta hai, render wahi overlap par None de kar sahi
+        # gaana quality-gate par gira deta tha — ek hi chhoot
+        # yahan bhi, usse zyada overlap ab bhi None.
+        if end <= start or end > audio_dur + 1.0 \
+                or start < prev_end - 0.03:
             return None
         end = min(end, audio_dur)
-        prev_end = end
+        prev_end = max(prev_end, end)
         words = aline.get("words")
+        # Guarantee3: standalone viram token ("dil se — baat",
+        # "।", "...") alignment ke normalized shabdon mein
+        # nahi hota, par line.split() mein hota hai — ginati
+        # mismatch par poora alignment None ho jata tha aur
+        # ALIGNED gaana estimated timing par gate fail hota
+        # tha. Viram token ko padosi shabdon ke beech bandha
+        # antar milega (missing-token wala hi niyam); asal
+        # shabd ginati mismatch ab bhi None hai.
+        _disp_tokens = line.split()
+        _sung_idx = [k for k, tok in enumerate(_disp_tokens)
+                     if any(c.isalnum() for c in tok)]
         if not isinstance(words, list) \
-                or len(words) != len(line.split()):
+                or len(words) != len(_sung_idx):
             return None
-        timings = []
+        _sung_timings = []
         for wd in words:
             if not isinstance(wd, dict):
                 return None
@@ -477,7 +494,20 @@ def _aligned_segments(lines, alignment, audio_dur, window_sec,
                 return None
             we = min(we, end)
             ws = min(ws, we)
-            timings.append((ws, we))
+            _sung_timings.append((ws, we))
+        timings = []
+        _si = 0
+        for _k in range(len(_disp_tokens)):
+            if _k in _sung_idx:
+                timings.append(_sung_timings[_si])
+                _si += 1
+            else:
+                _prev_e = (_sung_timings[_si - 1][1]
+                           if _si > 0 else start)
+                _next_s = (_sung_timings[_si][0]
+                           if _si < len(_sung_timings) else end)
+                timings.append((min(_prev_e, _next_s),
+                                max(_prev_e, _next_s)))
         starts.append(start)
         word_map[i] = timings
     if offset_sec + window_sec > audio_dur + 1e-6:

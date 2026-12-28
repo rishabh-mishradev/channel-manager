@@ -112,13 +112,16 @@ class SeedVariety(unittest.TestCase):
             with open(jf, encoding="utf-8") as fh:
                 job = json.load(fh)["jobs"][0]
             self.assertEqual(job["seed"], 123456789)
+            # Guarantee3-Model: caption dedupe hokar 512 seema ke
+            # andar (pehle 524 thi, vocal tail kat jata tha);
+            # dohraaye phrase ek baar, shift turbo 3.0 job mein.
+            self.assertLessEqual(len(job["style"]), 512)
             self.assertEqual(
-                job["style"],
-                gj._song_style_with_improvement(
-                    rf.ACE_STYLE, {"frozen": True})
-                + ", clear Hindi pronunciation, every word clearly sung")
+                job["style"].lower().count(
+                    "dry upfront male lead vocal"), 1)
+            self.assertIn("clear Hindi pronunciation", job["style"])
+            self.assertEqual(job["shift"], 3.0)
             self.assertNotIn("pay special attention", job["style"])
-            self.assertIn(gj.SONG_VOCAL_STYLE_ADDITION, job["style"])
 
 
 class BestOfN(unittest.TestCase):

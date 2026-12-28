@@ -434,6 +434,9 @@ def devanagari_to_roman(text: str) -> str:
     text = unicodedata.normalize("NFC", str(text))
     if not any("\u0900" <= c <= "\u097f" for c in text):
         return text
+    # Guarantee3: ॐ/ओं ka roman "om" hai — pehle ॐ waisa hi
+    # reh jata tha aur roman "om" se kabhi milta nahi tha.
+    text = text.replace("ॐ", "om").replace("ओं", "om")
     out = []
     i, n = 0, len(text)
     while i < n:
@@ -451,6 +454,16 @@ def devanagari_to_roman(text: str) -> str:
             if i < n and text[i] == _VIRAMA:
                 out.append(cons)
                 i += 1
+            elif i < n and text[i] in ("ं", "ँ", "ः"):
+                # Guarantee3: bare consonant par anusvara/visarga
+                # ho toh schwa bacha rehta hai (यंत्र=yantr,
+                # जंग=jang, संबंध=sanbandh) — pehle "yntr/jng"
+                # ban kar roman roop se kabhi milta nahi tha.
+                out.append(cons + "a" + _DEV_MATRA[text[i]])
+                i += 1
+                while i < n and text[i] in ("ं", "ँ", "ः"):
+                    out.append(_DEV_MATRA[text[i]])
+                    i += 1
             elif i < n and text[i] in _DEV_MATRA:
                 out.append(cons + _DEV_MATRA[text[i]])
                 i += 1
@@ -516,6 +529,14 @@ def _phonetic_fold(w: str) -> str:
         return "wo"
     if w == "doo":
         return "do"
+    if w == "jung":
+        w = "jang"  # जंग ka roman aksar jung likha jata hai
+    # Guarantee3: aakhir wala -aya Devanagari mein -ay banta
+    # hai (समय=samay, विजय=wijay, हृदय=hriday) — roman
+    # samaya/vijaya/hridaya kabhi milte nahi the. Chhota
+    # maya/aaya is seema se bahar hai.
+    if len(w) >= 5 and w.endswith("aya"):
+        w = w[:-1]
     # Aakhir wala ey/ay ek roop: kartey/karte, mujhey/mujhe,
     # sitaray/sitare — roman mein ye aam spelling hai
     if len(w) > 3 and (w.endswith("ey") or w.endswith("ay")):
@@ -576,6 +597,14 @@ def _phonetic_fold(w: str) -> str:
     w = w.replace("ai", "e").replace("ea", "e")
     w = w.replace("ya", "ia")  # kya/kia, pyaar/pyar
     w = re.sub(r"(.)\1+", r"\1", w)  # kiya/kiia -> kia
+    # Guarantee3: visarga wala h swar aur consonant ke beech
+    # girta hai (दुःख=duhkh -> duk, roman dukh bhi duk) —
+    # pehle duhk ban kar kabhi milta nahi tha. Asal h wale
+    # shabd (mohabbat: h ke baad swar) isse nahi chhute.
+    w = re.sub(r"(?<=[aeiou])h(?=[bcdfgjklmnpqrstvwxz])", "", w)
+    # Anusvara wala n labial se pehle m banta hai:
+    # संबंध=sanbandh, roman sambandh — ek roop.
+    w = re.sub(r"n(?=[bpm])", "m", w)
     # Anusvara wala n s se pehle girao: hasta/hansataa
     w = re.sub(r"n(?=s)", "", w)
     w = re.sub(r"(?<=[aeiou])n(?=h)", "", w)  # baanhon/baahon, nhi bacha rahe
@@ -685,12 +714,13 @@ def _lyric_match(expected_lines: List[str], words: List[Dict[str, Any]]) -> Dict
     expected_words: List[str] = []
     line_word_counts: List[int] = []
     for line in expected_lines:
-        # Guarantee2-A: section header ([Verse]) gaya nahi jata —
-        # expected shabd ginati mein "verse" ghus kar score
-        # girata tha; alignment gate bhi yahi maanta hai.
-        if re.fullmatch(
-                r"\[(verse|chorus|bridge|intro|outro|hook|"
-                r"pre-chorus)\]", line.strip(), re.I):
+        # Guarantee2-A + guarantee3: section header gaya nahi
+        # jata — canonical wala hi niyam, poori bracket line
+        # ([Verse 1]/[Chorus x2] bhi), warna "verse 1" missing
+        # shabd ban kar score girata tha. Alignment bhi yahi.
+        _ls = line.strip()
+        if len(_ls) >= 2 and _ls.startswith("[") \
+                and _ls.endswith("]"):
             line_word_counts.append(0)
             continue
         line_words = _normalize_word(line).split()
