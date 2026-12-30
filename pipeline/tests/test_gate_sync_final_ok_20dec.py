@@ -27,6 +27,20 @@ def test_sync_fail_without_final_ok_gate_fail():
         assert v["exit_code"] == 1, (sb, v)
 
 
+def test_sync_fail_wajah_mein_asal_error_aur_ginati():
+    # Run #93: annotation approval_ready=None + bina error wajah.
+    v = nr.gate_verdict({
+        "generation_jobs": [dict(_DONE, id="j1")],
+        "upsert_error": "RuntimeError: app_state likhna fail HTTP 503",
+        "supabase": {"synced": False,
+                     "error": "RuntimeError: app_state likhna fail "
+                              "HTTP 503: upstream"}})
+    assert v["exit_code"] == 1, v
+    assert "HTTP 503" in v["wajah"], v
+    assert v["approval_ready"] == 1, v
+    assert v["preview_ready"] == 0, v
+
+
 def test_all_synced_gate_pass_unchanged():
     v = nr.gate_verdict({"generation_jobs": [_DONE],
                          "supabase": {"synced": True,
@@ -38,6 +52,8 @@ if __name__ == "__main__":
     print("PASS first-fail final-ok gate pass")
     test_sync_fail_without_final_ok_gate_fail()
     print("PASS sync-fail bina final-ok gate fail")
+    test_sync_fail_wajah_mein_asal_error_aur_ginati()
+    print("PASS sync-fail wajah mein asal error + ginati")
     test_all_synced_gate_pass_unchanged()
     print("PASS all-synced gate pass barkarar")
     print("FAILURES: none")

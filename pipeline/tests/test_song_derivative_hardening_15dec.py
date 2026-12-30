@@ -241,7 +241,8 @@ class TestSongDerivativeHardening(unittest.TestCase):
         render = self._make_render()
         result = self._run(render, vocal_report={"status": "FAIL"})
         self.assertEqual(result["status"], "BLOCKED")
-        self.assertIn("vocal report not VOCAL_OK", result["problems"])
+        self.assertIn("vocal report not VOCAL_OK/deterministic-proof",
+                      result["problems"])
 
     def test_missing_photo_hold(self):
         render = self._make_render()

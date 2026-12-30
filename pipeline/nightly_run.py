@@ -2841,16 +2841,45 @@ def gate_verdict(summary, event="schedule"):
     if not isinstance(summary, dict) or summary.get("error"):
         return {"exit_code": 1, "verdict": "fail",
                 "wajah": "nightly summary/error — asal fail",
-                "mp4_required": False, "song_waiting": False}
+                "mp4_required": False, "song_waiting": False,
+                "approval_ready": 0, "preview_ready": 0}
     _sb = summary.get("supabase")
     # Pehla upsert fail + final upsert safal: poora state Approval tak
     # pahunch chuka hai, synced=False sirf pehle fail ka sach hai —
     # gate laal karna jhootha false-fail hoga (20 Dec audit).
     if (isinstance(_sb, dict) and _sb.get("synced") is False
             and not _sb.get("final_upsert_ok")):
+        # Run #93 jad: wajah mein asal sync error hi nahi tha aur
+        # ginati gayab thi — annotation approval_ready=None bolti
+        # rahi, asal HTTP/conflict wajah auth-wale log ke peeche
+        # chhupi rahi. Ab error (scrubbed) + asal ginati wajah
+        # ke saath annotation mein jayegi.
+        _errs = []
+        for _e in (_sb.get("error"), _sb.get("first_upsert_error"),
+                   summary.get("upsert_error")):
+            _e = _scrub_secrets(str(_e or "")).strip()
+            if _e and _e not in _errs:
+                _errs.append(_e[:300])
+        _jobs = [j for j in summary.get("generation_jobs") or []
+                 if isinstance(j, dict)]
+        _ready = len({str(j.get("id") or "") for j in _jobs
+                      if _ready_reviewable_item(j)
+                      and str(j.get("id") or "")})
+        _preview = len({str(j.get("id") or "") for j in _jobs
+                        if str(j.get("id") or "")
+                        and j.get("preview_only") is True
+                        and str(j.get("media_url") or "").startswith(
+                            "https://")
+                        and not _ready_reviewable_item(j)})
         return {"exit_code": 1, "verdict": "fail",
-                "wajah": "Supabase sync fail — Approval tak kuch nahi pahuncha",
-                "mp4_required": False, "song_waiting": False}
+                "wajah": "Supabase sync fail — Approval tak kuch "
+                         "nahi pahuncha"
+                         + ("; asal error: " + " | ".join(_errs)
+                            if _errs else
+                            "; asal error summary mein nahi hai"),
+                "mp4_required": False, "song_waiting": False,
+                "approval_ready": _ready,
+                "preview_ready": _preview}
     # A7: carry exception gate padhta hi nahi tha — ready item
     # summary se gayab aur gate phir bhi pass ho sakta tha.
     _carry_err = summary.get("carry_forward_error") or \
