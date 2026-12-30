@@ -33,6 +33,42 @@ import subprocess
 REPAIR_MIN_SCORE = 0.75
 FALLBACK_ROUTE = "deterministic-shayari-song"
 
+
+def deterministic_vocal_proof(report):
+    """Ek hi kasauti har gate ke liye (30 Dec jad-fix).
+
+    Run #92 mein deterministic fallback render gate paar kar gaya
+    par package/derivative gate sirf VOCAL_OK maangte rahe —
+    gaana bana, upload hua, Approval nahi aaya. Ab poora saboot
+    ho toh har gate maane: status, route, 64-hex audio sha,
+    lyric score 1.0, missing khaali, extra pass. Aadha saboot
+    fail-closed. VOCAL_OK ka jhootha daava kahin nahi — label
+    imaandaar DETERMINISTIC_FALLBACK hi rehta hai."""
+    if not isinstance(report, dict):
+        return False
+    if report.get("status") != "DETERMINISTIC_FALLBACK":
+        return False
+    if report.get("route") != FALLBACK_ROUTE:
+        return False
+    sha = str(report.get("audio_sha256") or "").strip().lower()
+    sha = sha.removeprefix("sha256-")
+    if len(sha) != 64 or any(c not in "0123456789abcdef"
+                             for c in sha):
+        return False
+    lm = report.get("lyric_match")
+    if not isinstance(lm, dict):
+        return False
+    return (lm.get("score") == 1.0
+            and lm.get("missing_lines") == []
+            and lm.get("extra_gate_pass") is True)
+
+
+def vocal_report_accepted(report):
+    """VOCAL_OK ya poora deterministic saboot — dono mein se ek."""
+    return (isinstance(report, dict)
+            and (report.get("status") == "VOCAL_OK"
+                 or deterministic_vocal_proof(report)))
+
 # 29 Dec (Rishabh dikkat): 6 line / 36 shabd cap SIRF auto weekly
 # short song ke liye hai (chhota gaana ACE saaf gaata hai). Bada/long
 # ya user-diya gaana is cap se katega NAHI — uske liye section-wise
