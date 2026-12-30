@@ -1185,6 +1185,7 @@ def generate(prompt, out_path, seed=42, prefer_route=None,
             data = None
             quality_gate = None
             _gate_attempts = []
+            _soft_best = None
             for _attempt in range(2):
                 _seed_try = (seed if _attempt == 0
                              else (seed + 1) % (MAX_SEED + 1))
@@ -1209,7 +1210,30 @@ def generate(prompt, out_path, seed=42, prefer_route=None,
                     "verdict": quality_gate.get("verdict"),
                     "reasons": list(quality_gate.get("reasons") or []),
                 })
-                if quality_gate.get("verdict") != "hard":
+                _verdict = quality_gate.get("verdict")
+                if _verdict == "soft" and _attempt == 0 and \
+                        _quality_regen_budget[0] > 0:
+                    # 30 Dec jad: soft (dhundhli/jali) photo pehle
+                    # chup-chaap reel mein jaati thi. Wahi ek-extra
+                    # budget mein ek regen, dono mein se saaf wali
+                    # bachegi — quota hadd wahi, quality upar.
+                    _soft_best = (data, quality_gate, image_gate)
+                    _quality_regen_budget[0] -= 1
+                    continue
+                if _verdict == "soft" and _soft_best is not None:
+                    def _sharp(_g):
+                        _m = (_g or {}).get("metrics") or {}
+                        return (float(_m.get("blur_variance") or 0)
+                                + float(_m.get("detail") or 0) * 10)
+                    if _sharp(_soft_best[1]) > _sharp(quality_gate):
+                        data, quality_gate, image_gate = _soft_best
+                    break
+                if _verdict != "hard":
+                    break
+                if _soft_best is not None:
+                    # Dusri koshish hard aayi — pehli soft hi
+                    # bachegi, achhi photo phenkna galat hoga.
+                    data, quality_gate, image_gate = _soft_best
                     break
                 if _attempt == 0 and _quality_regen_budget[0] > 0:
                     _quality_regen_budget[0] -= 1

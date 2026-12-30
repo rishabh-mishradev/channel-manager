@@ -235,8 +235,8 @@
   ],
   "master_template_family": [
     {
-      "family": "relatable-cartoon-dialogue",
-      "rules": "2D cartoon, situation text first frame, dialogue ping-pong, one reversal punch, tag prompt in-frame"
+      "family": "relatable-real-scene-dialogue",
+      "rules": "real-life scene, situation text first frame, dialogue ping-pong between real people, one reversal punch, tag prompt in-frame"
     },
     {
       "family": "one-liner-reversal",
@@ -413,6 +413,6 @@
     "cta": 6,
     "note": "50x20x15x8x8x8x6 = 18,432,000 combinations"
   },
-  "prompt_template": "2D cartoon Indian {jagah}, {character} consistent chehra har scene mein, {situation}, upar white pill mein hook line, ek reversal punchline, bade expression, saaf rang, 9:16",
+  "prompt_template": "Real-life Indian {jagah} scene, {character} asal insaan bolta-hilta dikhe, {situation}, pehle frame mein hook line, ek reversal punchline, natural expression, word-by-word glow caption ek jagah sthir, 9:16, cartoon/anime/painting kabhi nahi",
   "caption_tareeka": "ek shabd ya punchline pehle, tag sawaal dusra, keyword wale hashtags baad mein"
 }

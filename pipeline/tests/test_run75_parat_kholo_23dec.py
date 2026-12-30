@@ -442,7 +442,7 @@ finally:
         os.environ["REEL_FACTORY_NO_NET"] = _old_nonet
 
 chk("D REAL_LIFE_STYLE exact phrase/lambai unchanged",
-    len(rpr.REAL_LIFE_STYLE) == 387
+    len(rpr.REAL_LIFE_STYLE) == 314  # 30dec compact guard, matlab wahi
     and rpr.REAL_LIFE_STYLE.startswith("real-life photograph")
     and rpr.banned_style_in(rpr.REAL_LIFE_STYLE) is None,
     len(rpr.REAL_LIFE_STYLE))

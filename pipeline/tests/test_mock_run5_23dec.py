@@ -8,6 +8,7 @@ par aage badhte hain; ek ki rukawat doosre ko nahi rokti.
 
 Chalao: PYTHONPATH=pipeline python pipeline/tests/test_mock_run5_23dec.py
 """
+import datetime
 import hashlib
 import json
 import os
@@ -279,8 +280,15 @@ chk("H5 agnes missing preflight se pehle pakda gaya",
                                      preflight_results=_pf) is True)
 
 # ---------- 6) Ready carry-forward + final four-item gate ----------
+# Jad (30 Dec): ready item ki tareekh hard-coded thi — carry-
+# forward taazgi seema 7 din hai, isliye test calendar ke saath
+# khud stale ho gaya (production niyam sahi tha). Taaza ready
+# item matlab aaj (IST) ka item; tareekh hamesha aaj se bane.
+_RAMTECH_ID = "test-reel-ramtech-" + datetime.datetime.now(
+    datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+).strftime("%Y%m%d")
 _state_final = {"posts": [_ready_state_item(
-    "test-reel-ramtech-20261222", "ramtech")],
+    _RAMTECH_ID, "ramtech")],
     "generation_jobs": [], "noveltyLedger": []}
 _before = json.dumps(_state_final, sort_keys=True)
 _jobs_mid = [
@@ -299,7 +307,7 @@ _mid = nr.gate_verdict({"proof_bundle_required": True,
                         "generation_jobs": _carried})
 chk("H6 mid-run: snap/editing/song ruke, ramtech ready nahi gira",
     _mid.get("approval_ready") == 1
-    and "test-reel-ramtech-20261222" in
+    and _RAMTECH_ID in
     [j.get("id") for j in _carried]
     and json.dumps(_state_final, sort_keys=True) == _before, _mid)
 
@@ -311,7 +319,7 @@ _final_jobs = [
         _ready_state_item("mock5-editing-ready", "editing"),
         "framewala fallback render ke baad"),
     nr._ready_row_from_state(
-        _ready_state_item("test-reel-ramtech-20261222", "ramtech"),
+        _ready_state_item(_RAMTECH_ID, "ramtech"),
         "ready state se carried"),
     nr._ready_row_from_state(
         _ready_state_item("snap-song-2026-W52", "snap", song=True),

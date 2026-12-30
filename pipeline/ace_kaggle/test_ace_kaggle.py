@@ -294,6 +294,105 @@ def test_auto_stop_timeout_contract():
     assert zi < len(cells) - 1
 
 
+
+
+def test_repaint_job_validation_and_params():
+    import base64, hashlib
+    blob = b"fake-mp3-bytes" * 100
+    job = {"id": "rep1", "lyrics": "[Verse]\nदिल है",
+           "task_type": "repaint",
+           "src_audio_b64": base64.b64encode(blob).decode(),
+           "src_audio_sha256": hashlib.sha256(blob).hexdigest(),
+           "repainting_start": 11.0, "repainting_end": 17.0,
+           "instruction": "sing the missing line", "duration": 48}
+    with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                     delete=False) as f:
+        json.dump({"jobs": [job]}, f)
+        path = f.name
+    try:
+        jobs = kg.load_jobs(path)
+        assert jobs[0]["task_type"] == "repaint"
+        # galat sha = load par hi fail, quota nahi jalega
+        bad = dict(job, src_audio_sha256="0" * 64)
+        with open(path, "w") as f:
+            json.dump({"jobs": [bad]}, f)
+        _blocked = False
+        try:
+            kg.load_jobs(path)
+        except ValueError:
+            _blocked = True
+        assert _blocked, "galat sha pass ho gaya"
+        # text2music mein src aaye toh fail
+        bad2 = dict(job, task_type="text2music")
+        with open(path, "w") as f:
+            json.dump({"jobs": [bad2]}, f)
+        _blocked = False
+        try:
+            kg.load_jobs(path)
+        except ValueError:
+            _blocked = True
+        assert _blocked, "text2music+src pass ho gaya"
+    finally:
+        os.unlink(path)
+    # GenerationParams repaint fields asal mein jayein
+    captured = {}
+
+    class FakeParams:
+        def __init__(self, caption=None, lyrics=None,
+                     instrumental=None, vocal_language=None,
+                     bpm=None, duration=None, thinking=None,
+                     inference_steps=None, shift=None, seed=None,
+                     lm_temperature=None, use_cot_caption=None,
+                     use_cot_language=None, use_cot_metas=None,
+                     timesignature=None, lm_cfg_scale=None,
+                     guidance_scale=None, task_type=None,
+                     src_audio=None, repainting_start=None,
+                     repainting_end=None, instruction=None):
+            captured.update(locals())
+
+    full = dict(job, style="s", vocal_language="hi", bpm=84,
+                thinking=True, instrumental=False, steps=8,
+                shift=3.0, seed=7)
+    with tempfile.NamedTemporaryFile(suffix=".mp3",
+                                     delete=False) as f:
+        f.write(blob)
+        src = f.name
+    try:
+        kg.build_generation_params(FakeParams, full, True,
+                                   src_audio_path=src)
+    finally:
+        os.unlink(src)
+    assert captured["task_type"] == "repaint"
+    assert captured["src_audio"] == src
+    assert captured["repainting_start"] == 11.0
+    assert captured["repainting_end"] == 17.0
+    assert captured["shift"] == 3.0
+
+
+def test_repaint_params_fail_loud_without_upstream_fields():
+    class OldParams:
+        def __init__(self, caption=None, lyrics=None,
+                     instrumental=None, vocal_language=None,
+                     bpm=None, duration=None, thinking=None,
+                     inference_steps=None, shift=None, seed=None,
+                     use_cot_caption=None):
+            pass
+
+    job = {"id": "rep1", "lyrics": "[Verse]\nदिल है",
+           "style": "s", "vocal_language": "hi", "bpm": 84,
+           "duration": 48, "thinking": True,
+           "instrumental": False, "steps": 8, "shift": 3.0,
+           "seed": 7, "task_type": "repaint",
+           "repainting_start": 11.0, "repainting_end": 17.0}
+    _blocked = False
+    try:
+        kg.build_generation_params(OldParams, job, True,
+                                   src_audio_path=__file__)
+    except RuntimeError:
+        _blocked = True
+    assert _blocked, "bina repaint field pass ho gaya"
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

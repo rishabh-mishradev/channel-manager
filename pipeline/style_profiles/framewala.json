@@ -343,16 +343,16 @@
   ],
   "master_template_family": [
     {
-      "family": "lyric-kinetic-type",
-      "rules": "black/dark canvas, bold word-by-word lyric text on vocal, vignette, one flash beat"
+      "family": "technique-kinetic-type",
+      "rules": "dark canvas, bold technique-name text on beat, before/after farak saaf, one flash beat"
     },
     {
-      "family": "2d-animation-lyric",
-      "rules": "consistent illustrated characters, letterbox, per-line scenes, bottom Devanagari subtitles, motif pop-ons"
+      "family": "before-after-slider",
+      "rules": "real photo par slider wipe before/after, settings overlay, per-step reveal"
     },
     {
-      "family": "faceless-illustration",
-      "rules": "vintage grain faceless couple, in-frame mixed-script lyric text, dissolve morphs"
+      "family": "colour-grade-reveal",
+      "rules": "real scene, dull se graded rang ka reveal, grain saaf, chehra kata nahi"
     },
     {
       "family": "wedding-cinematic",
@@ -463,34 +463,16 @@
   },
   "families": [
     {
-      "name": "lyric_illustration",
-      "tareeka": "ek surreal motif (aankh, aaina, titli, chaand) + gaane ki line shabd-shabd staggered serif mein, slow zoom/dissolve",
-      "hook": "pehle frame mein motif close-up + pehli lyric line",
-      "palette": [
-        "teal-gold-cream",
-        "purple-indigo-cream",
-        "warm orange-cream",
-        "red-cream"
-      ],
-      "font": "elegant serif, ek shabd alag rang mein",
-      "transition": [
-        "dissolve 0.4-0.8s",
-        "slow zoom",
-        "blur fade"
-      ],
-      "audio": "romantic gaana 70-95 BPM feel, cut lyric phrase par"
+      "name": "before_after_grade",
+      "tareeka": "raw photo pehle, phir colour grade ka saaf farak slider wipe se, settings card saath mein"
     },
     {
-      "name": "devotional_emotion",
-      "tareeka": "bhagwan/bhakti emotion + haath ki likhai jaisa lyric text, tyohar/mausam timing",
-      "hook": "rote bacche ko sambhalta roop jaisa emotional frame",
-      "font": "yellow handwritten",
-      "cta": "comment mein jaikara apne aap aata hai, zabardasti nahi"
+      "name": "colour_pop_isolation",
+      "tareeka": "ek rang pop, baaki black-and-white, subject alag chamke, beat par rang wapas"
     },
     {
-      "name": "faceless_couple",
-      "tareeka": "chehra nahi dikhna, jagah aur pose kahani bole, staggered lyric",
-      "cta": "tag your person"
+      "name": "speed_ramp_beat_cut",
+      "tareeka": "slow motion se tez speed ramp beat par, motion hi hero, text kam se kam"
     },
     {
       "name": "wedding_cinematic",
@@ -524,6 +506,6 @@
     "cta": 6,
     "note": "20x12x10x12x8x8x12x6 = 13,271,040 combinations, 1000 se kahin zyada; cooldown 60 ke saath har reel alag"
   },
-  "prompt_template": "Vertical 9:16 {style} illustration, {motif} close-up pehle frame mein, {palette} palette, {font} lyric text shabd-shabd gaane ke saath, slow zoom, {transition} phrase ke ant par, saaf grain, real clarity, koi watermark nahi, chehra kata nahi",
-  "caption_tareeka": "pehli line ek emotional line ya sawaal, dusri line tag/keyword CTA, phir 5-8 niche hashtags"
+  "prompt_template": "Vertical 9:16 real photo/video, {motif} raw shot pehle frame mein, phir {style} editing technique ka saaf farak, {palette} grade, technique ka naam chhote exact caption mein, {transition} beat par, chehra kata nahi, koi watermark nahi, illustration/lyric reel kabhi nahi",
+  "caption_tareeka": "pehli line technique ka naam ya farak, dusri line apni photo bhejo CTA, phir 5-8 editing niche hashtags"
 }

@@ -481,16 +481,16 @@ def _weekly_fallback_lyrics(week_id, used_lines):
     for off in range(len(groups)):
         g = groups[(start + off) % len(groups)]
         cand = _unused(g)
-        if len(cand) >= 8:
-            return (cand[:8],
+        if len(cand) >= 6:
+            return (cand[:6],
                     _WEEKLY_FALLBACK_TITLES[(start + off)
                     % len(_WEEKLY_FALLBACK_TITLES)])
     flat = _unused([ln for g in groups for ln in g])
-    if len(flat) >= 8:
-        return flat[:8], _WEEKLY_FALLBACK_TITLES[start
+    if len(flat) >= 6:
+        return flat[:6], _WEEKLY_FALLBACK_TITLES[start
                                                 % len(_WEEKLY_FALLBACK_TITLES)]
     g = list(groups[start])
-    return g, _WEEKLY_FALLBACK_TITLES[start
+    return g[:6], _WEEKLY_FALLBACK_TITLES[start
                                       % len(_WEEKLY_FALLBACK_TITLES)]
 
 
@@ -702,6 +702,22 @@ def ensure_song_reel_job(state, env):
     # badal sakta hai, done/ready gaana phir bhi overwrite nahi.
     result = song_factory.ensure_weekly_song_job(
         state, record, replace_frozen=True)
+    # 29 Dec: user-diya gaana 6/36 cap se katega nahi — section plan
+    # job par record, taaki bada gaana bhi poora ek generation mein
+    # section structure ke saath jaye (stitch nahi, gate wahi).
+    # Plan record fail ho toh chup-chaap gayab nahi (except:pass
+    # jad thi) — wajah job par record, gaana seed phir bhi chalega
+    # kyunki plan sirf structure-record hai, gate nahi.
+    try:
+        import song_permanent as _sp
+        _plan = _sp.lyrics_plan(lines, source="user")
+    except Exception as _pe:
+        _plan = {"error": "lyrics_plan fail: "
+                 f"{type(_pe).__name__}: {_pe}"[:300]}
+    for _coll in ("posts", "generation_jobs"):
+        for _item in state.get(_coll, []) or []:
+            if isinstance(_item, dict) and _item.get("id") == week_id:
+                _item["lyrics_plan"] = _plan
     if (not result.get("seeded")
             and result.get("status") == "EXISTS"):
         # Phase5 par WAITING_FOR_VOCAL_REVIEW/QA_FAILED ko
@@ -1146,12 +1162,16 @@ def ensure_weekly_song_buffer(state, env, moment=None):
                     old_lines.extend(song_factory._existing_lyric_lines(item))
     used_lines = set(song_factory._norm_lyric_lines(old_lines))
 
+    # Permanent ilaaj (28 Dec): 8 line/52 shabd conjunctive gate
+    # par p^8 tha — run90 39 shabd par ek line gayab. Ab 6 line,
+    # kul <=36 shabd: chhota gaana hi ACE saaf gaata hai
+    # (run89 4-line pass saboot hai).
     prompt = (
         "Write an original Hindi song for a new Indian creator channel. "
         "Return ONLY JSON with keys title and lines. title must be a short "
-        "original Hindi title. lines must contain exactly 8 distinct lyric "
+        "original Hindi title. lines must contain exactly 6 distinct lyric "
         "lines in Devanagari, each line only 4 to 6 words (6 to 10 "
-        "syllables, singable in one breath), total under 50 words, "
+        "syllables, singable in one breath), total under 37 words, "
         "no numbering, section labels, quotes, or "
         "English words. Make the lines singable, emotionally coherent, and "
         "new; do not imitate any artist or existing song. Do not reuse any "
@@ -1175,7 +1195,7 @@ def ensure_weekly_song_buffer(state, env, moment=None):
         title = generated.get("title") if isinstance(generated, dict) else None
         lines = generated.get("lines") if isinstance(generated, dict) else None
         if (not isinstance(title, str) or not title.strip()
-                or not isinstance(lines, list) or len(lines) != 8
+                or not isinstance(lines, list) or len(lines) != 6
                 or any(not isinstance(line, str) or not line.strip()
                        or len(line) > MAX_LYRIC_LINE_LEN
                        or not any("\u0900" <= char <= "\u097f"
@@ -1194,12 +1214,12 @@ def ensure_weekly_song_buffer(state, env, moment=None):
                        # line max 7 shabd, kul max 52.
                        or len(line.split()) > 7
                        for line in lines)
-                or sum(len(line.split()) for line in lines) > 52):
+                or sum(len(line.split()) for line in lines) > 36):
             _llm_error = "LLM lyrics JSON/line format invalid"
         else:
             record_lines = [line.strip() for line in lines]
             normalized = song_factory._norm_lyric_lines(record_lines)
-            if len(normalized) != 8 or len(set(normalized)) != 8:
+            if len(normalized) != 6 or len(set(normalized)) != 6:
                 _llm_error = "generated lyrics repeat within the song"
             elif any(line in used_lines for line in normalized):
                 _llm_error = "generated lyrics repeat an existing song line"

@@ -262,12 +262,16 @@ class TestGenerate(unittest.TestCase):
         self.assertNotIn("script", out)
 
     def test_generate_with_llm_success(self):
+        _script = ("Exam kal hai, syllabus aaj khula hai\n"
+                   "Notes dost ke, neend meri gayab hai\n"
+                   "Padhai kam, confidence full hai\n"
+                   "Tumhare saath bhi hua hai?")
         with patch.object(dpe, "_llm",
-                          return_value=("groq", "Yeh ek achhi script hai.")):
+                          return_value=("groq", _script)):
             out = dpe.generate("snap", "mohabbat", use_llm=True)
         self.assertEqual(out["source"], "groq")
         self.assertIn("script", out)
-        self.assertEqual(out["script"], "Yeh ek achhi script hai.")
+        self.assertEqual(out["script"], _script)
 
     def test_generate_llm_failure_fallback(self):
         with patch.object(dpe, "_llm",
@@ -301,8 +305,11 @@ class TestGenerate(unittest.TestCase):
         self.assertIn("script invalid", out["llm_error"])
 
     def test_generate_llm_script_secret_scrubbed(self):
-        with patch.object(dpe, "_llm",
-                          return_value=("groq", "call 9876543210")):
+        with patch.object(dpe, "_llm", return_value=("groq",
+                          "Exam kal hai, syllabus aaj khula hai\n"
+                          "Call karo 9876543210 par abhi\n"
+                          "Padhai kam, confidence full hai\n"
+                          "Tumhare saath bhi hua hai?")):
             out = dpe.generate("snap", "mohabbat", use_llm=True)
         self.assertNotIn("9876543210", out.get("script", ""))
         self.assertIn("[REDACTED]", out.get("script", ""))

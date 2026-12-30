@@ -381,6 +381,23 @@ def _post_metrics(state: Dict[str, Any],
         ch: [] for ch in CHANNELS}
     missing = 0
     rows: List[Any] = []
+    # 30 Dec jad: wahi post state + analytics_rows dono mein aaye
+    # toh views do baar gin kar n jhootha badh jata tha. Id mile
+    # toh ek post ek hi baar ginega.
+    _seen_ids = set()
+
+    def _dup(item: Dict[str, Any]) -> bool:
+        _id = item.get("id") or item.get("post_id") or item.get(
+            "external_id")
+        if not isinstance(_id, (str, int)) or isinstance(_id, bool) \
+                or not str(_id).strip():
+            return False
+        _key = str(_id).strip()
+        if _key in _seen_ids:
+            return True
+        _seen_ids.add(_key)
+        return False
+
     posts = state.get("posts") if isinstance(state.get("posts"), list) else []
     for p in posts:
         if not isinstance(p, dict):
@@ -393,6 +410,8 @@ def _post_metrics(state: Dict[str, Any],
             if str(p.get("status") or "").upper() in (
                     "POSTED", "PUBLISHED"):
                 missing += 1
+            continue
+        if _dup(p):
             continue
         by_channel[ch].append({
             "format": _format_of(p),
@@ -415,6 +434,8 @@ def _post_metrics(state: Dict[str, Any],
         views = _num(row.get("views"))
         if views is None or views <= 0:
             missing += 1
+            continue
+        if _dup(row):
             continue
         by_channel[ch].append({
             "format": _qclean(row.get("format") or row.get("format_type")
@@ -444,24 +465,37 @@ def _median(values: List[float]) -> float:
 
 
 def _analytics_winner(rows: List[Dict[str, Any]]) -> Tuple[str, str, str]:
+    """Views winner sirf asal saboot par (30 Dec jad).
+
+    Pehle ek hi video ke views se format 'winner' ban jata tha,
+    'unknown' format bhi jeet sakta tha, aur provisional (n<3)
+    daava bhi directive bankar script prompt mein chala jata tha.
+    Kasauti: kul n>=3, winner format ke >=2 video, format asal
+    naam wala, aur winner median baaki sab ke median se upar.
+    Saboot kam ho toh directive nahi, sirf imaandaar basis."""
     if not rows:
         return "", "views/retention data nahi mila — andaze se faisla nahi", ""
     groups: Dict[str, List[float]] = {}
     for r in rows:
-        fmt = r.get("format") or "unknown"
+        fmt = str(r.get("format") or "unknown").strip() or "unknown"
+        if fmt.lower() == "unknown":
+            continue
         groups.setdefault(fmt, []).append(r["views"])
+    n = len(rows)
     if not groups:
-        return "", "views/retention data nahi mila", ""
-    best_fmt, best_val = "", None
+        return "", (f"views data n={n} par format naam nahi mila — "
+                    "winner daava nahi"), ""
+    best_fmt, best_val, best_n = "", None, 0
     for fmt, vals in groups.items():
         med = _median(vals)
         if best_val is None or med > best_val:
-            best_fmt, best_val = fmt, med
-    n = len(rows)
-    if n < 3:
-        return (f"provisional (n={n}, daava nahi): '{best_fmt}' median views "
-                f"{best_val:g}"), (f"provisional numeric views data n={n} "
-                                     f"('{best_fmt}'"), best_fmt
+            best_fmt, best_val, best_n = fmt, med, len(vals)
+    rest = [v for fmt, vals in groups.items() if fmt != best_fmt
+            for v in vals]
+    if n < 3 or best_n < 2 or not rest or best_val <= _median(rest):
+        return "", (f"provisional views data n={n} "
+                    f"('{best_fmt}' x{best_n}, median {best_val:g}) — "
+                    "saboot kam, winner daava/directive nahi"), ""
     return (f"views data: '{best_fmt}' aage (median views {best_val:g}, "
             f"n={n}) — usi andaaz par naya topic"), (
                 f"views data: '{best_fmt}' median {best_val:g}, n={n}"), best_fmt

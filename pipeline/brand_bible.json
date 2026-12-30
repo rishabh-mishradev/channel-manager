@@ -1,1 +1,140 @@
-{"channels": {"editing": {"colors": {"accent": "#ff5d8f", "bg": "#101418", "text": "#ffffff"}, "comment_keyword": "EDIT", "cta": "Comment EDIT", "daily_cap": {"instagram": 2, "youtube": 2}, "forbidden": ["bina edit filter ke nakli before/after daava", "personal photo bina haan", "blank/text-only reel", "ek hi format baar-baar"], "formats": ["portrait_grade", "bicycle_crop", "architecture_perspective", "night_market_low_light", "monsoon_bw", "sprinter_panning", "macro_marigold", "narmada_panorama", "thali_white_balance", "bhopal_hdr", "bee_falls_nd", "hanle_milky_way", "potter_flash", "cpl_glass_bangles", "aperture_old_delhi", "kite_silhouette", "ai_before_after"], "handle": "@framewala.editing", "human_target_ratio": 0.3, "name": "FrameWala", "tone": "visual proof pehle, baat baad mein", "visual": "har din alag format; AI photo par asal edit filter se before/after split-screen + settings card"}, "ramtech": {"colors": {"accent": "#35d0ba", "bg": "#0b1020", "text": "#ffffff"}, "comment_keyword": "DEMO", "cta": "Comment DEMO", "daily_cap": {"instagram": 2, "youtube": 2}, "forbidden": ["AI painting", "generic slideshow", "nakli number/rate", "nakli client result"], "formats": ["ui_demo", "screen_record", "dashboard", "motion_graphics", "concept_demo", "occupation_problem", "long_video"], "handle": "@ramtechlabs", "human_target_ratio": 0.3, "name": "RamTech Labs", "tone": "professional, naram samjhane wali Hinglish", "visual": "ASAL software demo — screen recording, ya concept demo label ke saath service/occupation/problem video, painting BAN"}, "snap": {"colors": {"accent": "#ffb43a", "bg": "#14102e", "text": "#ffffff"}, "comment_keyword": null, "cta": "Follow karo, roz nayi reel", "daily_cap": {"instagram": 2, "youtube": 2}, "forbidden": ["painting style", "wahi photo baar-baar", "sar-sar background", "rough awaaz", "anime visual gaane mein", "lyrics do baar", "personal photo bina haan", "anime visual", "cartoon visual", "illustration", "CGI/digital art"], "formats": ["comedy", "situation", "song", "shayari", "student_life", "long_video"], "handle": "@snapbakchod", "human_target_ratio": 0.3, "name": "SnapBakchod", "tone": "dil se, naram polite, relatable student-life bakchodi", "visual": "har line ki ekdum real-life photo — asal ladka/ladki, janwar, ped-paudhe, car/bus, subject kuch bhi ho; painting/anime/cartoon/illustration/CGI BAN"}}, "global_rules": {"approval_gate": "publish se pehle Rishabh ki haan, jab tak woh khud auto-posting ki haan na de", "auto_dm": "sirf comment ke jawab mein private reply, cold DM kabhi nahi", "cadence": "har 2 din video/channel, roz Instagram, 4 long video/mahina/channel", "no_card_only": true}, "note": "Teeno channel ka ek hi sach. dynamic_prompt_engine, growth_pack, comment_dm_engine, thumbnail_engine yahi padhte hain. Personal photo bina Rishabh ki haan kabhi nahi.", "updated": "2026-12-16", "version": 1}
+{
+  "channels": {
+    "editing": {
+      "andaaz": "kam baat, zyada dikhawa — raw shot pehle, ek editing step, phir result; lambi bakbak kabhi nahi",
+      "caption_style": "chhota exact caption editing step ke shabdon par, technique ka naam saaf, unnecessary sticker nahi",
+      "colors": {
+        "accent": "#ff5d8f",
+        "bg": "#101418",
+        "text": "#ffffff"
+      },
+      "comment_keyword": "EDIT",
+      "cta": "Comment EDIT",
+      "daily_cap": {
+        "instagram": 2,
+        "youtube": 2
+      },
+      "forbidden": [
+        "bina edit filter ke nakli before/after daava",
+        "personal photo bina haan",
+        "blank/text-only reel",
+        "ek hi format baar-baar"
+      ],
+      "formats": [
+        "portrait_grade",
+        "bicycle_crop",
+        "architecture_perspective",
+        "night_market_low_light",
+        "monsoon_bw",
+        "sprinter_panning",
+        "macro_marigold",
+        "narmada_panorama",
+        "thali_white_balance",
+        "bhopal_hdr",
+        "bee_falls_nd",
+        "hanle_milky_way",
+        "potter_flash",
+        "cpl_glass_bangles",
+        "aperture_old_delhi",
+        "kite_silhouette",
+        "ai_before_after"
+      ],
+      "handle": "@framewala.editing",
+      "hook_tareeka": "pehle 2 second mein raw/before shot ya naya effect dikhe, sirf text hook kabhi nahi; aakhir mein apni photo bhejo CTA",
+      "human_target_ratio": 0.3,
+      "name": "FrameWala",
+      "tone": "visual proof pehle, baat baad mein",
+      "vishay": "har reel ek nayi editing technique/format, visual proof pehle; shayari/lyric ya tech-demo vishay kabhi nahi",
+      "visual": "har din alag format; AI photo par asal edit filter se before/after split-screen + settings card"
+    },
+    "ramtech": {
+      "andaaz": "naram polite Hinglish explainer, dard pehle phir demo proof; bakchodi ya shayari andaaz kabhi nahi",
+      "caption_style": "pehli line dard/farak bade saaf shabdon mein, dusri line ek-shabd keyword CTA, mute par bhi samajh aaye",
+      "colors": {
+        "accent": "#35d0ba",
+        "bg": "#0b1020",
+        "text": "#ffffff"
+      },
+      "comment_keyword": "DEMO",
+      "cta": "Comment DEMO",
+      "daily_cap": {
+        "instagram": 2,
+        "youtube": 2
+      },
+      "forbidden": [
+        "AI painting",
+        "generic slideshow",
+        "nakli number/rate",
+        "nakli client result"
+      ],
+      "formats": [
+        "ui_demo",
+        "screen_record",
+        "dashboard",
+        "motion_graphics",
+        "concept_demo",
+        "occupation_problem",
+        "long_video"
+      ],
+      "handle": "@ramtechlabs",
+      "hook_tareeka": "pehle 2 second mein occupation + dard ya daam ka farak; brand intro opener kabhi nahi; aakhir mein ek shabd comment keyword",
+      "human_target_ratio": 0.3,
+      "name": "RamTech Labs",
+      "tone": "professional, naram samjhane wali Hinglish",
+      "vishay": "ek occupation ka ek unique tech problem aur uska system/demo hal; comedy/shayari ya editing-technique vishay kabhi nahi",
+      "visual": "ASAL software demo — screen recording, ya concept demo label ke saath service/occupation/problem video, painting BAN"
+    },
+    "snap": {
+      "andaaz": "ek natural ladke ki awaaz, dost-jaisi Hinglish, setup ke baad ek ulta punchline; sales-pitch ya lecture andaaz kabhi nahi",
+      "caption_style": "word-by-word glow caption ek jagah sthir, exact bole shabd, sahi spelling, shabd repeat nahi",
+      "colors": {
+        "accent": "#ffb43a",
+        "bg": "#14102e",
+        "text": "#ffffff"
+      },
+      "comment_keyword": null,
+      "cta": "Follow karo, roz nayi reel",
+      "daily_cap": {
+        "instagram": 2,
+        "youtube": 2
+      },
+      "forbidden": [
+        "painting style",
+        "wahi photo baar-baar",
+        "sar-sar background",
+        "rough awaaz",
+        "anime visual gaane mein",
+        "lyrics do baar",
+        "personal photo bina haan",
+        "anime visual",
+        "cartoon visual",
+        "illustration",
+        "CGI/digital art"
+      ],
+      "formats": [
+        "comedy",
+        "situation",
+        "song",
+        "shayari",
+        "student_life",
+        "long_video"
+      ],
+      "handle": "@snapbakchod",
+      "hook_tareeka": "pehle 2 second mein specific scene + hook line, pehli line chhoti; aakhir mein sawaal ya tag",
+      "human_target_ratio": 0.3,
+      "name": "SnapBakchod",
+      "tone": "dil se, naram polite, relatable student-life bakchodi",
+      "vishay": "student/hostel/ghar ki relatable comedy, shayari, hafte mein ek lamba gaana; tech-demo ya editing-technique vishay kabhi nahi",
+      "visual": "har line ki ekdum real-life photo — asal ladka/ladki, janwar, ped-paudhe, car/bus, subject kuch bhi ho; painting/anime/cartoon/illustration/CGI BAN"
+    }
+  },
+  "global_rules": {
+    "approval_gate": "publish se pehle Rishabh ki haan, jab tak woh khud auto-posting ki haan na de",
+    "auto_dm": "sirf comment ke jawab mein private reply, cold DM kabhi nahi",
+    "cadence": "har 2 din video/channel, roz Instagram, 4 long video/mahina/channel",
+    "no_card_only": true
+  },
+  "note": "Teeno channel ka ek hi sach: vishay/andaaz/hook/caption pehchan yahi se aati hai, prompt engine yahi padhta hai. Personal photo bina Rishabh ki haan kabhi nahi.",
+  "updated": "2026-12-30",
+  "version": 2
+}

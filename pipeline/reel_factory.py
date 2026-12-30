@@ -440,7 +440,7 @@ def line_prompt(kind, idx, line=None, diversity=None):
         "song": ("same adult Indian man whenever he appears: medium-brown "
                  "skin, short black hair, neat stubble; keep any recurring "
                  "woman's face, hair and clothing consistent too"),
-        "shayari": "same adult Indian man, consistent face and clothing",
+        "shayari": "same Indian man, consistent face/clothing",
         "bakchodi": ("same adult Indian college student whenever he appears: "
                      "medium-brown skin, short black hair, consistent face "
                      "and clothing"),
@@ -456,13 +456,15 @@ def line_prompt(kind, idx, line=None, diversity=None):
              "medium shot, subject centred",
              "close shot at eye level",
              "medium shot, slightly high angle")
-    _cam = ("shot on a phone camera", "shot on a DSLR camera",
-            "shot on a compact camera", "shot on a film camera")
+    _cam = ("phone camera", "DSLR camera",
+            "compact camera", "film camera")
     _light = ("soft morning light", "bright midday light",
               "warm late-afternoon light", "even daylight")
-    variation = (f"{_comp[cycle % len(_comp)]}, "
-                 f"{_cam[(cycle // len(_comp)) % len(_cam)]}, "
-                 f"{_light[(cycle // (len(_comp) * len(_cam)))
+    # Composition recipe suffix ki authority hai; variation mein
+    # sirf camera/light ghumega (dohra composition prompt phulata
+    # tha, 900 seema tootti thi).
+    variation = (f"{_cam[cycle % len(_cam)]}, "
+                 f"{_light[(cycle // len(_cam))
                             % len(_light)]}")
     scene = scenes[idx % len(scenes)]
     if kind == "song":
@@ -482,9 +484,9 @@ def line_prompt(kind, idx, line=None, diversity=None):
         # banned shabd (cartoon/painting/sketch...) lyric mein ho toh teen
         # attempt crash. Ab line bhi sanitize hoti hai, gate sakht rehta hai.
         _safe_line = sanitize_banned_style(line.strip())
-        visual_context = (
-            f". Scene meaning: {_safe_line}. "
-            "Never write any words into the photo")
+        # "words na likho" guard suffix mein pakka hai; yahan dohra
+        # nahi (prompt lambai seema).
+        visual_context = f". Scene meaning: {_safe_line}"
     # B2 + run78 jad: diversity setting prompt mein asal mein
     # aani chahiye, warna ledger signature reserve hota hai par
     # photo wahi fixed scene ki banti hai. Fixed scene ka
@@ -1687,12 +1689,31 @@ def script_lines(job, history=None, hook=None):
         # aage kabhi nahi jayegi.
         _q_research = None
         _q_dirs = job.get("quality_directives")
+        _q_clean = []
         if isinstance(_q_dirs, list):
             _q_clean = [str(_x).strip()[:220] for _x in _q_dirs[:5]
                         if isinstance(_x, str) and str(_x).strip()]
-            if _q_clean:
-                _q_research = {"directives": _q_clean}
+        # 30 Dec jad: quality_next_action banta tha par padhta koi
+        # nahi tha (kagazi learning). Ab woh bhi script directive
+        # bankar prompt tak jayega.
+        _q_next = job.get("quality_next_action")
+        if isinstance(_q_next, str) and _q_next.strip():
+            _q_next_txt = ("Agla kadam (views/owner seekh): "
+                           + _q_next.strip()[:160])
+            if _q_next_txt not in _q_clean:
+                _q_clean = (_q_clean + [_q_next_txt])[:6]
+        if _q_clean:
+            _q_research = {"directives": _q_clean}
         _g_kw = {"history": history, "hook": hook, "kind": kind}
+        # Style pehchan wiring (30 Dec): weekly_queue job par
+        # style family/tareeka/caption chipkata tha, generation
+        # padhta hi nahi tha — ab script prompt tak asal mein jata hai.
+        _style = {k: job.get(k) for k in (
+            "style_family", "style_family_tareeka",
+            "style_template_rules", "style_caption_tareeka")
+            if isinstance(job.get(k), str) and job.get(k).strip()}
+        if _style:
+            _g_kw["style"] = _style
         if _q_research:
             _g_kw["research"] = _q_research
         g = generate(job.get("channel"), job.get("topic") or "",
@@ -3526,7 +3547,11 @@ def _ai_photo_edit_images(job, n_lines, out_dir):
         "sha256": _proof.get("sha256")
         if isinstance(_proof, dict) else None,
         "prompt_sha256": _proof.get("prompt_sha256")
-        if isinstance(_proof, dict) else None}
+        if isinstance(_proof, dict) else None,
+        "image_quality": (_proof.get("quality_gate")
+                          if isinstance(_proof, dict)
+                          and isinstance(_proof.get("quality_gate"), dict)
+                          else None)}
         for _i in range(max(1, int(n_lines)))]
     # Edit asal photo par, scrim uske baad dono par barabar —
     # pehle scrim-wali photo par edit lagta tha, farak dab jata tha.
@@ -4126,6 +4151,11 @@ def backgrounds(job, n_lines, out_dir, lines=None):
                 "prompt_sha256": proof.get("prompt_sha256")
                 if isinstance(proof, dict) else None,
                 "prompt": prompt,
+                "image_quality": (proof.get("quality_gate")
+                                  if isinstance(proof, dict)
+                                  and isinstance(
+                                      proof.get("quality_gate"), dict)
+                                  else None),
                 "cache_hit": bool(proof.get("cache_hit"))
                 if isinstance(proof, dict) else False,
                 "reason_code": (_photo_missing_reason_code(missing_for_line)
@@ -6599,6 +6629,16 @@ def _photo_manifest_problems(photo_manifest, lines):
             reasons.append(f"line {i}: photo is not linked to its exact lyric")
         if entry.get("status") != "ready":
             reasons.append(f"line {i}: photo generation is not ready")
+        # 30 Dec jad (verdict sachai): image-quality verdict sidecar
+        # mein dab jata tha — hard/unknown photo bhi READY ginati
+        # mein ja sakti thi. Hard/unknown ab gate rokega; soft
+        # warning bankar dikhega (chhupega nahi).
+        _iq = entry.get("image_quality")
+        if isinstance(_iq, dict) and _iq.get("verdict") in (
+                "hard", "unknown"):
+            reasons.append(
+                f"line {i}: image quality verdict "
+                f"{_iq.get('verdict')} — photo upload layak nahi")
         route = entry.get("route")
         # Asal screenshot/before-after: prompt hai hi nahi, proof
         # file sha hai — generated-photo wale prompt niyam yahan
@@ -6646,8 +6686,34 @@ def _photo_manifest_problems(photo_manifest, lines):
     return reasons
 
 
+def _photo_manifest_warnings(photo_manifest):
+    """Soft/missing image-quality verdict ki saaf warning list.
+
+    Soft photo (dhundhli/jali kinara) gate nahi rokegi — AND-logic
+    ka niyam barkarar — par verdict mein dikhegi, taaki READY ka
+    matlab 'sab perfect' na samjha jaye."""
+    warnings = []
+    if not isinstance(photo_manifest, list):
+        return warnings
+    for i, entry in enumerate(photo_manifest):
+        if not isinstance(entry, dict) or entry.get("status") != "ready":
+            continue
+        _iq = entry.get("image_quality")
+        if isinstance(_iq, dict) and _iq.get("verdict") == "soft":
+            _why = "; ".join(str(r) for r in (_iq.get("reasons") or []))
+            warnings.append(
+                f"line {i}: image quality soft"
+                + (f" ({_why})" if _why else ""))
+        elif _iq is None and entry.get("route") in (
+                "cloudflare", "agnes", "pixabay"):
+            warnings.append(
+                f"line {i}: image quality verdict record nahi hai")
+    return warnings
+
+
 def quality_gate(bg_images, lines, kind, audio_meta=None,
-                 bg_source=None, visual_reviews=None, photo_manifest=None):
+                 bg_source=None, visual_reviews=None, photo_manifest=None,
+                 hook_text=None):
     """'preview-ready' tabhi jab background asal visual ho (blank nahi),
     har line ka word-timing ho, text safe zone mein fit ho — aur
     har photo ka exact-image subject/realism/face/detail review ho.
@@ -6859,24 +6925,31 @@ def quality_gate(bg_images, lines, kind, audio_meta=None,
                     reasons.append(
                         f"music-bed level out of range: {bed_peak}dBFS")
 
-    # B23: caption-awaaz mel — har boli line ka caption banna
-    # chahiye; sanitize se ek line gayab toh gate fail wajah ke saath.
-    _cap_lines = sanitize_caption_lines(
-        [ln for ln in lines if isinstance(ln, str)])
-    if lines and len(_cap_lines) < len(
-            [ln for ln in lines if isinstance(ln, str) and ln.strip()]):
-        # Hook overlay line caption mein nahi aati — ek ki chhoot.
-        if len(_cap_lines) < len(lines) - 1:
-            reasons.append(
-                f"caption gayab: {len(lines)} line mein sirf "
-                f"{len(_cap_lines)} caption bane — caption-awaaz "
-                "mel nahi")
+    # B23 + 30 Dec jad: caption-awaaz mel — har boli line ka
+    # caption banna chahiye. Pehle bina shart ek line ki chhoot
+    # thi: 1-line reel bina caption aur 2-line reel ek caption
+    # par bhi pass ho jati thi (blank-caption verdict jhootha).
+    # Chhoot sirf asal hook line ko hai, jab hook_text wahi line
+    # ho aur hook banner use pehle segment par dikhata hai.
+    _spoken = [ln for ln in lines
+               if isinstance(ln, str) and ln.strip()]
+    _cap_lines = sanitize_caption_lines(_spoken, hook_text=hook_text)
+    _hook_norm = re.sub(r"\s+", " ", str(hook_text or "")).strip().lower()
+    _hook_exempt = 1 if _hook_norm and any(
+        re.sub(r"\s+", " ", ln).strip().lower() == _hook_norm
+        for ln in _spoken) else 0
+    if _spoken and len(_cap_lines) < len(_spoken) - _hook_exempt:
+        reasons.append(
+            f"caption gayab: {len(_spoken)} line mein sirf "
+            f"{len(_cap_lines)} caption bane — caption-awaaz "
+            "mel nahi")
     review_requirements, review_reasons = _visual_review_gate(
         bg_images, lines, kind, visual_reviews)
     reasons.extend(review_reasons)
     reasons.extend(_photo_manifest_problems(photo_manifest, lines))
 
     return {"ok": not reasons, "reasons": reasons,
+            "warnings": _photo_manifest_warnings(photo_manifest),
             "bg_detail": details, "words_timed": words,
             "visual_review_required": review_requirements}
 
@@ -7393,7 +7466,8 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
             _review_bgs, lines, job["kind"], audio_meta, bg_source=bg_source,
             visual_reviews=job.get("visual_reviews"),
             photo_manifest=(job.get("photo_manifest")
-                            if job.get("photo_manifest") else None))
+                            if job.get("photo_manifest") else None),
+            hook_text=job.get("hook_text"))
         gate = _validate_gate(gate)
         if _comp_err:
             gate = dict(gate)
@@ -7457,6 +7531,12 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
             and job.get("kind") == "editing"
             and isinstance(job.get("rendered_effect"), dict))
         caption_segments = []
+        # 30 Dec jad: caption saboot asal ginati se — pehle ek bhi
+        # caption bane toh True ho jata tha aur bina fallback ke
+        # captions_ok hamesha True tha, chahe caption gayab hon.
+        _caption_required = len(sanitize_caption_lines(
+            list(lines or []), hook_text=job.get("hook_text")))
+        _caption_drawn = 0
         segments = []
         for i, (line, dur) in enumerate(zip(lines, durations)):
             frame = bgs[i].copy()
@@ -7489,6 +7569,8 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
                 captions = ""
             else:
                 captions = _drawtext_chain(job, line, dur, tmp, timings)
+                if captions and captions.strip():
+                    _caption_drawn += 1
             caption_filter = f"{captions}," if captions else ""
             filter_complex = (
                 f"[0:v]{_reel_motion_vf(i, dur)}[motion];"
@@ -7543,7 +7625,6 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
             af = "loudnorm=I=-14:TP=-1.5:LRA=11"
 
         caption_chain = ""
-        _seg_captions_drawn = False
         if framewala_post_transition_captions:
             caption_offset = 0.0
             caption_chains = []
@@ -7557,11 +7638,8 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
                     caption_offset += dur - xfade
             caption_chain = ",".join(
                 c for c in caption_chains if c.strip())
-        else:
-            # Caption asal mein bane tabhi True — sirf lines hona
-            # kaafi nahi, hook/meta sanitize hokar khaali ho sakti hain.
-            _seg_captions_drawn = bool(sanitize_caption_lines(
-                list(lines or []), hook_text=job.get("hook_text")))
+            _caption_drawn = len(caption_chains)
+        _captions_ok_actual = _caption_drawn >= _caption_required
         _simple_mode = (job.get("_render_simple") is True)
         filter_complex = _final_video_filter(
             len(segments), filt, prev, caption_chain,
@@ -7585,15 +7663,22 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
             _final_cmd, len(segments), _FFMPEG_TIMEOUT)
         if not _render_fallback and _simple_mode:
             _render_fallback = "simple concat fallback (_render_simple)"
-        if _render_fallback:
-            if framewala_post_transition_captions:
-                # Simple concat drops post-transition caption_chain.
-                _render_fallback_captions_ok = False
-            else:
-                # Non-FrameWala captions are baked inside each segment.
-                _render_fallback_captions_ok = _seg_captions_drawn
+        if _render_fallback and framewala_post_transition_captions:
+            # Simple concat drops post-transition caption_chain.
+            _render_fallback_captions_ok = False
         else:
-            _render_fallback_captions_ok = True
+            # Non-FrameWala captions segment ke andar baked hain;
+            # bina fallback ke bhi saboot asal ginati hi hai —
+            # pehle yahan bina jaanch True mil jata tha.
+            _render_fallback_captions_ok = _captions_ok_actual
+        if not _render_fallback_captions_ok:
+            gate = dict(gate)
+            gate["ok"] = False
+            gate["reasons"] = list(gate.get("reasons") or []) + [
+                "fallback render: caption gayab"
+                if _render_fallback else
+                f"caption gayab: {_caption_required} chahiye the, "
+                f"{_caption_drawn} bane"]
 
         probe_ok = False
         try:

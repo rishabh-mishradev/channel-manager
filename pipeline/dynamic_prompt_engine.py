@@ -29,15 +29,27 @@ except ImportError:  # pragma: no cover - package import
     _quality_recipes = None
 
 _FALLBACK_BRAND_BIBLE = {
-    "snap": {"tone": "dil se, naram polite, relatable student-life bakchodi",
+    "snap": {"vishay": "student/hostel/ghar ki relatable comedy, shayari, hafte mein ek lamba gaana; tech-demo ya editing-technique vishay kabhi nahi",
+             "andaaz": "ek natural ladke ki awaaz, dost-jaisi Hinglish, setup ke baad ek ulta punchline; sales-pitch ya lecture andaaz kabhi nahi",
+             "hook_tareeka": "pehle 2 second mein specific scene + hook line, pehli line chhoti; aakhir mein sawaal ya tag",
+             "caption_style": "word-by-word glow caption ek jagah sthir, exact bole shabd, sahi spelling, shabd repeat nahi",
+             "tone": "dil se, naram polite, relatable student-life bakchodi",
              "visual": "har line ki ekdum real-life photo — asal insaan/janwar/ped-paudhe/car/bus, painting/anime/cartoon BAN",
              "cta": "Follow karo, roz nayi reel",
              "forbidden": ["painting style", "anime/cartoon/illustration/CGI", "wahi photo baar-baar", "sar-sar background", "rough awaaz"]},
-    "ramtech": {"tone": "professional, naram samjhane wali Hinglish",
+    "ramtech": {"vishay": "ek occupation ka ek unique tech problem aur uska system/demo hal; comedy/shayari ya editing-technique vishay kabhi nahi",
+                "andaaz": "naram polite Hinglish explainer, dard pehle phir demo proof; bakchodi ya shayari andaaz kabhi nahi",
+                "hook_tareeka": "pehle 2 second mein occupation + dard ya daam ka farak; brand intro opener kabhi nahi; aakhir mein ek shabd comment keyword",
+                "caption_style": "pehli line dard/farak bade saaf shabdon mein, dusri line ek-shabd keyword CTA, mute par bhi samajh aaye",
+                "tone": "professional, naram samjhane wali Hinglish",
                 "visual": "ASAL software demo — screen recording, ya concept demo label ke saath service/occupation/problem samjhaya hua, painting BAN",
                 "cta": "Comment DEMO",
                 "forbidden": ["AI painting", "generic slideshow", "nakli number/rate"]},
-    "editing": {"tone": "visual proof pehle, baat baad mein",
+    "editing": {"vishay": "har reel ek nayi editing technique/format, visual proof pehle; shayari/lyric ya tech-demo vishay kabhi nahi",
+                "andaaz": "kam baat, zyada dikhawa — raw shot pehle, ek editing step, phir result; lambi bakbak kabhi nahi",
+                "hook_tareeka": "pehle 2 second mein raw/before shot ya naya effect dikhe, sirf text hook kabhi nahi; aakhir mein apni photo bhejo CTA",
+                "caption_style": "chhota exact caption editing step ke shabdon par, technique ka naam saaf, unnecessary sticker nahi",
+                "tone": "visual proof pehle, baat baad mein",
                 "visual": "har din alag format; AI photo par asal edit filter se before/after split-screen + settings card",
                 "cta": "Comment EDIT",
                 "forbidden": ["bina edit filter ke nakli before/after daava", "personal photo bina haan", "ek hi format baar-baar"]},
@@ -275,8 +287,18 @@ def _build_brand_bible():
                 continue
             if any(_scrub_secrets(x) != x for x in forbidden):
                 continue
-            result[cname] = {"tone": tone, "visual": visual, "cta": cta,
-                             "forbidden": list(forbidden)}
+            entry = {"tone": tone, "visual": visual, "cta": cta,
+                     "forbidden": list(forbidden)}
+            for _k in ("vishay", "andaaz", "hook_tareeka",
+                       "caption_style"):
+                _v = cdata.get(_k)
+                if (isinstance(_v, str) and _v.strip()
+                        and len(_v) <= 500
+                        and _scrub_secrets(_v) == _v
+                        and not any(ord(c) < 32 or ord(c) == 127
+                                    for c in _v)):
+                    entry[_k] = _v
+            result[cname] = entry
         return result or copy.deepcopy(_FALLBACK_BRAND_BIBLE)
     except Exception:
         return copy.deepcopy(_FALLBACK_BRAND_BIBLE)
@@ -285,18 +307,51 @@ def _build_brand_bible():
 BRAND_BIBLE = _build_brand_bible()
 
 BLOCKS = {
-    "snap": {"hook": ["Pehli line mein dil wali baat", "Sawaal se shuruaat",
-                      "Ulta sach pehle 2 second mein", "Ek shabd par rukna"],
-             "mood": ["intezaar", "yaad", "muskurahat", "hostel raat", "baarish"],
-             "camera": ["dheema zoom", "photo par halka Ken Burns movement", "ek line shabd-dar-shabd"]},
-    "ramtech": {"hook": ["Dukaan wale ki asal pareshani pehle", "Pehle-baad ka farak",
-                         "Ek tap mein kaam", "Galti jo roz hoti hai"],
-                "mood": ["cafe", "hotel", "lab", "dukaan", "clinic"],
-                "camera": ["screen-record kadam-dar-kadam", "UI par zoom", "before/after dashboard"]},
-    "editing": {"hook": ["Raw shot pehle, phir jaadu", "3 galtiyan", "Ek setting se farak",
-                         "Beat par cut"],
-                "mood": ["wedding", "portrait natural", "shaam ki roshni", "function"],
-                "camera": ["split-screen slider", "flash cut + hero shot", "settings overlay"]},
+    "snap": {"hook": ["Specific scene pehli line mein, punchline baad mein",
+                      "Sawaal se shuruaat, jawab ulta",
+                      "Ulta sach pehle 2 second mein",
+                      "Ek shabd par rukna, phir scene",
+                      "Sabke saath hua pal, naam lekar",
+                      "Setup seedha, aakhir mein palatvaar"],
+             "mood": ["hostel raat ka khana", "exam se pehle wali raat",
+                      "ghar par mummy ki daant", "dost ki udhaari",
+                      "baarish mein bheega safar", "college canteen ki bheed",
+                      "phone ki battery 1 percent", "subah ki alarm snooze"],
+             "camera": ["character bolta-hilta, haath ke ishaare",
+                        "chehre par expression badalta close shot",
+                        "do doston ki asal baatcheet wala shot",
+                        "ek-take rant, camera ki taraf seedha",
+                        "scene ke beech se shuru, peeche ki kahani baad mein"]},
+    "ramtech": {"hook": ["Occupation ka dard pehli line mein",
+                         "Pehle-baad ka farak number ke saath",
+                         "Ek tap mein kaam, dikha kar",
+                         "Galti jo roz paisa khaati hai",
+                         "Customer phone par dhoondhta hai, aap gayab",
+                         "Daam ka sach, checklist ke saath"],
+                "mood": ["cafe ka order rush", "hotel booking ki parchi",
+                         "lab report ki deri", "dukaan ka udhaar hisaab",
+                         "clinic ki appointment bheed", "garage ki job card khoj",
+                         "salon ki waiting line", "kirana ka stock andaza"],
+                "camera": ["screen par tap-scroll, result badalta dikhe",
+                           "counter par owner-customer asal baatcheet",
+                           "phone screen se dukaan tak ek shot",
+                           "parchi se system tak before/after",
+                           "customer ki nazar se pehla kadam"]},
+    "editing": {"hook": ["Raw shot pehle, farak dusre second mein",
+                         "Ek setting, poora rang badla",
+                         "3 galtiyan jo photo pheeka karti hain",
+                         "Beat par cut, effect taal par",
+                         "Pheeka frame, phir hero shot",
+                         "Slider ghuma, farak khud dekho"],
+                "mood": ["wedding ka hero pal", "portrait natural roshni",
+                         "shaam ki golden roshni", "function ki bheed energy",
+                         "baarish ki boondein close-up", "purani gali ka rang",
+                         "khet ki subah dhundh", "raat ke bazaar ki roshni"],
+                "camera": ["split-screen slider wipe",
+                           "beat cut + speed ramp",
+                           "colour pop isolation reveal",
+                           "settings overlay ke saath step reveal",
+                           "raw se graded tak ek continuous transition"]},
 }
 
 
@@ -312,14 +367,54 @@ def _validate_blocks(channel):
     return blocks
 
 
-def _make_prompt(channel, topic, combo, hook_line, b, kind=None):
+def _style_segment(style):
+    """Job ke style-profile fields -> prompt hissa (30 Dec wiring).
+
+    Pehle style family/tareeka/caption job par chipke rehte the,
+    generation padhta hi nahi tha. Ab prompt mein asal mein jate
+    hain; banned style wala field yahan bhi rukta hai (doosri
+    parat, JSON drift se bachaav)."""
+    if not isinstance(style, dict):
+        return ""
+    parts = []
+    for key, label, cap in (
+            ("style_family", "Style family", 80),
+            ("style_family_tareeka", "Family tareeka", 300),
+            ("style_template_rules", "Template niyam", 300),
+            ("style_caption_tareeka", "Caption tareeka", 200)):
+        val = style.get(key)
+        if not isinstance(val, str) or not val.strip():
+            continue
+        val = _scrub_secrets(_clean_control(val)).strip()[:cap]
+        low = val.lower()
+        if any(w in low for w in ("cartoon", "anime", "painting",
+                                  "illustration")) and not any(
+                n in low for n in ("kabhi nahi", "ban", "band",
+                                   "not ", "no ")):
+            continue
+        parts.append(f"{label}: {val}")
+    return (" " + ". ".join(parts) + ".") if parts else ""
+
+
+def _make_prompt(channel, topic, combo, hook_line, b, kind=None,
+                 style=None):
+    # Pehchan prompt ki pehli satar hai (30 Dec): vishay/andaaz/
+    # hook/caption brand_bible se, taaki LLM ko pata ho ye kis
+    # channel ki reel hai aur dusre channel ki pehchan na ghuse.
     hook_part = (f"Hook line (pehli line yahi andaaz): {hook_line}. "
-                 if hook_line else f"Hook: {combo['hook']}. ")
-    base = (f"[{channel}] Topic: {topic}. {hook_part}Mood: {combo['mood']}. "
-            f"Camera: {combo['camera']}. Visual niyam: {b['visual']}. "
-            f"Tone: {b['tone']}. CTA: {b['cta']}. BAN: {', '.join(b['forbidden'])}.")
+                 if hook_line else f"Hook andaaz: {combo['hook']}. ")
+    base = (f"[{channel}] Topic: {topic}. "
+            f"Vishay pehchan: {b.get('vishay', b['tone'])}. "
+            f"Bolne ka andaaz: {b.get('andaaz', b['tone'])}. "
+            f"{hook_part}"
+            f"Hook niyam: {b.get('hook_tareeka', 'pehle 2 second mein hook')}. "
+            f"Scene: {combo['mood']}. Camera/motion: {combo['camera']}. "
+            f"Visual niyam: {b['visual']}. "
+            f"Caption style: {b.get('caption_style', 'exact bole shabd')}. "
+            f"CTA: {b['cta']}. BAN: {', '.join(b['forbidden'])}.")
     if _quality_recipes is not None:
         base += " Recipe: " + _quality_recipes.script_brief(channel, kind) + "."
+    base += _style_segment(style)
     return base
 
 
@@ -478,7 +573,7 @@ def _append_capped(prompt, segment):
 
 
 def local_generate(channel, topic, analytics=None, history=None, seed=None,
-                   hook=None, research=None, kind=None):
+                   hook=None, research=None, kind=None, style=None):
     """hook: hook_rotation.next_hook() ka nateeja (dict) ya hook_line
     string. Hook prompt + hash dono mein jata hai — rotation badla toh
     prompt bhi asal mein badla, sirf naam ka hook nahi (14 Dec fix:
@@ -501,7 +596,7 @@ def local_generate(channel, topic, analytics=None, history=None, seed=None,
     rng = random.Random(seed if seed is not None else _hash(topic + channel))
     b, blocks = BRAND_BIBLE[channel], BLOCKS[channel]
     combo = {k: rng.choice(v) for k, v in blocks.items()}
-    prompt = _make_prompt(channel, topic, combo, hook_line, b, kind=kind)
+    prompt = _make_prompt(channel, topic, combo, hook_line, b, kind=kind, style=style)
     # Research loop band: digest + 100-video saboot technique prompt
     # tak, dono capped/scrubbed; saboot kam ho toh koi daava nahi.
     learnings = _learn_from_proofs(ana)
@@ -836,11 +931,20 @@ def _validate_llm_script(script, channel, kind=None):
         if len(deva) < 3:
             return False, ("roman-shayari: Devanagari line "
                            f"{len(deva)} mili, 3 chahiye")
+        return True, ""
+    # Pehchan gate (30 Dec): hook pehli line mein, channel ka CTA
+    # aakhir mein, dusre channel ki pehchan ghusi ho toh rok.
+    # Wajah correction-retry prompt mein jati hai.
+    if _quality_recipes is not None:
+        ok, reasons = _quality_recipes.script_identity_check(
+            channel, kind, script)
+        if not ok:
+            return False, "; ".join(reasons)
     return True, ""
 
 
 def _find_unseen_combo(channel, topic, history, hook_line, segment="",
-                       kind=None):
+                       kind=None, style=None):
     """Deterministically find a combo whose hash is not in history."""
     try:
         blocks = BLOCKS[channel]
@@ -853,7 +957,7 @@ def _find_unseen_combo(channel, topic, history, hook_line, segment="",
     for values in itertools.product(*[blocks[k] for k in keys]):
         combo = dict(zip(keys, values))
         prompt = _append_capped(
-            _make_prompt(channel, topic, combo, hook_line, b, kind=kind),
+            _make_prompt(channel, topic, combo, hook_line, b, kind=kind, style=style),
             segment)
         h = _hash(prompt)
         if not _history_contains(history, h):
@@ -863,7 +967,7 @@ def _find_unseen_combo(channel, topic, history, hook_line, segment="",
 
 def generate(channel, topic, analytics=None, history=None, seed=None,
              use_llm=True, hook=None, max_attempts=40, research=None,
-             kind=None):
+             kind=None, style=None):
     """Dedupe asal mein: hash history mein ho toh seed badal-badal kar
     naya combo dhoondho (LLM call se PEHLE, quota ek hi baar jale).
     Pehle repeat par wahi prompt warning ke saath wapas jata tha aur
@@ -897,7 +1001,8 @@ def generate(channel, topic, analytics=None, history=None, seed=None,
     for attempt in range(max_attempts):
         s = seed if attempt == 0 else f"{seed if seed is not None else topic + channel}#{attempt}"
         cand = local_generate(channel, topic, analytics_clean, history_list, s,
-                              hook=hook, research=research, kind=kind)
+                              hook=hook, research=research, kind=kind,
+                              style=style)
         cand["dedupe_attempts"] = attempt + 1
         base = cand
         if not cand["repeat_90d"]:
@@ -908,7 +1013,7 @@ def generate(channel, topic, analytics=None, history=None, seed=None,
         segment = _full_segment(research,
                                 _learn_from_proofs(analytics_clean))
         unseen = _find_unseen_combo(channel, topic, history_list, hook_line,
-                                    segment, kind=kind)
+                                    segment, kind=kind, style=style)
         if unseen:
             combo, prompt, h = unseen
             base["combo"] = combo
@@ -926,33 +1031,65 @@ def generate(channel, topic, analytics=None, history=None, seed=None,
         # Run #81: kind ke hisaab se script bhasha pakki. Shayari
         # = sirf Devanagari (Roman = pronunciation gate fail);
         # baaki Hinglish chalegi.
+        # Har channel ki apni maang (30 Dec): pehle teeno ko ek
+        # jaisi "hook, beech, CTA" maang jati thi — pehchan wahi
+        # ghulti thi. Recipe prompt mein pehle se hai, dobara nahi.
         if kind == "shayari":
             _ask = ("\nIs par 30 second ki shayari script do: "
                     "4-6 line, HAR line sirf Devanagari lipi mein "
                     "(जैसे: दिल कुछ कहना चाहता है), Roman/Hinglish "
                     "ek shabd bhi nahi, numbering/label/quote nahi. "
-                    "Visual niyam aur BAN list ka palan pakka.")
+                    "Pehli line sabse mazboot hook, aakhri line "
+                    "sawaal ya sher. BAN list ka palan pakka.")
+        elif channel == "snap":
+            _ask = ("\nIs par 30 second ki Hinglish comedy script "
+                    "do: kul 4-5 line, har line alag satar par. "
+                    "Pehli line chhoti hook (12 shabd se kam) jo "
+                    "specific scene khada kare, beech mein ek ulta "
+                    "punchline, aakhri line sawaal ya tag. Sales "
+                    "pitch, lecture, generic gyaan bilkul nahi. "
+                    "Numbering/label nahi. BAN list ka palan pakka.")
+        elif channel == "ramtech":
+            _ask = ("\nIs par 30 second ki Hinglish explainer "
+                    "script do: kul 4-5 line, har line alag satar "
+                    "par. Pehli line chhoti hook (12 shabd se kam) "
+                    "mein occupation ka dard, beech mein system/"
+                    "demo ka hal (concept ho toh 'concept demo' "
+                    "shabd saaf), aakhri line ek shabd comment "
+                    "keyword CTA. Nakli number/client/result "
+                    "bilkul nahi, comedy/shayari andaaz nahi. "
+                    "Numbering/label nahi. BAN list ka palan pakka.")
         else:
-            _ask = ("\nIs par 30 second ki Hinglish reel script do: "
-                    "hook, beech, CTA. "
-                    "Visual niyam aur BAN list ka palan pakka.")
-        if _quality_recipes is not None:
-            _ask += (" Recipe: "
-                     + _quality_recipes.script_brief(channel, kind) + ".")
+            _ask = ("\nIs par 30 second ki Hinglish editing "
+                    "script do: kul 4-5 line, har line alag satar "
+                    "par. Pehli line chhoti hook (12 shabd se kam) "
+                    "mein raw shot ya technique ka farak, beech "
+                    "mein ek editing step, aakhri line apni photo "
+                    "bhejo CTA. Shayari/lyric andaaz bilkul nahi. "
+                    "Numbering/label nahi. BAN list ka palan pakka.")
         try:
             src, text = _llm(base["prompt"] + _ask)
             valid, reason = _validate_llm_script(text, channel,
                                                  kind=kind)
-            if not valid and kind == "shayari":
-                # Ek correction retry (hadd bandhi): wahi script
-                # Devanagari mein maango; phir bhi Roman toh
-                # llm_error ke saath local Devanagari fallback
-                # chalega, crash kabhi nahi.
-                src, text = _llm(
-                    "Neeche wali shayari ko waisi ki waisi sirf "
-                    "Devanagari lipi mein likho, 4-6 line, Roman "
-                    "ek shabd bhi nahi, label/numbering nahi:\n"
-                    + str(text)[:2000])
+            if not valid:
+                # Ek correction retry (hadd bandhi): wajah ke saath
+                # sudhri script maango; phir bhi fail toh
+                # llm_error ke saath local fallback chalega,
+                # crash kabhi nahi, galat pehchan aage nahi jayegi.
+                if kind == "shayari":
+                    _fix = ("Neeche wali shayari ko waisi ki waisi "
+                            "sirf Devanagari lipi mein likho, 4-6 "
+                            "line, Roman ek shabd bhi nahi, "
+                            "label/numbering nahi:\n"
+                            + str(text)[:2000])
+                else:
+                    _fix = (base["prompt"] + _ask
+                            + "\nPichhli script is wajah se ruki: "
+                            + reason
+                            + "\nWahi galti dohrana mat, sudhri "
+                            "script do, sirf script linein, "
+                            "label/numbering nahi.")
+                src, text = _llm(_fix)
                 valid, reason = _validate_llm_script(
                     text, channel, kind=kind)
             if not valid:

@@ -29,7 +29,7 @@ kyunki vLLM/flash-attn Kaggle par install mein phansta hai aur T4
 Koi secret nahi chahiye: model public hai, HF token bina download hota
 hai. Token kabhi is file/jobs mein mat likho.
 """
-import argparse, glob, hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, types
+import argparse, base64, glob, hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, types
 
 # HF Xet download Kaggle par atak jata hai (~1.6 MB/s); band karne par
 # aam HTTP download ~11 MB/s chalta hai. Ye kisi bhi HF import se
@@ -106,6 +106,16 @@ def load_jobs(path):
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
         jobs = data["jobs"] if isinstance(data, dict) else data
+        _shared = data.get("src_audio") if isinstance(
+            data, dict) else None
+        if isinstance(_shared, dict) and isinstance(jobs, list):
+            for _j in jobs:
+                if isinstance(_j, dict) and _j.get(
+                        "task_type") == "repaint" and not _j.get(
+                        "src_audio_b64"):
+                    _j["src_audio_b64"] = _shared.get("b64")
+                    _j.setdefault("src_audio_sha256",
+                                  _shared.get("sha256"))
     if not isinstance(jobs, list) or not jobs:
         raise ValueError("jobs file mein kam se kam 1 job chahiye")
     seen = set()
@@ -187,6 +197,62 @@ def load_jobs(path):
             if not isinstance(j[_flag], bool):
                 raise ValueError(
                     f"{j['id']}: {_flag} bool ho, mila {j[_flag]!r}")
+        # Repaint (29 Dec, Rishabh: kaat-ke-lagaya nahi chahiye):
+        # near-miss gaane ka gayab hissa model khud poora gaana
+        # sun kar dobara gaata hai. task_type sirf text2music ya
+        # repaint; repaint par src audio + window pakka, warna
+        # GPU/quota jalne se pehle saaf fail. text2music par src
+        # aaye toh bhi fail — galat job chup-chaap nahi chalega.
+        j.setdefault("task_type", "text2music")
+        if j["task_type"] not in ("text2music", "repaint"):
+            raise ValueError(
+                f"{j['id']}: task_type text2music/repaint hi ho, "
+                f"mila {j['task_type']!r}")
+        if j["task_type"] == "repaint":
+            _b64 = j.get("src_audio_b64")
+            if not isinstance(_b64, str) or not _b64 \
+                    or len(_b64) > 1_000_000:
+                raise ValueError(
+                    f"{j['id']}: repaint src_audio_b64 pakka "
+                    "chahiye (<=1,000,000 akshar)")
+            try:
+                _blob = base64.b64decode(_b64, validate=True)
+            except Exception:
+                raise ValueError(
+                    f"{j['id']}: src_audio_b64 asal base64 nahi")
+            if not _blob or len(_blob) > 700_000:
+                raise ValueError(
+                    f"{j['id']}: repaint src audio "
+                    f"{len(_blob)} bytes, cap 700,000")
+            _sha = j.get("src_audio_sha256")
+            if not isinstance(_sha, str) or not re.fullmatch(
+                    r"[0-9a-f]{64}", _sha) or hashlib.sha256(
+                    _blob).hexdigest() != _sha:
+                raise ValueError(
+                    f"{j['id']}: src_audio_sha256 mail nahi khata")
+            _rs, _re = (j.get("repainting_start"),
+                        j.get("repainting_end"))
+            for _v in (_rs, _re):
+                if isinstance(_v, bool) or not isinstance(
+                        _v, (int, float)):
+                    raise ValueError(
+                        f"{j['id']}: repainting_start/end number "
+                        "pakke chahiye")
+            if not (0 <= float(_rs) < float(_re)
+                    <= float(j["duration"]) + 1.0) \
+                    or float(_re) - float(_rs) < 1.0:
+                raise ValueError(
+                    f"{j['id']}: repaint window "
+                    f"{_rs}..{_re} duration {j['duration']} ke "
+                    "andar >=1s pakka chahiye")
+            _ins = j.get("instruction", "")
+            if not isinstance(_ins, str) or len(_ins) > 500:
+                raise ValueError(
+                    f"{j['id']}: instruction <=500 akshar string")
+        elif j.get("src_audio_b64"):
+            raise ValueError(
+                f"{j['id']}: text2music job mein src_audio_b64 "
+                "nahi aana chahiye")
         # Input-pipe (28 Dec): Roman/Hinglish lyrics ACE par
         # mumbling dete hain — sirf Devanagari (section header chhodkar).
         if re.search(r"[A-Za-z]", "\n".join(
@@ -668,7 +734,8 @@ def _write_manifest(out_dir, manifest):
         json.dump(manifest, f, ensure_ascii=False, indent=2)
 
 
-def build_generation_params(params_cls, job, llm_present):
+def build_generation_params(params_cls, job, llm_present,
+                            src_audio_path=None):
     """GenerationParams pakki recipe ke saath. Upstream field badle
     toh shift chup-chaap girne nahi dunga: shift field na mile toh
     saaf fail (galat schedule par gaana banakar quota jalana band).
@@ -719,6 +786,30 @@ def build_generation_params(params_cls, job, llm_present):
     # - lm_cfg_scale=2.0 / guidance_scale=1.0: documented default /
     #   turbo ka auto-corrected maan — explicit taaki manifest
     #   sach dikhaye aur upstream default badle toh recipe na badle.
+    if job.get("task_type") == "repaint":
+        # Upstream field gayab ho toh repaint chup-chaap
+        # text2music ban jayega (poora redraw = hit-trial) —
+        # shift ki tarah fail-loud, quota jalne se pehle ruko.
+        for _f in ("task_type", "src_audio",
+                   "repainting_start", "repainting_end"):
+            if _f not in fields:
+                raise RuntimeError(
+                    f"upstream GenerationParams mein {_f} field "
+                    "nahi mila — repaint bina gaana nahi banega "
+                    "(kaat-jod/redraw dono band hain)")
+        if not src_audio_path or not os.path.isfile(
+                src_audio_path):
+            raise RuntimeError(
+                "repaint src_audio file kernel par nahi mili")
+        kwargs["task_type"] = "repaint"
+        kwargs["src_audio"] = src_audio_path
+        kwargs["repainting_start"] = float(
+            job["repainting_start"])
+        kwargs["repainting_end"] = float(job["repainting_end"])
+        if "instruction" in fields and job.get("instruction"):
+            kwargs["instruction"] = job["instruction"]
+    elif "task_type" in fields:
+        kwargs["task_type"] = "text2music"
     for name, value in (("use_cot_language", False),
                         ("use_cot_metas", True),
                         ("timesignature", "4"),
@@ -855,6 +946,7 @@ def generate(jobs, out_dir, repo_dir, audio_format="wav", deadline=None):
         _write_manifest(out_dir, manifest)
     except Exception:
         pass  # manifest na bane toh bhi generation roko mat  # C49:BEST-EFFORT-WRITE
+    _cwd = os.getcwd()
     try:
         return _generate_inner(jobs, out_dir, repo_dir, audio_format,
                                manifest, deadline=deadline)
@@ -870,6 +962,14 @@ def generate(jobs, out_dir, repo_dir, audio_format="wav", deadline=None):
         except Exception:
             pass  # C49:BEST-EFFORT-WRITE
         raise
+    finally:
+        # _generate_inner repo_dir mein chdir karta hai; cwd wapas
+        # na aaye toh Windows par temp/repo folder delete hi nahi
+        # hota (30 Dec prepush fail ki jad).
+        try:
+            os.chdir(_cwd)
+        except OSError:
+            _cwd = None  # cwd gayab ho toh aage badho
 
 
 def _generate_inner(jobs, out_dir, repo_dir, audio_format, manifest,
@@ -963,8 +1063,23 @@ def _generate_inner(jobs, out_dir, repo_dir, audio_format, manifest,
             continue
         try:
             seed = int(job["seed"])
+            _src_path = None
+            if job.get("task_type") == "repaint":
+                _blob = base64.b64decode(
+                    job["src_audio_b64"], validate=True)
+                if hashlib.sha256(_blob).hexdigest() != \
+                        job.get("src_audio_sha256"):
+                    raise RuntimeError(
+                        "repaint src audio sha mail nahi khata")
+                _src_dir = os.path.join(out_dir, "src-audio")
+                os.makedirs(_src_dir, exist_ok=True)
+                _src_path = os.path.join(
+                    _src_dir, job["id"] + "-src.mp3")
+                with open(_src_path, "wb") as _fh:
+                    _fh.write(_blob)
             params = build_generation_params(
-                GenerationParams, job, bool(llm))
+                GenerationParams, job, bool(llm),
+                src_audio_path=_src_path)
             cfg = GenerationConfig(batch_size=1, audio_format=audio_format,
                                    use_random_seed=(seed < 0))
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",
@@ -1032,6 +1147,14 @@ def _generate_inner(jobs, out_dir, repo_dir, audio_format, manifest,
                          guidance_scale=1.0, timesignature="4",
                          use_cot_caption=False,
                          use_cot_language=False, use_cot_metas=True,
+                         task_type=job.get("task_type",
+                                           "text2music"),
+                         repainting_start=job.get(
+                             "repainting_start"),
+                         repainting_end=job.get(
+                             "repainting_end"),
+                         src_audio_sha256=job.get(
+                             "src_audio_sha256"),
                          audio_checks=audio_checks,
                          seconds=round(time.time() - t0, 1))
         except Exception as e:

@@ -14,6 +14,9 @@ import unicodedata
 
 _PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "brand_bible.json")
 REQUIRED = ("name", "tone", "visual", "cta", "forbidden", "colors", "formats")
+# Pehchan fields (30 Dec jad-fix): vishay/andaaz/hook/caption teeno
+# channel ke alag — ek jaise hue toh validate fail, pehchan ghulegi nahi.
+IDENTITY_FIELDS = ("vishay", "andaaz", "hook_tareeka", "caption_style")
 CHANNELS = ("snap", "ramtech", "editing")
 
 # Hard caps
@@ -260,6 +263,14 @@ def validate_bible(bible):
                 else:
                     _check_list_caps(val[k], f"{ch}.{k}", errors)
 
+        # Pehchan fields: ho toh saaf nonblank + cap ke andar
+        for k in IDENTITY_FIELDS:
+            if k in val:
+                if not _is_nonblank_str(val.get(k)):
+                    errors.append(f"{ch}.{k} khaali")
+                else:
+                    _check_string_caps(val[k], f"{ch}.{k}", errors)
+
         # Optional fields
         if "human_target_ratio" in val:
             ratio = val["human_target_ratio"]
@@ -333,6 +344,51 @@ def validate_bible(bible):
 
         if not _has_genuine_ban(ram_text, "painting"):
             errors.append("ramtech painting-BAN niyam gayab")
+
+    # Pehchan ghulna band (30 Dec): tone/visual/pehchan fields teeno
+    # channel mein alag hone chahiye — copy-paste pehchan = ek jaise
+    # channel, validate yahin rokega. Banned style (cartoon/anime/
+    # painting/illustration) kisi channel ki pehchan/visual mein
+    # positive roop mein ghus nahi sakta; "kabhi nahi/BAN" wala
+    # zikr chalega (negation _has_positive_phrase pehchanta hai,
+    # Hindi negation yahan alag se dekha jata hai).
+    for field in ("tone", "visual") + IDENTITY_FIELDS:
+        seen = {}
+        for ch in CHANNELS:
+            val = chans.get(ch)
+            if not isinstance(val, dict):
+                continue
+            text = val.get(field)
+            if not _is_nonblank_str(text):
+                continue
+            norm = " ".join(text.lower().split())
+            if norm in seen:
+                errors.append(
+                    f"{ch}.{field} {seen[norm]} jaisa hai — "
+                    "channel pehchan ghul rahi hai")
+            seen[norm] = ch
+    for ch in CHANNELS:
+        val = chans.get(ch)
+        if not isinstance(val, dict):
+            continue
+        for field in ("visual",) + IDENTITY_FIELDS:
+            text = val.get(field)
+            if not _is_nonblank_str(text):
+                continue
+            low = text.lower()
+            for banned in ("cartoon", "anime", "painting",
+                           "illustration"):
+                if not _has_positive_phrase(low, banned):
+                    continue
+                # Hindi negation: "<banned> ... kabhi nahi" ya
+                # "<banned> BAN/band" asal ban hai, positive nahi.
+                if re.search(re.escape(banned) +
+                             r"[^.;]{0,40}(kabhi nahi|ban\b|band\b)",
+                             low):
+                    continue
+                errors.append(
+                    f"{ch}.{field} mein banned style positive hai: "
+                    f"{banned}")
 
     return errors
 

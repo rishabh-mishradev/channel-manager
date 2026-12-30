@@ -632,6 +632,23 @@ def build_pack(history=None, hook_history=None, topics=None, today=None,
             _g_kw = dict(analytics=rows, history=history,
                          seed=f"{today}:{channel}:{topic}", hook=hook,
                          use_llm=use_llm)
+            # Style pehchan (30 Dec): nightly prompt ko bhi channel
+            # ki style family/tareeka mile, effect signature
+            # pichhli 60 reel ke ledger se na takraye.
+            try:
+                import style_profiles as _sp
+                import weekly_queue as _wq_sig
+                _iso = today_date.isocalendar()
+                _tpl = _sp.pick_template(
+                    channel, f"{_iso[0]}-W{_iso[1]:02d}",
+                    today_date.weekday(), topic=topic,
+                    used_signatures=_wq_sig.used_style_signatures(
+                        state, channel)
+                    if isinstance(state, dict) else None)
+                if _tpl:
+                    _g_kw["style"] = _tpl
+            except Exception:
+                pass  # C49:OPTIONAL-IMPORT
             if _quality_dirs.get(channel):
                 _g_kw["research"] = {
                     "directives": _quality_dirs[channel]}

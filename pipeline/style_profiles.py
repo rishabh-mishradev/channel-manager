@@ -12,6 +12,36 @@ jhootha template nahi banega.
 import hashlib
 import json
 import os
+import re
+
+# Pehchan guard (30 Dec jad-fix): style JSON reference analysis se
+# aaya tha aur generation-facing fields mein brand-bible se takra
+# raha tha (Snap "2D cartoon", FrameWala lyric illustration) —
+# teeno channel ek jaise lagne ki ek jad yahi thi. Ab banned
+# style positive roop mein kisi generation field mein ho toh woh
+# field generation tak jayegi hi nahi (fail-closed, jhootha
+# template nahi banega). "kabhi nahi/BAN/not" wala ban-zikr chalega.
+_BANNED_STYLE = ("cartoon", "anime", "painting", "illustration",
+                 "2d animation", "lyric illustration")
+
+
+def _banned_positive(text):
+    low = str(text or "").lower()
+    for word in _BANNED_STYLE:
+        for m in re.finditer(r"(?<![\w-])" + re.escape(word) +
+                             r"(?![\w-])", low):
+            window = low[max(0, m.start() - 30):m.end() + 40]
+            if re.search(r"\b(not|no|never|kabhi nahi|ban|band)\b",
+                         window):
+                continue
+            return word
+    return None
+
+
+def _safe_field(text, cap):
+    """Generation field: banned style positive ho toh khaali."""
+    text = str(text or "")[:cap]
+    return "" if _banned_positive(text) else text
 
 _FILES = {"ramtech": "ramtech.json", "snap": "snapbakchod.json",
           "snapbakchod": "snapbakchod.json",
@@ -44,8 +74,13 @@ def _rotation(week_key, slot, total):
 
 
 def pick_template(channel, week_key, slot, topic="",
-                  used_fingerprints=None):
-    """Template family chuno; fingerprint repeat ho toh agli."""
+                  used_fingerprints=None, used_signatures=None):
+    """Template family chuno; fingerprint repeat ho toh agli.
+
+    used_signatures: pichhli 60 reel ke effect signature (ledger
+    se) — wahi signature dobara nahi aayega, slot aage ghuma kar
+    naya combination banega (50-60 reel effect cooldown asal
+    mein, sirf ghoshna nahi)."""
     profile = load_profile(channel)
     if not profile:
         return None
@@ -62,13 +97,16 @@ def pick_template(channel, week_key, slot, topic="",
         fingerprint = hashlib.sha256(raw.encode()).hexdigest()[:16]
         if fingerprint in used:
             continue
+        detail = style_detail(channel, week_key, slot, topic,
+                              used_signatures=used_signatures)
         return {"style_template_family": fam.get("family"),
-                "style_template_rules": str(fam.get("rules") or "")[:600],
+                "style_template_rules": _safe_field(
+                    fam.get("rules"), 600),
                 "style_fingerprint": fingerprint,
                 "style_no_repeat": profile.get("no_repeat_rules") or {},
                 "style_profile_channel": profile.get("channel"),
                 "style_profile_reels": len(profile.get("reels") or []),
-                **style_detail(channel, week_key, slot, topic)}
+                **detail}
     return None
 
 
@@ -92,7 +130,8 @@ def _effect_signature(channel, profile, week_key, slot, topic):
     return "|".join(parts)
 
 
-def style_detail(channel, week_key, slot, topic=""):
+def style_detail(channel, week_key, slot, topic="",
+                 used_signatures=None):
     """Naye detail JSON (18 Dec) ka generation detail.
 
     families ghumti hain, prompt_template/caption_tareeka/
@@ -109,18 +148,19 @@ def style_detail(channel, week_key, slot, topic=""):
         start = _rotation(week_key, slot + 3, len(families))
         fam = families[start]
         detail["style_family"] = fam.get("name")
-        detail["style_family_tareeka"] = str(
-            fam.get("tareeka") or "")[:600]
+        detail["style_family_tareeka"] = _safe_field(
+            fam.get("tareeka"), 600)
         for key in ("hook", "cta", "font", "audio", "palette",
                     "transition", "script", "sach", "galti"):
-            if fam.get(key):
+            if fam.get(key) and not _banned_positive(
+                    str(fam[key])):
                 detail[f"style_family_{key}"] = fam[key]
-    if profile.get("prompt_template"):
-        detail["style_prompt_template"] = str(
-            profile["prompt_template"])[:600]
-    if profile.get("caption_tareeka"):
-        detail["style_caption_tareeka"] = str(
-            profile["caption_tareeka"])[:300]
+    _pt = _safe_field(profile.get("prompt_template"), 600)
+    if _pt:
+        detail["style_prompt_template"] = _pt
+    _ct = _safe_field(profile.get("caption_tareeka"), 300)
+    if _ct:
+        detail["style_caption_tareeka"] = _ct
     method = profile.get("common_method") or {}
     if method.get("render_specs"):
         detail["style_render_specs"] = method["render_specs"]
@@ -128,6 +168,12 @@ def style_detail(channel, week_key, slot, topic=""):
         detail["style_method_not_copy"] = str(
             method["method_not_copy"])[:400]
     sig = _effect_signature(channel, profile, week_key, slot, topic)
+    _used_sig = set(used_signatures or ())
+    _try = 0
+    while sig and sig in _used_sig and _try < 120:
+        _try += 1
+        sig = _effect_signature(channel, profile, week_key,
+                                slot + _try * 101, topic)
     if sig:
         detail["style_effect_signature"] = sig
         detail["style_effect_cooldown"] = 60

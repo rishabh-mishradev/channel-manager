@@ -413,8 +413,7 @@ class TestWeeklySongBuffer(unittest.TestCase):
                 "दूर सितारे अपना गीत सुनाए",
                 "बूँदों से धरती खुशबू पाए",
                 "मन का पंछी नभ में उड़ जाए",
-                "कल की चिंता आज मिटाएँ",
-                "मिलकर अपना दीप जलाएँ",
+                # Permanent ilaaj 28 Dec: 6 line contract
             ],
         }
 

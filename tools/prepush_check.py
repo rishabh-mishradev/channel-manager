@@ -27,7 +27,10 @@ TIMEOUT = 300
 def run_one(cmd, label):
     t0 = time.time()
     try:
-        r = subprocess.run(cmd, cwd=ROOT, timeout=TIMEOUT)
+        # Windows cp1252 par Devanagari print crash karta tha
+        # (ace test fail); CI ubuntu utf-8 hai, yahan bhi wahi.
+        env = dict(os.environ, PYTHONUTF8="1")
+        r = subprocess.run(cmd, cwd=ROOT, timeout=TIMEOUT, env=env)
         rc = r.returncode
     except subprocess.TimeoutExpired:
         rc = 124
@@ -61,7 +64,11 @@ def main():
         print("PREPUSH: secret scan PASS")
         return 0
 
+    # ace_kaggle ke test bhi: repaint kernel jaanch yahin hai,
+    # glob se bahar rehkar CI/prepush mein kabhi chalti hi nahi thi.
     py_files = sorted((ROOT / "pipeline" / "tests").glob("test_*.py"))
+    py_files += sorted(
+        (ROOT / "pipeline" / "ace_kaggle").glob("test_*.py"))
     print(f"== 2/3 Pipeline tests: {len(py_files)} file ==", flush=True)
     if not py_files:
         print("::error::pipeline test file mili hi nahi")

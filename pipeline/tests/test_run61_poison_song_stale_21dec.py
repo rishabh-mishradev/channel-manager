@@ -194,7 +194,8 @@ try:
     assert len(st_fb["generation_jobs"]) == 1, fb
     job = st_fb["generation_jobs"][0]
     assert job["generation_status"] == "queued"
-    assert len(job["lines"]) == 8
+    # Permanent ilaaj 28 Dec: weekly lyrics 6 line contract
+    assert len(job["lines"]) == 6
     assert job.get("lyrics_provider") == "local-original-fallback"
 finally:
     dpe._llm = _orig_llm

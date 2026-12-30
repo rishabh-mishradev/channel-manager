@@ -812,8 +812,37 @@ def _verify_song_vocals(audio_path, lines, env, audio_report=None):
                        f"matched={_lm.get('matched_words')}/"
                        f"{_lm.get('expected_words')} "
                        f"confidence={vocal.get('singing_confidence')}")[:1400]
+        # Permanent ilaaj: vocal fail par bhi alignment lautaao —
+        # per-line repair ko gayab line ke padosi timing chahiye.
+        # Alignment fail hona yahan faisla nahi badalta (status
+        # wahi WAITING), sirf repair ka saboot hai.
+        _fail_alignment = None
+        _fail_words = captured.get("words")
+        _fail_dur = None
+        if isinstance(audio_report, dict):
+            _fail_dur = audio_report.get("duration_seconds")
+        if not isinstance(_fail_dur, (int, float)) \
+                or isinstance(_fail_dur, bool):
+            try:
+                from media_probe import probe_audio
+                _probe = probe_audio(audio_path)
+                _fail_dur = (_probe.get("duration")
+                             if isinstance(_probe, dict) else None)
+            except Exception:
+                _fail_dur = None
+        if isinstance(_fail_words, list) and _fail_words \
+                and isinstance(_fail_dur, (int, float)):
+            try:
+                from song_lyric_alignment import (
+                    align_reference_lyrics)
+                _fail_alignment = align_reference_lyrics(
+                    list(lines or []), _fail_words,
+                    float(_fail_dur))
+            except Exception:
+                _fail_alignment = None
         return {**fail, "status": "WAITING_FOR_VOCAL_REVIEW",
                 "vocal_report": vocal,
+                "alignment": _fail_alignment,
                 "reason": reasons or "vocal review baaki hai"}
     # C13: report isi audio se bandha — sha stamp, doosre gaane ki
     # report is par verify nahi hogi.
@@ -1189,6 +1218,25 @@ def _kaggle_jobs_file(item, payload, out_dir):
            "shift": payload.get("shift", 3.0),
            "seed": payload.get("seed", -1),
            "batch_seeds": _batch_seeds(payload)}
+    _rep = item.get("repaint") if isinstance(item, dict) else None
+    if isinstance(_rep, dict):
+        # Repaint artifact bhi repaint hi rahe: spec gayab ho toh
+        # haath se chalaya jobs.json poora gaana redraw karega
+        # (hit-trial, band hai) aur best-of-6 bhi kha jayega.
+        # Spec adhoora ho toh artifact hi mat banao — galat
+        # raasta dene se saaf khaali behtar hai.
+        if any(_rep.get(_k) in (None, "") for _k in (
+                "src_audio_b64", "src_audio_sha256",
+                "repainting_start", "repainting_end")):
+            return ""
+        job["task_type"] = "repaint"
+        job["src_audio_b64"] = _rep["src_audio_b64"]
+        job["src_audio_sha256"] = _rep["src_audio_sha256"]
+        job["repainting_start"] = float(_rep["repainting_start"])
+        job["repainting_end"] = float(_rep["repainting_end"])
+        if _rep.get("instruction"):
+            job["instruction"] = str(_rep["instruction"])[:500]
+        job["batch_seeds"] = _batch_seeds(payload, 3)
     path = os.path.join(out_dir, "ace-kaggle-jobs.json")
     try:
         os.makedirs(out_dir, exist_ok=True)
@@ -1767,6 +1815,34 @@ def _run_song_inner(item, out_dir, env):
                 "steps": payload.get("steps", 8),
                 "shift": payload.get("shift", 3.0),
                 "seed": payload.get("seed", -1)}
+        # Repaint (29 Dec): near-miss gaana src bankar jaata hai,
+        # model gayab hissa andar se dobara gaata hai — kaat-jod
+        # nahi. Spec adhoora ho toh push se pehle saaf fail.
+        _rep_spec = item.get("repaint") if isinstance(
+            item.get("repaint"), dict) else None
+        if _rep_spec is not None:
+            for _rk in ("src_audio_b64", "src_audio_sha256",
+                        "repainting_start", "repainting_end"):
+                if _rep_spec.get(_rk) in (None, ""):
+                    kaggle_result.clear()
+                    kaggle_result.update({
+                        "status": "error",
+                        "error": f"repaint spec mein {_rk} gayab "
+                                 "hai — push roka"})
+                    attempts.append(
+                        "kaggle: repaint spec adhoora, push roka")
+                    return None, ""
+            kjob["task_type"] = "repaint"
+            kjob["src_audio_b64"] = _rep_spec["src_audio_b64"]
+            kjob["src_audio_sha256"] = \
+                _rep_spec["src_audio_sha256"]
+            kjob["repainting_start"] = float(
+                _rep_spec["repainting_start"])
+            kjob["repainting_end"] = float(
+                _rep_spec["repainting_end"])
+            if _rep_spec.get("instruction"):
+                kjob["instruction"] = str(
+                    _rep_spec["instruction"])[:500]
         # Best-of-N seeds (run #87 jad): 6-8 alag seed ek hi Kaggle
         # job mein, wahi recipe; best take _run_reel mein chuna jata hai.
         try:
@@ -1944,6 +2020,21 @@ def _run_song_inner(item, out_dir, env):
         attempts.append(
             "kaggle poll budget khatm — "
             "HF backup try hoga")
+    if isinstance(item.get("repaint"), dict) \
+            and status != "audio-ready":
+        # Repaint sirf Kaggle ACE par hai; HF Spaces repaint
+        # leta hi nahi — wahan poora gaana redraw hota jo
+        # hit-trial hai aur Rishabh ne band kiya hai. Wajah
+        # saaf dekar ruko, caller escalation/fallback dekhega.
+        attempts.append(
+            "repaint kaggle fail — HF redraw band hai")
+        _out_rep = _song_wait(
+            "WAITING_FOR_VOCAL_REVIEW",
+            "ACE repaint nahi chala: "
+            + (reason or status or "kaggle fail")[:400],
+            env, {"route": "ace-repaint-kaggle",
+                  "attempts": attempts})
+        return _out_rep
     if (status != "audio-ready" or kaggle_qa_fail) \
             and not kaggle_still_running:
         fallback_allowed = (
@@ -2572,13 +2663,17 @@ def _run_photo_post(item, out_dir, env):
     # pehchan jaati hi nahi thi — teeno channel ek jaisi photo.
     # Channel recipe suffix prompt mein pakka ghusega (song line
     # photo par kind suffix pehle se jaata tha, ye raasta bacha tha).
+    # 30 Dec jad: suffix fail ho toh pehle photo bina pehchan ke
+    # chup-chaap ban jati thi. Pehchan na mile toh blocked, wajah
+    # saaf — galat pehchan wali photo se rukna behtar hai.
     try:
         from quality_recipes import recipe_photo_suffix as _rps
         _suffix = _rps(channel=channel)
-        if _suffix and _suffix not in prompt:
-            prompt = prompt.rstrip(" .") + ". " + _suffix
-    except Exception:
-        pass  # C49:OPTIONAL-FEATURE
+    except Exception as _rps_exc:
+        return _blocked(
+            f"photo_post channel pehchan suffix fail: {_rps_exc}")
+    if _suffix and _suffix not in prompt:
+        prompt = prompt.rstrip(" .") + ". " + _suffix
 
     # 18 Dec dusra aadesh: bigdi photo sirf rukni nahi —
     # wajah ke sudhaar ke saath regeneration, fir check, fir
@@ -3576,6 +3671,7 @@ def _run_reel(item, out_dir, env):
         # (3 take, badli recipe) — pehle ek batch fail = poori raat
         # khatm, escalation agle run par dhakel di jati thi.
         _esc_batch_done = False
+        _repair_done = False
         _env_try = env
         # Guarantee3-route: har try (best-of batch + escalation)
         # ki asal provider call ginati jod kar job par rakho —
@@ -3837,6 +3933,206 @@ def _run_reel(item, out_dir, env):
                 }
                 job["song_attempt_log"] = _song_attempt_log
                 break
+            # Permanent ilaaj seedhi-2 (29 Dec badlaav): near-miss
+            # par kaat-ke-lagana BAND (Rishabh: pata lagega).
+            # ACE repaint: wahi turbo model poora asal gaana sun
+            # kar gayab line wala hissa andar se dobara gaata hai,
+            # transition model khud banata hai. Bounded: ek
+            # repaint push/run, best-of-3 seed ek hi push mein,
+            # wahi quota/deadline guard jo escalation ka tha.
+            if not _repair_done and str(
+                    env.get("SONG_LINE_REPAIR") or ""
+                    ).strip().lower() != "false":
+                # Bounded ek repaint PUSH/run hai: plan na bane
+                # (score kam/2 line gayab), guard roke ya src
+                # encode fail ho toh push hua hi nahi — mauka
+                # yahin kharch mat karo, escalation batch ka
+                # near-miss bhi repaint paaye. _repair_done sirf
+                # asal repaint call par lagega (neeche).
+                try:
+                    import song_permanent as _sp
+                    _best_dur = None
+                    _bar = (_song_best.get("audio_report")
+                            if isinstance(_song_best, dict)
+                            else None)
+                    if isinstance(_bar, dict):
+                        _best_dur = _bar.get("duration_seconds")
+                    if not isinstance(_best_dur, (int, float)):
+                        _best_dur = _sp._probe_duration(audio_path)
+                    _plan = _sp.repaint_plan(
+                        lines, _voc, _voc.get("alignment"),
+                        _best_dur)
+                except Exception as _re:
+                    _plan = None
+                    job["song_repair"] = {
+                        "tried": False, "method": "ace-repaint",
+                        "wajah": f"repaint plan fail: "
+                                 f"{type(_re).__name__}"}
+                if _plan is not None:
+                    _rep_ok, _rep_wajah = _song_escalation_guard(
+                        env, _item_try)
+                    if not _rep_ok:
+                        job["song_repair"] = {
+                            "tried": False, "method": "ace-repaint",
+                            "wajah": _rep_wajah, "plan": _plan}
+                    else:
+                        print("[song-qa] near-miss repaint: line "
+                              f"{_plan['target_index']} "
+                              f"({_plan['target_line']}) model "
+                              "poora gaana sun kar wahi hissa "
+                              "dobara gaayega, kaat-jod nahi",
+                              flush=True)
+                        _src = _sp.encode_src_audio(
+                            audio_path, out_dir)
+                        if _src.get("error"):
+                            job["song_repair"] = {
+                                "tried": True, "ok": False,
+                                "method": "ace-repaint",
+                                "plan": _plan,
+                                "wajah": _src["error"]}
+                        else:
+                            _rep_item = dict(item)
+                            _rep_item["id"] = (
+                                str(item.get("id") or job_id)
+                                + "-repaint")
+                            _rep_item["lines"] = list(_base_lines)
+                            _rep_item["duration"] = max(
+                                10, int(round(float(_best_dur))))
+                            _rep_item["repaint"] = {
+                                "src_audio_b64": _src["b64"],
+                                "src_audio_sha256":
+                                    _src["sha256"],
+                                "repainting_start":
+                                    _plan["repaint_start"],
+                                "repainting_end":
+                                    _plan["repaint_end"],
+                                "instruction":
+                                    _plan["instruction"]}
+                            for _k in ("song_winner",
+                                       "kaggle_kernel_version",
+                                       "song_improvement"):
+                                _rep_item.pop(_k, None)
+                            _env_rep = dict(env) if isinstance(
+                                env, dict) else {}
+                            _env_rep["ACE_BEST_OF"] = "3"
+                            _repair_done = True
+                            try:
+                                _rep_song = _run_song(
+                                    _rep_item, out_dir, _env_rep)
+                            except Exception as _se:
+                                _rep_song = {
+                                    "generation_status": "error",
+                                    "generation_error":
+                                        str(_se)[:300]}
+                            _pc = (_rep_song.get("provider_calls")
+                                   if isinstance(_rep_song, dict)
+                                   else None)
+                            if isinstance(_pc, dict):
+                                for _r, _n in _pc.items():
+                                    if _r in ("kaggle",
+                                              "hf_zerogpu") \
+                                            and isinstance(_n, int) \
+                                            and not isinstance(
+                                                _n, bool) and _n > 0:
+                                        _song_provider_calls[_r] = \
+                                            _song_provider_calls.get(
+                                                _r, 0) + _n
+                                job["provider_calls"] = dict(
+                                    _song_provider_calls)
+                            _rep_cands = []
+                            if isinstance(_rep_song, dict) and \
+                                    _rep_song.get(
+                                        "generation_status") == "done":
+                                _st = _rep_song.get("takes")
+                                if isinstance(_st, list) and _st:
+                                    _rep_cands = [
+                                        t for t in _st
+                                        if isinstance(t, dict)
+                                        and isinstance(
+                                            t.get("file"), str)
+                                        and os.path.isfile(
+                                            t["file"])]
+                                elif isinstance(
+                                        _rep_song.get("file"), str) \
+                                        and os.path.isfile(
+                                            _rep_song["file"]):
+                                    _rep_cands = [_rep_song]
+                            _rep_wajah = ""
+                            _rep_passed = False
+                            for _rc in _rep_cands:
+                                _whole = _verify_song_vocals(
+                                    _rc["file"], lines, env,
+                                    audio_report=_rc.get(
+                                        "audio_report"))
+                                if _whole.get(
+                                        "vocal_verified") is True \
+                                        and _whole.get(
+                                            "lyric_alignment_verified"
+                                        ) is True:
+                                    _voc = _whole
+                                    audio_path = _rc["file"]
+                                    job["voice"] = True
+                                    job["vocal_verified"] = True
+                                    job["lyric_alignment_verified"] \
+                                        = True
+                                    job["song_repair"] = {
+                                        "tried": True, "ok": True,
+                                        "method": "ace-repaint",
+                                        "plan": _plan,
+                                        "repaint_seed":
+                                            _rc.get("seed"),
+                                        "src_audio_sha256":
+                                            _src["sha256"]}
+                                    job["song_winner"] = {
+                                        "seed": _song_best.get(
+                                            "seed"),
+                                        "style_sha256":
+                                            _song_best.get(
+                                                "style_sha256")
+                                            or "",
+                                        "lyrics_sha256":
+                                            _song_best.get(
+                                                "lyrics_sha256")
+                                            or _lyr_sha_base,
+                                        "attempt": _song_try + 1,
+                                        "repair_line":
+                                            _plan["target_index"],
+                                        "repair_method":
+                                            "ace-repaint",
+                                        "repaint_seed":
+                                            _rc.get("seed"),
+                                    }
+                                    job["song_attempt_log"] = \
+                                        _song_attempt_log
+                                    print("[song-qa] repaint PASS "
+                                          "— poora gaana VOCAL_OK "
+                                          "+ ALIGNED, kaat-jod "
+                                          "nahi", flush=True)
+                                    _rep_passed = True
+                                    break
+                                _rep_wajah = (
+                                    "repaint ke baad poora gate "
+                                    "fail: " + str(
+                                        _whole.get("reason")
+                                        or _whole.get("status"))
+                                    [:300])
+                            if _rep_passed:
+                                break
+                            if not _rep_cands:
+                                _rep_wajah = (
+                                    "repaint take nahi aaya: "
+                                    + str(_rep_song.get(
+                                        "generation_error")
+                                        or _rep_song.get(
+                                            "generation_status")
+                                        or "unknown")[:300])
+                            job["song_repair"] = {
+                                "tried": True, "ok": False,
+                                "method": "ace-repaint",
+                                "plan": _plan,
+                                "wajah": _rep_wajah}
+                            print("[song-qa] repaint nahi chala: "
+                                  + _rep_wajah[:240], flush=True)
             # Fail: attempt ginati + escalation, phir usi run
             # mein agli koshish (neeche wala purana wait/block
             # raasta sirf aakhiri koshish par chalega).
@@ -3937,6 +4233,52 @@ def _run_reel(item, out_dir, env):
                 print("[song-qa] escalation batch roka: "
                       + _esc_wajah, flush=True)
             break
+        if not (job["vocal_verified"]
+                and job["lyric_alignment_verified"]) and str(
+                env.get("SONG_DETERMINISTIC_FALLBACK") or ""
+                ).strip().lower() != "false":
+            # Permanent ilaaj seedhi-3: ACE + repair + escalation
+            # sab atke toh deterministic shayari-song — shabd
+            # construction se pakke, gaana Approval mein bajega.
+            # Label imaandaar (gaya gaana nahi), Final OK owner ka.
+            try:
+                import song_permanent as _sp_fb
+                _fb = _sp_fb.build_deterministic_fallback(
+                    lines, out_dir,
+                    str(item.get("id") or job_id),
+                    seed_text=_lyr_sha_base)
+            except Exception as _fbe:
+                _fb = {"error": f"{type(_fbe).__name__}: {_fbe}"}
+            if isinstance(_fb, dict) and _fb.get("file"):
+                audio_path = _fb["file"]
+                _voc = {
+                    "voice": True, "vocal_verified": True,
+                    "lyric_alignment_verified": True,
+                    "status": "DETERMINISTIC_FALLBACK",
+                    "vocal_report": _fb.get("vocal_report"),
+                    "alignment": _fb.get("alignment"),
+                    "reason": ""}
+                job["voice"] = True
+                job["vocal_verified"] = True
+                job["lyric_alignment_verified"] = True
+                job["song_fallback"] = {
+                    "route": _fb.get("route"),
+                    "label": "shayari-song (deterministic) — "
+                             "ACE gaya gaana nahi",
+                    "duration": _fb.get("duration"),
+                    "audio_sha256": _fb.get("audio_sha256")}
+                job["song_attempt_log"] = _song_attempt_log
+                print("[song-qa] deterministic fallback taiyaar "
+                      "— gaana Approval mein bajega (label: "
+                      "shayari-song deterministic)", flush=True)
+            else:
+                job["song_fallback"] = {
+                    "route": None,
+                    "wajah": str((_fb or {}).get("error")
+                                 or "fallback fail")[:400]}
+                print("[song-qa] deterministic fallback bhi "
+                      "fail: " + job["song_fallback"]["wajah"][:240],
+                      flush=True)
         if not (job["vocal_verified"]
                 and job["lyric_alignment_verified"]):
             # 3 koshish usi run mein ho chuki — ab blocked, sach
@@ -4090,6 +4432,8 @@ def _run_reel(item, out_dir, env):
                 if isinstance(_mp3_early, dict) and not _mp3_early.get("error"):
                     _out["song_outputs"] = {"mp3": _mp3_early}
                 _out["song_winner"] = job.get("song_winner")
+                _out["song_repair"] = job.get("song_repair")
+                _out["song_fallback"] = job.get("song_fallback")
                 _out["song_attempt_log"] = _song_attempt_log
                 return _with_snap_plan(_out, job)
 
@@ -4112,6 +4456,8 @@ def _run_reel(item, out_dir, env):
                 if isinstance(_mp3_early, dict) and not _mp3_early.get("error"):
                     _out["song_outputs"] = {"mp3": _mp3_early}
                 _out["song_winner"] = job.get("song_winner")
+                _out["song_repair"] = job.get("song_repair")
+                _out["song_fallback"] = job.get("song_fallback")
                 _out["song_attempt_log"] = _song_attempt_log
                 return _with_snap_plan(_out, job)
 
@@ -4182,6 +4528,8 @@ def _run_reel(item, out_dir, env):
                 out["audio_file"] = audio_path
                 out["song_outputs"] = outs
                 out["song_winner"] = job.get("song_winner")
+                out["song_repair"] = job.get("song_repair")
+                out["song_fallback"] = job.get("song_fallback")
                 out["song_attempt_log"] = _song_attempt_log
                 return _with_snap_plan(out, job)
 
@@ -4288,6 +4636,8 @@ def _run_reel(item, out_dir, env):
                     _out["photo_report"] = _photo_report
                     _out["derivative_report"] = _deriv
                     _out["song_winner"] = job.get("song_winner")
+                    _out["song_repair"] = job.get("song_repair")
+                    _out["song_fallback"] = job.get("song_fallback")
                     _out["vocal_verified"] = True
                     _out["lyric_alignment_verified"] = True
                     return _with_snap_plan(_out, job)
@@ -4326,6 +4676,8 @@ def _run_reel(item, out_dir, env):
                 out["photo_report"] = _photo_report
                 out["derivative_report"] = _deriv
                 out["song_winner"] = job.get("song_winner")
+                out["song_repair"] = job.get("song_repair")
+                out["song_fallback"] = job.get("song_fallback")
                 out["song_attempt_log"] = _song_attempt_log
                 return _with_snap_plan(out, job)
 
@@ -4346,6 +4698,8 @@ def _run_reel(item, out_dir, env):
             out["photo_report"] = _photo_report
             out["derivative_report"] = _deriv
             out["song_winner"] = job.get("song_winner")
+            out["song_repair"] = job.get("song_repair")
+            out["song_fallback"] = job.get("song_fallback")
             out["song_attempt_log"] = _song_attempt_log
             return _with_snap_plan(out, job)
         outs = dict(outs)
@@ -4797,11 +5151,31 @@ def _run_agnes_video(item, out_dir, env):
     if not (env.get("AGNES_API_KEY") or "").strip():
         return _blocked("agnes video: AGNES_API_KEY GitHub "
                         "Secret chahiye (owner step)")
-    prompt = (item.get("video_prompt") or item.get("image_prompt")
+    _scene = (item.get("video_prompt") or item.get("image_prompt")
               or item.get("prompt") or item.get("topic")
               or item.get("title") or "")
-    if not str(prompt).strip():
+    if not str(_scene).strip():
         return _blocked("agnes video prompt khaali hai")
+    # 30 Dec jad (quality + pehchan dono): video prompt sirf
+    # topic/title tha — na channel pehchan, na motion, na
+    # negative. Ab scene sanitize hokar channel ki asal motion
+    # (video_prompt) + pehchan/negative suffix dono judte hain;
+    # pehchan na mile toh blocked (galat pehchan band, fail-open
+    # nahi).
+    try:
+        from quality_recipes import (video_prompt as _vp,
+                                     video_prompt_suffix as _vps)
+        prompt = _vp(item.get("channel"),
+                     item.get("reel_kind") or item.get("kind"),
+                     str(_scene))
+        _vsuffix = _vps(channel=item.get("channel"),
+                        kind=item.get("reel_kind")
+                        or item.get("kind"))
+    except Exception as _vp_exc:
+        return _blocked(
+            f"agnes video channel pehchan fail: {_vp_exc}")
+    if _vsuffix not in str(prompt):
+        prompt = str(prompt).strip().rstrip(".") + ". " + _vsuffix
     raw_id = re.sub(r'[^A-Za-z0-9_-]', '_',
                     str(item.get('id') or 'agnes-video'))[:80]
     os.makedirs(out_dir, exist_ok=True)
@@ -5948,9 +6322,21 @@ def _prepare_run_item(item, state, kind, cid, prompt_history, hook_history):
     try:
         import quality_learning as _ql
         _q_ch = _ql.normalize_channel(item.get("channel"))
-        _q_dirs = _ql.directives_for(state, _q_ch)
+        _q_dirs = list(_ql.directives_for(state, _q_ch))
+        # 30 Dec jad: analytics_learning ke learningDirectives
+        # state mein bante the par padhta koi nahi tha — views
+        # seekh ka aadha loop kagazi tha. Ab woh bhi isi job ke
+        # script directives mein judenge (dedupe + cap ke saath).
+        _ld = state.get("learningDirectives") if isinstance(
+            state, dict) else None
+        _ld_dirs = _ld.get("directives") if isinstance(_ld, dict) else None
+        if isinstance(_ld_dirs, list):
+            for _d in _ld_dirs:
+                if isinstance(_d, str) and _d.strip() and \
+                        _d.strip()[:220] not in _q_dirs:
+                    _q_dirs.append(_d.strip()[:220])
         if _q_dirs:
-            run_item["quality_directives"] = _q_dirs
+            run_item["quality_directives"] = _q_dirs[:6]
         _q_info = ((state.get("qualityLearning") or {}).get("channels")
                    or {}).get(_q_ch) if isinstance(state, dict) else None
         if isinstance(_q_info, dict) and isinstance(

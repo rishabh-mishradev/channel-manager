@@ -62,6 +62,10 @@ MAX_RAW_RESPONSE = 64 * 1024 * 1024  # 64 MB
 MAX_SIGNED_DOWNLOAD = 256 * 1024 * 1024  # 256 MB
 MAX_JSON_RESPONSE = 2 * 1024 * 1024  # 2 MB
 MAX_JOB_JSON = 200_000
+# Repaint job mein asal gaana src_audio_b64 bankar jaata hai
+# (<=700KB mp3 -> <=~933k base64 akshar). Sirf usi job ko
+# itni chhoot, hard ceiling ke saath — aam job ki seema wahi.
+MAX_REPAINT_JOB_JSON = 1_200_000
 MAX_JOB_DEPTH = 20
 MAX_ZIP_ENTRIES = 1000
 MAX_TOTAL_UNCOMPRESSED = 500 * 1024 * 1024  # 500 MB
@@ -265,7 +269,12 @@ def _sane_job(job):
         s = json.dumps(job, ensure_ascii=False, allow_nan=False)
     except (ValueError, TypeError) as e:
         raise ValueError(f"job serialize nahi hua: {_cap_text(e)}")
-    if len(s) > MAX_JOB_JSON:
+    _cap = MAX_JOB_JSON
+    if job.get("task_type") == "repaint" and isinstance(
+            job.get("src_audio_b64"), str) and len(
+            job["src_audio_b64"]) <= 1_000_000:
+        _cap = MAX_REPAINT_JOB_JSON
+    if len(s) > _cap:
         raise ValueError("job bahut bada hai")
     return True
 
@@ -293,8 +302,26 @@ def build_notebook(job, env=None):
     except (OSError, ValueError, TypeError) as e:
         raise ValueError(f"notebook padhne mein problem: {_cap_text(e)}")
 
+    # Repaint best-of-3 mein src audio har job mein dohrane se
+    # notebook 3 guna phool jata — ek hi shared src upar rakho,
+    # kernel load_jobs use har repaint job mein jod dega.
+    _jobs_out = [dict(j) if isinstance(j, dict) else j
+                 for j in _all_jobs]
+    _shared_src = None
+    for _j in _jobs_out:
+        if isinstance(_j, dict) and _j.get("task_type") == \
+                "repaint" and _j.get("src_audio_b64"):
+            if _shared_src is None:
+                _shared_src = {
+                    "b64": _j["src_audio_b64"],
+                    "sha256": _j.get("src_audio_sha256")}
+            if _j["src_audio_b64"] == _shared_src["b64"]:
+                _j.pop("src_audio_b64", None)
+    _jobs_doc = {"jobs": _jobs_out}
+    if _shared_src is not None:
+        _jobs_doc["src_audio"] = _shared_src
     jobs_src = "%%writefile jobs.json\n" + json.dumps(
-        {"jobs": _all_jobs}, ensure_ascii=False, allow_nan=False)
+        _jobs_doc, ensure_ascii=False, allow_nan=False)
     replaced = False
     for cell in cells:
         if not isinstance(cell, dict):

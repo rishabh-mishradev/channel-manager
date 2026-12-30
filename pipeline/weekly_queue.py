@@ -867,6 +867,33 @@ def used_topic_keys(state):
     return keys
 
 
+def used_style_signatures(state, channel, window=60):
+    """Pichhli `window` reel ke effect signature (channel-wise).
+
+    Effect cooldown ki jad (30 Dec): style_effect_cooldown=60
+    ghoshit tha par ledger kahin padha hi nahi jata tha, isliye
+    wahi effect combination dobara aa sakta tha. Ab state ke
+    posts/jobs se asal signature uthte hain aur pick_template
+    unhe dohrata nahi."""
+    sigs = []
+    if not isinstance(state, Mapping):
+        return sigs
+    for container in ("posts", "generation_jobs"):
+        items = _safe_get(state, container)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, Mapping):
+                continue
+            if str(_safe_get(item, "channel") or "").strip().lower() \
+                    != channel:
+                continue
+            sig = _safe_get(item, "style_effect_signature")
+            if isinstance(sig, str) and sig.strip():
+                sigs.append(sig.strip())
+    return sigs[-window:]
+
+
 def pick_seed_topic(channel, kind, week_key, slot, used_keys=None):
     """Pool se pehla topic jo seen nahi hai; shuruaat hafta+slot se
     ghumti hai taaki kram har hafte wahi na rahe. Pool khatm ho toh
@@ -953,8 +980,28 @@ def _seed_script_title(channel, kind, week_key, slot):
     return script, title
 
 
+def _photo_post_prompt(channel, topic):
+    """Photo-post prompt channel pehchan ke saath (30 Dec).
+
+    Pehle teeno channel ko ek jaisa generic prompt milta tha.
+    Ab quality_recipes ka channel suffix + real-photo gate;
+    recipe na mile toh purana surakshit prompt (generation
+    rukegi nahi, pehchan ka jhootha daava bhi nahi)."""
+    try:
+        from quality_recipes import apply_photo_recipe
+        from real_photo_rules import sanitize_banned_style
+        scene = ("ordinary Indian everyday scene, "
+                 + sanitize_banned_style(str(topic or "")))
+        return apply_photo_recipe(scene, channel)
+    except Exception:
+        return (f"real-life natural photo, {topic}, "
+                "no text, no caption, no watermark, "
+                "anatomically correct hands and face")
+
+
 def _generate_job(channel, kind, week_key, date_str, slot,
-                  weekday=None, topic=None, used_keys=None):
+                  weekday=None, topic=None, used_keys=None,
+                  used_signatures=None):
     """
     Create a job dict in real (bulk3) shape.
     Includes legacy 'kind' field and 'status' for compatibility.
@@ -1035,8 +1082,9 @@ def _generate_job(channel, kind, week_key, date_str, slot,
     # no-repeat ledger ke liye job ke saath jayega.
     try:
         import style_profiles as _sp
-        _tpl = _sp.pick_template(channel, week_key, slot,
-                                 topic=topic)
+        _tpl = _sp.pick_template(
+            channel, week_key, slot, topic=topic,
+            used_signatures=used_signatures)
         if _tpl:
             extra = {**extra, **_tpl}
     except Exception:
@@ -1075,10 +1123,7 @@ def _generate_job(channel, kind, week_key, date_str, slot,
         "kind": kind_field,                      # legacy compatibility
         "requested_at": date_str,                # IST date-string
         **_auto_metadata(channel, kind, topic),
-        **({"image_prompt": (
-                f"real-life natural photo, {topic}, "
-                "no text, no caption, no watermark, "
-                "anatomically correct hands and face"),
+        **({"image_prompt": _photo_post_prompt(channel, topic),
             "destinations": ["instagram"],
             "platform": "instagram"}
            if kind == "photo_post" else
@@ -1214,9 +1259,14 @@ def compute_weekly_plan(state, env=None, now=None):
                     candidate_id = f"{channel}-{kind}-{week_key}-{slot}"
                 topic = pick_seed_topic(channel, kind, week_key,
                                         slot, used_keys)
+                _sigs = used_style_signatures(state, channel)
+                _sigs += [j["style_effect_signature"] for j in plan
+                          if j.get("channel") == channel
+                          and j.get("style_effect_signature")]
                 job = _generate_job(channel, kind, week_key, date_str,
                                     slot, weekday=today_weekday,
-                                    topic=topic, used_keys=used_keys)
+                                    topic=topic, used_keys=used_keys,
+                                    used_signatures=_sigs)
                 plan.append(job)
                 plan_ids.add(candidate_id)
                 used_keys.add(_topic_key(job["topic"]))

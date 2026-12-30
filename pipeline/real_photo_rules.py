@@ -13,7 +13,9 @@ import io
 import re
 import unicodedata
 
-REAL_LIFE_STYLE = 'real-life photograph of the exact subject, unedited candid snapshot on a phone, natural daylight, grain, real skin pores, imperfect faces, sharp focus, true-to-life colours, natural five-finger hands, no plastic or airbrushed skin, fully clothed in modest dress, only the people described appear, vertical photo, absolutely no writing, text, letters, captions, banners, watermark or logo'
+# Compact guard (30 Dec): wahi matlab, dohre shabd hate —
+# prompt 900 seema ke andar, pehchan/negative parat ke saath.
+REAL_LIFE_STYLE = 'real-life photograph of the exact subject, unedited candid snapshot on a phone, natural daylight, grain, real skin pores, no plastic skin, sharp focus, true colours, natural five-finger hands, fully clothed in modest dress, vertical photo, absolutely no writing, text, letters, captions, banners, watermark or logo'
 PHOTO_STYLE = REAL_LIFE_STYLE
 
 BANNED_STYLES = (
@@ -379,6 +381,7 @@ _NEG_REGEX = re.compile("|".join(
     + [_make_pattern(phrase) + r"\s+(?:ban|banned|band|nahi|mat)\b"
        for phrase, _ in _BANNED]))
 _SAFE_COMPILED = [(re.compile(pat), repl) for pat, repl in _SAFE_PATTERNS]
+_NEG_REGEX_I = re.compile(_NEG_REGEX.pattern, re.I)
 
 
 def _strip_negations(text: str) -> str:
@@ -460,6 +463,17 @@ def sanitize_banned_style(text, fallback="a real-life photograph of an Indian st
         out = out.replace(hindi_word, "asal photo")
     # Safe context pehle bacha lo, safai ke baad wapas.
     _saved = []
+
+    def _keep_neg(m, _saved=_saved):
+        _saved.append(m.group(0))
+        return f"\x00{len(_saved)-1}\x00"
+
+    # 30 Dec jad: "no cartoon, no painting" wala visual negative
+    # sanitize mein "no real-life photo" ban jata tha — matlab
+    # ulta, model ko galat nirdesh. Negated banned phrase manahi
+    # hai, maang nahi; use bacha kar rakho, asal maang ab bhi
+    # saaf hogi aur gate sakht barkarar hai.
+    out = _NEG_REGEX_I.sub(_keep_neg, out)
     for pattern, _repl in _SAFE_PATTERNS:
         def _keep(m, _saved=_saved):
             _saved.append(m.group(0))

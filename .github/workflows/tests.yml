@@ -170,7 +170,7 @@ jobs:
           fail=0; pass=0; total=0
           failed_files=()
           TIMEOUT_SECS=300
-          for f in pipeline/tests/test_*.py; do
+          for f in pipeline/tests/test_*.py pipeline/ace_kaggle/test_*.py; do
             # Fail if glob matches nothing
             [ -e "$f" ] || { echo "No pipeline test files found"; exit 1; }
             total=$((total+1)); echo "== $f"
