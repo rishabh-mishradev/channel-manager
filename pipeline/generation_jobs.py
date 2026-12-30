@@ -500,9 +500,12 @@ def _song_verify_inputs(voc):
     al = voc.get("alignment")
     vr = voc.get("vocal_report")
     problems = []
-    if (voc.get("vocal_verified") is not True
-            or not isinstance(vr, dict) or vr.get("status") != "VOCAL_OK"):
-        problems.append("vocal verified nahi (VOCAL_OK + vocal_verified True chahiye)")
+    try:
+        from song_permanent import vocal_report_accepted as _vra
+    except Exception:
+        _vra = lambda r: isinstance(r, dict) and r.get("status") == "VOCAL_OK"
+    if voc.get("vocal_verified") is not True or not _vra(vr):
+        problems.append("vocal verified nahi (VOCAL_OK ya poora deterministic saboot + vocal_verified True chahiye)")
     if (voc.get("lyric_alignment_verified") is not True
             or not isinstance(al, dict) or al.get("status") != "ALIGNED"):
         problems.append("lyric alignment verified nahi (ALIGNED + lyric_alignment_verified True chahiye)")
