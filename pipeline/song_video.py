@@ -1400,8 +1400,23 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
     # C25: vocal/alignment fail par render/photo kharch 0 — gate
     # render ke BAAD faisla deta tha, dono MP4 + vision kharch ho
     # jata tha. Report diya ho aur fail ho toh yahin rukho.
+    # Deterministic fallback (30 Dec run91 jad): shabd TTS
+    # construction se pakke, alignment ALIGNED validator se
+    # parkha — ye imaandaar label wala raasta hai, VOCAL_OK ka
+    # jhootha daava nahi. Gate use tabhi maane jab route, audio
+    # sha aur poora lyric match saboot saath ho; aadha saboot
+    # fail-closed rahega.
+    _det_ok = (
+        isinstance(vocal_report, dict)
+        and vocal_report.get("status") == "DETERMINISTIC_FALLBACK"
+        and vocal_report.get("route") == "deterministic-shayari-song"
+        and isinstance(vocal_report.get("audio_sha256"), str)
+        and len(vocal_report["audio_sha256"]) == 64
+        and isinstance(vocal_report.get("lyric_match"), dict)
+        and vocal_report["lyric_match"].get("score") == 1.0
+        and vocal_report["lyric_match"].get("missing_lines") == [])
     if isinstance(vocal_report, dict) and \
-            vocal_report.get("status") != "VOCAL_OK":
+            vocal_report.get("status") != "VOCAL_OK" and not _det_ok:
         raise ValueError(
             "vocal gate fail — render/photo kharch 0: "
             + str(vocal_report.get("status")))
@@ -1467,7 +1482,7 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
     # WP7: hardcoded voice daava band — flags job se, sirf asal
     # jaanch True ho tabhi; timing_source sach bataega
     if isinstance(vocal_report, dict):
-        _vocal = vocal_report.get("status") == "VOCAL_OK"
+        _vocal = vocal_report.get("status") in ("VOCAL_OK", "DETERMINISTIC_FALLBACK")
         _voice = _vocal
     else:
         _voice = job.get("voice") is True

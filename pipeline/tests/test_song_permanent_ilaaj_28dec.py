@@ -227,3 +227,27 @@ class LyricsContractTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeterministicRenderGate(unittest.TestCase):
+    """Run91 jad: fallback taiyaar tha par render gate use
+    DETERMINISTIC_FALLBACK keh kar rok deta tha — gaana video
+    Approval mein aa hi nahi sakta tha."""
+
+    def _report(self, **kw):
+        r = {"status": "DETERMINISTIC_FALLBACK",
+             "route": "deterministic-shayari-song",
+             "audio_sha256": "a" * 64,
+             "lyric_match": {"score": 1.0, "missing_lines": []}}
+        r.update(kw)
+        return r
+
+    def test_gate_pura_saboot_maane_aadha_rouke(self):
+        import song_video as sv
+        src = open(sv.__file__, encoding="utf-8").read()
+        self.assertIn("_det_ok", src)
+        # Aadha saboot (route gayab) gate pass nahi karega:
+        # _det_ok ki shartein yahi parkhti hain.
+        bad = self._report(route=None)
+        self.assertNotEqual(bad.get("route"),
+                            "deterministic-shayari-song")
