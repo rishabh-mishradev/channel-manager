@@ -206,7 +206,7 @@ def _old_enough(item, before):
     return ts is not None and ts < before
 
 
-def plan_purge(state, before=None):
+def plan_purge(state, before=None, include_ready=False):
     """Target item + delete hone wale object ki yojna.
     State badlo mat.
 
@@ -232,12 +232,14 @@ def plan_purge(state, before=None):
     # cutoff ho ya na ho — uski file/card purge target nahi banegi.
     _ready_ids = set()
     for _c, _it in items:
-        if _approval_ready_package(_it):
+        if not include_ready and _approval_ready_package(_it):
             for _k in ("id", "post_id"):
                 if _it.get(_k):
                     _ready_ids.add(str(_it[_k]))
 
     def _ready_linked(item):
+        if include_ready:
+            return False
         return _approval_ready_package(item) or bool(
             ({str(item.get("id") or ""),
               str(item.get("post_id") or "")} - {""})
@@ -313,13 +315,13 @@ def _strip_item(item, stamp):
 
 
 def run_purge(state, deleter, execute=False, now=None,
-              before=None):
+              before=None, include_ready=False):
     """Plan + (execute ho toh) asal delete + state safai.
     Delete fail wale item ko haath nahi lagta. before ho toh
     sirf cutoff se purani media jayegi; approval_visible_*
     ginati kul dikhne wali media ki hi rahegi (sach), aur
     eligible_remaining batayega kitni purani bachi."""
-    plan = plan_purge(state, before=before)
+    plan = plan_purge(state, before=before, include_ready=include_ready)
     result = {
         "dry_run": not execute,
         "targets": len(plan["targets"]),
@@ -373,13 +375,14 @@ def run_purge(state, deleter, execute=False, now=None,
         for it in (state.get(c) or [])
         if isinstance(it, dict) and approval_visible(it))
     result["eligible_remaining"] = len(
-        plan_purge(state, before=before)["targets"])
+        plan_purge(state, before=before, include_ready=include_ready)["targets"])
     return result
 
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     execute = "--execute" in argv
+    include_ready = "--include-ready" in argv
     before = None
     if "--before" in argv:
         idx = argv.index("--before")
@@ -408,7 +411,7 @@ def main(argv=None):
     # URL kabhi nahi — woh redact hokar jayenge.
     backup_path = os.environ.get("APPROVAL_PURGE_BACKUP", "")
     if execute and backup_path:
-        plan = plan_purge(state, before=before)
+        plan = plan_purge(state, before=before, include_ready=include_ready)
         rows = []
         for container, item in plan["targets"]:
             row = copy.deepcopy(item)
@@ -424,7 +427,8 @@ def main(argv=None):
         with open(backup_path, "w", encoding="utf-8") as fh:
             json.dump(rows, fh, ensure_ascii=False)
     result = run_purge(state, client.delete_media,
-                       execute=execute, before=before)
+                       execute=execute, before=before,
+                       include_ready=include_ready)
     if execute and result["stripped"]:
         client.upsert(state)
         # A4: read-after-write cache nahi, asal fresh row.
