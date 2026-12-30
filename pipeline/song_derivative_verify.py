@@ -9,6 +9,13 @@ import math
 import os
 from typing import Any, Dict, List, Optional
 
+def _vocal_accepted(report):
+    try:
+        from song_permanent import vocal_report_accepted
+        return vocal_report_accepted(report)
+    except Exception:
+        return isinstance(report, dict) and report.get("status") == "VOCAL_OK"
+
 _LONG_W = 1920
 _LONG_H = 1080
 _TEASER_W = 1080
@@ -246,8 +253,8 @@ def verify_song_derivatives(
         problems.append("vocal evidence missing")
     elif not isinstance(vocal_report, dict):
         problems.append("vocal report malformed")
-    elif vocal_report.get("status") != "VOCAL_OK":
-        problems.append("vocal report not VOCAL_OK")
+    elif not _vocal_accepted(vocal_report):
+        problems.append("vocal report not VOCAL_OK/deterministic-proof")
 
     if photo_report is None:
         warnings.append("photo_report missing")
@@ -267,7 +274,7 @@ def verify_song_derivatives(
 
     # Final status
     if problems:
-        if vocal_report is not None and (not isinstance(vocal_report, dict) or vocal_report.get("status") != "VOCAL_OK"):
+        if vocal_report is not None and not _vocal_accepted(vocal_report):
             final_status = "BLOCKED"
         else:
             final_status = "HOLD"
