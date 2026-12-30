@@ -16,6 +16,12 @@ on:
         default: "false"
         type: choice
         options: ["false", "true"]
+      include_ready:
+        description: "READY package bhi saaf karna hai toh true (malik aadesh par hi)"
+        required: false
+        default: "false"
+        type: choice
+        options: ["false", "true"]
       before:
         description: "ISO8601 UTC cutoff — uske baad ki media bachegi"
         required: false
@@ -52,6 +58,7 @@ jobs:
           APPROVAL_PURGE_BACKUP: approval-purge-backup.json
           EXECUTE: ${{ inputs.execute }}
           BEFORE: ${{ inputs.before }}
+          INCLUDE_READY: ${{ inputs.include_ready }}
         run: |
           if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
             echo "::error::SUPABASE secrets missing — kuch delete nahi hua"
@@ -62,7 +69,7 @@ jobs:
             exit 1
           fi
           if [ "$EXECUTE" = "true" ]; then
-            python3 pipeline/approval_purge.py --execute --before "$BEFORE"
+            python3 pipeline/approval_purge.py --execute --before "$BEFORE" $([ "$INCLUDE_READY" = "true" ] && echo --include-ready)
           elif [ -n "$BEFORE" ]; then
             python3 pipeline/approval_purge.py --before "$BEFORE"
           else
