@@ -4144,6 +4144,18 @@ def run(env=None, pack=None, client=None, runners=None,
         summary["generation_jobs"] = _scrub_recursive(jobs)
         summary["provider_usage"] = _record_provider_usage(
             state, jobs, env)
+    # Run97 permanent self-heal: verified done job-only items ka READY
+    # post state["posts"] mein materialize (Approval/posts kabhi khaali
+    # na rahein).
+    summary["ready_posts_repaired"] = 0
+    try:
+        if isinstance(state, dict):
+            import supabase_sync as _ss_repair
+            summary["ready_posts_repaired"] = \
+                _ss_repair.ensure_ready_posts_from_jobs(state)
+    except Exception as _rep_e:  # noqa: BLE001
+        summary["ready_posts_repair_error"] = (_scrub_secrets(
+            f"{type(_rep_e).__name__}: {_rep_e}")[:300])
     # WP11: waiting sach summary mein — count + wajah + on_status error
     _waiting_jobs = [j for j in jobs if str(
         j.get("generation_status") or "").lower().startswith("waiting")]

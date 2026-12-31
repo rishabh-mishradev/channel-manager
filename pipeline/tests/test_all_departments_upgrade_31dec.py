@@ -14,6 +14,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import ace_apply as aa
 import gen_images as gi
+import motion_graphics as mg
+import provider_quota as pq
+import real_photo_rules as rpr
 import reel_factory as rf
 import song_video as sv
 import supabase_sync as ss
@@ -68,6 +71,82 @@ class AllDepartmentsUpgradeTest(unittest.TestCase):
                 low = scene.lower()
                 self.assertFalse("head in his hands" in low, kind)
                 self.assertFalse("hand on his chest" in low, kind)
+
+    def test_subject_lock_single_source_and_line_prompt_fail_fast(self):
+        self.assertEqual(rpr.subject_lock_missing(
+            "real-life photograph of the exact subject, same adult Indian man"),
+            [])
+        missing = rpr.subject_lock_missing("same Indian man only")
+        self.assertEqual(len(missing), 2)
+        # har kind ka prompt gate ke lock phrases rakhta hai
+        for kind in ("snap", "song", "shayari", "bakchodi", "ramtech"):
+            p = rf.line_prompt(kind, 0, "yaad aati hai")
+            self.assertEqual(rpr.subject_lock_missing(p), [], kind)
+
+    def test_motion_graphics_overlay_chain(self):
+        chain = mg.final_overlay_chain(30, 1080, 1920, accent="0xFFD166")
+        self.assertTrue("drawbox=" in chain)
+        self.assertTrue("min(1,t/30.00)" in chain)
+        self.assertTrue("vignette=PI/4.8" in chain)
+        self.assertTrue("fade=t=in:st=0:d=0.35" in chain)
+        self.assertEqual(mg.final_overlay_chain(0, 1080, 1920), "")
+        self.assertEqual(mg.accent_for("snap"), "0xFFD166")
+        self.assertEqual(mg.accent_for("RamTech"), "0x4DA3FF")
+        self.assertEqual(mg.accent_for("FrameWala"), "0xB388FF")
+        # final video filter mein motion layer judta hai (simple fallback nahi)
+        f = rf._final_video_filter(
+            1, [], "0:v", "", simple=False, total=12.5,
+            accent="0xFFD166")
+        self.assertTrue("drawbox=" in f)
+        self.assertTrue("[vout]" in f)
+        simple_f = rf._final_video_filter(1, [], "0:v", "", simple=True)
+        self.assertFalse("drawbox=" in simple_f)
+
+    def test_ready_posts_repair_from_verified_done_jobs(self):
+        proof = {
+            "teaser": {"upload_status": "uploaded", "remote_verified": True,
+                       "media_url": "https://cdn.example.com/t.mp4"},
+            "long": {"upload_status": "uploaded", "remote_verified": True,
+                     "media_url": "https://cdn.example.com/l.mp4"},
+            "mp3": {"upload_status": "uploaded", "remote_verified": True,
+                    "media_url": "https://cdn.example.com/s.mp3"},
+        }
+        st = {"posts": [], "generation_jobs": [
+            {"id": "snap-song-2026-W53", "channel": "snap",
+             "kind": "song", "generation_kind": "song_reel",
+             "reel_kind": "song", "generation_status": "done",
+             "approval_pending": True, "remote_verified": True,
+             "media_url": "https://cdn.example.com/t.mp4",
+             "topic": "Baarish", "song_outputs": proof},
+            # proof adhoora -> post nahi banta
+            {"id": "snap-reel-unproven", "channel": "snap",
+             "kind": "reel", "generation_status": "done",
+             "approval_pending": True, "remote_verified": False,
+             "media_url": "https://cdn.example.com/x.mp4"},
+            {"id": "snap-reel-thumb", "channel": "snap",
+             "kind": "thumbnail", "generation_status": "done",
+             "approval_pending": True, "remote_verified": True,
+             "media_url": "https://cdn.example.com/x.jpg"},
+        ]}
+        self.assertEqual(ss.ensure_ready_posts_from_jobs(st), 1)
+        self.assertEqual(len(st["posts"]), 1)
+        post = st["posts"][0]
+        self.assertEqual(post["id"], "snap-song-2026-W53")
+        self.assertEqual(post["status"], "READY")
+        self.assertTrue(post["caption"])
+        # dobaara chalane par duplicate nahi
+        self.assertEqual(ss.ensure_ready_posts_from_jobs(st), 0)
+
+    def test_quota_caps_have_room_for_full_night(self):
+        # run96: gemini 190/100 par exhausted, local 39/40 par 4 reels wait
+        # workflow env override se (code default tests ke liye wahi)
+        env = {"QUOTA_CAP_GEMINI": "400", "QUOTA_CAP_LOCAL": "120",
+               "QUOTA_CAP_CLOUDFLARE_FLUX": "40"}
+        self.assertEqual(pq.route_cap("gemini", env), 400)
+        self.assertEqual(pq.route_cap("local", env), 120)
+        self.assertEqual(pq.route_cap("cloudflare_flux", env), 40)
+        self.assertEqual(pq.route_cap("gemini", {}),
+                         pq.DAILY_CAPS["gemini"])
 
     def test_remote_song_proof_rule(self):
         proof = {

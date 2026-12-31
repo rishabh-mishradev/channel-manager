@@ -18,6 +18,19 @@ import unicodedata
 REAL_LIFE_STYLE = 'real-life photograph of the exact subject, unedited candid snapshot on a phone, natural daylight, grain, real skin pores, no plastic skin, sharp focus, true colours, natural five-finger hands, fully clothed in modest dress, vertical photo, absolutely no writing, text, letters, captions, banners, watermark or logo'
 PHOTO_STYLE = REAL_LIFE_STYLE
 
+# Ek hi source (31 Dec): prompt banane aur gate dono yahi phrases
+# maangte hain — pehle shayari lock mein "adult" nahi tha aur gate
+# har shayari line ko "subject lock prompt missing" bol kar block
+# kar deta tha (run96). Ab drift namumkin.
+SUBJECT_LOCK_PHRASES = ("real-life photograph of the exact subject",
+                        "same adult indian")
+
+
+def subject_lock_missing(prompt):
+    """Prompt mein missing subject-lock phrases ki list."""
+    low = str(prompt or "").lower()
+    return [p for p in SUBJECT_LOCK_PHRASES if p not in low]
+
 BANNED_STYLES = (
     "painting",
     "painterly",

@@ -478,13 +478,16 @@ class WorkflowTimeoutC22(unittest.TestCase):
             ROOT, ".github", "workflows", "nightly.yml"), encoding="utf-8").read()
         steps = [int(m.group(2)) for m in re.finditer(
             r"^( {8})timeout-minutes: (\d+)$", txt, re.M)]
-        self.assertEqual(steps, [2, 2, 2, 10, 8, 12, 110, 5, 65])
-        self.assertEqual(sum(steps), 216)
+        # 31 Dec (run96 asli data): 100 min deadline par 3 jobs queued
+        # reh gaye the — main step 145, deadline 135, sum 251.
+        self.assertEqual(steps, [2, 2, 2, 10, 8, 12, 145, 5, 65])
+        self.assertEqual(sum(steps), 251)
         job = int(re.search(r"^ {4}timeout-minutes: (\d+)$",
                             txt, re.M).group(1))
         # Run95: step yog 216, job 220 par aakhiri upload kat
-        # sakta tha — job seema 240, margin pakka.
-        self.assertEqual(job, 240)
+        # sakta tha — job seema 240, margin pakka. 31 Dec: sum 251,
+        # job 260 par margin 9 min.
+        self.assertEqual(job, 260)
         self.assertGreaterEqual(job - sum(steps), 4)  # artifact margin
 
 

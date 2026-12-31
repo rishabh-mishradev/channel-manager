@@ -113,7 +113,7 @@ def _regen_feedback_extra(review_feedback=None):
 
 
 def _final_video_filter(n_segments, xfade_filters, prev, caption_chain,
-                        simple=False):
+                        simple=False, total=None, accent=None):
     """Final render ka video filter graph.
 
     Run #75 jad: khali caption_chain (hook line ya sanitize-empty) se
@@ -131,14 +131,16 @@ def _final_video_filter(n_segments, xfade_filters, prev, caption_chain,
     # mein comma hote hain (between(t,1,2), min(1,(t-...))). Khaali chains
     # render_with_meta mein pehle hi filter ho jate hain.
     chain = caption_chain.strip() if isinstance(caption_chain, str) else ""
+    mg = ""
+    if total is not None:
+        from motion_graphics import final_overlay_chain
+        mg = final_overlay_chain(total, W, H, accent=accent)
     if n_segments == 1:
-        if chain:
-            return f"[0:v]{chain},format=yuv420p[vout]"
-        return "[0:v]format=yuv420p[vout]"
+        tail = ",".join(x for x in (chain, mg, "format=yuv420p") if x)
+        return f"[0:v]{tail}[vout]"
     base = ";".join(xfade_filters) + f";[{prev}]"
-    if chain:
-        return base + f"{chain},format=yuv420p[vout]"
-    return base + "format=yuv420p[vout]"
+    tail = ",".join(x for x in (chain, mg, "format=yuv420p") if x)
+    return base + tail + "[vout]"
 
 
 def _run_final_render_ffmpeg(final_cmd, n_segments, timeout):
@@ -575,10 +577,17 @@ def line_prompt(kind, idx, line=None, diversity=None):
                 "another place or outfit")
     elif isinstance(diversity, dict) and diversity.get("prompt_suffix"):
         _div_suffix = ". " + str(diversity["prompt_suffix"])
-    return _ensure_real_photo_prompt(
+    _out = _ensure_real_photo_prompt(
         scene + ", " + variation + ", " + locks[kind]
         + _div_suffix + visual_context + ". "
         + _quality_recipes.recipe_photo_suffix(kind=kind))
+    from real_photo_rules import subject_lock_missing
+    _miss = subject_lock_missing(_out)
+    if _miss:
+        raise ValueError(
+            "line_prompt subject lock missing (" + kind + "): "
+            + ", ".join(_miss))
+    return _out
 
 
 ACE_SPACE = "https://ace-music-ace-step-v1-5.hf.space"
@@ -6621,7 +6630,8 @@ def _photo_manifest_problems(photo_manifest, lines):
                                 PHOTO_QUALITY_ROUTES)
     except ImportError:
         return ["photo route allowlist unavailable"]
-    from real_photo_rules import validate_real_photo_prompt
+    from real_photo_rules import (subject_lock_missing,
+                                 validate_real_photo_prompt)
 
     reasons = []
     for i, entry in enumerate(photo_manifest):
@@ -6679,10 +6689,7 @@ def _photo_manifest_problems(photo_manifest, lines):
                 not re.fullmatch(r"[a-fA-F0-9]{64}", prompt_sha) or \
                 prompt_sha.lower() != expected_prompt_sha:
             reasons.append(f"line {i}: exact prompt SHA-256 proof missing/mismatch")
-        prompt_lower = prompt.lower()
-        if ("real-life photograph of the exact subject" not in prompt_lower
-                or "same adult indian" not in prompt_lower
-):
+        if subject_lock_missing(prompt):
             reasons.append(f"line {i}: subject lock prompt missing")
         try:
             validate_real_photo_prompt(prompt)
@@ -7646,9 +7653,11 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
             _caption_drawn = len(caption_chains)
         _captions_ok_actual = _caption_drawn >= _caption_required
         _simple_mode = (job.get("_render_simple") is True)
+        from motion_graphics import accent_for
         filter_complex = _final_video_filter(
             len(segments), filt, prev, caption_chain,
-            simple=_simple_mode)
+            simple=_simple_mode, total=total,
+            accent=accent_for(job.get("channel")))
 
         created_outside.append(mp4)
         # Teesri trial: lambi reel/long 5M par 50MiB seema

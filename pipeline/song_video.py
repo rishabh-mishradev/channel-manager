@@ -1201,6 +1201,14 @@ def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
                 durations.append(seg_dur)
 
             filt, total = _xfade_filter(durations)
+            if not simple:
+                from motion_graphics import accent_for, final_overlay_chain
+                _mg = final_overlay_chain(
+                    total, w, h, accent_for(label))
+                if _mg:
+                    filt = filt.replace(
+                        "format=yuv420p[vout]",
+                        f"{_mg},format=yuv420p[vout]")
 
             inputs = []
             for s in seg_files:

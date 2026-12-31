@@ -33,8 +33,8 @@ check("401 rescue mein nahi", "zhipu-vision" not in routes)
 
 y = open(os.path.join(os.path.dirname(__file__), "..", "..",
          ".github/workflows/nightly.yml"), encoding="utf-8").read()
-check("deadline 100", 'GENERATION_DEADLINE_MINUTES: "100"' in y)
-check("step 110", "timeout-minutes: 110" in y)
+check("deadline 135", 'GENERATION_DEADLINE_MINUTES: "135"' in y)
+check("step 145", "timeout-minutes: 145" in y)
 check("schedule band", "schedule:" not in y)
 print("ALL PASS")
 src = open(os.path.join(os.path.dirname(__file__), "..",

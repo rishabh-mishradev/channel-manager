@@ -3220,6 +3220,74 @@ def _package_proof(result, kind, photo_route_ok=True):
     return (not _wajah), _wajah, _pkg_ok
 
 
+def ensure_ready_posts_from_jobs(state):
+    """Verified done job-only items ko READY posts mein lao (permanent).
+
+    Run96: snap-song + ready reels state mein done + approval_pending
+    the par state["posts"] mein unka READY post hi nahi tha — Approval
+    tab/posts khaali. Ye repair har nightly pass ke baad chalta hai,
+    sirf strong proof wale items (remote_verified + approval_pending +
+    https media; song par teen output proof) aur duplicate id nahi
+    banata. Wapas: kitne naye READY posts bane.
+    """
+    if not isinstance(state, dict):
+        return 0
+    jobs = state.get("generation_jobs")
+    if not isinstance(jobs, list):
+        return 0
+    posts = state.get("posts")
+    if not isinstance(posts, list):
+        posts = []
+        state["posts"] = posts
+    known = set()
+    for p in posts:
+        if isinstance(p, dict):
+            for k in ("id", "post_id"):
+                if p.get(k):
+                    known.add(str(p.get(k)))
+    added = 0
+    for j in jobs:
+        if not isinstance(j, dict):
+            continue
+        if str(j.get("generation_status") or "").strip().lower() != "done":
+            continue
+        jid = str(j.get("id") or "")
+        if not jid or jid in known:
+            continue
+        kind = str(j.get("kind") or j.get("generation_kind") or "").strip().lower()
+        if kind in ("thumbnail", "image", "photo", "tasveer"):
+            continue
+        if j.get("remote_verified") is not True \
+                or not j.get("approval_pending"):
+            continue
+        if not str(j.get("media_url") or "").startswith("https://"):
+            continue
+        if (kind in ("song", "song_reel", "song_master", "gaana",
+                     "gaana_video")
+                or str(j.get("reel_kind") or "").strip().lower() == "song"
+                or jid.startswith("snap-song-")):
+            try:
+                import ace_apply as _aa
+                if not _aa.remote_song_proof_ok(j):
+                    continue
+            except Exception:
+                continue
+        post = copy.deepcopy(j)
+        post["id"] = jid
+        post["status"] = "READY"
+        post["generation_lifecycle"] = "ready"
+        if not str(post.get("title") or "").strip():
+            post["title"] = str(j.get("topic") or j.get("caption") or jid)
+        if not str(post.get("caption") or "").strip():
+            post["caption"] = str(post.get("title") or "")
+        if not str(post.get("description") or "").strip():
+            post["description"] = str(post.get("caption") or "")
+        posts.append(post)
+        known.add(jid)
+        added += 1
+    return added
+
+
 def apply_job_result(state, job_id, result, now=None):
     """Job ka nateeja usi jagah wapas likho jahan se utha tha, aur jude
     hue dusre hisse par bhi: job chala toh job + uska post (post_id),

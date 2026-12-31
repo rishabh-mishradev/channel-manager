@@ -83,7 +83,7 @@ jobs:
     # gate skip hai; lamba run sirf song-queued raat hoga.
     # A50: step timeout yog 216 > job 200 tha — aakhiri step
     # bina wajah kat sakta tha. Yog <= job seema ab pakki.
-    timeout-minutes: 240
+    timeout-minutes: 260
     steps:
       - uses: actions/checkout@v5
         with:
@@ -292,7 +292,7 @@ jobs:
         # backup (per-space cap) + audio QA/Whisper/render.
         # (default 2700s) beech mein kill ho jaata tha, MP3 download
         # hi nahi hota tha.
-        timeout-minutes: 110
+        timeout-minutes: 145
         env:
           POSTING_ENABLED: "false"
           POSTING_NOT_BEFORE: "2026-12-17"
@@ -323,9 +323,17 @@ jobs:
           # Har nightly prompt ka thumbnail: Snap FLUX bg + Pillow
           # text, RamTech/FrameWala brand-rang (AI bg wahan BAN).
           THUMBNAIL_NIGHTLY: "true"
-          # Teesri trial: 75min step kill se pehle generation
-          # deadline par rukhe, summary/state bache.
-          GENERATION_DEADLINE_MINUTES: "100"
+          # Run96 asli data: 100 min deadline par 3 jobs queued reh
+          # gaye the (main step 99 min chala). Ab deadline 135 min,
+          # step 145 min, job 260 min (steps ka yog 251 <= 260).
+          GENERATION_DEADLINE_MINUTES: "135"
+          # Run96 asli data: gemini 190/100 par exhausted tha, local
+          # 39/40 par 4 reels WAITING_FOR_FREE_QUOTA ho gaye. Ye
+          # self-imposed free caps hain; free tier inse kaafi upar.
+          # Default code caps wahi (tests pin), workflow override.
+          QUOTA_CAP_GEMINI: "400"
+          QUOTA_CAP_LOCAL: "120"
+          QUOTA_CAP_CLOUDFLARE_FLUX: "40"
           # Final jaanch: cleanup execute flag kahin set hi nahi
           # tha, bucket bharna pakka tha. READY/APPROVED surakshit.
           STORAGE_CLEANUP_EXECUTE: "1"
