@@ -141,6 +141,32 @@ _MAX_FETCH_BYTES = 16 * 1024 * 1024
 _CAS_MAX_RETRIES = 3
 _MAX_FILE_BYTES = 500 * 1024 * 1024      # 500 MiB upload cap
 
+# Run #94 jad: statement timeout (Postgres 57014) par ek bhi retry
+# nahi tha — approval_ready=5 bana par sync fail se Approval tak
+# kuch nahi pahuncha. Cancelled statement commit nahi hota, isliye
+# wahi CAS token par bounded retry surakshit hai. Sirf 57014 par
+# retry hoga, har 500 par nahi (asal galti chhupani nahi hai).
+_STATEMENT_TIMEOUT_MAX_RETRIES = 3
+_STATEMENT_TIMEOUT_BACKOFF_SEC = (2, 5, 10)
+_sleep = time.sleep   # test isse badal kar backoff band kar sakta hai
+
+
+def _is_statement_timeout(status, text):
+    """Postgres 57014 (canceling statement due to statement timeout)
+    hi retryable hai; baaki HTTP galti turant fail-closed rahegi."""
+    if status not in (500, 503):
+        return False
+    body = str(text or "")
+    return "57014" in body or "statement timeout" in body.lower()
+
+
+def _compact_body(payload):
+    """Body bilkul waisi jaisi prune size naapta hai (compact UTF-8).
+    Default json.dumps Hindi ko \\uXXXX bana kar body ko naape hue
+    size se kahin bada kar deta tha — Run #94 timeout ki ek jad."""
+    return json.dumps(payload, ensure_ascii=False,
+                      separators=(",", ":")).encode("utf-8")
+
 _RESERVED_IP_NETWORKS = (
     ipaddress.ip_network("0.0.0.0/8"),
     ipaddress.ip_network("10.0.0.0/8"),
@@ -1166,23 +1192,25 @@ class SupabaseState:
         self.last_prune = prune_state(state)
         notes = []
         retries = 0
+        timeout_retries = 0
         while True:
             token = _cas_now_iso(self._fetched_updated_at)
-            body = json.dumps(
+            body = _compact_body(
                 {"id": self.state_id, "data": state,
-                 "updated_at": token}).encode()
+                 "updated_at": token})
             if not self._row_exists:
                 # Insert-if-absent: race mein bani row kuchli nahi jati.
+                # select=id,updated_at: representation mein poori
+                # multi-MB row wapas nahi aayegi (Run #94 jad), par
+                # zero-row conflict pehchan barkarar rahegi.
                 status, text = self._call_opener(
-                    "POST", f"{self.url}/rest/v1/app_state",
+                    "POST",
+                    f"{self.url}/rest/v1/app_state"
+                    "?select=id,updated_at",
                     self._headers(
                         {"Prefer": "resolution=ignore-duplicates,"
                                    "return=representation"}), body)
-                if status not in (200, 201):
-                    raise RuntimeError(redact(
-                        f"app_state likhna fail HTTP {status}: "
-                        f"{text[:200]}", self.env))
-                rows = self._parse_rows(text)
+                ok_statuses = (200, 201)
             else:
                 # Sachcha CAS: ek atomic UPDATE ... WHERE id AND
                 # updated_at = padha hua token.
@@ -1192,14 +1220,41 @@ class SupabaseState:
                 status, text = self._call_opener(
                     "PATCH",
                     f"{self.url}/rest/v1/app_state"
-                    f"?id=eq.{qid}&updated_at=eq.{qts}",
+                    f"?id=eq.{qid}&updated_at=eq.{qts}"
+                    "&select=id,updated_at",
                     self._headers({"Prefer": "return=representation"}),
                     body)
-                if status != 200:
-                    raise RuntimeError(redact(
-                        f"app_state likhna fail HTTP {status}: "
-                        f"{text[:200]}", self.env))
-                rows = self._parse_rows(text)
+                ok_statuses = (200,)
+            if status not in ok_statuses:
+                if (_is_statement_timeout(status, text)
+                        and timeout_retries
+                        < _STATEMENT_TIMEOUT_MAX_RETRIES):
+                    timeout_retries += 1
+                    # Har timeout retry par aur sakht prune: pehle
+                    # 2 MiB, phir 1.33 MiB, phir 1 MiB budget.
+                    # Protected approval-ready/queued row prune
+                    # kabhi nahi hatata, isliye Approval ka data
+                    # retry mein khoye nahi.
+                    self.last_prune = prune_state(
+                        state,
+                        max_bytes=max(
+                            1024 * 1024,
+                            _STATE_PRUNE_BUDGET_BYTES
+                            // (timeout_retries + 1)))
+                    notes.append(
+                        f"statement timeout retry {timeout_retries}"
+                        f"/{_STATEMENT_TIMEOUT_MAX_RETRIES} "
+                        f"(body {len(body)} bytes)")
+                    _sleep(_STATEMENT_TIMEOUT_BACKOFF_SEC[
+                        min(timeout_retries - 1,
+                            len(_STATEMENT_TIMEOUT_BACKOFF_SEC) - 1)])
+                    continue
+                raise RuntimeError(redact(
+                    f"app_state likhna fail HTTP {status} "
+                    f"(body {len(body)} bytes, "
+                    f"timeout_retries {timeout_retries}): "
+                    f"{text[:200]}", self.env))
+            rows = self._parse_rows(text)
             if rows:
                 row = rows[0] if isinstance(rows[0], dict) else {}
                 data = row.get("data")
@@ -1209,7 +1264,10 @@ class SupabaseState:
                 self._fetched_updated_at = row.get("updated_at") or token
                 self._row_exists = True
                 return {"ok": True, "status": status,
-                        "cas_retries": retries, "rebase_notes": notes}
+                        "cas_retries": retries,
+                        "timeout_retries": timeout_retries,
+                        "body_bytes": len(body),
+                        "rebase_notes": notes}
             # Zero row = conflict (doosra writer / race insert).
             retries += 1
             if retries > _CAS_MAX_RETRIES:
@@ -1806,9 +1864,17 @@ def merge_pack_into_state(state, pack, now=None):
             if not lst or lst[-1] != hid:
                 lst.append(hid)
     hooks = {ch: h[-60:] for ch, h in hooks.items()}
-    for pr in prompts:
-        pr["prompt_history"] = hashes[-270:]
-        pr["hook_history"] = hooks
+    # Run #94 jad: har prompt ke andar 270-hash history + hook
+    # history ki poori copy state phulati thi. extract_histories
+    # aakhri prompt ki copy hi sabse haal ki maanta hai, isliye
+    # copy sirf aakhri prompt par — baaki par purani copy bhi saaf.
+    for _idx, pr in enumerate(prompts):
+        if _idx == len(prompts) - 1:
+            pr["prompt_history"] = hashes[-270:]
+            pr["hook_history"] = hooks
+        else:
+            pr.pop("prompt_history", None)
+            pr.pop("hook_history", None)
     st["nightlyPromptHistory"] = hashes
     st["nightlyHookHistory"] = hooks
     st["nightlyPrompts"] = prompts
@@ -2838,6 +2904,26 @@ def prune_state(state, max_bytes=_STATE_PRUNE_BUDGET_BYTES, now=None):
     if before < 0:
         info["after"] = before
         return info
+
+    # Run #94: purane state mein har nightly prompt ke andar
+    # prompt_history/hook_history ki duplicate copy ho sakti hai.
+    # Budget paar ho toh sirf aakhri prompt ki copy rakho
+    # (extract_histories wahi padhta hai), baaki saaf — ginati
+    # trimmed mein dikhegi, chup-chaap nahi katega.
+    if before > int(max_bytes):
+        _prompts = state.get("nightlyPrompts")
+        if isinstance(_prompts, list) and len(_prompts) > 1:
+            _copies = 0
+            for _p in _prompts[:-1]:
+                if isinstance(_p, dict) and (
+                        "prompt_history" in _p
+                        or "hook_history" in _p):
+                    _p.pop("prompt_history", None)
+                    _p.pop("hook_history", None)
+                    _copies += 1
+            if _copies:
+                info["trimmed"]["nightlyPromptHistoryCopies"] = _copies
+                info["pruned"] = True
 
     # 1) History blobs: sabse purane pehle. A6: har badhne wali
     # key cap ke andar, katauti chup-chaap nahi — trimmed ginati
