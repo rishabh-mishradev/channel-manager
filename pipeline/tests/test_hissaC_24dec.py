@@ -309,9 +309,11 @@ class WorkflowDocs(unittest.TestCase):
         import song_video as sv
         import song_audio_quality as saq
         import song_media_acceptance as sma
-        self.assertEqual(sf.SONG_MAX_DURATION_SEC, 300)
-        self.assertEqual(sv.LONG_MAX_SEC, 300)
-        self.assertEqual(saq._MAX_DURATION_DEFAULT, 300)
+        # 1 Jan 2027: artificial 300s cap hataya — ACE ka documented
+        # max 600s (10 min) ek hi seema har jagah.
+        self.assertEqual(sf.SONG_MAX_DURATION_SEC, 600)
+        self.assertEqual(sv.LONG_MAX_SEC, 600)
+        self.assertEqual(saq._MAX_DURATION_DEFAULT, 600)
         self.assertTrue(sma._validate_max_duration(650))
         self.assertFalse(sma._validate_max_duration(300))
 
@@ -478,16 +480,13 @@ class WorkflowTimeoutC22(unittest.TestCase):
             ROOT, ".github", "workflows", "nightly.yml"), encoding="utf-8").read()
         steps = [int(m.group(2)) for m in re.finditer(
             r"^( {8})timeout-minutes: (\d+)$", txt, re.M)]
-        # 31 Dec (run96 asli data): 100 min deadline par 3 jobs queued
-        # reh gaye the — main step 145, deadline 135, sum 251.
-        self.assertEqual(steps, [2, 2, 2, 10, 8, 12, 145, 5, 65])
-        self.assertEqual(sum(steps), 251)
+        # 1 Jan: lambe song/shayari (600s tak) ke liye main step 200,
+        # deadline 190, sum 306, job 320 (margin 14 min).
+        self.assertEqual(steps, [2, 2, 2, 10, 8, 12, 200, 5, 65])
+        self.assertEqual(sum(steps), 306)
         job = int(re.search(r"^ {4}timeout-minutes: (\d+)$",
                             txt, re.M).group(1))
-        # Run95: step yog 216, job 220 par aakhiri upload kat
-        # sakta tha — job seema 240, margin pakka. 31 Dec: sum 251,
-        # job 260 par margin 9 min.
-        self.assertEqual(job, 260)
+        self.assertEqual(job, 320)
         self.assertGreaterEqual(job - sum(steps), 4)  # artifact margin
 
 

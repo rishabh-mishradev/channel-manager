@@ -113,7 +113,7 @@ def _regen_feedback_extra(review_feedback=None):
 
 
 def _final_video_filter(n_segments, xfade_filters, prev, caption_chain,
-                        simple=False, total=None, accent=None):
+                        simple=False, total=None, accent=None, overlay=None):
     """Final render ka video filter graph.
 
     Run #75 jad: khali caption_chain (hook line ya sanitize-empty) se
@@ -132,7 +132,9 @@ def _final_video_filter(n_segments, xfade_filters, prev, caption_chain,
     # render_with_meta mein pehle hi filter ho jate hain.
     chain = caption_chain.strip() if isinstance(caption_chain, str) else ""
     mg = ""
-    if total is not None:
+    if isinstance(overlay, str) and overlay.strip():
+        mg = overlay.strip()
+    elif total is not None:
         from motion_graphics import final_overlay_chain
         mg = final_overlay_chain(total, W, H, accent=accent)
     if n_segments == 1:
@@ -434,16 +436,16 @@ LINE_SCENES = {
 LINE_SCENES["snap"] = LINE_SCENES["bakchodi"]
 
 
-def line_prompt(kind, idx, line=None, diversity=None):
+def line_prompt(kind, idx, line=None, diversity=None, context=None):
     _strict_nonempty_str(kind, "kind")
     if kind not in LINE_SCENES:
         raise ValueError("unknown line scene kind")
     _strict_int(idx, "idx")
     scenes = LINE_SCENES[kind]
     locks = {
-        "song": ("same adult Indian man whenever he appears: medium-brown "
-                 "skin, short black hair, neat stubble; keep any recurring "
-                 "woman's face, hair and clothing consistent too"),
+        "song": ("same adult Indian man every time: medium-brown skin, "
+                 "short black hair, neat stubble; any recurring woman same "
+                 "face, hair and clothes"),
         "shayari": "same adult Indian man, consistent face/clothing",
         "bakchodi": ("same adult Indian college student whenever he appears: "
                      "medium-brown skin, short black hair, consistent face "
@@ -470,8 +472,14 @@ def line_prompt(kind, idx, line=None, diversity=None):
     variation = (f"{_cam[cycle % len(_cam)]}, "
                  f"{_light[(cycle // len(_cam))
                             % len(_light)]}")
+    from scene_director import direct as _direct_scene
+    _script_scene = (_direct_scene(kind, line, context=context)
+                     if isinstance(line, str) else None)
     scene = scenes[idx % len(scenes)]
-    if kind == "song":
+    if _script_scene:
+        # Script-grounded scene: line ke shabdon se hi jagah/vyakti/mood.
+        scene = _script_scene
+    elif kind == "song":
         scene = scene.replace("plain t-shirt", "plain charcoal t-shirt")
         scene = scene.replace("everyday clothes", "plain charcoal t-shirt")
     elif kind == "shayari":
@@ -482,15 +490,16 @@ def line_prompt(kind, idx, line=None, diversity=None):
 
     visual_context = ""
     if line is not None:
-        if not isinstance(line, str) or not line.strip() or len(line) > 500:
-            raise ValueError("line must be non-empty text up to 500 characters")
+        if not isinstance(line, str) or not line.strip() or len(line) > 2000:
+            raise ValueError("line must be non-empty text up to 2000 characters")
         # Run #79: lyric line jyon-ki-tyon photo prompt mein jaati thi —
         # banned shabd (cartoon/painting/sketch...) lyric mein ho toh teen
         # attempt crash. Ab line bhi sanitize hoti hai, gate sakht rehta hai.
         _safe_line = sanitize_banned_style(line.strip())
         # "words na likho" guard suffix mein pakka hai; yahan dohra
-        # nahi (prompt lambai seema).
-        visual_context = f". Scene meaning: {_safe_line}"
+        # nahi (prompt lambai seema). Lambi line ka pehla hissa hi
+        # visual meaning ke liye kaafi hai (caption poori line dikhata hai).
+        visual_context = f". Scene meaning: {_safe_line[:120]}"
     # B2 + run78 jad: diversity setting prompt mein asal mein
     # aani chahiye, warna ledger signature reserve hota hai par
     # photo wahi fixed scene ki banti hai. Fixed scene ka
@@ -523,7 +532,8 @@ def line_prompt(kind, idx, line=None, diversity=None):
             f"{_lights[(idx * 2 + _light0) % len(_lights)]}")
         _setting = [_picks.get(k) for k in
                     ("location", "wardrobe", "prop")]
-        if all(isinstance(v, str) and v.strip() for v in _setting):
+        if all(isinstance(v, str) and v.strip() for v in _setting) \
+                and _script_scene is None:
             _subjects = {
                 "song": "ordinary young Indian man",
                 "shayari": "ordinary young Indian man",
@@ -570,6 +580,9 @@ def line_prompt(kind, idx, line=None, diversity=None):
                 f"{_framing}; keep the scene location and clothing "
                 "exactly as in the Scene setting, do not add "
                 "another place or outfit")
+        elif _script_scene is not None:
+            variation = _cam[(cycle // len(_comp)) % len(_cam)]
+            _div_suffix = f". {_framing}"
         else:
             _div_suffix = (
                 f". {_framing}; keep the scene location and "
@@ -581,6 +594,13 @@ def line_prompt(kind, idx, line=None, diversity=None):
         scene + ", " + variation + ", " + locks[kind]
         + _div_suffix + visual_context + ". "
         + _quality_recipes.recipe_photo_suffix(kind=kind))
+    # Anatomy jad (run96): pose "hands out of frame" ke saath style ka
+    # "natural five-finger hands" model ko haath banane par majboor
+    # karta tha -> fused fingers wali photo. Aise prompt mein haath
+    # saaf out-of-frame maango.
+    if "hands out of frame" in _out.lower():
+        _out = _out.replace(
+            "natural five-finger hands, ", "hands out of frame, ")
     from real_photo_rules import subject_lock_missing
     _miss = subject_lock_missing(_out)
     if _miss:
@@ -609,7 +629,7 @@ def current_lyrics(env=None, *, allow_legacy_sample=False):
 
     lines = []
     for part in raw.replace("|", "\n").splitlines():
-        cleaned = _clean_text(part, 500)
+        cleaned = _clean_text(part, 2000)
         if cleaned:
             lines.append(cleaned)
     if not lines:
@@ -729,9 +749,9 @@ def ace_payload(lyrics_lines, bpm=None, duration=None, style=None,
             duration = _sf.word_duration_floor(
                 _sung_only, chorus_repeat=chorus_repeat is True)
         else:
-            duration = _ace_int(duration, "ACE_DURATION", 5, 300)
+            duration = _ace_int(duration, "ACE_DURATION", 5, 600)
     else:
-        duration = _ace_int(duration, "duration", 5, 300)
+        duration = _ace_int(duration, "duration", 5, 600)
     # Guarantee-C (28 Dec): item/env duration shabd-floor se neeche
     # ho toh floor jeetega — pehle sirf default duration bandhi thi,
     # item duration 20 par 80 shabd thoons kar mumbling banti thi.
@@ -3884,7 +3904,7 @@ class _DeadlinePhotoSkip(Exception):
 
 
 def backgrounds(job, n_lines, out_dir, lines=None):
-    n_lines = _strict_int(n_lines, "n_lines", 1, 60)  # 4th trial: gaana 25+ line par pakka blocked tha
+    n_lines = _strict_int(n_lines, "n_lines", 1, 2000)  # 1 Jan: koi script/song line-count cap nahi
 
     if not isinstance(job, dict):
         raise TypeError("job must be a dict")
@@ -3989,7 +4009,11 @@ def backgrounds(job, n_lines, out_dir, lines=None):
             assets, f"{safe_job_id}-photo-line{i + 1}.jpg")
         line_text = lines[i] if isinstance(lines, list) and i < len(lines) else None
         try:
-            prompt = line_prompt(kind, i, line_text, diversity=job.get("scene_diversity")) if kind in LINE_SCENES else None
+            _ctx = {"topic": job.get("topic") or "",
+                    "title": job.get("title") or ""}
+            prompt = line_prompt(
+                kind, i, line_text, diversity=job.get("scene_diversity"),
+                context=_ctx) if kind in LINE_SCENES else None
             if prompt and kind == "ramtech":
                 # Occupation/service/problem photo mein dikhe —
                 # har RamTech reel ek jaisi dukaan na lage.
@@ -7110,7 +7134,7 @@ def _drawtext_chain(job, line, duration, tmp, timings=None, start_time=0.0,
 
     if not isinstance(duration, (int, float)) or not math.isfinite(duration):
         raise ValueError(f"invalid duration: {duration!r}")
-    if duration <= 0 or duration > 600:
+    if duration <= 0 or duration > 7200:
         raise ValueError(f"duration out of range: {duration}")
     if (isinstance(start_time, bool)
             or not isinstance(start_time, (int, float))
@@ -7653,11 +7677,22 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
             _caption_drawn = len(caption_chains)
         _captions_ok_actual = _caption_drawn >= _caption_required
         _simple_mode = (job.get("_render_simple") is True)
-        from motion_graphics import accent_for
+        from motion_graphics import (accent_for, channel_name,
+                                     clean_text as _mg_clean,
+                                     final_overlay_chain)
+        _mg_title = _mg_clean(
+            job.get("topic") or job.get("title") or "", 64)
+        _mg_font = _caption_font_path(job["kind"], _mg_title or "title")
+        _mg_overlay = final_overlay_chain(
+            total, W, H, accent=accent_for(job.get("channel")),
+            title=_mg_title,
+            subtitle=channel_name(job.get("channel") or job["kind"]),
+            font=_mg_font, text_dir=tmp, kind=job["kind"])
         filter_complex = _final_video_filter(
             len(segments), filt, prev, caption_chain,
             simple=_simple_mode, total=total,
-            accent=accent_for(job.get("channel")))
+            accent=accent_for(job.get("channel")),
+            overlay=_mg_overlay)
 
         created_outside.append(mp4)
         # Teesri trial: lambi reel/long 5M par 50MiB seema
@@ -7674,7 +7709,8 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
                       "-af", af,
                       "-t", f"{total:.2f}", "-movflags", "+faststart", mp4]
         _render_fallback = _run_final_render_ffmpeg(
-            _final_cmd, len(segments), _FFMPEG_TIMEOUT)
+            _final_cmd, len(segments),
+            max(_FFMPEG_TIMEOUT, int(float(total) * 10)))
         if not _render_fallback and _simple_mode:
             _render_fallback = "simple concat fallback (_render_simple)"
         if _render_fallback and framewala_post_transition_captions:
@@ -7697,7 +7733,8 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
         probe_ok = False
         try:
             from media_probe import probe_media
-            probe = probe_media(mp4)
+            probe = probe_media(
+                mp4, max_duration=max(180.0, float(total) + 5.0))
         except Exception:
             probe = None
 

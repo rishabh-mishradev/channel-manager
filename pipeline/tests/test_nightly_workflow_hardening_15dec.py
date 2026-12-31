@@ -162,9 +162,9 @@ class TestNightlyWorkflowHardening(unittest.TestCase):
         nightly = self._step_by_name("Nightly chakkar")
         self.assertIn("timeout-minutes", nightly)
         # 16 Dec: Kaggle poll 2400s + ACE budget ke liye main step 70m
-        # 31 Dec: run96 mein 100 min deadline par 3 jobs queued reh
-        # gaye — main step 145 (job 260, step yog 251).
-        self.assertLessEqual(nightly["timeout-minutes"], 150)
+        # 1 Jan: lambe song/shayari ke liye main step 200 (job 320,
+        # step yog 306, deadline 190).
+        self.assertLessEqual(nightly["timeout-minutes"], 200)
         ace = self._step_by_name("ACE-Step")
         self.assertIn("timeout-minutes", ace)
         probe = self._step_by_name("MP4 saboot")

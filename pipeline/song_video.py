@@ -32,7 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 TEASER_MAX_SEC = 30.0
 # container rounding ki chhoot — render -t 30 par hi rukta hai
 TEASER_PROBE_MAX_SEC = 30.5
-LONG_MAX_SEC = 300.0  # C26 ek seema
+LONG_MAX_SEC = 600.0  # 1 Jan: ACE ka documented max (10 min)
 XFADE = 0.30
 
 # Hardening / safety limits
@@ -41,7 +41,7 @@ MAX_LABEL_LEN = 200
 MAX_STEM_LEN = 80
 MAX_FILE_SIZE = 1 << 30          # 1 GiB
 MAX_IMAGE_PIXELS = 50_000_000    # 50 MP
-MAX_BG_COUNT = 100
+MAX_BG_COUNT = 2000
 MAX_BG_SOURCE_LEN = 200
 
 # Bidi / zero-width control characters that are dangerous in labels
@@ -921,7 +921,7 @@ def _scrub_reason(text):
 # cap, path/hash values stay verbatim (secret patterns still
 # redact them), and sensitive key names redact regardless of
 # the value's shape.
-MAX_MANIFEST_ENTRIES = 500
+MAX_MANIFEST_ENTRIES = 2000
 MAX_MANIFEST_STR_LEN = 4000
 MAX_MANIFEST_DEPTH = 4
 _SENSITIVE_MANIFEST_KEY = re.compile(
@@ -1060,7 +1060,8 @@ def _song_motion_vf(w, h, n, seg_dur, caption_chain):
 
 
 def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
-                audio_dur, label, alignment=None, simple=False):
+                audio_dur, label, alignment=None, simple=False,
+                title=None, channel=None):
     # Real spec key -> expected exact spec values.
     expected_kinds = {"long": "song_long", "teaser": "song_teaser"}
     expected_dims = {"long": (1920, 1080), "teaser": (1080, 1920)}
@@ -1202,9 +1203,17 @@ def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
 
             filt, total = _xfade_filter(durations)
             if not simple:
-                from motion_graphics import accent_for, final_overlay_chain
+                from motion_graphics import (accent_for, channel_name,
+                                             final_overlay_chain)
+                _mg_title = title or ""
+                import reel_factory as _rf_font
+                _mg_font = _rf_font._caption_font_path(
+                    "song", _mg_title or "song")
                 _mg = final_overlay_chain(
-                    total, w, h, accent_for(label))
+                    total, w, h, accent_for(channel or label),
+                    title=_mg_title,
+                    subtitle=channel_name(channel or label),
+                    font=_mg_font, text_dir=tmp, kind="song")
                 if _mg:
                     filt = filt.replace(
                         "format=yuv420p[vout]",
@@ -1249,7 +1258,8 @@ def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
                     "-map_metadata", "-1", "-r", "24",
                     "-movflags", "+faststart", mp4_tmp]
             try:
-                subprocess.run(cmd2, check=True, timeout=600)
+                subprocess.run(cmd2, check=True,
+                               timeout=max(600, min(7200, int(total * 10))))
             except subprocess.TimeoutExpired:
                 raise ValueError("ffmpeg final render timed out")
             except subprocess.CalledProcessError:
@@ -1605,12 +1615,17 @@ def render_song_outputs(job, lines, out_dir, audio_path, bgs=None,
 
     outputs = {}
     errors = {}
+    from motion_graphics import clean_text as _mg_clean
+    _song_title = _mg_clean(
+        job.get("topic") or job.get("title") or "", 64)
     with ThreadPoolExecutor(max_workers=2) as pool:
         futs = {key: pool.submit(_render_one, key, specs[key],
                                  audio_path, lines, bgs, out_dir,
                                  stem, audio_dur, label,
                                  alignment=alignment,
-                                 simple=job.get("_render_simple") is True)
+                                 simple=job.get("_render_simple") is True,
+                                 title=_song_title,
+                                 channel=job.get("channel"))
                 for key in ("long", "teaser")}
         for key, fut in futs.items():
             try:

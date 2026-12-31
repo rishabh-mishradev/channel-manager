@@ -83,7 +83,7 @@ jobs:
     # gate skip hai; lamba run sirf song-queued raat hoga.
     # A50: step timeout yog 216 > job 200 tha — aakhiri step
     # bina wajah kat sakta tha. Yog <= job seema ab pakki.
-    timeout-minutes: 260
+    timeout-minutes: 320
     steps:
       - uses: actions/checkout@v5
         with:
@@ -292,7 +292,7 @@ jobs:
         # backup (per-space cap) + audio QA/Whisper/render.
         # (default 2700s) beech mein kill ho jaata tha, MP3 download
         # hi nahi hota tha.
-        timeout-minutes: 145
+        timeout-minutes: 200
         env:
           POSTING_ENABLED: "false"
           POSTING_NOT_BEFORE: "2026-12-17"
@@ -324,9 +324,10 @@ jobs:
           # text, RamTech/FrameWala brand-rang (AI bg wahan BAN).
           THUMBNAIL_NIGHTLY: "true"
           # Run96 asli data: 100 min deadline par 3 jobs queued reh
-          # gaye the (main step 99 min chala). Ab deadline 135 min,
-          # step 145 min, job 260 min (steps ka yog 251 <= 260).
-          GENERATION_DEADLINE_MINUTES: "135"
+          # gaye the. 1 Jan: lambe song/shayari (600s tak ka gaana,
+          # har line ki alag photo) ke liye deadline 190, step 200,
+          # job 320 min (steps ka yog 306 <= 320).
+          GENERATION_DEADLINE_MINUTES: "190"
           # Run96 asli data: gemini 190/100 par exhausted tha, local
           # 39/40 par 4 reels WAITING_FOR_FREE_QUOTA ho gaye. Ye
           # self-imposed free caps hain; free tier inse kaafi upar.
@@ -334,6 +335,10 @@ jobs:
           QUOTA_CAP_GEMINI: "400"
           QUOTA_CAP_LOCAL: "120"
           QUOTA_CAP_CLOUDFLARE_FLUX: "40"
+          # Lambi script/song mein har line ki alag photo: free photo
+          # routes ki practical cap (agnes/pixabay) upar.
+          QUOTA_CAP_AGNES: "240"
+          QUOTA_CAP_PIXABAY: "400"
           # Final jaanch: cleanup execute flag kahin set hi nahi
           # tha, bucket bharna pakka tha. READY/APPROVED surakshit.
           STORAGE_CLEANUP_EXECUTE: "1"

@@ -87,8 +87,8 @@ class AllDepartmentsUpgradeTest(unittest.TestCase):
         chain = mg.final_overlay_chain(30, 1080, 1920, accent="0xFFD166")
         self.assertTrue("drawbox=" in chain)
         self.assertTrue("min(1,t/30.00)" in chain)
-        self.assertTrue("vignette=PI/4.8" in chain)
-        self.assertTrue("fade=t=in:st=0:d=0.35" in chain)
+        self.assertTrue("vignette=PI/9" in chain)
+        self.assertTrue("fade=t=in:st=0:d=0.15" in chain)
         self.assertEqual(mg.final_overlay_chain(0, 1080, 1920), "")
         self.assertEqual(mg.accent_for("snap"), "0xFFD166")
         self.assertEqual(mg.accent_for("RamTech"), "0x4DA3FF")
@@ -136,6 +136,72 @@ class AllDepartmentsUpgradeTest(unittest.TestCase):
         self.assertTrue(post["caption"])
         # dobaara chalane par duplicate nahi
         self.assertEqual(ss.ensure_ready_posts_from_jobs(st), 0)
+
+    def test_scene_director_line_ke_hisaab_se(self):
+        import scene_director as sd
+        rain = sd.direct("shayari", "baarish mein teri yaad aati hai")
+        self.assertTrue(rain and "rain" in rain)
+        self.assertTrue("umbrella" in rain)
+        chai = sd.direct("song", "chai ki chuski aur teri baatein")
+        self.assertTrue(chai and "chai" in chai)
+        night = sd.direct("shayari", "raat ki tanhai mein")
+        self.assertTrue(night and "night" in night)
+        station = sd.direct("song", "station par chhod aaya")
+        self.assertTrue(station and "railway platform" in station)
+        maa = sd.direct("song", "maa ke haath ka khana")
+        self.assertTrue(maa and "mother" in maa)
+        self.assertTrue(sd.direct("shayari", "kuch bhi random") is None)
+        # line_prompt ab line ke scenario ko use karta hai
+        p_rain = rf.line_prompt("shayari", 0, "baarish mein teri yaad")
+        self.assertTrue("rain" in p_rain and "umbrella" in p_rain)
+        p_plain = rf.line_prompt("shayari", 0, "kuch bhi random")
+        self.assertTrue("river steps" in p_plain)
+        # hands out of frame par five-finger hands prompt nahi
+        self.assertFalse("five-finger" in p_rain.lower())
+        self.assertTrue("hands out of frame" in p_rain.lower())
+        self.assertEqual(rpr.subject_lock_missing(p_rain), [])
+        self.assertTrue(len(p_rain) <= 2000)
+        # lambi line (1500 chars) bhi chalegi, prompt seema mein
+        p_long = rf.line_prompt("song", 1, "baarish " + "x" * 1500)
+        self.assertTrue(len(p_long) <= 2000)
+
+    def test_motion_graphics_title_badge_layers(self):
+        import tempfile
+        font = rf._caption_font_path("song", "Baarish")
+        with tempfile.TemporaryDirectory() as d:
+            chain = mg.final_overlay_chain(
+                30, 1080, 1920, accent="0xFFD166", title="Baarish wali raat",
+                subtitle="SnapBakchod", font=font, text_dir=d, kind="song")
+            self.assertTrue("drawtext=" in chain)
+            self.assertTrue("mg_title.txt" in chain)
+            self.assertTrue("mg_badge.txt" in chain)
+            self.assertTrue("noise=alls=4:allf=t" in chain)
+            self.assertTrue(os.path.isfile(os.path.join(d, "mg_title.txt")))
+            badge_txt = open(os.path.join(d, "mg_badge.txt"),
+                             encoding="utf-8").read()
+            self.assertEqual(badge_txt, "SnapBakchod")
+            # title file mein title hi hai, script/hook nahi
+            title_txt = open(os.path.join(d, "mg_title.txt"),
+                             encoding="utf-8").read()
+            self.assertEqual(title_txt, "Baarish wali raat")
+
+    def test_limits_ab_model_ki_asli_seema_par(self):
+        import song_factory as sf
+        import song_audio_quality as saq
+        import song_video as sv
+        import song_lyric_alignment as sla
+        self.assertEqual(sf.SONG_MAX_DURATION_SEC, 600)
+        self.assertEqual(sv.LONG_MAX_SEC, 600.0)
+        self.assertEqual(saq._MAX_DURATION_DEFAULT, 600.0)
+        self.assertEqual(sf.MAX_LINES, 2000)
+        self.assertEqual(sla._MAX_LINES, 2000)
+        self.assertEqual(sv.MAX_BG_COUNT, 2000)
+        # ACE payload 600s allowed, 601 reject
+        lines = ["dil ki baat" for _ in range(4)]
+        p = rf.ace_payload(lines, duration=600, env={})
+        self.assertTrue(p["duration"] >= 45)
+        with self.assertRaises(ValueError):
+            rf.ace_payload(lines, duration=601, env={})
 
     def test_quota_caps_have_room_for_full_night(self):
         # run96: gemini 190/100 par exhausted, local 39/40 par 4 reels wait

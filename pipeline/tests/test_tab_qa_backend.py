@@ -376,19 +376,20 @@ def main():
           fetched["updatedAt"] == STATE["updatedAt"]
           and client.state_id == "rishabh")
     client.upsert(merged)
-    upsert_body = json.loads(calls[1][3])
+    _patch = next(c for c in calls if c[0] == "PATCH")
+    upsert_body = json.loads(_patch[3])
     check("upsert payload sahi (id+data)",
           upsert_body["id"] == "rishabh"
           and upsert_body["data"]["nightlyPrompts"])
     check("CAS PATCH updated_at filter + representation (blind upsert nahi)",
-          calls[1][0] == "PATCH"
-          and "updated_at=eq.2026-12-14" in calls[1][1]
-          and "return=representation" in calls[1][2]["Prefer"])
+          _patch[0] == "PATCH"
+          and "updated_at=eq.2026-12-14" in _patch[1]
+          and "return=representation" in _patch[2]["Prefer"])
     ledger = client.upsert_generation_job(
         {"id": "g1", "channel": "snap", "kind": "song",
          "generation_status": "blocked", "error": "HF nahi"})
     check("generation_jobs ledger likha",
-          ledger["ok"] and "generation_jobs" in calls[2][1])
+          ledger["ok"] and "generation_jobs" in calls[-1][1])
 
     # purana secret naam bhi chale
     old_name = supabase_sync.SupabaseState(

@@ -1469,7 +1469,7 @@ async function casWrite(){
   const next=new Date(Math.max(Date.now(),(Date.parse(liveUpdatedAt)||0)+1)).toISOString();
   liveDb.updatedAt=next;
   const r=await fetchT(CLOUD.url+"/rest/v1/app_state?id=eq."+encodeURIComponent(liveUid)
-    +"&updated_at=eq."+encodeURIComponent(liveUpdatedAt),
+    +"&updated_at=eq."+encodeURIComponent(liveUpdatedAt)+"&select=updated_at",
     {method:"PATCH",headers:{apikey:CLOUD.anon,Authorization:"Bearer "+token,
       "Content-Type":"application/json",Prefer:"return=representation"},
      body:JSON.stringify({data:liveDb,updated_at:next})});
@@ -1484,7 +1484,7 @@ async function casWrite(){
 }
 async function casWriteRetry(token,next){
   const r=await fetchT(CLOUD.url+"/rest/v1/app_state?id=eq."+encodeURIComponent(liveUid)
-    +"&updated_at=eq."+encodeURIComponent(liveUpdatedAt),
+    +"&updated_at=eq."+encodeURIComponent(liveUpdatedAt)+"&select=updated_at",
     {method:"PATCH",headers:{apikey:CLOUD.anon,Authorization:"Bearer "+token,
       "Content-Type":"application/json",Prefer:"return=representation"},
      body:JSON.stringify({data:liveDb,updated_at:next})});
@@ -1510,6 +1510,26 @@ async function fetchLive(manual){
   }
   liveUid=uid;
   try{
+    /* Egress jad-fix (1 Jan): state 4MB tak ka hai; pehle sirf
+       updated_at (100 byte) parkho - wahi ho toh poora data dobara
+       download NAHI. Manual sync par bhi yahi: updated_at wahi =
+       data wahi, jhootha refresh nahi. */
+    if(liveDb&&liveUpdatedAt){
+      const cr=await fetchT(CLOUD.url+"/rest/v1/app_state?id=eq."+encodeURIComponent(uid)
+        +"&select=updated_at",
+        {headers:{apikey:CLOUD.anon,Authorization:"Bearer "+token}});
+      if(cr.ok){
+        const crows=await cr.json().catch(()=>null);
+        if(crows&&crows[0]&&crows[0].updated_at===liveUpdatedAt){
+          const live0=extractItems(liveDb);
+          items=live0.concat(items.filter(i=>i.src==="preview"));
+          setSource("live","Live data wahi hai (badla nahi) - "+live0.length+" approval-ready item.");
+          renderAppr();renderWeek();
+          if(manual)chotuSay("happy","<b>Data wahi hai bhai</b>, kuch badla nahi - dobara download nahi kiya.");
+          return true;
+        }
+      }
+    }
     let r=await fetchT(CLOUD.url+"/rest/v1/app_state?id=eq."+encodeURIComponent(uid)
       +"&select=data,updated_at",
       {headers:{apikey:CLOUD.anon,Authorization:"Bearer "+token}});

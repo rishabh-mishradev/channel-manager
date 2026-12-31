@@ -350,14 +350,16 @@ _TOKEN_RE = re.compile(
 _DEVA_RE = re.compile(r"[\u0900-\u097F]")
 
 # Hard caps (generous but bounded). No silent truncation.
-MAX_LINES = 500
+MAX_LINES = 2000
 # C3/C26 (24 Dec): ek hi cap/seema har jagah — reel_factory bhi yahi
 # padhta hai, do copy ke alag cap par crash khatm.
+# 1 Jan 2027: song duration ACE ke documented max 600s (10 min) tak,
+# lines 2000 tak — chhote artificial caps hataye.
 ACE_MAX_LINE_LEN = 500
 ACE_MAX_WORD_LEN = 50
-SONG_MAX_DURATION_SEC = 300
+SONG_MAX_DURATION_SEC = 600
 MAX_LINE_LEN = 2000
-MAX_TOTAL_CHARS = 50000
+MAX_TOTAL_CHARS = 200000
 MAX_TITLE_LEN = 200
 MAX_VERSION = 1000
 MIN_VERSION = 1
@@ -1529,8 +1531,8 @@ _STRUCTURE_PRIORITY = ("mukhda", "chorus", "antara", "chorus_repeat",
 def song_structure_plan(target_duration_seconds, bpm=84, variant="full"):
     """Explicit target par section/bars ka plan; koi default duration nahi.
 
-    target_duration_seconds: int 10..300 (C26 ek seema, ace wali hi
-    range; bool reject). bpm: int 40..240. variant: "full" ya "teaser".
+    target_duration_seconds: int 10..600 (ACE documented range; bool
+    reject). bpm: int 40..240. variant: "full" ya "teaser".
     Return dict mein ace_duration_seconds wahi explicit target hai jo
     caller ne diya — helper payload nahi banata/badalta, aur estimated
     duration bars se hisaab hai (ACE output ki guarantee nahi).
@@ -1542,7 +1544,7 @@ def song_structure_plan(target_duration_seconds, bpm=84, variant="full"):
             "explicit target do, default duration nahi hai")
     if not (10 <= target_duration_seconds <= SONG_MAX_DURATION_SEC):
         raise ValueError(
-            "target_duration_seconds must be within 10..300 seconds")
+            "target_duration_seconds must be within 10..600 seconds")
     if isinstance(bpm, bool) or not isinstance(bpm, int):
         raise ValueError("bpm must be an int (reject bool)")
     if not (40 <= bpm <= 240):

@@ -22,7 +22,7 @@ _DURATION_EDGE_TOLERANCE_SEC = 0.5
 # C7: ASR timestamp 1ms overlap aam hai — 30ms tak chhoot, usse
 # zyada asal overlap problem.
 _OVERLAP_TOLERANCE_SEC = 0.03
-_MAX_LINES = 500
+_MAX_LINES = 2000
 _MAX_WORDS = 20000
 _MAX_TOKEN_LEN_FOR_EDIT = 32
 _MAX_NORMALIZED_OBSERVED_WORD_LEN = 64

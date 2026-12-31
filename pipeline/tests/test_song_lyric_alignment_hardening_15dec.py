@@ -223,7 +223,7 @@ class TestHardening(unittest.TestCase):
         self.assertTrue(align._token_eq(a, a))
 
     def test_lines_count_cap(self):
-        lines = ["line"] * 501
+        lines = ["line"] * 2001  # 1 Jan: cap 500 -> 2000
         result = align.align_reference_lyrics(lines, [], 60)
         self.assertEqual(result["status"], "WAITING_FOR_LYRIC_ALIGNMENT")
         self.assertIn("too many lines", " ".join(result["problems"]))

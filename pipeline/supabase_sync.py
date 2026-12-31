@@ -1136,14 +1136,44 @@ class SupabaseState:
             self._fetched_updated_at = (
                 rows[0].get("updated_at") if rows else None)
             return
-        rows = self._get_rows(
-            {"select": "id,data,updated_at",
+        # Egress jad-fix (1 Jan): pehle sirf id+updated_at (chhota),
+        # phir chunav kram mein ek-ek row ka data - saari rows ka
+        # poora data (har row 4MB tak) ek saath download NAHI.
+        meta = self._get_rows(
+            {"select": "id,updated_at",
              "order": "updated_at.desc"})
-        self.state_id, self.row_source, data = pick_state_row(rows)
+        meta = [r for r in meta if isinstance(r, dict)
+                and str(r.get("id") or "").strip()]
+        by_newest = sorted(meta, key=lambda r: _parse_ts(
+            r.get("updated_at")) or datetime.datetime.min.replace(
+            tzinfo=datetime.timezone.utc), reverse=True)
+        user_rows = [r for r in by_newest
+                     if _UUID_RE.match(str(r["id"]).strip())]
+        legacy = next((r for r in by_newest
+                       if str(r["id"]).strip() == LEGACY_STATE_ID), None)
+        candidates = [(str(r["id"]).strip(), "user-id", r)
+                      for r in user_rows]
+        if legacy is not None:
+            candidates.append((LEGACY_STATE_ID, "legacy", legacy))
+        self.state_id, self.row_source, data = (
+            LEGACY_STATE_ID, "legacy-fallback-new", {})
+        picked = None
+        for rid, source, mrow in candidates:
+            rows = self._get_rows(
+                {"id": f"eq.{rid}", "select": "id,data,updated_at"})
+            row = rows[0] if rows else None
+            if _row_has_data(row):
+                self.state_id, self.row_source = rid, source
+                data, picked = row["data"], mrow
+                break
+            if picked is None and source == "user-id":
+                # Khaali user row hi hai toh wahi (pick_state_row niyam)
+                self.state_id, self.row_source = rid, source
+                data, picked = {}, mrow
+            elif picked is None and source == "legacy" and not user_rows:
+                self.state_id, self.row_source = rid, source
+                data, picked = {}, mrow
         self._fetched_data = data if isinstance(data, dict) else {}
-        picked = next((r for r in rows if isinstance(r, dict)
-                       and str(r.get("id") or "").strip() == self.state_id),
-                      None)
         self._row_exists = picked is not None
         self._fetched_updated_at = (
             picked.get("updated_at") if picked else None)
@@ -1444,7 +1474,8 @@ class SupabaseState:
                f"{urllib.parse.quote(object_path, safe='')}")
         status, text = self._call_opener(
             "POST", url,
-            self._headers({"Content-Type": ctype, "x-upsert": "true"}),
+            self._headers({"Content-Type": ctype, "x-upsert": "true",
+                           "cache-control": "max-age=604800"}),
             data)
         if status not in (200, 201) and (
                 "bucket" in text.lower() or status == 404):
@@ -1460,7 +1491,8 @@ class SupabaseState:
                 status, text = self._call_opener(
                     "POST", url,
                     self._headers({"Content-Type": ctype,
-                                   "x-upsert": "true"}), data)
+                                   "x-upsert": "true",
+                                   "cache-control": "max-age=604800"}), data)
         if status not in (200, 201):
             return {"error": redact(
                 f"storage upload fail HTTP {status} (bucket '{bucket}' "

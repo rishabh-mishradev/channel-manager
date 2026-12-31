@@ -50,8 +50,8 @@ class TestCanonicalLyricsRecord(unittest.TestCase):
             sf.canonical_lyrics_record(['x' * 2001], 'T')
 
     def test_total_cap_rejected(self):
-        # 26 lines of 2000 chars = 52000 > 50000
-        lines = ['x' * 2000] * 26
+        # 1 Jan: cap 50000 -> 200000 (lambi script/song support)
+        lines = ['x' * 2000] * 101  # 202000 > 200000
         with self.assertRaises(ValueError):
             sf.canonical_lyrics_record(lines, 'T')
 

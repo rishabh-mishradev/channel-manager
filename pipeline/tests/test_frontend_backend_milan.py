@@ -47,7 +47,16 @@ def rows_opener(rows):
     def opener(method, url, headers, body):
         seen.append((method, url, body))
         if method == "GET":
-            return 200, json.dumps(rows)
+            # asal PostgREST: id=eq filter + select columns maane
+            import urllib.parse as _up
+            q = dict(_up.parse_qsl(_up.urlsplit(url).query))
+            out = rows
+            if q.get("id", "").startswith("eq."):
+                out = [r for r in rows if r.get("id") == q["id"][3:]]
+            if q.get("select") == "id,updated_at":
+                out = [{"id": r["id"], "updated_at": r["updated_at"]}
+                       for r in out]
+            return 200, json.dumps(out)
         # CAS PATCH / insert POST: asal PostgREST representation jawab
         payload = json.loads(body.decode())
         return (200 if method == "PATCH" else 201), json.dumps(
@@ -99,8 +108,8 @@ def main():
           fetched["updatedAt"] == STATE["updatedAt"]
           and c.state_id == USER_ROW and c.row_source == "user-id")
     check("likha usi user-id row par, generation_jobs saath gaya",
-          json.loads(seen[1][2])["id"] == USER_ROW
-          and json.loads(seen[1][2])["data"]["generation_jobs"])
+          json.loads(seen[-1][2])["id"] == USER_ROW
+          and json.loads(seen[-1][2])["data"]["generation_jobs"])
 
     # env pakki row: list nahi marega
     op, seen = rows_opener([{"id": "pakki-row", "data": STATE,
@@ -156,9 +165,13 @@ def main():
          "updated_at": "2026-12-14T23:00:00Z"}])
     c = supabase_sync.SupabaseState(env=dict(ENV), opener=op)
     c.upsert({"noveltyLedger": [], "posts": []})
+    # Egress jad-fix (1 Jan): resolve pehle id+updated_at list, phir
+    # chuni row ka data maangta hai — likhai wali PATCH/POST aakhri
+    # call hai, usi par row pakki karo.
+    _writes = [x for x in seen if x[0] in ("PATCH", "POST")]
     check("upsert bina fetch ke legacy (galat) row par nahi gaya",
-          seen[0][0] == "GET"
-          and json.loads(seen[1][2])["id"] == USER_ROW)
+          seen[0][0] == "GET" and bool(_writes)
+          and json.loads(_writes[-1][2])["id"] == USER_ROW)
 
     # ---- 2. generation_jobs canonical naam ----
     merged, _ = supabase_sync.merge_pack_into_state(

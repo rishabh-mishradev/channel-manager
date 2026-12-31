@@ -216,8 +216,8 @@ def _validate_max_duration(max_duration) -> list[str]:
         return ["max_duration must be finite"]
     if max_duration <= 0:
         return ["max_duration must be positive"]
-    if max_duration > 300.5:
-        return ["max_duration must be <= 300.5 (C26 ek seema + container chhoot)"]
+    if max_duration > 600.5:
+        return ["max_duration must be <= 600.5 (ACE 10 min seema + container chhoot)"]
     return []
 
 
@@ -375,7 +375,7 @@ def accept_song_master_audio(path: str):
     if early:
         return _base_report(early, None, {}, status="BLOCKED")
 
-    probe = probe_audio(path, min_duration=5, max_duration=300)
+    probe = probe_audio(path, min_duration=5, max_duration=600)
     problems = _probe_problems_human(probe, "master_audio")
     problems += _validate_probe_shape(probe, "master_audio")
     if not isinstance(probe, dict):

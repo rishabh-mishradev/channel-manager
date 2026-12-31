@@ -3536,7 +3536,9 @@ def _run_reel(item, out_dir, env):
     if kind not in _REEL_KINDS:
         kind = _CHANNEL_KIND[channel]
 
-    lines = _lines(item, limit=None) if kind == "song" else _lines(item)
+    # 1 Jan: koi script line-count cap nahi — shayari/reel/bakchodi/song
+    # sab ki poori script job tak jaati hai.
+    lines = _lines(item, limit=None)
 
     raw_id = item.get("id") or "queued-reel"
     if not isinstance(raw_id, str):

@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 # Calibration constants.  These are deliberately provisional; they need to be
 # checked against a library of known-good mastered songs before production.
 _MIN_DURATION_DEFAULT = 5.0
-_MAX_DURATION_DEFAULT = 300.0  # C26 ek seema (song_factory.SONG_MAX_DURATION_SEC)
+_MAX_DURATION_DEFAULT = 600.0  # 1 Jan: song_factory.SONG_MAX_DURATION_SEC (ACE max 10 min)
 _MAX_DURATION_ABSOLUTE = 3600.0  # hard cap for max_duration
 
 _PCM_RATE = 16000

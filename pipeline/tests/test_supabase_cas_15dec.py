@@ -104,7 +104,8 @@ def main():
     methods = [m for m, *_ in fake.calls]
     patch_urls = [u for m, u, *_ in fake.calls if m == "PATCH"]
     chk("CAS PATCH gaya, blind POST nahi",
-        methods == ["GET", "PATCH", "PATCH"] and r1["ok"] and r2["ok"])
+        # egress jad-fix: pehle meta GET, phir data GET
+        methods == ["GET", "GET", "PATCH", "PATCH"] and r1["ok"] and r2["ok"])
     chk("pehle PATCH mein fetched token filter",
         "updated_at=eq." + urllib.parse.quote(T0, safe="") in patch_urls[0])
     chk("doosra PATCH naye token se (cache pin)",
