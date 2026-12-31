@@ -634,14 +634,15 @@ def _drawtext_chain(line, duration, tmp, w, h, word_timings=None):
                 f"{_ff_path(rf._caption_font_path('song', line), tmp)}"
                 f":textfile={_ff_path(tf, tmp)}"
                 f":fontsize={size}:x={box['x']}:y={box['y']}"
-                ":shadowcolor=black@0.85:shadowx=3:shadowy=4"
-                ":borderw=2:bordercolor=black@0.45")
-        fade = f"min(1\\,(t-{tm['start']})/0.22)"
-        parts.append(f"{base}:fontcolor=0xFFC860"
+                ":shadowcolor=black@0.92:shadowx=0:shadowy=4"
+                ":borderw=4:bordercolor=black@0.85")
+        _u = f"min(1\\,(t-{tm['start']})/0.20)"
+        fade = f"({_u})*({_u})*(3-2*({_u}))"
+        parts.append(f"{base}:fontcolor=0xFFD166"
                      f":enable='between(t,{tm['start']},{tm['end']})'"
                      f":alpha='{fade}'")
         if tm["end"] < duration:
-            parts.append(f"{base}:fontcolor=0xFFF3DC"
+            parts.append(f"{base}:fontcolor=0xFFF8EB"
                          f":enable='between(t,{tm['end']},{duration})'"
                          ":alpha='1'")
     return ",".join(parts)
@@ -1026,7 +1027,34 @@ def _segment_vf(w, h, pan_x, pan_y, caption_chain):
     if isinstance(caption_chain, str) and caption_chain.strip():
         parts.append(caption_chain)
     parts.append("unsharp=5:5:0.55:5:5:0.0")
-    parts.append("eq=saturation=1.06:contrast=1.02")
+    parts.append("eq=saturation=1.10:contrast=1.05")
+    parts.append("format=yuv420p")
+    return ",".join(parts)
+
+
+def _song_motion_vf(w, h, n, seg_dur, caption_chain):
+    """Supersampled 30fps smoothstep zoompan for jitter-free song video."""
+    frames = max(1, int(round(float(seg_dur) * 30)))
+    denom = max(frames - 1, 1)
+    t_expr = f"min(1\\,on/{denom})"
+    eased = f"({t_expr})*({t_expr})*(3-2*({t_expr}))"
+    if n % 2 == 0:
+        z = f"1.0+0.09*({eased})"
+        direction = 1
+    else:
+        z = f"1.09-0.09*({eased})"
+        direction = -1
+    x = f"(iw-iw/zoom)/2+{direction}*0.35*((iw-iw/zoom)/2)*(2*({eased})-1)"
+    y = f"(ih-ih/zoom)/2-0.25*((ih-ih/zoom)/2)*(2*({eased})-1)"
+    sw, sh = int(round(w * 1.5)), int(round(h * 1.5))
+    parts = [
+        f"scale={sw}:{sh}:flags=lanczos",
+        f"zoompan=z='{z}':x='{x}':y='{y}':d={frames}:s={w}x{h}:fps=30",
+    ]
+    if isinstance(caption_chain, str) and caption_chain.strip():
+        parts.append(caption_chain)
+    parts.append("unsharp=5:5:0.55:5:5:0.0")
+    parts.append("eq=saturation=1.10:contrast=1.05")
     parts.append("format=yuv420p")
     return ",".join(parts)
 
@@ -1148,17 +1176,21 @@ def _render_one(spec_key, spec, audio_path, lines, bgs, out_dir, stem,
                 # (aakhri chhod kar) XFADE lamba banao taaki
                 # transition asal line-seema par pade, total wahi.
                 seg_dur = dur + (XFADE if n < len(segs) - 1 else 0)
-                pan_x, pan_y = _pan_expressions(n, seg_dur)
-                vf = _segment_vf(
-                    w, h, pan_x, pan_y,
-                    _drawtext_chain(lines[idx], dur, tmp, w, h,
-                                    word_timings=seg_words.get(idx)))
-                cmd = ["ffmpeg", "-y", "-v", "error", "-loop", "1",
-                       "-framerate", "24", "-t", str(seg_dur), "-i", png,
-                       "-vf", vf, "-c:v", "libx264",
-                       "-crf", "23" if simple else "17",
-                       "-preset", "veryfast" if simple else "superfast",
-                       seg]
+                cap_chain = _drawtext_chain(
+                    lines[idx], dur, tmp, w, h,
+                    word_timings=seg_words.get(idx))
+                if simple:
+                    pan_x, pan_y = _pan_expressions(n, seg_dur)
+                    vf = _segment_vf(w, h, pan_x, pan_y, cap_chain)
+                    cmd = ["ffmpeg", "-y", "-v", "error", "-loop", "1",
+                           "-framerate", "24", "-t", str(seg_dur), "-i", png,
+                           "-vf", vf, "-c:v", "libx264",
+                           "-crf", "23", "-preset", "veryfast", seg]
+                else:
+                    vf = _song_motion_vf(w, h, n, seg_dur, cap_chain)
+                    cmd = ["ffmpeg", "-y", "-v", "error", "-i", png,
+                           "-vf", vf, "-t", str(seg_dur), "-c:v", "libx264",
+                           "-crf", "17", "-preset", "fast", seg]
                 try:
                     subprocess.run(cmd, check=True, cwd=tmp, timeout=300)
                 except subprocess.TimeoutExpired:

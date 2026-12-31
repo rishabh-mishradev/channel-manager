@@ -635,6 +635,17 @@ jobs:
               # MP3/WAV mile (main step output/generation mein rakhta hai).
               os.makedirs("ace-out", exist_ok=True)
               copied = list(dict.fromkeys(_all_copied))
+              # Run97 jad: carry-forward done song (pehle ke run mein
+              # upload+remote verify ho chuka) ka local file fresh runner
+              # par nahi hota -- step use "saboot gayab" bol kar poore run
+              # ko laal kar deta tha jabki gate/Approval READY the. Remote
+              # proof (teen song_outputs uploaded+remote_verified + https
+              # + approval_pending/remote_verified) hai toh pass; naya
+              # render local copy se hi pass hoga.
+              sys.path.insert(0, "pipeline")
+              import ace_apply as _ace_apply
+              _remote_ok = all(_ace_apply.remote_song_proof_ok(_j)
+                               for _j in done)
               for j in done:
                   # Run #53 jad: song primary artifact teaser MP4 hai,
                   # purani audio-ext shart par MP3/long copy hi nahi
@@ -670,6 +681,11 @@ jobs:
                               break
               print("ace status: done | ace-out copy:",
                     copied or "nahi mili (generation-media artifact dekho)")
+              if not copied and _remote_ok:
+                  print("ace status: done | carry-forward remote proof OK — "
+                        "teaser/long/mp3 uploaded+verified, local copy fresh "
+                        "runner par nahi (media pehle upload ho chuka)")
+                  raise SystemExit(0)
               if not copied:
                   print("::error::song done par ace-out mein media "
                         "copy nahi hua -- saboot gayab, jhootha "
@@ -678,7 +694,8 @@ jobs:
               # Gehri jaanch 22 Dec: sirf MP4 copy ho aur MP3 na
               # mile toh step chupchaap pass ho jata tha — MP3
               # proof gayab. MP3 lazmi hai, warna saaf fail.
-              if not any(c.lower().endswith(".mp3") for c in copied):
+              if (not any(c.lower().endswith(".mp3") for c in copied)
+                      and not _remote_ok):
                   print("::error::song done par ace-out mein MP3 "
                         "nahi mila (sirf MP4 copy hua) -- MP3 "
                         "saboot gayab, jhootha pass nahi")

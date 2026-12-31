@@ -81,13 +81,13 @@ function extractItems(data){
     if(out.length)return out;}
   return [];
 }
-function apprCard(it,i){const c=CH[it.ch];return `<article class="card appr">
- <div class="thumb" data-ix="34" data-dv1="${it.grad}" data-act="previewItem(${i})" title="Dekho"><span class="kind">${esc(it.kind)}</span>
+function apprCard(it,i){const c=CH[it.ch];const thumbAttr=it.thumb?' data-thumb="'+esc(it.thumb)+'"':'';const badge=it.songPkg?' · Song Pack':'';return `<article class="card appr">
+ <div class="thumb" data-ix="34" data-dv1="${it.grad}"${thumbAttr} data-act="previewItem(${i})" title="Dekho"><span class="kind">${esc(it.kind)}${badge}</span>
  <span class="play"><svg class="ic" viewBox="0 0 24 24" data-ix="35"><path d="M8 5.5v13l11-6.5z"/></svg></span>
  <span class="dur">${esc(it.dur)}</span></div>
  <div class="body"><h3>${esc(it.title)}</h3>
  <div class="meta"><span class="dot" data-ix="36" data-dv1="${c.color}"></span>${c.name}
- <span class="status st-ready" data-ix="9">Ready</span></div>
+ <span class="status st-ready" data-ix="9">${it.status==="preview"?"Preview":"Ready"}</span></div>
  <div class="acts"><button class="btn btn-green btn-sm" data-act="approve(${i},this)">Final OK</button>
  <button class="btn btn-white btn-sm" title="Pehle poora dekho-suno" data-act="previewItem(${i})">Dekho</button>
  <button class="btn btn-ghost btn-sm" title="Pasand na aaye toh naya banega, purana post nahi hoga" data-act="regenItem(${i},this)">Dobara</button></div></div></article>`}
@@ -102,6 +102,7 @@ function renderAppr(){
   :'Live data abhi nahi mila (net/login). Jhootha fixed data nahi dikhayenge.';
  $('#appr-grid').innerHTML=items.length?items.map(apprCard).join(''):emptyHTML(emptyMsg);
  $('#home-appr').innerHTML=items.length?items.slice(0,3).map(apprCard).join(''):emptyHTML(emptyMsg);
+ document.querySelectorAll('[data-thumb]').forEach(el=>{const u=el.getAttribute('data-thumb');if(u){el.style.backgroundImage='url("'+u+'")';el.style.backgroundSize='cover';el.style.backgroundPosition='center';}});
  renderCounts();
 }
 function renderCounts(){
@@ -1431,18 +1432,34 @@ function showLogin(){
 
 /* --- asal posts -> preview item --- */
 function extractItems(data){
-  if(!data||typeof data!=="object"||!Array.isArray(data.posts))return[];
-  return data.posts
-    .filter(p=>p&&(p.status==="READY"||(p.preview_only===true&&hasMedia(p))))
-    .map(p=>{const ch=CHMAP[String(p.channel||"").toLowerCase()]||"snap";
-      const media=postMedia(p);
-      const dur=p.duration_sec?Math.floor(p.duration_sec/60)+":"+String(Math.round(p.duration_sec%60)).padStart(2,"0"):"—";
-      return{ch,kind:p.generation_kind||p.format||p.kind||"Reel",
-        title:String(p.title||p.caption||"Bina title"),dur,
-        status:p.preview_only===true?"preview":"ready",grad:gradFor(ch),
-        src:"live",media:media.video||media.audio||media.thumb||media.generic||null,
-        mediaKind:media.video?"video":media.audio?"audio":media.thumb?"img":null,
-        id:p.id||null,post:p};});
+  if(!data||typeof data!=="object")return[];
+  const toItem=p=>{const ch=CHMAP[String(p.channel||"").toLowerCase()]||"snap";
+    const media=postMedia(p);
+    const dur=p.duration_sec?Math.floor(p.duration_sec/60)+":"+String(Math.round(p.duration_sec%60)).padStart(2,"0"):"—";
+    const so=p.song_outputs&&typeof p.song_outputs==="object"?p.song_outputs:null;
+    const songPkg=!!(so&&(so.long||so.teaser||so.mp3));
+    return{ch,kind:p.generation_kind||p.format||p.kind||"Reel",
+      title:String(p.title||p.caption||p.topic||"Bina title"),dur,
+      status:p.preview_only===true?"preview":"ready",grad:gradFor(ch),
+      src:"live",media:media.video||media.audio||media.thumb||media.generic||null,
+      mediaKind:media.video?"video":media.audio?"audio":media.thumb?"img":null,
+      thumb:media.thumb||null,songPkg,songOutputs:so,
+      id:p.id||null,post:p};};
+  const postList=Array.isArray(data.posts)?data.posts:[];
+  const readyPosts=postList.filter(p=>p&&(p.status==="READY"||(p.preview_only===true&&hasMedia(p))));
+  const seen=new Set(readyPosts.map(p=>String(p.id||"")).filter(Boolean));
+  const jobList=Array.isArray(data.generation_jobs)?data.generation_jobs:[];
+  const readyJobs=jobList.filter(j=>{
+    if(!j||typeof j!=="object")return false;
+    const jid=String(j.post_id||j.id||"");
+    if(jid&&seen.has(jid))return false;
+    const st=String(j.generation_status||"").toLowerCase();
+    const lc=String(j.generation_lifecycle||"").toLowerCase();
+    const isReady=(st==="done"&&(j.package_ready===true||!!j.approval_pending))||lc==="ready";
+    const isPrev=(j.preview_only===true&&hasMedia(j));
+    return (isReady||isPrev)&&hasMedia(j);
+  });
+  return readyPosts.concat(readyJobs).map(toItem);
 }
 
 /* --- CAS write: updated_at token filter, andha overwrite kabhi nahi --- */
@@ -1598,6 +1615,23 @@ async function regenItem(i,btn){
 /* --- Dekho: asal media chalega --- */
 function previewItem(i){
   const it=items[i];if(!it)return;const c=CH[it.ch];
+  const so=it.songOutputs||(it.post&&it.post.song_outputs)||null;
+  const longUrl=so&&so.long?safeMediaUrl(so.long.media_url):"";
+  const teaserUrl=so&&so.teaser?safeMediaUrl(so.teaser.media_url):"";
+  const mp3Url=so&&so.mp3?safeMediaUrl(so.mp3.media_url):"";
+  const pkgTabs=(longUrl||teaserUrl||mp3Url)
+    ?'<div class="pkg-tabs">'
+    +(longUrl?'<button class="btn btn-white btn-sm" data-song-src="'+esc(longUrl)+'" data-song-kind="video">YouTube 16:9</button>':'')
+    +(teaserUrl?'<button class="btn btn-white btn-sm" data-song-src="'+esc(teaserUrl)+'" data-song-kind="video">IG Teaser 9:16</button>':'')
+    +(mp3Url?'<button class="btn btn-white btn-sm" data-song-src="'+esc(mp3Url)+'" data-song-kind="audio">MP3 Audio</button>':'')
+    +'</div>':"";
+  const capText=it.post?(it.post.caption||it.post.description||""):"";
+  const tagsList=it.post&&Array.isArray(it.post.tags)?it.post.tags.slice(0,8).map(t=>"#"+String(t).replace(/\s+/g,"")).join(" "):"";
+  const capBox=(capText||tagsList)
+    ?'<div class="cap-box">'
+    +(capText?'<div>'+esc(capText)+'</div>':"")
+    +(tagsList?'<div class="cap-tags">'+esc(tagsList)+'</div>':"")
+    +'</div>':"";
   const player=it.media&&it.mediaKind==="video"
     ?'<video controls playsinline autoplay src="'+esc(it.media)+'" data-ix="player"></video>'
     :it.media&&it.mediaKind==="audio"
@@ -1605,20 +1639,29 @@ function previewItem(i){
     :it.media&&it.mediaKind==="img"
     ?'<img src="'+esc(it.media)+'" alt="" data-ix="player">'
     :'<div class="player" data-dv1="'+esc(it.grad)+'"><span class="play" id="modal-play"><svg class="ic" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg></span><div class="cap">'+esc(it.title)+'</div><div class="prog" id="modal-prog"></div></div>';
-  openModal(player
+  openModal('<div id="modal-media-wrap">'+player+'</div>'+pkgTabs
     +'<div data-ix="modalbody"><h2>'+esc(it.title)+'</h2>'
     +'<p data-ix="modalsub">'+c.name+" · "+esc(it.kind)+" · "+esc(it.dur)
-    +(it.src==="live"?" · asal media, upload nahi hua.":" · preview item hai.")
-    +'</p><div data-ix="modalacts">'
+    +(it.src==="live"?" · asal media (cloud par uploaded).":" · preview item hai.")
+    +'</p>'+capBox+'<div data-ix="modalacts">'
     +'<button class="btn btn-green" data-ix="modalbtn1" data-act="closeModal();go(\'approval\')">Approval mein final OK do</button>'
     +'<button class="btn btn-white" data-ix="modalbtn" data-act="closeModal();regenItem('+i+',null)">Dobara banao</button>'
     +'<button class="btn btn-ghost" data-ix="modalbtn" data-act="closeModal()">Band karo</button>'
     +"</div></div>");
   applyDv(modalCard);
-  const v=modalCard.querySelector("video,audio,img");
-  if(v&&it.post){const mark=()=>{const fp=approvalFingerprint(it.post);
-      if(fp)_playerPlayed.set(it.post.id,fp);};
-    v.addEventListener("play",mark);v.addEventListener("load",mark);}
+  const bindPlay=()=>{const v=modalCard.querySelector("video,audio,img");
+    if(v&&it.post){const mark=()=>{const fp=approvalFingerprint(it.post);
+        if(fp)_playerPlayed.set(it.post.id,fp);};
+      v.addEventListener("play",mark);v.addEventListener("load",mark);}};
+  bindPlay();
+  modalCard.querySelectorAll("[data-song-src]").forEach(btn=>{
+    btn.onclick=()=>{const wrap=$("#modal-media-wrap");if(!wrap)return;
+      const src=btn.getAttribute("data-song-src"),sk=btn.getAttribute("data-song-kind");
+      wrap.innerHTML=sk==="audio"
+        ?'<div class="player" data-dv1="'+esc(it.grad)+'"><audio controls autoplay src="'+esc(src)+'"></audio><div class="cap">'+esc(it.title)+'</div></div>'
+        :'<video controls playsinline autoplay src="'+esc(src)+'" data-ix="player"></video>';
+      applyDv(wrap);bindPlay();};
+  });
   const mp=$("#modal-play");
   if(mp)mp.onclick=()=>{const pr=$("#modal-prog");
     if(pr){pr.style.transition="none";pr.style.width="0";
@@ -1653,11 +1696,13 @@ if(_genBtn)_genBtn.onclick=async()=>{
     generation_lifecycle:"queued",generation_kind:kind,requested_at:now,
     topic,style});
   liveDb.generation_jobs=Array.isArray(liveDb.generation_jobs)?liveDb.generation_jobs:[];
+  const gaanaLines=(kind==="song_reel"&&/[|\n]/.test(topic))
+    ?topic.split(/[|\n]/).map(s=>s.trim()).filter(Boolean):[];
   liveDb.generation_jobs.push({id:"job-"+Date.now().toString(36)+Math.random().toString(36).slice(2,8),
-    post_id:postId,channel:CHREV[genCh],title:topic,script:"",description:"",
+    post_id:postId,channel:CHREV[genCh],title:gaanaLines[0]||topic,script:"",description:"",
     caption:"",generation_kind:kind,status:"queued",generation_status:"queued",
     generation_lifecycle:"queued",requested_at:now,started_at:"",finished_at:"",
-    source:"Naya frontend — Banao",lyrics:"",lines:[],
+    source:"Naya frontend — Banao",lyrics:gaanaLines.join("\n"),lines:gaanaLines,
     reel_kind:kind==="song_reel"?"song":"",thumbnail_title:topic,
     image_prompt:topic,topic,media_url:"",video_url:"",audio_url:"",
     thumbnail_url:"",generation_error:"",generation_artifact:"",generated_at:""});

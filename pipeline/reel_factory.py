@@ -371,21 +371,23 @@ LINE_SCENES = {
         "face looking away, hands out of frame, plain railing and trees "
         "behind him",
         "ordinary young Indian man in a dark kurta sitting alone on a "
-        "plastic chair on a plain rooftop in daytime, head in his "
-        "hands, water tank and neighbouring houses behind him",
+        "plastic chair on a plain rooftop in daytime, looking down "
+        "sadly, hands out of frame, water tank and neighbouring "
+        "houses behind him",
         "empty concrete steps beside a river in a small Indian town in "
         "bright daylight, a few red rose petals scattered on the steps, "
         "plain railing, green trees, no people",
         "close-up of an ordinary young Indian man in a buttoned shirt "
-        "outdoors in morning daylight, hand on his chest, wet eyes, "
+        "outdoors in morning daylight, wet eyes, hands out of frame, "
         "plain wall and trees behind him",
     ],
     "song": [
         "ordinary young Indian man in a plain t-shirt writing in a "
         "notebook at a small table near a window in daytime, simple "
         "room, cup of chai beside him",
-        "ordinary young Indian man sealing a paper envelope at a desk "
-        "in daytime, notebook and pen beside him, simple room",
+        "ordinary young Indian man sitting at a desk in daytime with a "
+        "paper envelope and notebook beside him, looking at it "
+        "thoughtfully, hands out of frame, simple room",
         "open notebook pages on a rooftop parapet in daytime over a "
         "small Indian town, houses and water tanks behind, no people",
         "ordinary young Indian man in everyday clothes walking alone on "
@@ -396,9 +398,9 @@ LINE_SCENES = {
         "ordinary Indian college student in a t-shirt at a hostel desk "
         "in daytime, big stack of books, cup of chai, tired funny "
         "expression",
-        "ordinary Indian student in a hoodie knocking on a hostel room "
-        "door holding an empty notebook, corridor in daytime, funny "
-        "pleading expression",
+        "ordinary Indian student in a hoodie standing at a hostel room "
+        "door in a corridor in daytime, empty notebook under his arm, "
+        "funny pleading expression, hands out of frame",
         "ordinary Indian student asleep with his head on open books at "
         "a hostel desk in daytime, empty chai cup beside him",
         "ordinary Indian college student laughing outside a college "
@@ -414,11 +416,11 @@ LINE_SCENES = {
         "behind his small shop counter in daytime, shelves of "
         "goods behind him, looking at his phone with a worried "
         "expression, hands out of frame",
-        "ordinary Indian customer in everyday clothes holding a "
-        "phone outside a small Indian shop in daytime, looking "
-        "at the screen, shop shutter and street behind",
+        "ordinary Indian customer in everyday clothes standing "
+        "outside a small Indian shop in daytime, hands out of frame, "
+        "shop shutter and street behind",
         "ordinary Indian shop owner smiling at his shop counter "
-        "in daytime, phone in hand showing a blank screen, "
+        "in daytime, phone lying on the counter with a blank screen, "
         "happy customer beside the counter, shelves behind",
         "small Indian shop front in bright daylight with a "
         "customer walking in, plain signboard without any "
@@ -440,7 +442,7 @@ def line_prompt(kind, idx, line=None, diversity=None):
         "song": ("same adult Indian man whenever he appears: medium-brown "
                  "skin, short black hair, neat stubble; keep any recurring "
                  "woman's face, hair and clothing consistent too"),
-        "shayari": "same Indian man, consistent face/clothing",
+        "shayari": "same adult Indian man, consistent face/clothing",
         "bakchodi": ("same adult Indian college student whenever he appears: "
                      "medium-brown skin, short black hair, consistent face "
                      "and clothing"),
@@ -529,29 +531,32 @@ def line_prompt(kind, idx, line=None, diversity=None):
             }
             _poses = {
                 "song": ("writing in a notebook, absorbed in thought",
-                         "holding a paper envelope, hopeful expression",
+                         "looking at a paper envelope on the desk, "
+                         "hopeful expression, hands out of frame",
                          "looking away thoughtfully, humming to himself",
                          "walking slowly, lost in thought"),
                 "shayari": ("sitting alone, sad face looking away, "
                             "hands out of frame",
-                            "sitting alone, head in his hands",
+                            "sitting alone, looking down sadly, "
+                            "hands out of frame",
                             "standing alone, looking at the ground, "
-                            "thoughtful expression",
-                            "hand on his chest, wet eyes, looking away"),
-                "bakchodi": ("tired funny expression, slumped shoulders",
-                             "pleading funny expression, palms joined",
+                            "thoughtful expression, hands out of frame",
+                            "wet eyes, looking away, hands out of frame"),
+                "bakchodi": ("tired funny expression, slumped shoulders, "
+                             "hands out of frame",
+                             "pleading funny expression, hands out of frame",
                              "asleep with his head resting on folded arms",
                              "laughing, hands out of frame"),
             }
             _poses["snap"] = _poses["bakchodi"]
             _poses["ramtech"] = (
-                "standing behind his shop counter looking at his "
-                "phone, worried expression",
-                "holding a phone outside his shop, looking at "
-                "the screen",
-                "smiling at the counter, phone in hand",
+                "standing behind his shop counter looking at a "
+                "phone, worried expression, hands out of frame",
+                "standing outside his shop looking at the street, "
+                "worried expression, hands out of frame",
+                "smiling at the counter, phone resting on the counter",
                 "welcoming a customer into his shop, hopeful "
-                "expression")
+                "expression, hands out of frame")
             scene = (f"{_subjects[kind]} "
                      f"{_poses[kind][idx % len(_poses[kind])]}")
             # variation ka composition/light framing se takrayega;
@@ -7191,16 +7196,16 @@ def _drawtext_chain(job, line, duration, tmp, timings=None, start_time=0.0,
 
         base = (f"drawtext=fontfile={_ff_path(font)}"
                 f":textfile={_ff_path(tf)}:fontsize={size}"
-                f":x={box['x']}:y={box['y']}:shadowcolor=black@0.85"
-                f":shadowx=3:shadowy=4:borderw=2:bordercolor=black@0.45")
+                f":x={box['x']}:y={box['y']}:shadowcolor=black@0.92"
+                f":shadowx=0:shadowy=4:borderw=4:bordercolor=black@0.85")
         # Shabd fade bhi smoothstep: linear alpha pop lagta tha.
-        _u = f"min(1\\,(t-{start})/0.22)"
+        _u = f"min(1\\,(t-{start})/0.20)"
         fade = f"({_u})*({_u})*(3-2*({_u}))"
-        parts.append(f"{base}:fontcolor=0xFFC860"
+        parts.append(f"{base}:fontcolor=0xFFD166"
                      f":enable='between(t,{start},{end})'"
                      f":alpha='{fade}'")
         if tm["end"] < duration - 1e-9:
-            parts.append(f"{base}:fontcolor=0xFFF3DC"
+            parts.append(f"{base}:fontcolor=0xFFF8EB"
                          f":enable='between(t,{end},{duration + start_time})'"
                          f":alpha='1'")
     return ",".join(parts)
@@ -7576,7 +7581,7 @@ def render_with_meta(job, lines, out_dir, line_seconds=None,
                 f"[0:v]{_reel_motion_vf(i, dur)}[motion];"
                 f"[motion][1:v]overlay=0:0:shortest=1,{caption_filter}"
                 "unsharp=5:5:0.55:5:5:0.0,"
-                "eq=saturation=1.06:contrast=1.02,"
+                "eq=saturation=1.10:contrast=1.05,"
                 "format=yuv420p[vout]")
             try:
                 subprocess.run(["ffmpeg", "-y", "-v", "error",

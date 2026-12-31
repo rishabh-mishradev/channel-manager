@@ -3856,6 +3856,42 @@ def apply_job_result(state, job_id, result, now=None):
                 if not _jok:
                     result["ready_blocked_wajah"] = \
                         item["ready_blocked_wajah"]
+                elif _jk not in ("thumbnail", "image") and (
+                        result.get("video_url")
+                        or result.get("audio_url")
+                        or result.get("media_url")
+                        or _jpkg):
+                    # Materialize READY post when job-only done item
+                    # has no matching entry in state["posts"] yet, so
+                    # Approval tab + post queue always receive it.
+                    _posts_list = st.get("posts")
+                    if _posts_list is None:
+                        _posts_list = []
+                        st["posts"] = _posts_list
+                    if isinstance(_posts_list, list):
+                        _pid = str(item.get("post_id")
+                                   or item.get("id") or "")
+                        _has_post = any(
+                            isinstance(p, dict)
+                            and str(p.get("id") or "") in (
+                                {_pid} | target_ids)
+                            for p in _posts_list)
+                        if not _has_post and _pid:
+                            _new_post = dict(item)
+                            _new_post["id"] = _pid
+                            _new_post["status"] = "READY"
+                            _new_post["generation_lifecycle"] = "ready"
+                            _new_post.setdefault(
+                                "title",
+                                str(item.get("topic")
+                                    or item.get("caption")
+                                    or _pid))
+                            if not str(_new_post.get("caption") or "").strip():
+                                _new_post["caption"] = str(
+                                    _new_post.get("title") or "")
+                            _posts_list.append(_new_post)
+                            item["post_id"] = _pid
+                            item["generation_lifecycle"] = "ready"
             touched += 1
     if status == "done":
         _ready_ids = {p.get("id") for p in st.get("posts") or []

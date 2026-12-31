@@ -901,3 +901,7 @@ select.mini{border:1px solid var(--line2);border-radius:10px;padding:9px 11px;fo
 [data-ix="modalbtn"]{min-height:52px}
 #modal-play{width:66px;height:66px;border-radius:50%;background:rgba(255,255,255,.94);display:grid;place-items:center;color:#222;cursor:pointer;box-shadow:0 10px 26px -8px rgba(0,0,0,.5)}
 #modal-play .ic{fill:currentColor;stroke:none;width:26px;height:26px}
+
+.pkg-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:8px 16px 0}
+.cap-box{margin:8px 0;padding:8px 10px;background:rgba(0,0,0,.04);border-radius:8px;font-size:12px;line-height:1.45;max-height:110px;overflow:auto}
+.cap-tags{opacity:.75;margin-top:4px}

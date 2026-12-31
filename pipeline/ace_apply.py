@@ -8,6 +8,33 @@ import hashlib
 import os
 
 
+def remote_song_proof_ok(job):
+    """Carry-forward done song ka remote saboot.
+
+    Teen song_outputs (teaser/long/mp3) uploaded + remote_verified +
+    https aur approval_pending/remote_verified True ho toh local copy
+    ki jagah yehi proof nightly ACE step ko pass karata hai. Run96:
+    gate/Approval READY the par fresh runner par local file na hone se
+    poora run laal ho gaya tha.
+    """
+    if not isinstance(job, dict):
+        return False
+    so = job.get("song_outputs")
+    if not isinstance(so, dict):
+        return False
+    if not (job.get("approval_pending") is True
+            or job.get("remote_verified") is True):
+        return False
+    for key in ("teaser", "long", "mp3"):
+        o = so.get(key)
+        if not (isinstance(o, dict)
+                and o.get("upload_status") == "uploaded"
+                and o.get("remote_verified") is True
+                and str(o.get("media_url") or "").startswith("https://")):
+            return False
+    return True
+
+
 def apply_ace_result(state, result, uploader=None):
     if not isinstance(state, dict) or not isinstance(result, dict):
         return {"ok": False, "approval_ready": 0,
