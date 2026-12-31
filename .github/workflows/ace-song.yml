@@ -333,11 +333,11 @@ jobs:
           name: ace-song
           # Allowlist: sirf audio + json (manifest). Poori dir nahi.
           path: |
-            output/ace_step_test/*.mp3
-            output/ace_step_test/*.wav
-            output/ace_step_test/*.flac
-            output/ace_step_test/*.ogg
-            output/ace_step_test/*.m4a
-            output/ace_step_test/*.json
+            output/ace_step_test/**/*.mp3
+            output/ace_step_test/**/*.wav
+            output/ace_step_test/**/*.flac
+            output/ace_step_test/**/*.ogg
+            output/ace_step_test/**/*.m4a
+            output/ace_step_test/**/*.json
           if-no-files-found: warn
           retention-days: 14

@@ -934,18 +934,18 @@ def _make_mp3_derivative(audio_path, out_dir, job_id):
             _sp.run(["ffmpeg", "-y", "-v", "error", "-i", audio_path,
                      "-vn", "-af", af,
                      "-codec:a", "libmp3lame", "-b:a", "192k",
-                     "-ar", "44100", "-map_metadata", "-1", mp3_path],
+                     "-ar", "44100", "-map_metadata", "-1", mp3_path + ".tmp.mp3"],
                     check=True, capture_output=True, timeout=300)
         except Exception as e:
             return f"MP3 encode fail: {type(e).__name__}"
-        if not os.path.isfile(mp3_path) \
-                or os.path.getsize(mp3_path) == 0:
+        if not os.path.isfile(mp3_path + ".tmp.mp3") \
+                or os.path.getsize(mp3_path + ".tmp.mp3") == 0:
             return "MP3 file bani nahi/khaali hai"
         try:
             out = _sp.run(["ffprobe", "-v", "error", "-show_entries",
                            "stream=codec_type,codec_name",
                            "-show_entries", "format=duration",
-                           "-of", "json", mp3_path],
+                           "-of", "json", mp3_path + ".tmp.mp3"],
                           check=True, capture_output=True, text=True,
                           timeout=60)
             info = json.loads(out.stdout or "{}")
@@ -971,13 +971,14 @@ def _make_mp3_derivative(audio_path, out_dir, job_id):
         except Exception as e:
             return f"MP3 probe fail: {type(e).__name__}"
         h = _hl.sha256()
-        with open(mp3_path, "rb") as fh:
+        with open(mp3_path + ".tmp.mp3", "rb") as fh:
             for chunk in iter(lambda: fh.read(1 << 20), b""):
                 h.update(chunk)
         _src_h = _hl.sha256()
         with open(audio_path, "rb") as fh:
             for chunk in iter(lambda: fh.read(1 << 20), b""):
                 _src_h.update(chunk)
+        os.replace(mp3_path + ".tmp.mp3", mp3_path)
         return {"file": mp3_path,
                 "source_audio_sha256": _src_h.hexdigest(),
                 "artifact": os.path.basename(mp3_path),
@@ -6528,6 +6529,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
              ready_blocked_wajah="", photo_proof=None,
              visual_reviews=None, preview_upload_error="",
              attempts=None, retry_count=None, thumbnail_sha256="",
+             provider_calls=None,
              thumbnail_path="", thumbnail_error="", audio_url="",
              reason_code="", limit_wajah=""):
         if song_outputs is None:
@@ -6593,10 +6595,16 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
             # kahin zyada). Sirf route/ok rakho, wajah scrub.
             "attempts": [
                 {"route": str(a.get("route") or "")[:80],
-                 "ok": bool(a.get("ok"))}
+                 "ok": bool(a.get("ok")),
+                 "provider_call": 1 if a.get("provider_call") == 1 else 0}
                 for a in attempts
                 if isinstance(a, dict) and a.get("route")]
             if isinstance(attempts, list) else [],
+            "provider_calls": {
+                k: int(v) for k, v in (provider_calls or {}).items()
+                if k in ("kaggle", "hf_zerogpu")
+                and isinstance(v, (int, float)) and v > 0}
+            if isinstance(provider_calls, dict) else {},
             "reason_code": reason_code or (
                 classify_reason(error, status)[0]
                 if status not in ("done", "queued") else
@@ -7801,6 +7809,7 @@ def run_queued_jobs(state, out_dir, env=None, runners=None, uploader=None,
                     "preview_upload_error") or "",
                 attempts=result.get("attempts")
                 or result.get("photo_attempts"),
+                provider_calls=result.get("provider_calls"),
                 retry_count=item.get("retry_count"),
                 thumbnail_sha256=result.get("thumbnail_sha256") or "",
                 thumbnail_path=result.get("thumbnail_path") or "",

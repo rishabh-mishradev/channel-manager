@@ -318,8 +318,10 @@ def test_lyrics_cap_newline_lines():
 
 def test_artifact_allowlist_text():
     raw = raw_workflow()
-    assert "output/ace_step_test/*.mp3" in raw
-    assert "output/ace_step_test/*.json" in raw
+    # Run95 jad: media job-dir ke andar hota hai, recursive
+    # allowlist lazmi hai warna ace-song artifact banta hi nahi.
+    assert "output/ace_step_test/**/*.mp3" in raw
+    assert "output/ace_step_test/**/*.json" in raw
     assert "path: output/ace_step_test/" not in raw
 
 # --- Standalone runner (pytest ke bina bhi chale) ---

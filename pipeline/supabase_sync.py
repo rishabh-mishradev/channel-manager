@@ -154,9 +154,16 @@ _sleep = time.sleep   # test isse badal kar backoff band kar sakta hai
 def _is_statement_timeout(status, text):
     """Postgres 57014 (canceling statement due to statement timeout)
     hi retryable hai; baaki HTTP galti turant fail-closed rahegi."""
+    body = str(text or "")
+    if status in (408, 504):
+        return True
+    if status == 400 and body.startswith("net error:") and any(
+            s in body.lower() for s in ("timed out", "timeout",
+                                         "connection reset",
+                                         "temporarily unavailable")):
+        return True
     if status not in (500, 503):
         return False
-    body = str(text or "")
     return "57014" in body or "statement timeout" in body.lower()
 
 
@@ -164,7 +171,15 @@ def _compact_body(payload):
     """Body bilkul waisi jaisi prune size naapta hai (compact UTF-8).
     Default json.dumps Hindi ko \\uXXXX bana kar body ko naape hue
     size se kahin bada kar deta tha — Run #94 timeout ki ek jad."""
-    return json.dumps(payload, ensure_ascii=False,
+    def _clean(o):
+        if isinstance(o, str):
+            return o.encode("utf-8", "replace").decode("utf-8")
+        if isinstance(o, dict):
+            return {_clean(k): _clean(v) for k, v in o.items()}
+        if isinstance(o, (list, tuple)):
+            return [_clean(v) for v in o]
+        return o
+    return json.dumps(_clean(payload), ensure_ascii=False,
                       separators=(",", ":")).encode("utf-8")
 
 _RESERVED_IP_NETWORKS = (
@@ -3818,8 +3833,8 @@ def apply_job_result(state, job_id, result, now=None):
                              or (result.get("media_url")
                                  and _kind in ("reel", "song", "template", "",
                                                "photo_post"))) \
-                        and item.get("status") in ("IDEA", "SCRIPT",
-                                                   "MAKING", ""):
+                        and item.get("status") not in (
+                            "APPROVED", "PUBLISHED", "POSTED"):
                     item["status"] = "READY"
                     item["generation_lifecycle"] = "ready"
                 lines = [ln for ln in

@@ -83,7 +83,7 @@ jobs:
     # gate skip hai; lamba run sirf song-queued raat hoga.
     # A50: step timeout yog 216 > job 200 tha — aakhiri step
     # bina wajah kat sakta tha. Yog <= job seema ab pakki.
-    timeout-minutes: 220
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v5
         with:
@@ -507,6 +507,8 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_STATE_ROW_ID: ${{ secrets.SUPABASE_STATE_ROW_ID }}
+          SUPABASE_MEDIA_BUCKET: "media-temp"
         run: |
           python - <<'PY'
           import glob, json, os, re, shutil, sys
@@ -587,13 +589,52 @@ jobs:
                     scrub(j.get("lyric_alignment_verified")),
                     "| vocal_qa:", scrub(j.get("vocal_qa")),
                     flush=True)
+          # Run95 jad: copy sirf done/quota branch mein tha, naam/
+          # ext/dir par nirbhar. Ab har song job-dir ka media har
+          # haal mein ace-out mein, WAV se MP3, status JSON hamesha.
+          os.makedirs("ace-out", exist_ok=True)
+          _all_copied = []
+          for _j in songs:
+              _safe = re.sub(r"[^A-Za-z0-9_-]", "_",
+                             str(_j.get("id") or "")) or "job"
+              _dir = os.path.join("output", "generation", _safe)
+              for _pat in ("*.mp3", "*.mp4"):
+                  for _src in glob.glob(os.path.join(
+                          _dir, "**", _pat), recursive=True):
+                      if os.path.isfile(_src) and os.path.getsize(_src) > 0:
+                          _dst = os.path.join(
+                              "ace-out", os.path.basename(_src))
+                          if not os.path.exists(_dst):
+                              shutil.copyfile(_src, _dst)
+                          _all_copied.append(os.path.basename(_src))
+              if not any(c.lower().endswith(".mp3")
+                         for c in _all_copied):
+                  for _wav in glob.glob(os.path.join(
+                          _dir, "**", "*.wav"), recursive=True):
+                      if os.path.isfile(_wav) and os.path.getsize(_wav) > 0:
+                          _mp3 = os.path.join("ace-out", os.path.splitext(
+                              os.path.basename(_wav))[0] + ".mp3")
+                          import subprocess as _sp2
+                          if _sp2.run(["ffmpeg", "-y", "-v", "error",
+                                       "-i", _wav, "-codec:a",
+                                       "libmp3lame", "-q:a", "2",
+                                       _mp3]).returncode == 0 and \
+                                  os.path.isfile(_mp3) and \
+                                  os.path.getsize(_mp3) > 0:
+                              _all_copied.append(os.path.basename(_mp3))
+                          break
+          with open(os.path.join("ace-out", "ace-status.json"),
+                    "w", encoding="utf-8") as _fh:
+              json.dump({"songs": [scrub(j.get("id")) for j in songs],
+                         "copied": sorted(set(_all_copied))}, _fh)
+          print("ace-out har-haal copy:", sorted(set(_all_copied)))
           done = [j for j in songs
                   if j.get("generation_status") == "done"]
           if done:
               # ace-out mein copy taaki ace-song artifact mein asal
               # MP3/WAV mile (main step output/generation mein rakhta hai).
               os.makedirs("ace-out", exist_ok=True)
-              copied = []
+              copied = list(dict.fromkeys(_all_copied))
               for j in done:
                   # Run #53 jad: song primary artifact teaser MP4 hai,
                   # purani audio-ext shart par MP3/long copy hi nahi
@@ -619,7 +660,7 @@ jobs:
                               (".mp4", ".mp3")):
                           continue
                       for src in glob.glob(
-                              os.path.join("output", "generation", "**", art),
+                              os.path.join("output", "generation", "**", glob.escape(art)),
                               recursive=True):
                           if os.path.isfile(src) \
                                   and os.path.getsize(src) > 0:
@@ -834,5 +875,5 @@ jobs:
             ace-out/**/*.mp4
             ace-out/**/*.mp3
             ace-out/**/*.json
-          if-no-files-found: ignore
-          retention-days: 7
+          if-no-files-found: warn
+          retention-days: 14

@@ -482,7 +482,9 @@ class WorkflowTimeoutC22(unittest.TestCase):
         self.assertEqual(sum(steps), 216)
         job = int(re.search(r"^ {4}timeout-minutes: (\d+)$",
                             txt, re.M).group(1))
-        self.assertEqual(job, 220)
+        # Run95: step yog 216, job 220 par aakhiri upload kat
+        # sakta tha — job seema 240, margin pakka.
+        self.assertEqual(job, 240)
         self.assertGreaterEqual(job - sum(steps), 4)  # artifact margin
 
 
@@ -502,7 +504,10 @@ class FallbackStateC23(unittest.TestCase):
             st = {"generation_jobs": [{"id": "snap-song-1",
                                        "channel": "snap"}]}
             out = ace_apply.apply_ace_result(
-                st, {"generation_status": "done", "file": fpath},
+                st, {"generation_status": "done", "file": fpath,
+                     "vocal_verified": True,
+                     "lyric_alignment_verified": True,
+                     "song_outputs": {"mp3": "gaana.mp3"}},
                 uploader=lambda p, o: {
                     "url": "https://cdn.example/gaana.mp3",
                     "remote_verified": True,

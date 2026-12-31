@@ -519,7 +519,7 @@ def supabase_signed_url(object_path, expires_in=7200, env=None, opener=None):
         return {"error": "object_path mein control chars allowed nahi"}
     if ".." in object_path:
         return {"error": "object_path mein '..' allowed nahi"}
-    if not re.fullmatch(r"[A-Za-z0-9_/-]{1,240}\.[A-Za-z0-9]{2,5}", object_path):
+    if not re.fullmatch(r"[A-Za-z0-9_./-]{1,240}\.[A-Za-z0-9]{2,5}", object_path):
         return {"error": "object_path format galat hai"}
 
     sign_url = base.rstrip("/") + "/storage/v1/object/sign/" + bucket + "/" + urllib.parse.quote(object_path, safe="/")
@@ -539,8 +539,11 @@ def supabase_signed_url(object_path, expires_in=7200, env=None, opener=None):
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
                 raw = r.read(65536)
-        except Exception:
-            return {"error": "Supabase request fail hua"}
+        except urllib.error.HTTPError as e:
+            return {"error": f"Supabase sign HTTP {e.code} fail"}
+        except Exception as e:
+            return {"error": "Supabase request fail: "
+                    + type(e).__name__}
         try:
             d = json.loads(raw.decode("utf-8"))
         except Exception:

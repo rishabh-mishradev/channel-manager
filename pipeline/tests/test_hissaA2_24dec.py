@@ -194,7 +194,10 @@ class T(unittest.TestCase):
             dict(done_row(id="h1"), media_url="http://x/v.mp4",
                  preview_only=True)]})
         self.assertEqual(g["approval_ready"], 0)
-        self.assertEqual(g["preview_ready"], 0)
+        # Blocked song ka https preview Approval mein dikhta hai,
+        # ginati bhi wahi sach bolegi (31 Dec chain jad-fix);
+        # http wala preview ginati mein nahi aayega.
+        self.assertEqual(g["preview_ready"], 1)
 
     def test_A12_ek_reviewable_kasauti(self):
         import supabase_sync as s, nightly_run as n
@@ -746,7 +749,10 @@ class T(unittest.TestCase):
             open(fpath, "wb").write(b"mp3data")
             st = {"generation_jobs": []}
             out = ace_apply.apply_ace_result(
-                st, {"generation_status": "done", "file": fpath},
+                st, {"generation_status": "done", "file": fpath,
+                     "vocal_verified": True,
+                     "lyric_alignment_verified": True,
+                     "song_outputs": {"mp3": "gaana.mp3"}},
                 uploader=lambda p, o: {
                     "url": "https://cdn.example/gaana.mp3",
                     "remote_verified": True,

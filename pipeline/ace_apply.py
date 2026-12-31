@@ -16,11 +16,19 @@ def apply_ace_result(state, result, uploader=None):
     if not isinstance(jobs, list):
         return {"ok": False, "approval_ready": 0,
                 "wajah": "generation_jobs list nahi"}
+    _rid = str(result.get("id") or "")
     job = next((j for j in jobs if isinstance(j, dict)
-                and str(j.get("id") or "").startswith("snap-song-")),
-               None)
+                and _rid and str(j.get("id") or "") == _rid), None)
+    if job is None and not _rid:
+        # Bina-id fallback result: sirf ek hi snap-song candidate
+        # ho toh wahi row hai (purana approval girna lazmi hai);
+        # kai hon toh pehla overwrite kabhi nahi.
+        _cand = [j for j in jobs if isinstance(j, dict)
+                 and str(j.get("id") or "").startswith("snap-song-")]
+        if len(_cand) == 1:
+            job = _cand[0]
     if job is None:
-        job = {"id": "ace-nightly", "channel": "snap",
+        job = {"id": _rid or "ace-nightly", "channel": "snap",
                "kind": "song", "generation_kind": "song_reel",
                "reel_kind": "song", "generation_status": "queued"}
         jobs.append(job)
@@ -53,7 +61,11 @@ def apply_ace_result(state, result, uploader=None):
         job["media_url"] = media_url
     job["remote_verified"] = bool(verified and media_url)
     approval = bool(status == "done" and media_url and verified
-                    and sha)
+                    and sha
+                    and result.get("vocal_verified") is True
+                    and result.get("lyric_alignment_verified") is True
+                    and isinstance(result.get("song_outputs"), dict)
+                    and result["song_outputs"])
     if approval:
         job["approval_pending"] = True
         job["package_ready"] = True
@@ -65,8 +77,8 @@ def apply_ace_result(state, result, uploader=None):
         if status == "done":
             job["preview_only"] = bool(media_url)
             job["ready_blocked_wajah"] = (
-                "ACE fallback: upload/verify adhoora, "
-                "Approval-ready nahi")
+                "ACE fallback: vocal/alignment/package saboot "
+                "adhoora, Approval-ready nahi")
     return {"ok": True, "job_id": job["id"],
             "approval_ready": 1 if approval else 0,
             "status": status}

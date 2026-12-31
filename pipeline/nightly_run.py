@@ -574,6 +574,7 @@ def _requeue_existing_weekly_song(state, week_id):
     if not has_lyrics:
         return None
     retryable = {"blocked", "failed", "qa_failed", "waiting",
+                 "waiting_for_lyrics",
                  "done", "rendered", "waiting_for_vocal_review",
                  "waiting_for_lyric_alignment"}
     if not (statuses & retryable):
@@ -1131,8 +1132,13 @@ def ensure_weekly_song_buffer(state, env, moment=None):
                     _fsha = __import__("hashlib").sha256(
                         "\n".join(_real).encode("utf-8")).hexdigest()
                 item["lyrics_sha256"] = _fsha
+        for item, _real in _frozen_items:
+            if str(item.get("generation_status") or "").lower() in (
+                    "waiting_for_lyrics", "waiting", ""):
+                item["generation_status"] = "queued"
+                item["generation_lifecycle"] = "queued"
         return {"seeded": False, "id": target_week_id,
-                "status": "WAITING_FOR_LYRICS", "lyrics_frozen": True,
+                "status": "queued", "lyrics_frozen": True,
                 "lyrics_sha256": _fsha,
                 "wajah": "is hafte ke lyrics pehle se tay hain — "
                          "LLM overwrite band"}
@@ -1939,6 +1945,9 @@ def _live_preflight_report(env):
         photo_routes.append("cloudflare FLUX")
     if agnes_ok:
         photo_routes.append("agnes image")
+    _pixabay_key = bool(str(_env_get(env, "PIXABAY_API_KEY") or "").strip())
+    if _pixabay_key:
+        photo_routes.append("pixabay rescue")
     vision_alive_rows = sorted({
         f"{_prov(r)}:{_mod(r)}" for r in rows
         if _prov(r) in vision_providers and _st(r) == "alive"})
@@ -1996,7 +2005,7 @@ def _live_preflight_report(env):
             "route nahi (model-preflight.json vision_alive=false); "
             "visual review/Approval gate band rahega. Pehle vision "
             "key/model theek karo.")
-    if not cf_ok and not agnes_ok:
+    if not cf_ok and not agnes_ok and not _pixabay_key:
         blocks.append(
             "preflight fail: koi photo route zinda nahi — Cloudflare: "
             + ("; ".join(cf_bad) or "available nahi")
@@ -2966,8 +2975,7 @@ def gate_verdict(summary, event="schedule"):
     # preview_ready sirf preview-only cards — jo approval_ready mein
     # gin gaye woh dobara nahi ginenge (ginati takraye nahi).
     def _preview_ok(j):
-        return ((_st(j) in ("done", "rendered")
-                 or _st(j).startswith("waiting"))
+        return (True
                 and j.get("preview_only") is True
                 and str(j.get("media_url") or "").startswith(
                     "https://")
