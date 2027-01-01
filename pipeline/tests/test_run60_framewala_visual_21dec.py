@@ -29,11 +29,11 @@ PASS = {"subject_match": True, "photorealistic": True,
         "detail_ok": True, "natural_appearance": True,
         "anatomy_ok": True, "text_free": True,
         "face_status": "not_present", "reason": "ok"}
-ALL_ROUTES = ["gemini", "zhipu-vision", "gemini-lite", "nvidia",
+ALL_ROUTES = ["gemini", "gemini-lite", "nvidia",
               "nvidia-glm", "nvidia-nemotron",
               "openrouter-nemotron", "openrouter-gemma",
               "cloudflare-vision"]
-_ROUTE_FNS = ("_gemini_review_one", "_zhipu_review_one",
+_ROUTE_FNS = ("_gemini_review_one",
               "_nvidia_review_one", "_openrouter_review_one",
               "_cloudflare_vision_review_one")
 
@@ -114,7 +114,7 @@ def test_fast_parse_refund_rescue_cloudflare_tak():
             dead_routes=set(), hard_dead_routes=set())
     finally:
         restore()
-    assert len(calls) == 9, calls
+    assert len(calls) == 8, calls
     assert review is not None
     assert review["route"] == "cloudflare-vision", review
 
@@ -190,7 +190,7 @@ def test_har_route_parse_wajah_khaali_jawab():
            "CLOUDFLARE_ACCOUNT_ID": "acc",
            "CLOUDFLARE_API_TOKEN": "k"}
     opener = lambda req, timeout: chat_empty  # noqa: E731
-    for fn in (rf._nvidia_review_one, rf._zhipu_review_one,
+    for fn in (rf._nvidia_review_one,
                rf._openrouter_review_one):
         verdict, wajah = fn("Zm9v", "line", "editing", env, opener)
         assert verdict is None, fn
@@ -213,7 +213,7 @@ def test_hard_dead_attempton_mein_yaad_5xx_phir_mauka():
             if route == "gemini":
                 return None, "gemini khaali jawab (empty response)"
             return None, f"{route} HTTP 503: down"
-        if route == "zhipu-vision":
+        if route == "gemini-lite":
             return dict(PASS), ""
         return None, f"{route} HTTP 503: down"
 
@@ -235,10 +235,10 @@ def test_hard_dead_attempton_mein_yaad_5xx_phir_mauka():
     finally:
         restore()
     assert ok is True, job
-    # gemini hard-dead skip, zhipu (503 wala) ko phir mauka mila
+    # gemini hard-dead skip, agle route (gemini-lite) ko phir mauka mila
     assert "gemini" not in calls, calls
-    assert calls[0] == "zhipu-vision", calls
-    assert job["visual_reviews"][0]["route"] == "zhipu-vision", job
+    assert calls[0] == "gemini-lite", calls
+    assert job["visual_reviews"][0]["route"] == "gemini-lite", job
 
 
 def test_dusri_raay_dusre_provider_se():

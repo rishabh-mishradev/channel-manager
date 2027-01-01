@@ -83,6 +83,8 @@ check("thumbnail bina photo preview-only",
       and bool(_r.get("ready_blocked_wajah")))
 
 # 4. Agnes video poll retry
+os.environ.setdefault("AGNES_VIDEO_MODEL",
+                      "agnes-video-retired")
 import agnes_video as av
 _poll = {"n": 0}
 
@@ -103,7 +105,7 @@ import json as _json82, tempfile as _tf82
 _pf82 = os.path.join(_tf82.mkdtemp(), "model-preflight." + "j" + "son")
 with open(_pf82, "w", encoding="utf-8") as _fh82:
     _json82.dump({"results": [{"provider": "agnes",
-                               "model": "agnes-video-v2.0",
+                               "model": "agnes-video-retired",
                                "status": "alive"}]}, _fh82)
 os.environ["MODEL_PREFLIGHT_PATH"] = _pf82
 _orig_urlopen = gen_images._urlopen

@@ -73,7 +73,7 @@ def nvidia_resp(v):
     return json.dumps({"choices": [{"message": {
         "content": json.dumps(v)}}]}).encode()
 
-# Primary aur first fallback marein, Zhipu fallback chal jaye
+# Primary aur first fallback marein, NVIDIA fallback chal jaye
 def opener_third_route(req, timeout):
     body = json.loads(req.data.decode())
     if "generativelanguage" in req.full_url:
@@ -96,13 +96,13 @@ job = {"id": "snap-song-test", "channel": "snap", "kind": "song",
                            "photorealistic": True,
                            "face_status": "uncropped",
                            "detail_ok": True, "natural_appearance": True, "anatomy_ok": True, "text_free": True}]}
-chk("stale review badla + Zhipu fallback route chala",
+chk("stale review badla + NVIDIA fallback route chala",
     rf.ensure_visual_reviews(job, bgs, song_lines, env=ENV,
                              opener=opener_third_route) is True
     and len(job["visual_reviews"]) == 4
     and job["visual_reviews"][0]["image_sha256"]
     == rf.photo_review_key(bgs[0])
-    and job["visual_reviews"][0]["route"] == "zhipu-vision")
+    and job["visual_reviews"][0]["route"] == "nvidia")
 
 # Partial: sirf line 0 bane, baaki marein -> partial bache,
 # dobara ensure sirf missing try kare (line 0 dobara nahi)

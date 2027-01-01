@@ -26,10 +26,10 @@ PASS = {"subject_match": True, "photorealistic": True,
         "face_status": "not_present", "reason": "ok"}
 NEG = dict(PASS, subject_match=False, reason="subject nahi mila")
 
-_ROUTE_FNS = ("_gemini_review_one", "_zhipu_review_one",
+_ROUTE_FNS = ("_gemini_review_one",
               "_nvidia_review_one", "_openrouter_review_one",
               "_cloudflare_vision_review_one")
-_ALL_ROUTES = ["gemini", "zhipu-vision", "nvidia", "nvidia-glm",
+_ALL_ROUTES = ["gemini", "gemini-lite", "nvidia", "nvidia-glm",
                "nvidia-nemotron", "openrouter-nemotron",
                "openrouter-gemma", "cloudflare-vision"]
 
@@ -69,7 +69,9 @@ def test_negative_raay_cap_2_aath_route_nahi():
             "x.jpg", "ek line", "snap", {}, None)
     finally:
         restore()
-    assert len(calls) == 2, calls
+    # Run97: zhipu retired route hata — dusra alag provider nvidia
+    # hai, isliye pehli + dusri raay = 3 route call.
+    assert len(calls) == 3, calls
     assert review is not None
     assert review["subject_match"] is False, review
 
@@ -85,7 +87,7 @@ def test_dusri_raay_rescue_barkarar():
         restore()
     assert len(calls) == 2, calls
     assert review["subject_match"] is True, review
-    assert review["route"] == "zhipu-vision", review
+    assert review["route"] == "gemini-lite", review
 
 
 def test_route_fail_call_cap_4():

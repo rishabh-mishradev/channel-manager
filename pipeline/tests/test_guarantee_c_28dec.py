@@ -244,6 +244,11 @@ class EscalationBatch(unittest.TestCase):
 
     def _run(self, env, item_extra=None):
         import generation_jobs as gj
+        # CI network available: deterministic fallback (Edge-TTS) chal
+        # jata tha aur status WAITING ki jagah blocked ho jata tha.
+        # Test isolation: fallback band, dono mahaul mein same.
+        env = dict(env or {})
+        env.setdefault("SONG_DETERMINISTIC_FALLBACK", "false")
         calls = []
         with tempfile.TemporaryDirectory() as td:
             files = []

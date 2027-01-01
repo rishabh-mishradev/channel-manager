@@ -27,17 +27,17 @@ def chk(name, cond, extra=""):
 
 
 # 1) MODEL_DEAD classification
-_missing = [{"provider": "agnes", "model": "agnes-video-v2.0",
+_missing = [{"provider": "agnes", "model": "agnes-video-retired",
              "status": "missing"}]
 chk("1a known-dead + missing = MODEL_DEAD",
-    vm.model_dead("agnes", "agnes-video-v2.0", _missing) is True)
+    vm.model_dead("agnes", "agnes-video-retired", _missing) is True)
 chk("1b saboot nahi = dead ghoshit nahi",
-    vm.model_dead("agnes", "agnes-video-v2.0", []) is False)
+    vm.model_dead("agnes", "agnes-video-retired", []) is False)
 _alive = _missing + [{"provider": "agnes",
-                      "model": "agnes-video-v2.0",
+                      "model": "agnes-video-retired",
                       "status": "alive"}]
 chk("1c live alive saboot dead ko hara dega",
-    vm.model_dead("agnes", "agnes-video-v2.0", _alive) is False)
+    vm.model_dead("agnes", "agnes-video-retired", _alive) is False)
 chk("1d sirf missing, known-dead nahi = dead nahi",
     vm.model_dead("gemini", "koi-model",
                   [{"provider": "gemini", "model": "koi-model",
@@ -74,14 +74,16 @@ chk("2b known-dead missing rescue mein nahi (run82)",
 _rows_alive = _rows_dead + [
     {"provider": "zhipu", "model": vm.ZHIPU_VISION_MODEL,
      "status": "alive"}]
-chk("2c live alive zhipu chain mein hai",
-    "zhipu-vision" in vm.active_vision_routes(
+chk("2c retired zhipu route alive row par bhi chain mein nahi",
+    "zhipu-vision" not in vm.active_vision_routes(
         preflight_results=_rows_alive))
 
 # 3) Agnes video dead lane cap nahi khayegi
 import json  # noqa: E402
 import tempfile  # noqa: E402
 
+os.environ.setdefault("AGNES_VIDEO_MODEL",
+                      "agnes-video-retired")
 import agnes_video as av  # noqa: E402
 
 with tempfile.TemporaryDirectory() as _td:
@@ -115,7 +117,7 @@ _line = mp._route_plan_line([
     {"provider": "cloudflare",
      "model": "@cf/black-forest-labs/flux-2-klein-4b",
      "status": "ok"},
-    {"provider": "agnes", "model": "agnes-video-v2.0",
+    {"provider": "agnes", "model": "agnes-video-retired",
      "status": "missing"},
 ])
 chk("4a summary line quota + dead model + kaggle haan",
@@ -123,7 +125,7 @@ chk("4a summary line quota + dead model + kaggle haan",
     and "cf_neurons=2400/10000" in _line
     and "reset=05:30-IST" in _line
     and "kaggle_key=hai" in _line
-    and "agnes:agnes-video-v2.0" in _line, _line)
+    and "agnes:agnes-video-retired" in _line, _line)
 os.environ.pop("KAGGLE_USERNAME", None)
 os.environ.pop("KAGGLE_KEY", None)
 

@@ -1044,17 +1044,114 @@ def probe_decision(summary, event="schedule"):
     return False, "dispatch par saboot nahi — probe fail"
 
 
+
+def _carried_job_remote_mp4_proof_ok(job):
+    """Carry-forward done job ka MP4/MP3 remote saboot — fresh
+    runner par local file na hone par yahi ek valid proof hai.
+    Naye render (carried_forward not True) ke liye local file lazmi.
+    Shartein: carried_forward True + remote_verified True +
+    package_ready True + approval_pending True (ya dict pending
+    probe_ok/remote_verified/package_ready) + https media_url.
+    Song par teeno song_outputs (teaser/long/mp3) uploaded +
+    remote_verified + https (ace_apply.remote_song_proof_ok)."""
+    if not isinstance(job, dict):
+        return False
+    if job.get("carried_forward") is not True:
+        return False
+    if job.get("remote_verified") is not True:
+        return False
+    if job.get("package_ready") is not True:
+        return False
+    ap = job.get("approval_pending")
+    ap_ok = ap is True or (
+        isinstance(ap, dict) and ap.get("status") == "pending"
+        and ap.get("probe_ok") is True
+        and ap.get("remote_verified") is True
+        and ap.get("package_ready") is True)
+    if not ap_ok:
+        return False
+    kind = str(job.get("kind") or job.get("reel_kind") or "").lower()
+    if (kind in ("song", "song_reel", "song_master")
+            or isinstance(job.get("song_outputs"), dict)):
+        try:
+            from ace_apply import remote_song_proof_ok
+        except ImportError:
+            from pipeline.ace_apply import remote_song_proof_ok
+        if not remote_song_proof_ok(job):
+            return False
+        url = str(job.get("media_url") or "")
+        return (not url) or url.startswith("https://")
+    return str(job.get("media_url") or "").startswith("https://")
+
+
+def probe_remote_or_local(summary, local_mp4=None, local_mp3=None):
+    """(ok, wajah) — fresh runner par MP4 probe ka ek sach.
+    - local MP4 mile aur (song ho toh) local MP3 mile: pass.
+    - local MP4 na mile: har done job ka carry-forward remote
+      proof (uploaded+verified https) ho toh pass; naya render
+      (carried_forward not True) bina local MP4/MP3 fail.
+    - koi done job nahi: fail (workflow wrapper probe_decision
+      skip/pass/fail tay karega, jaisa pehle tha)."""
+    if not isinstance(summary, dict):
+        return False, "summary nahi — MP4 probe fail"
+    jobs = [j for j in summary.get("generation_jobs") or []
+            if isinstance(j, dict)]
+    done = [j for j in jobs if str(j.get("generation_status") or "")
+            .strip().lower() in ("done", "rendered")]
+    if not done:
+        return False, "koi done job nahi — local MP4 probe wrapper tay karega"
+    mp4s = [p for p in (local_mp4 or []) if p]
+    mp3s = [p for p in (local_mp3 or []) if p]
+    bad = []
+    for j in done:
+        jid = str(j.get("id") or "?")
+        carried = j.get("carried_forward") is True
+        if carried:
+            if not _carried_job_remote_mp4_proof_ok(j):
+                bad.append(f"{jid}: carry-forward remote proof adhoora")
+            continue
+        if not mp4s:
+            bad.append(f"{jid}: naya render hai par local MP4 nahi")
+            continue
+        kind = str(j.get("kind") or j.get("reel_kind") or "").lower()
+        if (kind in ("song", "song_reel", "song_master")
+                or isinstance(j.get("song_outputs"), dict)) and not mp3s:
+            bad.append(f"{jid}: song naya render hai par local MP3 nahi")
+    if bad:
+        return False, "; ".join(bad)[:1500]
+    if mp4s:
+        return True, "local MP4 + MP3 proof ok"
+    return True, "carry-forward remote proof ok (uploaded+verified https)"
+
+
 if __name__ == "__main__":
     import glob
     paths = sys.argv[1:] or sorted(
         glob.glob("output/generation/**/*.mp4", recursive=True))
     if not paths:
+        # Run #97 jad: fresh runner par carry-forward READY items ka
+        # local MP4 nahi hota — uploaded+verified https remote proof
+        # hai toh probe pass (warna har run laal hota tha). Naya
+        # render (carried_forward not True) ke liye local MP4 (aur
+        # song par MP3) lazmi hai.
+        _sp = os.environ.get("NIGHTLY_SUMMARY_PATH") or "nightly-summary.json"
+        _sum = None
+        if os.path.isfile(_sp):
+            try:
+                with open(_sp, encoding="utf-8") as _fh:
+                    _sum = json.load(_fh)
+            except Exception:
+                _sum = None
+        _ok_remote, _why_remote = probe_remote_or_local(_sum)
+        if _ok_remote:
+            print("MP4 probe OK (" + _why_remote + ")")
+            raise SystemExit(0)
         # Run #89 jad (run #87): yahan ::error:: mat do — nightly.yml
         # ka wrapper probe_decision se skip/pass/fail tay karke sahi
         # level warning/error deta hai. Pehle MP4 probe skip hone par
         # bhi jhootha "generation fail" error annotation aa jata tha.
         print("MP4 probe: koi MP4 file nahi mili — gate wrapper "
-              "skip/pass/fail tay karega")
+              "skip/pass/fail tay karega (" + _why_remote + ")")
         raise SystemExit(1)
     results = [probe_media(p) for p in paths]
     for r in results:

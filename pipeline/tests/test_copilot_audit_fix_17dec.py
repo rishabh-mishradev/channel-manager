@@ -265,7 +265,7 @@ class TestModelSingleSource(unittest.TestCase):
                          ("nv/a", "z-ai/glm-5.3-flash", "nv/b"))
         self.assertEqual(vm.gemini_review_models({}),
                          ("gemini-3.5-flash-lite", "gemini-3.8-flash"))
-        self.assertEqual(vm.ZHIPU_VISION_MODEL, "glm-4.6v-flash")
+        self.assertEqual(vm.ZHIPU_VISION_MODEL, "zhipu-vision-retired")
 
     def test_preflight_uses_same_models(self):
         env = {"GEMINI_LITE_MODEL": "gemini-y-override",

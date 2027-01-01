@@ -2,7 +2,7 @@
 """Agnes direct-video lane (Rishabh aadesh 19 Dec 2026).
 
 Cloudflare photo na chale toh Agnes photo; kahin-kahin direct
-video bhi Agnes se. Model agnes-video-v2.0, async task:
+video bhi Agnes se. Model AGNES_VIDEO_MODEL env se (retired default hata diya), async task:
 POST /v1/videos -> video_id, GET /agnesapi?video_id= poll,
 completed par remixed_from_video_id mein asal MP4 URL.
 Free tier video raftaar 1/minute hai -- create call ke beech
@@ -17,8 +17,11 @@ import urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gen_images as _gi
 
-AGNES_VIDEO_MODEL = os.environ.get(
-    "AGNES_VIDEO_MODEL", "agnes-video-v2.0")
+# 1 Jan 2027: purana agnes video model models-list se gayab tha
+# (har preflight warning). Route ka dead default hata diya — lane
+# sirf tab chalti hai jab owner AGNES_VIDEO_MODEL mein koi zinda
+# model (live preflight se verified) de. Warna saaf band.
+AGNES_VIDEO_MODEL = (os.environ.get("AGNES_VIDEO_MODEL") or "").strip()
 MAX_VIDEO_BYTES = 200 * 1024 * 1024
 _LAST_CREATE = [0.0]
 _VIDEO_CALLS = [0]
@@ -55,6 +58,11 @@ def generate_video(prompt, seconds=5, width=720, height=1280,
     """Text-to-video MP4 bytes + provenance dict return karo."""
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("agnes video: prompt khaali hai")
+    if not AGNES_VIDEO_MODEL:
+        raise RuntimeError(
+            "agnes video lane band: AGNES_VIDEO_MODEL set nahi "
+            "(purana dead model hata diya gaya) — photo/song lane "
+            "chalao, quota nahi jala")
     # B33/B5: sanitize + din cap, ledger ginati provenance mein.
     try:
         from real_photo_rules import sanitize_banned_style

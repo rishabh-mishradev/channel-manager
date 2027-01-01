@@ -109,7 +109,7 @@ class FixJaanchChecklistTests(unittest.TestCase):
             vision_models.CLOUDFLARE_VISION_MODEL_DEFAULT)
         self.assertEqual(
             vision_models.ZHIPU_VISION_MODEL,
-            "glm-4.6v-flash")
+            "zhipu-vision-retired")
 
 
 if __name__ == "__main__":

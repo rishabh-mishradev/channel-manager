@@ -356,12 +356,32 @@ def live_probe_result(provider, model, env, opener=None,
                             str(p.get("text") or "") for p in content
                             if isinstance(p, dict))
             if provider == "cloudflare":
+                # Run97 jad: Cloudflare ka result OpenAI chat.completion
+                # envelope (choices[0].message.content) mein aata hai,
+                # par yahan sirf response/description/output dekha
+                # jata tha — asal verdict parse fail hokar jinda
+                # cloudflare-vision route preflight mein DEAD likha
+                # gaya (aur run mein fallback hi nahi mila).
                 result = payload.get("result")
                 if isinstance(result, dict):
-                    for key in ("response", "description", "output"):
+                    for key in ("response", "description", "output",
+                                "content", "text"):
                         value = result.get(key)
-                        if isinstance(value, str):
+                        if isinstance(value, str) and value.strip():
                             return value
+                    choices = result.get("choices")
+                    if isinstance(choices, list) and choices \
+                            and isinstance(choices[0], dict):
+                        msg = choices[0].get("message")
+                        if isinstance(msg, dict):
+                            content = msg.get("content")
+                            if isinstance(content, str):
+                                return content
+                            if isinstance(content, list):
+                                return "\n".join(
+                                    str(p.get("text") or "")
+                                    for p in content
+                                    if isinstance(p, dict))
             return json.dumps(payload, ensure_ascii=False)
 
         def _call_once(req_obj=None, raw_only=False):
@@ -692,27 +712,17 @@ def run(env=None):
                      "status": "unverified", "wajah": "key nahi"}
                     for w in cf_wanted]
 
-    # Zhipu photo route nahi hai (17 Dec faisla: photo sirf
-    # Cloudflare) — sirf free vision backup glm-4.6v-flash.
-    # Models-list asal jaanch: key galat/mara model pehle dikhe,
-    # par preflight run kabhi nahi rokta (unverified + wajah).
-    _zhipu_key = key("ZHIPU_API_KEY")
-    if _zhipu_key:
-        results += checked(
-            "zhipu", [ZHIPU_VISION_MODEL],
-            "https://api.z.ai/api/paas/v4/models",
-            {"Authorization": "Bearer " + _zhipu_key})
-    else:
-        results.append({
-            "provider": "zhipu", "model": ZHIPU_VISION_MODEL,
-            "status": "unverified",
-            "wajah": "key nahi — Zhipu vision backup band, "
-                     "Gemini/NVIDIA chalenge"})
+    # 1 Jan 2027: Zhipu vision route (purana free backup model)
+    # models-list se gayab ho chuka hai — route chain/preflight se
+    # asal mein hata diya gaya, isliye models-list probe yahan nahi.
+    # (live_probe_result ka generic zhipu branch tests ke liye hai.)
 
     # Teesri trial: Agnes photo/video model preflight mein tha
     # hi nahi -- mara model pehli asal photo par pata chalta tha.
+    # 1 Jan 2027: agnes video model retired — sirf alive image
+    # models preflight mein.
     _agnes_wanted = ["agnes-image-2.5-flash",
-                     "agnes-image-2.1-flash", "agnes-video-v2.0"]
+                     "agnes-image-2.1-flash"]
     if key("AGNES_API_KEY"):
         results += checked(
             "agnes", _agnes_wanted,
@@ -724,12 +734,12 @@ def run(env=None):
                      "wajah": "AGNES_API_KEY nahi -- photo backup band"}
                     for w in _agnes_wanted]
 
-    # Muse 18 Dec: live-call proof follows Gemini -> Zhipu -> Cloudflare
+    # Muse 18 Dec: live-call proof follows Gemini -> Cloudflare
     # -> NVIDIA. Models-list success is not route proof.
+    # 1 Jan 2027: retired zhipu vision lane probe se hata di.
     live_models = (
         ("gemini", gemini_review_models(env)[0]),
         ("gemini", gemini_review_models(env)[1]),
-        ("zhipu", ZHIPU_VISION_MODEL),
         ("nvidia", nvidia_review_models(env)[0]),
         ("nvidia", nvidia_review_models(env)[1]),
         ("nvidia", nvidia_review_models(env)[2]),

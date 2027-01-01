@@ -5252,26 +5252,27 @@ _FACE_STATUSES = ("not_present", "uncropped", "cropped", "missing",
 _GEMINI_MODEL_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _NVIDIA_MODEL_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 try:
-    from vision_models import (ZHIPU_VISION_MODEL as _ZHIPU_VISION_MODEL,
-                               gemini_review_models,
+    from vision_models import (gemini_review_models,
                                nvidia_review_models,
                                active_vision_routes,
                                CLOUDFLARE_VISION_MODEL_DEFAULT,
-                               OPENROUTER_VISION_MODELS, ZHIPU_ENDPOINTS,
+                               OPENROUTER_VISION_MODELS,
                                openrouter_allow, openrouter_record,
                                cloudflare_vision_allow,
                                cloudflare_vision_call_limit,
                                cloudflare_vision_count,
-                               increment_cloudflare_vision_count)
+                               increment_cloudflare_vision_count,
+                               mark_route_quota_exhausted,
+                               route_quota_exhausted)
 except ImportError:  # package-style import par bhi chale
     from pipeline.vision_models import (
-        ZHIPU_VISION_MODEL as _ZHIPU_VISION_MODEL,
         gemini_review_models, nvidia_review_models,
         active_vision_routes, CLOUDFLARE_VISION_MODEL_DEFAULT,
-                               OPENROUTER_VISION_MODELS, ZHIPU_ENDPOINTS,
-                               openrouter_allow, openrouter_record,
+        OPENROUTER_VISION_MODELS,
+        openrouter_allow, openrouter_record,
         cloudflare_vision_allow, cloudflare_vision_call_limit,
-        cloudflare_vision_count, increment_cloudflare_vision_count)
+        cloudflare_vision_count, increment_cloudflare_vision_count,
+        mark_route_quota_exhausted, route_quota_exhausted)
 _NVIDIA_VISION_MODEL = nvidia_review_models({})[0]
 # Global review lock (17 Dec Copilot finding 4): Zhipu concurrency
 # 1 hai aur baaki provider quota bhi — review ek samay par ek hi
@@ -5696,7 +5697,7 @@ def _parse_fail_wajah(route, content):
 _VISION_HTTP_CALLS = [0]
 
 
-def _vision_call(req, opener, timeout=60):
+def _vision_call(req, opener, timeout=30):
     # B20: route ke andar retry bhi asal HTTP call hai — ginati
     # yahi badhegi, ledger/review http_calls asal barabar hoga.
     _VISION_HTTP_CALLS[0] += 1
@@ -5991,7 +5992,7 @@ def _cloudflare_vision_review_one(img_b64, line, kind, env, opener,
                          "Authorization": "Bearer " + token.strip()},
                 method="POST")
         try:
-            data = _vision_call(_req(), opener, timeout=60)
+            data = _vision_call(_req(), opener, timeout=30)
         except Exception as _e:
             # Meta license agreement (403/5016): ek baar agree
             # bhej kar asal call dobara; warna asal wajah bahar.
@@ -6012,13 +6013,13 @@ def _cloudflare_vision_review_one(img_b64, line, kind, env, opener,
                          "Authorization": "Bearer " + token.strip()},
                 method="POST")
             try:
-                _vision_call(_agree, opener, timeout=60)
+                _vision_call(_agree, opener, timeout=30)
             except Exception:
                 # Agree connection par kata/khaali jawab aaya toh
                 # bhi asal call ek baar - agreement server par lag
                 # chuka ho sakta hai (run #49 jad).
                 pass  # C49:OPTIONAL-FEATURE
-            data = _vision_call(_req(), opener, timeout=60)
+            data = _vision_call(_req(), opener, timeout=30)
         if isinstance(data, dict) and data.get("success") is False:
             raise RuntimeError(str(data.get("errors") or "cloudflare fail")[:200])
         result = data.get("result") if isinstance(data, dict) else None
@@ -6075,77 +6076,10 @@ def _cloudflare_vision_review_one(img_b64, line, kind, env, opener,
 
 
 def _zhipu_review_one(img_b64, line, kind, env, opener, model=None):
-    """Zhipu free vision backup (17 Dec 2026 Rishabh faisla).
-
-    International z.ai key, api.z.ai endpoint, sirf free
-    glm-4.6v-flash — paid model env se bhi kabhi nahi chalega
-    (balance $0, no-card niyam). Chain mein Gemini/NVIDIA ke
-    baad aakhri backup; concurrency 1 hai isliye producer ka
-    sequential kram hi chalega, parallel call kabhi nahi.
-    Timeout cap 60s — fail ho toh chain/run nahi rukta, wajah
-    poori aati hai aur gate fail-closed rehta hai."""
-    key = env.get("ZHIPU_API_KEY")
-    if not isinstance(key, str) or not key.strip() \
-            or "\n" in key or "\r" in key:
-        return None, "ZHIPU_API_KEY env mein nahi"
-    model = model or env.get("ZHIPU_VISION_MODEL") or _ZHIPU_VISION_MODEL
-    if not isinstance(model, str) \
-            or model.strip().lower() != _ZHIPU_VISION_MODEL:
-        return None, ("ZHIPU_VISION_MODEL sirf free glm-4.6v-flash "
-                      "chalega, paid model band hai")
-    def _req(with_optional, endpoint=None):
-        payload = {
-            "model": _ZHIPU_VISION_MODEL,
-            "messages": [{"role": "user", "content": [
-                {"type": "image_url",
-                 "image_url": {"url": "data:image/jpeg;base64,"
-                                + img_b64}},
-                {"type": "text", "text": _vision_prompt(line, kind)},
-            ]}],
-            "temperature": 0,
-            "max_tokens": 1024,
-        }
-        if with_optional:
-            # Thinking band: verdict JSON chahiye, lambi soch nahi.
-            payload["thinking"] = {"type": "disabled"}
-        return urllib.request.Request(
-            endpoint or ZHIPU_ENDPOINTS[0],
-            data=json.dumps(payload).encode(),
-            headers={"Content-Type": "application/json",
-                     "Authorization": "Bearer " + key.strip()})
-    try:
-        try:
-            data = _vision_call(_req(True), opener, timeout=60)
-        except Exception as e:
-            # thinking field har deployment par chale ye pakka
-            # nahi — ek retry bina optional field ke. Sirf 400 par,
-            # auth/quota par bekaar retry kabhi nahi.
-            if getattr(e, "code", None) == 400:
-                data = _vision_call(_req(False), opener, timeout=60)
-            elif getattr(e, "code", None) in (401, 403, 404):
-                # B20: 429 par dusra endpoint = dohra kharch, band.
-                # Key dusre platform ki ho sakti hai — dusra endpoint
-                data = _vision_call(
-                    _req(True, ZHIPU_ENDPOINTS[1]), opener, timeout=60)
-            else:
-                raise
-        _msg = data["choices"][0]["message"]
-        content = _msg.get("content")
-        if not (isinstance(content, str) and content.strip()) and \
-                not isinstance(content, list):
-            content = _msg.get("reasoning_content") or content
-        if isinstance(content, list):
-            content = "\n".join(
-                p["text"] for p in content
-                if isinstance(p, dict)
-                and isinstance(p.get("text"), str))
-    except Exception as e:
-        return None, _vision_http_wajah("zhipu-vision", e)
-    verdict = _parse_vision_verdict(content)
-    if verdict is None:
-        return None, _parse_fail_wajah("zhipu-vision", content)
-    return verdict, ""
-
+    """Retired zhipu vision lane (1 Jan 2027, run97): chain se
+    hata diya — purane callers/tests ke liye saaf fail, koi
+    call/quota nahi."""
+    return None, "zhipu-vision retired — route chain se hata diya"
 
 
 def _openrouter_review_one(img_b64, line, kind, env, opener,
@@ -6178,7 +6112,7 @@ def _openrouter_review_one(img_b64, line, kind, env, opener,
                  "Authorization": "Bearer " + key.strip()})
     try:
         openrouter_record()
-        data = _vision_call(req, opener, timeout=60)
+        data = _vision_call(req, opener, timeout=30)
         _msg = data["choices"][0]["message"]
         content = _msg.get("content")
         if isinstance(content, list):
@@ -6240,10 +6174,10 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
     _negative_providers = set()
     _calls = 0
     # Route chain (nightly #39: dono pehle route fail = chaaron
-    # line missing, poora gaana blocked). Ab paanch route: Gemini
-    # Flash -> NVIDIA Nemotron VL -> NVIDIA Llama Vision (wahi
-    # key, alag model) -> Gemini Flash-Lite (alag quota pool) ->
-    # Zhipu free vision glm-4.6v-flash (17 Dec backup, aakhri).
+    # line missing, poora gaana blocked). 1 Jan 2027: retired
+    # zhipu vision lane chain se asal mein hata di (models-list
+    # se gayab tha) — zinda routes: Gemini Flash/Lite, NVIDIA,
+    # OpenRouter free, Cloudflare vision (alive-first order).
     _gemini_models = gemini_review_models(env)
     _nvidia_models = nvidia_review_models(env)
     _active_list = list(active_vision_routes(env))
@@ -6252,7 +6186,6 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
     _cf_cap = cloudflare_vision_call_limit(env)
     _route_chain = (
         ("gemini", _gemini_review_one, _gemini_models[0]),
-        ("zhipu-vision", _zhipu_review_one, None),
         # Run #60: gemini-lite chain mein tha hi nahi (sirf
         # preflight/active list mein tha) — gemini khaali de toh
         # dusra gemini quota pool kabhi milta hi nahi tha.
@@ -6284,6 +6217,15 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
                 wajahs.append(
                     f"cloudflare-vision quota cap {_cf_count}/{_cf_cap} — skipped")
                 continue
+        _prov_q = route.split("-")[0]
+        if route == "cloudflare-vision":
+            _prov_q = "cloudflare"
+        _mod_q = _model
+        if _mod_q and route_quota_exhausted(_prov_q, _mod_q):
+            # 1 Jan 2027 (run97): is run mein is model ka quota 429
+            # se khatm ho chuka — dobara call mat karo.
+            wajahs.append(f"{route} quota khatm (is run) — skip")
+            continue
         if hard_dead_routes is not None and route in hard_dead_routes:
             # Hard-dead attempton mein yaad (job _visual_dead_routes):
             # cap slot khaye bina skip, rescue route ko mauka mile.
@@ -6410,6 +6352,13 @@ def _vision_review_one_detailed_inner(img, line, kind, env, opener,
                     dead_routes.add(route)
             else:
                 _mark_hard(route)
+            if _mod_q and any(k in wajah.lower() for k in (
+                    "exceeded your current quota",
+                    "insufficient_quota",
+                    "billing hard limit")):
+                # Sirf pakka plan/daily quota khatm — 429 rate-limit
+                # nahi (warna agla test/line bhi band ho jata).
+                mark_route_quota_exhausted(_prov_q, _mod_q)
         elif any(f"HTTP {c}" in wajah for c in (404, 410)):
             _mark_hard(route)
         elif "env mein nahi" in wajah:

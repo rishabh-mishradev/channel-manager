@@ -2835,7 +2835,7 @@ def _channel_of(job):
     return ch
 
 
-def gate_verdict(summary, event="schedule"):
+def _gate_verdict_core(summary, event="schedule"):
     """Nightly gate ka ek sach: waiting job = intezaar, fail nahi.
 
     Pehle ek waiting song (vocal/alignment/quota) poore run ko laal
@@ -4525,6 +4525,70 @@ def _write(path, data):
         raise
 
 
+def _gate_job_counts(summary):
+    """Gate ke alag sach: current approval_ready, carry-forward
+    approval_ready, current blocked (wajah samet), current queued.
+    Purane READY ko current safalta mein nahi ginna."""
+    out = {"current_approval_ready": 0,
+           "carry_forward_approval_ready": 0,
+           "current_blocked": [], "current_queued": []}
+    if not isinstance(summary, dict):
+        return out
+    jobs = [j for j in summary.get("generation_jobs") or []
+            if isinstance(j, dict)]
+    for j in jobs:
+        if _ready_reviewable_item(j):
+            if j.get("carried_forward") is True:
+                out["carry_forward_approval_ready"] += 1
+            else:
+                out["current_approval_ready"] += 1
+    def _w(j):
+        return str(j.get("ready_blocked_wajah") or j.get("error")
+                   or j.get("generation_error") or "")[:400]
+    for j in jobs:
+        if j.get("carried_forward") is True:
+            continue
+        st = str(j.get("generation_status") or "").strip().lower()
+        row = {"id": str(j.get("id") or "?"),
+               "channel": str(j.get("channel") or _channel_of(j)),
+               "kind": str(j.get("kind") or j.get("generation_kind") or ""),
+               "reason_code": str(j.get("reason_code") or ""),
+               "wajah": _w(j)}
+        if st in ("blocked", "failed", "qa_failed"):
+            out["current_blocked"].append(row)
+        elif st == "queued":
+            out["current_queued"].append(row)
+    return out
+
+
+def gate_verdict(summary, event="schedule"):
+    """_gate_verdict_core + alag current/carry-forward ginati.
+    Carried-only READY (current approval_ready 0) + current
+    blocked/queued par verdict partial_pass (exit 0 keep, warning
+    annotation + honest wajah) — purane READY se current safalta
+    ka daava nahi."""
+    res = _gate_verdict_core(summary, event)
+    if not isinstance(res, dict):
+        return res
+    counts = _gate_job_counts(summary)
+    res.update(counts)
+    if (res.get("verdict") == "pass"
+            and counts["current_approval_ready"] == 0
+            and counts["carry_forward_approval_ready"] > 0
+            and (counts["current_blocked"] or counts["current_queued"])):
+        res["verdict"] = "partial_pass"
+        res["wajah"] = (
+            "partial pass: current approval_ready=0, "
+            "carry_forward_approval_ready="
+            + str(counts["carry_forward_approval_ready"])
+            + ", current blocked=" + str(len(counts["current_blocked"]))
+            + ", current queued=" + str(len(counts["current_queued"]))
+            + " — purane READY se current safalta ka daava nahi; "
+            + str(res.get("wajah") or ""))
+        res["mp4_required"] = False
+    return res
+
+
 def _gate_annotation(gate):
     """Gate wajah GitHub annotation mein — run #57 jad summary/log
     auth ke peeche chhupi rahi, public annotations se wajah dikhe.
@@ -4548,9 +4612,18 @@ def _gate_annotation(gate):
             else "::warning title=Nightly waiting, retry baaki::"
             if gate.get("verdict") == "waiting"
             else "::error title=Nightly gate fail::")
-    return (_lvl + wajah
-            + " | approval_ready=" + str(gate.get("approval_ready"))
+    _cnt = (" | approval_ready=" + str(gate.get("approval_ready"))
             + " preview_ready=" + str(gate.get("preview_ready")))
+    if "current_approval_ready" in gate:
+        _cnt += (" current_approval_ready="
+                 + str(gate.get("current_approval_ready"))
+                 + " carry_forward_approval_ready="
+                 + str(gate.get("carry_forward_approval_ready"))
+                 + " current_blocked="
+                 + str(len(gate.get("current_blocked") or []))
+                 + " current_queued="
+                 + str(len(gate.get("current_queued") or [])))
+    return _lvl + wajah + _cnt
 
 
 def _gate_annotations(gate, chunk_limit=850):
@@ -4583,6 +4656,15 @@ def _gate_annotations(gate, chunk_limit=850):
             _parts.append("packages: " + "; ".join(_pbits))
     _counts = (" | approval_ready=" + str(gate.get("approval_ready"))
                + " preview_ready=" + str(gate.get("preview_ready")))
+    if "current_approval_ready" in gate:
+        _counts += (" current_approval_ready="
+                    + str(gate.get("current_approval_ready"))
+                    + " carry_forward_approval_ready="
+                    + str(gate.get("carry_forward_approval_ready"))
+                    + " current_blocked="
+                    + str(len(gate.get("current_blocked") or []))
+                    + " current_queued="
+                    + str(len(gate.get("current_queued") or [])))
     _chunks, _cur = [], ""
     for _p in _parts:
         while len(_p) > chunk_limit:

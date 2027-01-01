@@ -31,7 +31,9 @@ item = {"id": "test-reel-ramtech-20261225", "channel": "ramtech",
         "package_ready": True, "remote_verified": True,
         "approval_pending": True,
         "media_url": "https://x.example/r.mp4",
-        "photo_proof": [], "requested_at": "2026-12-25"}
+        "photo_proof": [],
+        "requested_at": __import__(
+            "datetime").datetime.now().date().isoformat()}
 report = []
 jobs = nr._carry_forward_ready_items(
     [], {"posts": [item], "generation_jobs": []}, report=report)

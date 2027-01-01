@@ -29,14 +29,15 @@ NVIDIA_SECOND_VISION_MODEL_DEFAULT = NVIDIA_VISION_MODELS_DEFAULT[1]
 NVIDIA_NEMOTRON_VISION_MODEL_DEFAULT = NVIDIA_VISION_MODELS_DEFAULT[2]
 # Purana naam sirf compat ke liye; asal teesra route Nemotron hai.
 NVIDIA_LLAMA_VISION_MODEL_DEFAULT = NVIDIA_NEMOTRON_VISION_MODEL_DEFAULT
-# Zhipu sirf free vision backup; paid model env se bhi kabhi nahi
-# (balance $0, no-card niyam) — naam yahan band hai.
+# Zhipu vision route (purana free backup model) 1 Jan 2027 ko
+# models-list se gayab ho gaya tha aur har run warning + dead probe
+# de rahi thi. Route chain/preflight se asal mein hata diya gaya
+# hai; naam sirf retired-guard (KNOWN_DEAD_MODELS) mein hai taaki
+# koi purana env/state use wapas lane par na bheje.
 import json
 import os
 
-ZHIPU_VISION_MODEL = "glm-4.6v-flash"
-# 18 Dec latest chain: Zhipu key jis platform ki hai wahi endpoint
-# chalega — pehle international, auth/balance fail par China.
+ZHIPU_VISION_MODEL = "zhipu-vision-retired"
 ZHIPU_ENDPOINTS = (
     "https://api.z.ai/api/paas/v4/chat/completions",
     "https://open.bigmodel.cn/api/paas/v4/chat/completions",
@@ -119,7 +120,6 @@ def active_vision_routes(env=None, preflight_results=None):
     routes = [
         ("gemini", "gemini", gemini_review_models(env)[0]),
         ("gemini-lite", "gemini", gemini_review_models(env)[1]),
-        ("zhipu-vision", "zhipu", ZHIPU_VISION_MODEL),
         ("nvidia", "nvidia", nvidia_review_models(env)[0]),
         ("nvidia-glm", "nvidia", nvidia_review_models(env)[1]),
         ("nvidia-nemotron", "nvidia", nvidia_review_models(env)[2]),
@@ -191,6 +191,15 @@ def active_vision_routes(env=None, preflight_results=None):
         exact = [route for route, provider, model in routes
                  if ((provider, model) in alive_exact
                      or (provider, model) in transient_dead)]
+        # 1 Jan 2027: preflight-jinda route pehle, transient-dead
+        # rescue baad mein. Run97: nvidia ke 3 timeout route exact
+        # mein pehle aane se route-call cap 4 kha gaye aur jinda
+        # cloudflare-vision tak baari hi nahi pahunchi.
+        _pm_by_route = {route: (provider, model)
+                        for route, provider, model in routes}
+        exact = sorted(exact,
+                       key=lambda r: 0 if _pm_by_route.get(r)
+                       in alive_exact else 1)
         if exact:
             # Rescue = baaki ZINDA route (dusri raay / fail par
             # agla), mare route nahi. Preflight har route ko live
@@ -232,7 +241,7 @@ def active_vision_routes(env=None, preflight_results=None):
             hard |= {pm for pm in (missing & _dead_exact)
                      if pm not in alive_exact
                      and pm not in transient_dead}
-            # Run #81/#82: known-dead naam (glm-4.6v-flash) live
+            # Run #81/#82: known-dead naam (retired) live
             # list mein missing hai — rescue mein ghuskar har
             # line par route-call cap khata tha, asal backup
             # (cloudflare) tak pahunch hi nahi hoti thi. Live
@@ -325,7 +334,7 @@ def _http_code(row):
 
 
 KNOWN_DEAD_MODELS = {
-    ("agnes", "agnes-video-v2.0"),
+    ("agnes", "agnes-video-retired"),
     ("zhipu", ZHIPU_VISION_MODEL),
 }
 
@@ -402,7 +411,6 @@ def vision_chain_names(env=None):
     return [
         gemini_review_models(env)[0],
         gemini_review_models(env)[1],
-        ZHIPU_VISION_MODEL,
         *nvidia_review_models(env),
         OPENROUTER_VISION_MODELS[0],
         OPENROUTER_VISION_MODELS[1],
@@ -435,7 +443,27 @@ def openrouter_record(now=None):
 def reset_route_registry():
     _SESSION_DISABLED.clear()
     _INVALID_MODELS.clear()
+    _QUOTA_EXHAUSTED.clear()
     return 0
+
+
+_QUOTA_EXHAUSTED = set()
+
+
+def mark_route_quota_exhausted(provider, model):
+    """Provider ka daily/plan quota 429 is run mein khatm — route
+    dobara call mat karo (har line/attempt par 429 dohrana time
+    aur quota dono barbaad karta hai)."""
+    p = str(provider or "").strip().lower()
+    m = str(model or "").strip()
+    if p and m:
+        _QUOTA_EXHAUSTED.add((p, m))
+    return 1
+
+
+def route_quota_exhausted(provider, model):
+    return (str(provider or "").strip().lower(),
+            str(model or "").strip()) in _QUOTA_EXHAUSTED
 
 
 def mark_route_error(provider, model, code):

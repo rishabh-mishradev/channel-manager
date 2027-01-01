@@ -20,7 +20,6 @@ names = vm.vision_chain_names({})
 assert names == [
     "gemini-3.5-flash-lite",
     "gemini-3.8-flash",
-    "glm-4.6v-flash",
     "stepfun-ai/step-5-preview",
     "z-ai/glm-5.3-flash",
     "nvidia/nemotron-3.5-super-vl-120b-a12b",
@@ -31,7 +30,7 @@ assert names == [
 for dead in DEAD:
     assert not any(dead in n for n in names), dead
 routes = vm.active_vision_routes({})
-assert routes == ["gemini", "gemini-lite", "zhipu-vision", "nvidia",
+assert routes == ["gemini", "gemini-lite", "nvidia",
                   "nvidia-glm", "nvidia-nemotron",
                   "openrouter-nemotron", "openrouter-gemma",
                   "cloudflare-vision"], routes
@@ -55,7 +54,7 @@ assert vm.route_blocked("openrouter", "x:free")
 assert vm.mark_route_error("gemini", "mara-model", 404) == "invalid_model"
 assert vm.route_blocked("gemini", "mara-model")
 assert not vm.route_blocked("gemini", "gemini-3.5-flash-lite")
-assert vm.mark_route_error("zhipu", "glm-4.6v-flash", 429) == "backoff_retry"
+assert vm.mark_route_error("zhipu", vm.ZHIPU_VISION_MODEL, 429) == "backoff_retry"
 vm.reset_route_registry()
 
 # 4. Preflight: 402 par retry nahi, ek hi call
@@ -92,7 +91,7 @@ def opener_zhipu(req, timeout=None):
     return json.dumps(verdict).encode()
 
 
-live = mp.live_probe_result("zhipu", "glm-4.6v-flash",
+live = mp.live_probe_result("zhipu", vm.ZHIPU_VISION_MODEL,
                             {"ZHIPU_API_KEY": "nakli"},
                             opener=opener_zhipu)
 assert live and live["status"] == "alive", live

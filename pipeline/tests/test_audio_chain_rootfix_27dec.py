@@ -245,7 +245,8 @@ class BatchSeedsHarRaatNaye(unittest.TestCase):
                         "lines": ["अभी शौक के लिए लिखता हूँ",
                                   "कभी ज़रूरत बन जाएगी"]}
                 for _night in range(7):
-                    out = gj._run_reel(dict(item), td, {})
+                    out = gj._run_reel(dict(item), td,
+                                       {"SONG_DETERMINISTIC_FALLBACK": "false"})
                     self.assertEqual(out.get("generation_status"),
                                      "WAITING_FOR_VOCAL_REVIEW")
                     imp = out.get("song_improvement") or {}

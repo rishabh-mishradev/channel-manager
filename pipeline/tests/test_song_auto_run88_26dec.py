@@ -240,7 +240,7 @@ class BestOfN(unittest.TestCase):
                 out = gj._run_reel(
                     {"id": "song88bt", "channel": "snap",
                      "kind": "song", "reel_kind": "song",
-                     "lines": self.LINES}, td, {})
+                     "lines": self.LINES}, td, {"SONG_DETERMINISTIC_FALLBACK": "false"})
             finally:
                 gj._run_song, gj._verify_song_vocals = orig_run, orig_ver
         # Guarantee-C 28 Dec: best-of fail par usi run escalation
@@ -388,7 +388,7 @@ class AsrHonesty(unittest.TestCase):
                         "reel_kind": "song",
                         "lines": ["अभी शौक के लिए लिखता हूँ",
                                   "कभी ज़रूरत बन जाएगी"]}
-                out = gj._run_reel(item, td, {})
+                out = gj._run_reel(item, td, {"SONG_DETERMINISTIC_FALLBACK": "false"})
             finally:
                 gj._run_song, gj._verify_song_vocals = orig_run, orig_ver
         self.assertEqual(len(calls), 1)
@@ -445,7 +445,7 @@ class AttemptLog(unittest.TestCase):
                         "kind": "song", "reel_kind": "song",
                         "lines": ["अभी शौक के लिए लिखता हूँ",
                                   "कभी ज़रूरत बन जाएगी"]}
-                out = gj._run_reel(item, td, {})
+                out = gj._run_reel(item, td, {"SONG_DETERMINISTIC_FALLBACK": "false"})
             finally:
                 gj._run_song, gj._verify_song_vocals = orig_run, orig_ver
         self.assertEqual(len(calls), 3)

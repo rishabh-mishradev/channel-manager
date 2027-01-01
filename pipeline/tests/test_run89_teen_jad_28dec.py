@@ -108,20 +108,21 @@ class DeadModels(unittest.TestCase):
             "nvidia", vm.nvidia_review_models({})[0], rows))
     def test_summary_dead_dikhe(self):
         import model_preflight as pf
+        import vision_models as vm
         line = pf._route_plan_line([
             {"provider": "gemini", "model": "g", "status": "alive"},
             {"provider": "nvidia", "model": "n1", "status": "dead",
              "http": "403"},
-            {"provider": "zhipu", "model": "glm-4.6v-flash",
+            {"provider": "zhipu", "model": vm.ZHIPU_VISION_MODEL,
              "status": "missing"}])
         self.assertIn("nvidia:n1:403", line)
-        self.assertIn("zhipu:glm-4.6v-flash", line)
+        self.assertIn("zhipu:" + vm.ZHIPU_VISION_MODEL, line)
     def test_agnes_lane_list_wapsi_par_khule(self):
         import vision_models as vm
-        self.assertTrue(vm.lane_band("agnes", "agnes-video-v2.0", []))
+        self.assertTrue(vm.lane_band("agnes", "agnes-video-retired", []))
         self.assertFalse(vm.lane_band(
-            "agnes", "agnes-video-v2.0",
-            [{"provider": "agnes", "model": "agnes-video-v2.0",
+            "agnes", "agnes-video-retired",
+            [{"provider": "agnes", "model": "agnes-video-retired",
               "status": "ok"}]))
 
 if __name__ == "__main__":

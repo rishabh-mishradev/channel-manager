@@ -4,7 +4,7 @@
 # hota hai (ek raat mein manifest quota 7 tak: Snap 3, FrameWala 2, RamTech 2).
 # SECRETS (GitHub repo Settings > Secrets, code/browser mein kabhi nahi):
 # GROQ_API_KEY, GEMINI_API_KEY, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN,
-# ZHIPU_API_KEY (Z.AI free vision backup glm-4.6v-flash, exact-image
+# ZHIPU_API_KEY (retired vision backup route hata diya — ab use nahi hota, exact-image
 #   review chain mein Gemini/NVIDIA ke baad; photo route NAHI —
 #   photo sirf Cloudflare, 17 Dec 2026 Rishabh faisla),
 # HF_TOKEN (Kaggle song failure par optional HF Spaces backup),
@@ -328,6 +328,14 @@ jobs:
           # har line ki alag photo) ke liye deadline 190, step 200,
           # job 320 min (steps ka yog 306 <= 320).
           GENERATION_DEADLINE_MINUTES: "190"
+          # Run97: hard cap 6 = total_limit(4)+2 jobs; backlog mein
+          # 6 se zyada current jobs queue mein atak jate the. 9 = total+5
+          # (channel limits + song + slack), gates dheele nahi.
+          GENERATION_HARD_CAP: "9"
+          # Run97: cloudflare vision route jinda tha par route-call cap
+          # 4 poora hone se pehle us tak baari nahi aati thi. Ab
+          # alive-first order + cloudflare ke liye zyada call budget.
+          VISION_CLOUDFLARE_MAX_CALLS: "60"
           # Run96 asli data: gemini 190/100 par exhausted tha, local
           # 39/40 par 4 reels WAITING_FOR_FREE_QUOTA ho gaye. Ye
           # self-imposed free caps hain; free tier inse kaafi upar.

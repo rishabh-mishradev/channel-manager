@@ -250,14 +250,16 @@ finally:
 
 # ---------- 5) Dead model lane ----------
 import vision_models as vm  # noqa: E402
+os.environ.setdefault("AGNES_VIDEO_MODEL",
+                      "agnes-video-retired")
 import agnes_video as av  # noqa: E402
 
 chk("5a known-dead bina alive saboot lane band",
-    vm.lane_band("agnes", "agnes-video-v2.0", []) is True)
+    vm.lane_band("agnes", "agnes-video-retired", []) is True)
 chk("5b live alive saboot lane kholega",
-    vm.lane_band("agnes", "agnes-video-v2.0",
+    vm.lane_band("agnes", "agnes-video-retired",
                  [{"provider": "agnes",
-                   "model": "agnes-video-v2.0",
+                   "model": "agnes-video-retired",
                    "status": "alive"}]) is False)
 chk("5c naya model naam band nahi",
     vm.lane_band("agnes", "agnes-video-v9", []) is False)

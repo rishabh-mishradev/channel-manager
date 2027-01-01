@@ -176,6 +176,14 @@ def classify_reason(text, status=""):
     t = str(text or "")
     low = t.lower()
     st = str(status or "").upper()
+    # 1 Jan 2027 (run97): vision route dead hone par error mein gemini
+    # 429 ka "quota" text bhi aata tha — pehle QUOTA_WAIT label lag
+    # jata tha aur asal wajah (vision producer fail) chhup jati thi.
+    # Specific marker pehle: vision dead = VISION_DEAD, wait nahi.
+    if ("vision model mara" in low or "vision_route_dead" in low
+            or "koi vision route verdict nahi" in low
+            or "koi live vision route nahi" in low):
+        return "VISION_DEAD", False
     if st == "WAITING_FOR_FREE_QUOTA" or (
             _QUOTA_WAIT_RE.search(t)
             and not _NEGATED_QUOTA_RE.search(t)):
@@ -5139,13 +5147,19 @@ def _run_agnes_video(item, out_dir, env):
     har baar nahi. Fail = blocked saaf wajah ke saath."""
     env = env or {}
     # Run #81 P0-2: dead model lane chup-chaap fail na kare aur quota
-    # na jale — preflight ne agnes-video-v2.0 ko missing bataya hai
+    # na jale — preflight ne retired agnes video model ko missing bataya hai
     # toh lane saaf 'band' ghoshit karo, backup (photo/song lane)
     # par kaam rukna nahi chahiye.
     try:
         import agnes_video as _av_pre
         import vision_models as _vm_pre
         _vmodel = _av_pre.AGNES_VIDEO_MODEL
+        if not _vmodel:
+            return _blocked(
+                "agnes video lane band: AGNES_VIDEO_MODEL set nahi "
+                "(purana dead model hata diya gaya) — photo/song "
+                "lane chalao (quota nahi jala)",
+                reason_code="MODEL_DEAD")
         if _vm_pre.lane_band("agnes", _vmodel, env=env):
             return _blocked(
                 f"agnes video lane band: model {_vmodel} dead "

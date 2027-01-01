@@ -48,7 +48,7 @@ chk("wajah cap ke andar hai", len(err) <= rf.VISUAL_REVIEW_ERROR_MAX)
 chk("dono line ki wajah hai (line 1 kata nahi)",
     "line 0:" in err and "line 1:" in err)
 chk("char vision route ki wajah hai",
-    all(r in err for r in ("gemini", "zhipu-vision",
+    all(r in err for r in ("gemini", "gemini-lite",
                            "cloudflare-vision", "nvidia")))
 
 # Cap ek hi jagah se: caller/generation_jobs purane 400/600 cap

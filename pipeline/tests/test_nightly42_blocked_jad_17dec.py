@@ -80,7 +80,6 @@ chk("chaaron fail: reviews None (gate fail-closed)",
     reviews2 is None)
 chk("chaaron vision route ki wajah ek saath dikhi",
     "gemini HTTP 404" in wajah2
-    and "zhipu-vision" in wajah2
     and "cloudflare-vision" in wajah2
     and "nvidia HTTP 404" in wajah2)
 chk("wajah 400 cap se badi hai phir bhi poori (dabna band)",

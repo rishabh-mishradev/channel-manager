@@ -298,5 +298,131 @@ class AllDepartmentsUpgradeTest(unittest.TestCase):
         self.assertTrue(post["tags"])
 
 
+    # ---------- Run97 (1 Jan 2027) behaviour tests ----------
+    def test_mp4_probe_remote_proof_only_for_carried(self):
+        import media_probe as mpr
+        song = {
+            "id": "snap-song-carry", "channel": "snap", "kind": "song",
+            "generation_status": "done", "carried_forward": True,
+            "remote_verified": True, "package_ready": True,
+            "approval_pending": True,
+            "media_url": "https://cdn.example.com/teaser.mp4",
+            "song_outputs": {
+                k: {"media_url": f"https://cdn.example.com/{k}",
+                    "upload_status": "uploaded", "remote_verified": True}
+                for k in ("teaser", "long", "mp3")}}
+        reel = {
+            "id": "test-reel-carry", "channel": "ramtech", "kind": "reel",
+            "generation_status": "done", "carried_forward": True,
+            "remote_verified": True, "package_ready": True,
+            "approval_pending": True,
+            "media_url": "https://cdn.example.com/reel.mp4"}
+        ok, why = mpr.probe_remote_or_local(
+            {"generation_jobs": [song, reel]})
+        self.assertTrue(ok)
+        self.assertTrue("carry-forward remote proof" in why)
+        # Naya render bina local MP4 fail
+        fresh = dict(reel)
+        fresh["carried_forward"] = False
+        ok2, why2 = mpr.probe_remote_or_local(
+            {"generation_jobs": [fresh]})
+        self.assertFalse(ok2)
+        self.assertTrue("local MP4" in why2)
+        # Naya song bina local MP3 fail
+        fresh_song = dict(song)
+        fresh_song["carried_forward"] = False
+        ok3, _ = mpr.probe_remote_or_local(
+            {"generation_jobs": [fresh_song]},
+            local_mp4=["a.mp4"], local_mp3=[])
+        self.assertFalse(ok3)
+        ok4, _ = mpr.probe_remote_or_local(
+            {"generation_jobs": [fresh_song]},
+            local_mp4=["a.mp4"], local_mp3=["a.mp3"])
+        self.assertTrue(ok4)
+        # Carried par adhoora remote proof fail
+        bad = dict(reel)
+        bad["remote_verified"] = False
+        ok5, _ = mpr.probe_remote_or_local(
+            {"generation_jobs": [bad]})
+        self.assertFalse(ok5)
+
+    def test_gate_carried_only_partial_and_counts(self):
+        import nightly_run as nr
+
+        sha = "a" * 64
+        prov = next(iter(nr._approved_pm()))
+        proof = [{"line_id": 0, "status": "ready", "provider": prov[0],
+                  "model": prov[1], "sha256": sha,
+                  "prompt_sha256": sha}]
+        vrev = [{"line_id": 0, "image_sha256": sha,
+                 "subject_match": True, "photorealistic": True,
+                 "detail_ok": True, "natural_appearance": True,
+                 "anatomy_ok": True, "text_free": True,
+                 "face_status": "not_present"}]
+
+        def ready(jid, ch, kind, carried):
+            j = {"id": jid, "channel": ch, "kind": kind,
+                 "generation_status": "done", "package_ready": True,
+                 "remote_verified": True, "approval_pending": True,
+                 "media_url": f"https://cdn.example.com/{jid}.mp4",
+                 "photo_proof": proof, "visual_reviews": vrev,
+                 "carried_forward": carried}
+            if kind == "song":
+                j["song_outputs"] = {
+                    k: {"media_url": f"https://cdn.example.com/{k}",
+                        "upload_status": "uploaded",
+                        "remote_verified": True}
+                    for k in ("teaser", "long", "mp3")}
+            return j
+
+        jobs = [ready("t-snap", "snap", "reel", True),
+                ready("t-edit", "editing", "reel", True),
+                ready("t-ram", "ramtech", "reel", True),
+                ready("snap-song-W53", "snap", "song", True),
+                {"id": "ram-reel-new", "channel": "ramtech",
+                 "kind": "reel", "generation_status": "blocked",
+                 "reason_code": "VISION_DEAD",
+                 "generation_error": "vision model mara hai"}]
+        g = nr.gate_verdict({"proof_bundle_required": True,
+                             "generation_jobs": jobs})
+        self.assertEqual(g.get("verdict"), "partial_pass")
+        self.assertEqual(g.get("exit_code"), 0)
+        self.assertEqual(g.get("current_approval_ready"), 0)
+        self.assertEqual(g.get("carry_forward_approval_ready"), 4)
+        self.assertEqual(len(g.get("current_blocked") or []), 1)
+        b = g["current_blocked"][0]
+        self.assertEqual(b.get("id"), "ram-reel-new")
+        self.assertEqual(b.get("reason_code"), "VISION_DEAD")
+        self.assertTrue("vision model mara" in b.get("wajah", ""))
+        self.assertEqual(g.get("current_queued"), [])
+
+    def test_classify_vision_dead_beats_quota_text(self):
+        import generation_jobs as gj
+        code, wait = gj.classify_reason(
+            "visual review producer fail: line 0: vision model mara hai "
+            "— koi vision route verdict nahi de paya: gemini HTTP 429 "
+            "exceeded your current quota")
+        self.assertEqual((code, wait), ("VISION_DEAD", False))
+
+    def test_preflight_cloudflare_openai_envelope_verdict(self):
+        import json
+        import model_preflight as pf
+        verdict = {"subject_match": True, "photorealistic": True,
+                   "detail_ok": True, "natural_appearance": True,
+                   "anatomy_ok": True, "text_free": True,
+                   "face_status": "uncropped", "reason": "ok"}
+        payload = {"success": True, "result": {"choices": [
+            {"message": {"content": json.dumps(verdict)}}]}}
+        pf.reset_live_call_budget()
+        live = pf.live_probe_result(
+            "cloudflare", pf.CLOUDFLARE_VISION_MODEL_DEFAULT,
+            {"CLOUDFLARE_ACCOUNT_ID": "acc",
+             "CLOUDFLARE_API_TOKEN": "tok"},
+            opener=lambda req, timeout=None: json.dumps(payload).encode())
+        self.assertTrue(isinstance(live, dict))
+        self.assertEqual(live.get("status"), "alive")
+
+
+
 if __name__ == "__main__":
     unittest.main()

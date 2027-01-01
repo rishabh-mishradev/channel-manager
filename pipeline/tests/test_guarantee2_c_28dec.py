@@ -263,7 +263,8 @@ class DeadlineAndar(unittest.TestCase):
                             "score": 0.5, "missing_lines": ["x"]}},
                         "alignment": {}}
             env = {"GENERATION_DEADLINE_EPOCH":
-                   str(time.time() + 20 * 60)}
+                   str(time.time() + 20 * 60),
+                   "SONG_DETERMINISTIC_FALLBACK": "false"}
             with mock.patch.object(gj, "_run_song", fake_song), \
                     mock.patch.object(gj, "_verify_song_vocals",
                                       fake_verify):

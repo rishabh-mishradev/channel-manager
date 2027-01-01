@@ -52,13 +52,12 @@ def wanted_models(env):
     vision_models, wahi jo chain asal mein bulayegi)."""
     return {
         "gemini": list(gemini_review_models(env)),
-        "zhipu": [ZHIPU_VISION_MODEL],
         "nvidia": list(nvidia_review_models(env)),
         "openrouter": list(OPENROUTER_VISION_MODELS),
         "cloudflare": [CLOUDFLARE_VISION_MODEL_DEFAULT,
                        CLOUDFLARE_PHOTO_MODEL],
         "groq": list(GROQ_WANTED),
-        "agnes": ["agnes-image-2.5-flash", "agnes-video-v2.0"],
+        "agnes": ["agnes-image-2.5-flash", "agnes-image-2.1-flash"],
     }
 
 
@@ -256,7 +255,6 @@ def vision_routes(env):
     routes = (
         ("gemini", gemini_review_models(env)[0]),
         ("gemini", gemini_review_models(env)[1]),
-        ("zhipu", ZHIPU_VISION_MODEL),
         *[("nvidia", m) for m in nvidia_review_models(env)],
         *[("openrouter", m) for m in OPENROUTER_VISION_MODELS],
         ("cloudflare", CLOUDFLARE_VISION_MODEL_DEFAULT),

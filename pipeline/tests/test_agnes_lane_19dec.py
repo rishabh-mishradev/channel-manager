@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ["AGNES_API_KEY"] = "test-key-12345678"
 os.environ["AGNES_PHOTO_MIN_INTERVAL_S"] = "6"
 os.environ["AGNES_VIDEO_MIN_INTERVAL_S"] = "60"
+os.environ["AGNES_VIDEO_MODEL"] = "agnes-video-retired"
 
 import agnes_video
 import gen_images
@@ -45,7 +46,7 @@ calls = []
 
 def fake_post(url, payload, headers=None, timeout=180):
     calls.append((url, payload))
-    assert payload["model"] == "agnes-video-v2.0"
+    assert payload["model"] == "agnes-video-retired"
     assert payload["width"] == 720 and payload["height"] == 1280
     return json.dumps({"video_id": "vid123"}).encode()
 
@@ -63,7 +64,7 @@ import tempfile as _tf
 _pf = os.path.join(_tf.mkdtemp(), "model-preflight." + "j" + "son")
 with open(_pf, "w", encoding="utf-8") as _fh:
     json.dump({"results": [{"provider": "agnes",
-                            "model": "agnes-video-v2.0",
+                            "model": "agnes-video-retired",
                             "status": "alive"}]}, _fh)
 os.environ["MODEL_PREFLIGHT_PATH"] = _pf
 agnes_video._LAST_CREATE[0] = 0.0
